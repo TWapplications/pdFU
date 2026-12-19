@@ -4,3 +4,6 @@ fixtures/big.pdf
 fixtures/chain_src.pdf
 fixtures/forms_src.pdf
 fixtures/heavy_drawing.pdf
+fixtures/ad_*
+fixtures/scan_ad_*
+fixtures/ocr_ad_*

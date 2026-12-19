@@ -330,6 +330,9 @@ body.form-tabs .page, body.form-tabs .page .textLayer span, body.form-pick .page
 #form-panel .fp-chip button { border: 0; background: none; cursor: pointer; color: inherit; font-size: 14px; line-height: 1; padding: 0 4px; border-radius: 8px; }
 #form-panel .fp-chip button:hover { background: #fff2; }
 #form-panel .fp-acts button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+#form-panel .fp-auto { display: block; width: 100%; padding: 8px 10px; margin: 2px 0 6px; border: 0; border-radius: 7px; background: var(--accent); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+#form-panel .fp-auto:hover { filter: brightness(1.08); }
+#form-panel p.fp-autohint { margin-bottom: 14px; }
 #form-panel .fp-calcmsg { margin-top: 4px; }
 #form-panel > textarea { display: block; width: 100%; box-sizing: border-box; }
 body.form-mode .forms { display: none; }
@@ -402,6 +405,7 @@ body.tool-select .qp-field:is(button, select) { cursor: pointer; }
 select.qp-field { opacity: 1; appearance: none; -webkit-appearance: none; }
 select.qp-field option { color: #000; background: #fff; font-size: 13px; }
 textarea.qp-field { padding-top: 1px; }
+.qp-field.comb { font-family: 'Courier New', Courier, monospace; padding: 0 0 0 calc((var(--cw) * var(--total-scale-factor) * 1px - 1ch) / 2); letter-spacing: calc(var(--cw) * var(--total-scale-factor) * 1px - 1ch); }
 @media print { .forms { display: none; } }
 /* selectable text (pdf.js text layer, trimmed from pdf_viewer.css) */
 #pages { --scale-round-x: 1px; --scale-round-y: 1px; --total-scale-factor: 1; }

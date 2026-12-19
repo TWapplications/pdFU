@@ -7419,6 +7419,7 @@ function placeFields(pg) {
       el.type = 'button';
     }
     el.className = 'qp-field f-' + w.type;
+    if (w.type === 'text' && w.comb && w.charLimit > 0 && !w.multiline) { el.classList.add('comb'); el.style.setProperty('--cw', (r - l) / w.charLimit); }   // a letter in each box
     el.title = w.name;
     Object.assign(el.style, { left: (l / pg.w) * 100 + '%', top: (t / pg.h) * 100 + '%', width: ((r - l) / pg.w) * 100 + '%', height: ((b - t) / pg.h) * 100 + '%' });
     el.style.setProperty('--fs', Math.max(6, Math.min(12, (b - t) * (w.multiline ? 0.5 : 0.7))));
@@ -7485,7 +7486,7 @@ const FIELD_DEFAULT = { text: [160, 18], multiline: [240, 56], check: [12, 12], 
 const FIELD_WORD = { text: 'Text', multiline: 'Text', check: 'Tick box', radio: 'Choice', dropdown: 'List', date: 'Date', signature: 'Signature' };
 const DATE_FORMATS = ['dd/mm/yyyy', 'mm/dd/yyyy', 'yyyy-mm-dd', 'd mmm yyyy'];
 const FIELD_PROPS = ['ftype', 'name', 'opt', 'options', 'value', 'fontSize', 'align', 'maxLen', 'dateFmt', 'required', 'readOnly', 'border',
-                     'font', 'color', 'bc', 'bw', 'bg', 'num', 'calc', 'aaJs'];
+                     'font', 'color', 'bc', 'bw', 'bg', 'num', 'calc', 'aaJs', 'comb'];
 // the fonts every PDF reader has built in: [name shown, pdf-lib name, CSS for the preview, weight]
 const STD_FONTS = {
   Helv: ['Helvetica', 'Helvetica', 'Helvetica, Arial, sans-serif', 400], HeBo: ['Helvetica Bold', 'HelveticaBold', 'Helvetica, Arial, sans-serif', 700],
@@ -7526,6 +7527,7 @@ function fieldSvg(it, z) {
   let out = it.bg ? `<rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" fill="${esc(it.bg)}"${it.ftype === 'radio' ? ` rx="${Math.min(it.w, it.h) / 2}"` : ''}/>` : '';
   out += `<rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" fill="rgb(66 133 244 / 0.16)" stroke="${c}" ${sw}${it.ftype === 'radio' ? ` rx="${Math.min(it.w, it.h) / 2}"` : ''}/>`;
   const cx = it.x + it.w / 2, cy = it.y + it.h / 2, m = Math.min(it.w, it.h);
+  if (it.ftype === 'text' && it.comb && it.maxLen > 1) for (let k = 1; k < Math.min(it.maxLen, 200); k++) out += `<line x1="${it.x + (it.w * k) / it.maxLen}" x2="${it.x + (it.w * k) / it.maxLen}" y1="${it.y}" y2="${it.y + it.h}" stroke="${c}" stroke-width="0.6" vector-effect="non-scaling-stroke" opacity=".6"/>`;
   if (it.ftype === 'check' && it.value) out += `<path d="M${it.x + m * 0.2} ${cy} L${it.x + m * 0.42} ${it.y + m * 0.75} L${it.x + m * 0.82} ${it.y + m * 0.25}" fill="none" stroke="#111" stroke-width="${m * 0.12}"/>`;
   if (it.ftype === 'radio' && it.value) out += `<circle cx="${cx}" cy="${cy}" r="${m * 0.22}" fill="#111"/>`;
   const txt = (s, x, anchor = 'start', fill = '#555', own = true) => `<text x="${x}" y="${cy}" dy="0.35em" font-size="${fs}" font-family="${esc(own ? ff : FONT_CSS)}" font-weight="${own ? fw : 400}" fill="${fill}" text-anchor="${anchor}">${esc(s)}</text>`;
@@ -7642,6 +7644,397 @@ async function finishNewField(it) {
   status(`Added "${it.name}". Its settings are at the right. Keep clicking to add more, Esc to stop.`, 6000);
 }
 
+/* ---------- finding the fields automatically ---------- */
+// Reads each page's own drawing and words for the places a form is filled in: write-on lines, empty boxes and table
+// cells (or the space under a box's small label), typed ____ and ..... runs, and ☐ squares. Rules, not guesses from
+// examples, so it works on forms it has never seen; the fields it adds are ordinary ones, to check and change.
+const AD_BOX_GLYPHS = /[☐□❏❑▢]/g;
+// the page's straight lines (strokes, and hairline filled rectangles, as Word draws table borders), in page coordinates
+async function pageLines(pg) {
+  const O = S.pdfjs.OPS, U = S.pdfjs.Util, ol = await pg.proxy.getOperatorList({ annotationMode: S.pdfjs.AnnotationMode.DISABLE });
+  const hs = [], vs = [], stack = [];
+  let g = { ctm: pg.transform.slice(), lw: 1, fill: '#000000', stroke: '#000000' };
+  const STROKE = new Set([O.stroke, O.closeStroke, O.fillStroke, O.eoFillStroke, O.closeFillStroke, O.closeEOFillStroke]);
+  const FILL = new Set([O.fill, O.eoFill, O.fillStroke, O.eoFillStroke, O.closeFillStroke, O.closeEOFillStroke]);
+  const light = (c) => { const m = /^#?([0-9a-f]{6})$/i.exec(c || ''); if (!m) return false; const n = parseInt(m[1], 16); return ((n >> 16) & 255) > 235 && ((n >> 8) & 255) > 235 && (n & 255) > 235; };
+  const pt = (m, x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
+  const addSeg = (a, b, w) => {
+    const dx = Math.abs(a[0] - b[0]), dy = Math.abs(a[1] - b[1]);
+    if (dy < 0.8 && dx >= 2) hs.push({ x1: Math.min(a[0], b[0]), x2: Math.max(a[0], b[0]), y: (a[1] + b[1]) / 2, lw: w });
+    else if (dx < 0.8 && dy >= 2) vs.push({ y1: Math.min(a[1], b[1]), y2: Math.max(a[1], b[1]), x: (a[0] + b[0]) / 2, lw: w });
+  };
+  for (let k = 0; k < ol.fnArray.length; k++) {
+    const fn = ol.fnArray[k], a = ol.argsArray[k] || [];
+    switch (fn) {
+      case O.save: stack.push({ ...g }); break;
+      case O.restore: g = stack.pop() || g; break;
+      case O.paintFormXObjectBegin: stack.push({ ...g }); if (Array.isArray(a[0]) || a[0]?.length === 6) g.ctm = U.transform(g.ctm, [...a[0]]); break;
+      case O.paintFormXObjectEnd: g = stack.pop() || g; break;
+      case O.transform: g.ctm = U.transform(g.ctm, a); break;
+      case O.setLineWidth: g.lw = a[0]; break;
+      case O.setStrokeRGBColor: g.stroke = a[0]; break;
+      case O.setFillRGBColor: g.fill = a[0]; break;
+      case O.setStrokeGray: case O.setStrokeCMYKColor: g.stroke = '#000000'; break;
+      case O.setFillGray: case O.setFillCMYKColor: g.fill = '#000000'; break;
+      case O.constructPath: {
+        const op = a[0], data = a[1]?.[0];
+        if (!data || (!STROKE.has(op) && !FILL.has(op))) break;
+        const scale = Math.sqrt(Math.abs(g.ctm[0] * g.ctm[3] - g.ctm[1] * g.ctm[2])) || 1;
+        // split into pieces made only of straight lines
+        // pieces of path: their points, and which steps between them are straight (rounded boxes keep their sides)
+        const subs = []; let cur = null;
+        for (let i = 0; i < data.length;) {
+          const c = data[i++];
+          if (c === 0) { cur = { pts: [pt(g.ctm, data[i++], data[i++])], straight: [], closed: false, curvy: false }; subs.push(cur); }
+          else if (c === 1) { const p = pt(g.ctm, data[i++], data[i++]); if (cur) { cur.pts.push(p); cur.straight.push(true); } }
+          else if (c === 2 || c === 3) { const n = c === 2 ? 6 : 4, p = pt(g.ctm, data[i + n - 2], data[i + n - 1]); i += n; if (cur) { cur.pts.push(p); cur.straight.push(false); cur.curvy = true; } }
+          else if (c === 4) { if (cur) cur.closed = true; }
+          else break;
+        }
+        const rects = [];
+        for (const s of subs) {
+          if (s.pts.length < 2) continue;
+          if (STROKE.has(op) && !light(g.stroke)) {
+            const w = g.lw * scale;
+            for (let i = 1; i < s.pts.length; i++) if (s.straight[i - 1]) addSeg(s.pts[i - 1], s.pts[i], w);
+            if (s.closed) addSeg(s.pts[s.pts.length - 1], s.pts[0], w);
+          } else if (FILL.has(op) && !light(g.fill)) {
+            if (s.curvy) {                                     // outlined strokes (design programs): the long straight sides
+              for (let i = 1; i < s.pts.length; i++) if (s.straight[i - 1] && Math.hypot(s.pts[i][0] - s.pts[i - 1][0], s.pts[i][1] - s.pts[i - 1][1]) >= 12) addSeg(s.pts[i - 1], s.pts[i], 1);
+              continue;
+            }
+            const xs = s.pts.map((p) => p[0]), ys = s.pts.map((p) => p[1]);
+            const x1 = Math.min(...xs), x2 = Math.max(...xs), y1 = Math.min(...ys), y2 = Math.max(...ys);
+            if (s.pts.length > 5 || s.pts.some((p) => (Math.abs(p[0] - x1) > 0.3 && Math.abs(p[0] - x2) > 0.3) || (Math.abs(p[1] - y1) > 0.3 && Math.abs(p[1] - y2) > 0.3))) continue;
+            if (y2 - y1 <= 2.5 && x2 - x1 >= 2) hs.push({ x1, x2, y: (y1 + y2) / 2, lw: y2 - y1 });
+            else if (x2 - x1 <= 2.5 && y2 - y1 >= 2) vs.push({ y1, y2, x: (x1 + x2) / 2, lw: x2 - x1 });
+            else rects.push({ x1, x2, y1, y2 });
+          }
+        }
+        // a filled ring (a box drawn as a square with a smaller one cut out of it): its outline
+        for (const o of rects) for (const i of rects) {
+          const m = Math.min(i.x1 - o.x1, o.x2 - i.x2, i.y1 - o.y1, o.y2 - i.y2);
+          if (o === i || m <= 0 || Math.max(i.x1 - o.x1, o.x2 - i.x2, i.y1 - o.y1, o.y2 - i.y2) > 3) continue;
+          const cx1 = (o.x1 + i.x1) / 2, cx2 = (o.x2 + i.x2) / 2, cy1 = (o.y1 + i.y1) / 2, cy2 = (o.y2 + i.y2) / 2;
+          hs.push({ x1: cx1, x2: cx2, y: cy1, lw: m }, { x1: cx1, x2: cx2, y: cy2, lw: m });
+          vs.push({ y1: cy1, y2: cy2, x: cx1, lw: m }, { y1: cy1, y2: cy2, x: cx2, lw: m });
+        }
+        break;
+      }
+    }
+  }
+  if (hs.length + vs.length > 6000) return { hs: new Array(501).fill({ x1: 0, x2: 0, y: 0, lw: 9 }), vs: [] };   // a drawing: don't bother
+  // join pieces of the same line (dashed and dotted lines, table borders drawn cell by cell)
+  const join = (list, pos, a, b) => {
+    list.sort((p, q) => p[pos] - q[pos] || p[a] - q[a]);
+    const out = [];
+    for (const l of list) {
+      const m = out.find((o) => Math.abs(o[pos] - l[pos]) < 1.2 && l[a] <= o[b] + 3.5 && l[b] >= o[a] - 3.5);
+      if (m) { m[a] = Math.min(m[a], l[a]); m[b] = Math.max(m[b], l[b]); m.lw = Math.max(m.lw, l.lw); } else out.push({ ...l });
+    }
+    return out;
+  };
+  return { hs: join(hs, 'y', 'x1', 'x2'), vs: join(vs, 'x', 'y1', 'y2') };
+}
+// A scanned page has no lines to read, so they are found in its pixels: long dark runs across and down.
+// Also gives ink(box): how much of a box is dark, to tell an empty box from one with writing in it.
+async function scanLines(pg) {
+  const k = 2, c = document.createElement('canvas'), vp = pg.proxy.getViewport({ scale: k });
+  c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
+  const g = c.getContext('2d', { willReadFrequently: true });
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+  await pg.proxy.render({ canvasContext: g, viewport: vp, annotationMode: S.pdfjs.AnnotationMode.DISABLE }).promise;
+  const W = c.width, H = c.height, px = g.getImageData(0, 0, W, H).data, dark = new Uint8Array(W * H);
+  for (let i = 0, j = 0; j < dark.length; i += 4, j++) dark[j] = px[i] * 0.3 + px[i + 1] * 0.59 + px[i + 2] * 0.11 < 170 ? 1 : 0;
+  const hs = [], vs = [], sh = [], sv = [];
+  const runs = (len, n, at, push, min = 24 * k, max = 1e9) => {     // dark runs min to max long, allowing 2px gaps
+    for (let a = 0; a < n; a++) {
+      let start = -1, gap = 0;
+      for (let b = 0; b <= len; b++) {
+        const d = b < len && at(a, b);
+        if (d) { if (start < 0) start = b; gap = 0; }
+        else if (start >= 0 && ++gap > 2) { const end = b - gap; if (end - start >= min && end - start <= max) push(a, start, end); start = -1; gap = 0; }
+      }
+    }
+  };
+  runs(W, H, (y, x) => dark[y * W + x], (y, x1, x2) => hs.push({ x1: x1 / k, x2: x2 / k, y: y / k, lw: 1 / k }));
+  runs(H, W, (x, y) => dark[y * W + x], (x, y1, y2) => vs.push({ y1: y1 / k, y2: y2 / k, x: x / k, lw: 1 / k }), 12 * k);   // (a small box's sides are short)
+  // little squares (tick boxes): short sides, 5 to 18pt
+  runs(W, H, (y, x) => dark[y * W + x], (y, x1, x2) => sh.push({ x1: x1 / k, x2: x2 / k, y: y / k, lw: 1 / k }), 5 * k, 18 * k);
+  runs(H, W, (x, y) => dark[y * W + x], (x, y1, y2) => sv.push({ y1: y1 / k, y2: y2 / k, x: x / k, lw: 1 / k }), 5 * k, 18 * k);
+  // rows of one thick line become one line; solid dark areas (thicker than 4pt) are left out
+  const thick = (list, pos, a, b) => {
+    list.sort((p, q) => p[pos] - q[pos]);
+    const out = [];
+    for (const l of list) {
+      const m = out.find((o) => l[pos] - o.last <= 1 / k + 0.01 && l[a] < o[b] && l[b] > o[a]);
+      if (m) { m.sum += l[pos]; m.n++; m.last = l[pos]; m[a] = Math.min(m[a], l[a]); m[b] = Math.max(m[b], l[b]); } else out.push({ ...l, sum: l[pos], n: 1, last: l[pos] });
+    }
+    return out.filter((o) => o.n / k <= 4).map((o) => ({ ...o, [pos]: o.sum / o.n, lw: o.n / k }));
+  };
+  const ink = (bx) => {
+    const x1 = Math.max(0, Math.round(bx.x * k)), y1 = Math.max(0, Math.round(bx.y * k)), x2 = Math.min(W, Math.round((bx.x + bx.w) * k)), y2 = Math.min(H, Math.round((bx.y + bx.h) * k));
+    let n = 0;
+    for (let y = y1; y < y2; y++) for (let x = x1; x < x2; x++) n += dark[y * W + x];
+    return n / Math.max(1, (x2 - x1) * (y2 - y1));
+  };
+  const H2 = thick(sh, 'y', 'x1', 'x2'), V2 = thick(sv, 'x', 'y1', 'y2'), squares = [];
+  for (const t of H2) for (const b of H2) {
+    const w = t.x2 - t.x1, h = b.y - t.y;
+    if (h < 7 || w < 7 || Math.abs(b.x1 - t.x1) > 1.5 || Math.abs(b.x2 - t.x2) > 1.5 || Math.abs(h - w) > 2.5) continue;
+    const side = (x) => V2.some((v) => Math.abs(v.x - x) < 1.5 && v.y1 <= t.y + 1.5 && v.y2 >= b.y - 1.5);
+    if (side(t.x1) && side(t.x2) && !squares.some((q) => Math.abs(q.x - t.x1) < 2 && Math.abs(q.y - t.y) < 2)) squares.push({ x: t.x1, y: t.y, w, h });
+  }
+  return { hs: thick(hs, 'y', 'x1', 'x2'), vs: thick(vs, 'x', 'y1', 'y2'), ink, squares };
+}
+// where a piece of a run's text starts and ends across the page, measured in a similar font
+function adSpan(r, from, to) {
+  measureCtx.font = `${r.size}px ${r.family || 'Helvetica, Arial, sans-serif'}`;
+  const all = measureCtx.measureText(r.text).width || 1, k = r.w / all;
+  return [r.x + measureCtx.measureText(r.text.slice(0, from)).width * k, r.x + measureCtx.measureText(r.text.slice(0, to)).width * k];
+}
+const adOverlap = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+const adTypeFor = (label) => (/\b(date|d\.o\.b|dob)\b/i.test(label) ? 'date' : /sign(ature|ed)?\b/i.test(label) && !/assign|design/i.test(label) ? 'signature' : 'text');
+// a short field name from label text, as labelFor makes them
+function adClean(s) {
+  const parts = s.replace(/_{2,}|\.{3,}|…+/g, '\t').replace(AD_BOX_GLYPHS, '\t').split(/\t|\s{2,}|:\s*/).map((x) => x.trim()).filter((x) => /\p{L}/u.test(x));
+  let t = parts[parts.length - 1] || '';
+  t = t.replace(/^(\(?[0-9a-z]{1,3}[.)]|[•\-–*])\s+/i, '').replace(/\./g, '').replace(/[\s.,;:!?*]+$/, '').replace(/\s+/g, ' ').trim();
+  const w = t.split(' ');
+  if (w.length > 4) t = w.slice(0, 4).join(' ').replace(/[\s,;:]+$/, '');
+  t = t.slice(0, 32).trim();
+  if (!/^[A-Z0-9 .,'&/-]+$/.test(t) || t.length <= 3) return t;
+  t = t.toLowerCase();                                       // SIGNATURE OF INSPECTOR → Signature of inspector
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+async function detectPageFields(pg) {
+  const runs = await pageRuns(pg).catch(() => []);
+  let { hs, vs } = await pageLines(pg), ink = null, squares = [];
+  if (hs.length + vs.length < 4 && (await pageHasPicture(pg))) {      // a scan: read the lines from its pixels
+    const sc = await scanLines(pg);
+    ({ hs, vs, ink } = sc);
+    squares = sc.squares;
+    const join = (list, pos, a, b) => {
+      list.sort((p, q) => p[pos] - q[pos] || p[a] - q[a]);
+      const out = [];
+      for (const l of list) { const m = out.find((o) => Math.abs(o[pos] - l[pos]) < 2 && l[a] <= o[b] + 4 && l[b] >= o[a] - 4); if (m) { m[a] = Math.min(m[a], l[a]); m[b] = Math.max(m[b], l[b]); } else out.push({ ...l }); }
+      return out;
+    };
+    hs = join(hs, 'y', 'x1', 'x2'); vs = join(vs, 'x', 'y1', 'y2');
+  }
+  const inked = (b, inset = 2) => !!ink && ink({ x: b.x + inset, y: b.y + inset, w: b.w - 2 * inset, h: b.h - 2 * inset }) > 0.012;
+  if (hs.length + vs.length > 500) return Object.assign([], { busy: true });     // a drawing or map, not a form
+  const across = (x1, x2, y) => vs.some((v) => v.x > x1 + 1 && v.x < x2 - 1 && v.y1 <= y && v.y2 >= y);   // a column border between
+  const cands = [];                                          // {x, y, w, h, type, label, src, col}
+  const textRuns = runs.filter((r) => !/^[_.…\s]+$/.test(r.text));
+  const box = (r) => ({ x: r.x, y: r.top, w: r.w, h: r.bottom - r.top });
+  const runsIn = (c) => textRuns.filter((r) => { const cx = r.x + r.w / 2, cy = (r.top + r.bottom) / 2; return cx > c.x && cx < c.x + c.w && cy > c.y && cy < c.y + c.h; });
+  // 1. ☐ squares typed as text
+  for (const r of runs) for (const m of r.text.matchAll(AD_BOX_GLYPHS)) {
+    const [x1, x2] = adSpan(r, m.index, m.index + 1), s = Math.min(x2 - x1, r.size * 0.78) * 0.92;
+    const after = r.text.slice(m.index + 1).split(AD_BOX_GLYPHS)[0];
+    cands.push({ x: (x1 + x2) / 2 - s / 2, y: r.base - r.size * 0.36 - s / 2, w: s, h: s, type: 'check', label: adClean(after), src: 0, run: r });
+  }
+  // 1b. a scan's little squares
+  for (const q of squares) if (!inked(q, 1.6)) cands.push({ ...q, type: 'check', label: '', src: 0 });
+  // 2. typed fill-in runs: ______ and ........
+  for (const r of runs) for (const m of r.text.matchAll(/_{3,}|\.{5,}|…{2,}/g)) {
+    const [x1, x2] = adSpan(r, m.index, m.index + m[0].length);
+    if (x2 - x1 < 18) continue;
+    const h = Math.min(Math.max(r.size * 1.4, 12), 20), before = r.text.slice(0, m.index);
+    let label = adClean(before);
+    if (!label) { const left = textRuns.filter((o) => Math.abs(o.base - r.base) < 3 && o.x + o.w <= x1 + 2 && x1 - (o.x + o.w) < 200 && !across(o.x + o.w, x1, r.base - 3)).sort((a, b) => b.x - a.x)[0]; if (left) label = adClean(left.text); }
+    cands.push({ x: x1, y: r.base + r.size * 0.22 - h, w: x2 - x1, h, type: adTypeFor(label), label, src: 2, run: r });
+  }
+  // 3. boxes and table cells: the smallest box each corner makes
+  const cells = [];
+  const K = 10;                                             // how far apart a corner's two sides may stop (rounded corners)
+  for (const T of hs) for (const L of vs) {
+    if (L.x < T.x1 - K || L.x > T.x2 + 2 || L.y1 > T.y + K || L.y2 < T.y + 5) continue;
+    const R = vs.filter((o) => o.x > L.x + 5 && o.x <= T.x2 + K && o.y1 <= T.y + K && o.y2 >= T.y + 5).sort((a, b) => a.x - b.x)[0];
+    if (!R) continue;
+    const B = hs.filter((o) => o.y > T.y + 5 && o.x1 <= L.x + K && o.x2 >= R.x - K && o.y <= Math.min(L.y2, R.y2) + K).sort((a, b) => a.y - b.y)[0];
+    if (!B) continue;
+    const c = { x: L.x, y: T.y, w: R.x - L.x, h: B.y - T.y };
+    if (c.w < 5 || c.h < 5 || c.w > pg.w * 0.97 || c.h > pg.h * 0.5) continue;
+    if (!cells.some((o) => Math.abs(o.x - c.x) < 1.5 && Math.abs(o.y - c.y) < 1.5 && Math.abs(o.w - c.w) < 1.5 && Math.abs(o.h - c.h) < 1.5)) cells.push(c);
+  }
+  const usedLines = new Set();
+  for (const c of cells) {
+    const tol = ink ? 3 : 1.5;
+    for (const l of hs) if (Math.abs(l.y - c.y) < tol || Math.abs(l.y - c.y - c.h) < tol) if (l.x1 <= c.x + c.w && l.x2 >= c.x) usedLines.add(l);
+    const inside = runsIn(c), fill = runs.some((r) => /_{3,}|\.{5,}/.test(r.text) && adOverlap(box(r), c) > 0);
+    if (fill) continue;                                       // the typed ____ in it is the field
+    const pad = Math.min(2, c.w * 0.1, c.h * 0.1);
+    if (!inside.length && inked(c, 3)) {                      // a scan, with print in this box: a label at its top, bottom or left leaves room?
+      const st = 1.5, ys = [];
+      for (let y = c.y + 2; y < c.y + c.h - 2; y += st) ys.push(ink({ x: c.x + 3, y, w: c.w - 6, h: st }) > 0.01);
+      const lastY = ys.lastIndexOf(true), firstY = ys.indexOf(true);
+      const below = c.h - 4 - (lastY + 1) * st, aboveFree = firstY * st;
+      if (lastY * st < c.h * 0.55 && below >= 9) {
+        const y = c.y + 2 + (lastY + 1) * st + 1, h = c.y + c.h - 2 - y;
+        cands.push({ x: c.x + 2, y, w: c.w - 4, h, type: h > 44 && c.w > 120 ? 'multiline' : 'text', label: '', src: 1, cell: c });
+      } else if (firstY * st > c.h * 0.5 && aboveFree >= 12) cands.push({ x: c.x + 2, y: c.y + 2, w: c.w - 4, h: aboveFree - 1, type: 'text', label: '', src: 1, cell: c });
+      continue;
+    }
+    if (!inside.length) {
+      if (c.w <= 20 && c.h <= 20 && Math.abs(c.w - c.h) <= 3) { cands.push({ x: c.x, y: c.y, w: c.w, h: c.h, type: 'check', label: '', src: 1, cell: c }); continue; }
+      if (c.w < 14 || c.h < 8) continue;
+      // small labels just under the box (AGE   HEIGHT   WEIGHT): a field over each
+      const under = textRuns.filter((r) => r.top >= c.y + c.h - 1.5 && r.top - (c.y + c.h) < 10 && r.size <= 10 && r.x >= c.x - 3 && r.x < c.x + c.w - 10).sort((a, b) => a.x - b.x);
+      if (under.length >= 2 && under[0].x - c.x < c.w * 0.25) {
+        under.forEach((r, i) => {
+          const x1 = i ? r.x - 2 : c.x + pad, x2 = (i + 1 < under.length ? under[i + 1].x - 6 : c.x + c.w - pad);
+          if (x2 - x1 >= 20) cands.push({ x: x1, y: c.y + pad, w: x2 - x1, h: c.h - 2 * pad, type: adTypeFor(r.text), label: adClean(r.text), src: 1, cell: c });
+        });
+        continue;
+      }
+      const own = under.length === 1 && !cells.some((o) => o !== c && under[0].x > o.x && under[0].x < o.x + o.w && under[0].top > o.y && under[0].top < o.y + o.h);   // not the next box's words
+      cands.push({ x: c.x + pad, y: c.y + pad, w: c.w - 2 * pad, h: c.h - 2 * pad, type: c.h > 44 && c.w > 120 ? 'multiline' : 'text', label: own ? adClean(under[0].text) : '', src: 1, cell: c });
+      continue;
+    }
+    const lab = inside.map((r) => r.text).join(' '), bottom = Math.max(...inside.map((r) => r.bottom)), right = Math.max(...inside.map((r) => r.x + r.w));
+    const small = inside.every((r) => r.size <= 9.5);
+    const short = lab.length <= 45 && right - c.x < c.w * 0.75;
+    if (short && bottom - c.y < c.h * 0.6 && c.y + c.h - bottom >= 9 && (small || c.y + c.h - bottom >= 16) && inside.length <= 2) {   // a small label in the box's top: the space under it
+      const t = adTypeFor(lab), y = bottom + 1, h = c.y + c.h - y - pad;
+      cands.push({ x: c.x + pad, y, w: c.w - 2 * pad, h, type: t === 'text' && h > 44 && c.w > 120 ? 'multiline' : t, label: adClean(lab), src: 1, cell: c });
+    } else if (short && small && Math.min(...inside.map((r) => r.top)) - c.y > c.h * 0.5 && Math.min(...inside.map((r) => r.top)) - c.y >= 14 && inside.length <= 2) {   // a small label at the bottom: the space above it
+      const t = adTypeFor(lab), top = Math.min(...inside.map((r) => r.top)), h = top - 1 - c.y - pad;
+      cands.push({ x: c.x + pad, y: c.y + pad, w: c.w - 2 * pad, h, type: t === 'text' && h > 44 && c.w > 120 ? 'multiline' : t, label: adClean(lab), src: 1, cell: c });
+    } else if (/:\s*$/.test(lab) && c.x + c.w - right >= 40 && inside.length <= 2) {          // "Name:" at the left of the box
+      cands.push({ x: right + 4, y: c.y + pad, w: c.x + c.w - right - 4 - pad, h: c.h - 2 * pad, type: adTypeFor(lab), label: adClean(lab), src: 1, cell: c });
+    }
+  }
+  // 4. write-on lines: a line with nothing drawn around it, minus any words sitting on it
+  for (const l of hs) {
+    if (usedLines.has(l) || l.lw > (ink ? 4 : 1.6) || l.x2 - l.x1 < 25) continue;      // (a scan's slight tilt makes its lines look thicker)
+    if (hs.some((o) => o !== l && Math.abs(o.y - l.y) < 3.2 && Math.min(o.x2, l.x2) - Math.max(o.x1, l.x1) > 0.6 * Math.max(l.x2 - l.x1, o.x2 - o.x1))) continue;   // a double rule: decoration
+    const touch = (x) => vs.some((v) => Math.abs(v.x - x) < 3 && v.y1 <= l.y + 2 && v.y2 >= l.y - 2 && v.y2 - v.y1 > 4);
+    if ((touch(l.x1) && touch(l.x2)) || vs.some((v) => v.x > l.x1 + 3 && v.x < l.x2 - 3 && v.y1 < l.y - 2 && v.y2 > l.y + 2)) continue;   // part of a frame
+    const on = textRuns.filter((r) => r.bottom >= l.y - 7 && r.base <= l.y + 1.5 && r.x < l.x2 && r.x + r.w > l.x1).sort((a, b) => a.x - b.x);
+    // room above: up to the nearest words or line above
+    const above = (x1, x2) => Math.min(...[...textRuns.filter((r) => r.bottom < l.y - 7 && r.x < x2 && r.x + r.w > x1).map((r) => l.y - r.bottom),
+                                         ...hs.filter((o) => o !== l && o.y < l.y - 3 && o.x1 < x2 && o.x2 > x1).map((o) => l.y - o.y), 60]);
+    const below = textRuns.filter((r) => r.top > l.y && r.top - l.y < 10 && r.x < l.x2 && r.x + r.w > l.x1).sort((a, b) => a.top - b.top)[0];
+    const under = textRuns.filter((r) => r.top >= l.y - 1 && r.top - l.y < 10 && r.x >= l.x1 - 3 && r.x < l.x2 - 10 && r.size <= 10).sort((a, b) => a.x - b.x);
+    if (!on.length && under.length >= 2) {                     // AGE   HEIGHT   WEIGHT under one line: a field over each
+      under.forEach((r, i) => {
+        const x1 = Math.max(l.x1, r.x - 2), x2 = (i + 1 < under.length ? under[i + 1].x - 2 : l.x2) - 4;
+        if (x2 - x1 < 25) return;
+        const label = adClean(r.text), t = adTypeFor(label), h = Math.max(9, Math.min(above(x1, x2) - 2, t === 'signature' ? 30 : 18));
+        cands.push({ x: x1, y: l.y - 1 - h, w: x2 - x1, h, type: t, label, src: 3 });
+      });
+      continue;
+    }
+    let x = l.x1;
+    for (const seg of [...on.map((r) => [r.x, r.x + r.w, r]), [l.x2, l.x2, null]]) {
+      const x2 = Math.min(seg[0], l.x2) - 3, x1 = x + (x === l.x1 ? 0 : 3);
+      if (x2 - x1 >= 25) {
+        const prev = on.filter((r) => r.x + r.w <= x1 + 4).pop();
+        const sub = textRuns.find((r) => r.top > l.y && r.top - l.y < 10 && r.size <= 8.5 && r.x >= x1 - 6 && r.x <= x1 + 0.3 * (x2 - x1));   // a small caption under the line's start
+        let label = sub ? adClean(sub.text) : prev ? adClean(prev.text) : '';
+        if (!label) { const left = textRuns.filter((r) => Math.abs(r.base - (l.y - 2)) < 6 && r.x + r.w <= x1 + 2 && x1 - (r.x + r.w) < 200 && !across(r.x + r.w, x1, l.y - 4)).sort((a, b) => b.x - a.x)[0]; if (left) label = adClean(left.text); }
+        if (!label && below && below.x < x2 && below.x + below.w > x1) label = adClean(below.text);
+        const t = adTypeFor(label), room = above(x1, x2) - 2;
+        const h = Math.max(9, Math.min(room, t === 'signature' ? 30 : 18));
+        let fx = x1;
+        if (inked({ x: x1, y: l.y - 1 - h, w: x2 - x1, h }, 1.5)) {   // a scan with print on the line: the clear part after it
+          for (let x = x2 - 2; x >= x1; x -= 2) if (ink({ x, y: l.y - h + 1, w: 2, h: h - 3 }) > 0.02) { fx = x + 5; break; }
+        }
+        if (x2 - fx >= 25 && !inked({ x: fx, y: l.y - 1 - h, w: x2 - fx, h }, 1.5) && (label || (x2 - fx >= 60 && room >= 11))) cands.push({ x: fx, y: l.y - 1 - h, w: x2 - fx, h, type: t, label, src: 3 });   // no label: only a proper line, with room to write
+      }
+      x = Math.max(x, seg[1]);
+    }
+  }
+  // a row of 4 or more little empty boxes the same size, side by side: one field, a letter in each
+  const small = cands.filter((c) => c.src === 1 && c.cell && !c.label && c.cell.w <= 26 && c.cell.h <= 30).sort((a, b) => a.cell.y - b.cell.y || a.cell.x - b.cell.x);
+  for (let i = 0; i < small.length;) {
+    let j = i + 1;
+    while (j < small.length && Math.abs(small[j].cell.y - small[i].cell.y) < 1.5 && Math.abs(small[j].cell.h - small[i].cell.h) < 1.5 &&
+           Math.abs(small[j].cell.w - small[i].cell.w) < 2 && Math.abs(small[j].cell.x - (small[j - 1].cell.x + small[j - 1].cell.w)) < 1.5) j++;
+    if (j - i >= 4) {
+      const a = small[i].cell, z = small[j - 1].cell, run = small.slice(i, j);
+      run.forEach((c) => (c.gone = true));
+      cands.push({ x: a.x + 1, y: a.y + 1, w: z.x + z.w - a.x - 2, h: a.h - 2, type: 'text', label: '', src: 1, cell: { x: a.x, y: a.y, w: z.x + z.w - a.x, h: a.h }, comb: j - i });
+    }
+    i = j;
+  }
+  // tidy up: drop ones on top of the page's words or of each other (☐ first, then boxes, typed runs, lines)
+  const out = [];
+  for (const c of cands.sort((a, b) => a.src - b.src || (b.comb || 0) - (a.comb || 0))) {
+    if (c.w < 5 || c.h < 5 || c.gone) continue;
+    if (c.src !== 0 && textRuns.some((r) => { if (r === c.run) return false; const b = box(r); return adOverlap(b, c) > 0.5 * b.w * b.h; })) continue;
+    if (out.some((o) => adOverlap(o, c) > 0.4 * Math.min(o.w * o.h, c.w * c.h))) continue;
+    out.push(c);
+  }
+  // table cells with no label of their own: the column heading and the row number
+  for (const c of out) {
+    if (c.type !== 'check' || c.label) continue;
+    const right = textRuns.filter((r) => Math.abs((r.top + r.bottom) / 2 - (c.y + c.h / 2)) < Math.max(c.h, 6) && r.x >= c.x + c.w - 1 && r.x - (c.x + c.w) < 40).sort((a, b) => a.x - b.x)[0];
+    if (right) c.label = adClean(right.text);
+  }
+  for (const c of out.filter((o) => o.src === 3 && !o.label)) {
+    const up = out.filter((o) => o !== c && o.label && o.src === 3 && o.y < c.y && c.y - o.y < 40 && Math.abs(o.x + o.w - c.x - c.w) < 8 && c.w > 0.5 * o.w).sort((a, b) => b.y - a.y)[0];
+    if (up) c.label = up.label;
+  }
+  for (const c of out) {
+    if (c.label || !c.cell) continue;
+    const left = textRuns.filter((r) => Math.abs((r.top + r.bottom) / 2 - (c.y + c.h / 2)) < c.h / 2 && r.x + r.w <= c.x + 2 && c.x - (r.x + r.w) < 160 && !across(r.x + r.w, c.x - 1, c.y + c.h / 2)).sort((a, b) => b.x - a.x)[0];
+    if (left && !out.some((o) => o !== c && o.x < c.x && o.x > left.x + left.w && Math.abs(o.y - c.y) < 3)) { c.label = adClean(left.text); continue; }
+    // the column's heading sits just above its first empty cell
+    let top = c;
+    for (let up; (up = out.find((o) => o.cell && o !== top && Math.abs(o.cell.x - top.cell.x) < 2 && Math.abs(o.cell.w - top.cell.w) < 2 && Math.abs(o.cell.y + o.cell.h - top.cell.y) < 2)); ) top = up;
+    const hc = cells.find((o) => Math.abs(o.y + o.h - top.cell.y) < 2 && Math.abs(o.x - top.cell.x) < 3 && Math.abs(o.w - top.cell.w) < 3);   // the heading's own box, as wide as the column
+    const head = hc && textRuns.filter((r) => r.top >= hc.y - 1 && r.bottom <= hc.y + hc.h + 1 && r.x + r.w / 2 > Math.max(c.x, hc.x) && r.x + r.w / 2 < Math.min(c.x + c.w, hc.x + hc.w)).sort((a, b) => b.bottom - a.bottom)[0];
+    if (head) {
+      const row = out.filter((o) => o.cell && Math.abs(o.cell.x - c.cell.x) < 2 && o.y < c.y - 1 && o.y > head.bottom).length + 1;
+      c.label = adClean(head.text) + ' ' + row; c.col = true;
+    }
+  }
+  for (const c of out) if (c.type === 'text' && c.label) c.type = adTypeFor(c.label);
+  return out;
+}
+// does the page show a picture (a scan, or a photo of a form)?
+async function pageHasPicture(pg) {
+  const O = S.pdfjs.OPS, ol = await pg.proxy.getOperatorList({ annotationMode: S.pdfjs.AnnotationMode.DISABLE });
+  return ol.fnArray.some((f) => f === O.paintImageXObject || f === O.paintInlineImageXObject || f === O.paintImageMaskXObject);
+}
+async function autoDetectFields() {
+  if (!FORM.on) return;
+  busy(true, 'Looking for the fields…');
+  const found = [], busyPages = [];
+  try {
+    for (const pg of S.pages) {
+      busy(true, S.pages.length > 1 ? `Looking for the fields (page ${pg.index + 1} of ${S.pages.length})…` : 'Looking for the fields…');
+      let list = [];
+      try { list = await detectPageFields(pg); } catch (e) { console.warn('auto-detect page', pg.index + 1, e); }
+      if (list.busy) busyPages.push(pg.index + 1);
+      const have = S.items.filter((i) => isField(i) && i.page === pg.index);
+      for (const c of list) if (!have.some((o) => adOverlap(o, c) > 0.25 * Math.min(o.w * o.h, c.w * c.h))) found.push([pg, c]);
+    }
+  } finally { busy(false); }
+  if (!found.length) {
+    alert(busyPages.length === S.pages.length ? 'These pages look like drawings rather than a form (too many lines), so nothing was added. Add the fields by hand.'
+               : 'No empty boxes, write-on lines or ☐ squares were found that don\'t have a field already. Add the fields by hand.');
+    return;
+  }
+  snapshot();
+  const added = [];
+  for (const [pg, c] of found) {
+    const it = newFieldItem(c.type, pg, c.x, c.y, c.w, c.h);
+    if (c.type === 'check') { const s = Math.min(c.w, c.h); Object.assign(it, { x: c.x + (c.w - s) / 2, y: c.y + (c.h - s) / 2, w: s, h: s }); }
+    it.border = false;                                       // the page already draws the box or line
+    if (c.comb) Object.assign(it, { maxLen: c.comb, comb: true });
+    it.name = uniqueName(c.label || `${FIELD_WORD[c.type]} 1`);
+    S.items.push(it); added.push(it);
+  }
+  S.selected = new Set();
+  changed(); renderFormPanel(true);
+  const pages = new Set(added.map((i) => i.page)).size;
+  status(`Found ${added.length} field${added.length === 1 ? '' : 's'}${S.pages.length > 1 ? ` on ${pages} page${pages === 1 ? '' : 's'}` : ''}. Check them: click one to change it, Del removes a wrong one, Ctrl+Z takes them all away.${busyPages.length ? ` Skipped page${busyPages.length === 1 ? '' : 's'} ${busyPages.join(', ')}: ${busyPages.length === 1 ? 'it looks' : 'they look'} like a drawing.` : ''}`, 12000);
+}
+
 /* ---------- entering and leaving the mode ---------- */
 async function importFormFields(bytes) {
   const P = PDFLib, doc = await P.PDFDocument.load(bytes, { updateMetadata: false });
@@ -7717,7 +8110,7 @@ async function importFormFields(bytes) {
                      ...st, align: 0, maxLen: 0, required: f.isRequired(), readOnly: f.isReadOnly(),
                      border: !!bc && (bw ?? 1) > 0, bc: bc || FIELD_STYLE.bc, bw: Math.max(1, Math.min(3, bw || 1)), bg: pdfColorHex(mk?.getBackgroundColor()), value: '' };
         if (type === 'text' || type === 'multiline' || type === 'date') {
-          Object.assign(it, { value: f.getText() || '', align: f.getAlignment?.() || 0, maxLen: f.getMaxLength?.() || 0 });
+          Object.assign(it, { value: f.getText() || '', align: f.getAlignment?.() || 0, maxLen: f.getMaxLength?.() || 0, comb: !!f.isCombed?.() });
           if (type === 'date') it.dateFmt = f.__date;
           const a = f.__aa, keep = {};                // number format and sums; scripts we don't know stay as they are
           it.num = type === 'date' ? null : numFromJs(a.F);
@@ -7926,6 +8319,7 @@ async function writeFormFields(srcBytes, fields) {
       const fld = form.createTextField(name);
       if (its.some((i) => i.ftype === 'multiline')) fld.enableMultiline();
       if (f0.maxLen > 0) fld.setMaxLength(f0.maxLen);
+      if (f0.comb && f0.maxLen > 0 && type === 'text') fld.enableCombing();
       fld.setAlignment([P.TextAlignment.Left, P.TextAlignment.Center, P.TextAlignment.Right][f0.align || 0]);
       const val = its.find((i) => i.value)?.value || '';
       if (val) { try { fld.setText(f0.maxLen > 0 ? val.slice(0, f0.maxLen) : val); } catch (e) { console.warn(e); } }
@@ -8110,6 +8504,8 @@ function renderFormPanel(force = false) {
   const all = S.items.filter(isField);
   if (!sel.length) {
     el.innerHTML = `<h3>Prepare form</h3>
+      <button type="button" id="fp-auto" class="fp-auto" title="Adds a field at each empty box, write-on line, ____ and ☐ on every page. You can check and change them afterwards">✨ Find the fields for me</button>
+      <p class="fp-hint fp-autohint">Adds a field at each empty box, write-on line, ____ and ☐ on every page. Or place them yourself:</p>
       <p>1. Pick a kind of field in the bar above.<br>2. Click on the page where it goes, or drag a box.<br>3. Set it up here: click a field to see its settings.</p>
       <p class="fp-hint">Names come from the words next to each field. Fields with the same name share one answer (handy for a job number on every page).
       Radio buttons placed one after another form a group: only one of them can be chosen.</p>
@@ -8133,6 +8529,7 @@ function renderFormPanel(force = false) {
     if (t === 'radio') h += chk('value', 'Chosen to start with');
     if (t === 'date') h += `<label>Date format<select data-p="dateFmt">${fieldOptions(DATE_FORMATS.map((d) => [d, d]), f.dateFmt)}</select></label>`;
     if (t === 'text' || t === 'multiline') h += `<label>Most characters<input data-p="maxLen" type="number" min="0" max="9999" value="${f.maxLen || ''}" placeholder="no limit"></label>`;
+    if (t === 'text') h += chk('comb', 'One letter per box', 'Spreads the letters evenly, one in each of Most characters boxes: for printed rows of little boxes');
     if (t === 'text') h += calcPanel(f);
   }
   if (sel.every((i) => ['text', 'multiline', 'date', 'dropdown'].includes(i.ftype))) {
@@ -8292,6 +8689,7 @@ $('#form-panel').addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); e.target.blur(); viewer.focus({ preventScroll: true }); }
 });
 $('#form-panel').addEventListener('click', (e) => {
+  if (e.target.closest('#fp-auto')) { autoDetectFields(); return; }
   const a = e.target.closest('[data-act]');
   if (!a) return;
   if (a.dataset.act === 'tab-close') { setTabView(false); return; }
@@ -9299,4 +9697,4 @@ function hideSplash() { $('#empty').classList.remove('show'); }
   }
 })();
 // exposed for automated tests
-window.QuickPDF = { SCRIPT, tabOrderOf, tabMode, rebuildPages, addBookmark, readOutline, writeOutline, bmFind, bmMove, bmDelete, protect, unlockPdf, FORM, enterFormMode, applyFormMode, cancelFormMode, FIND, offerRecovery, writeDraft, leftDrafts, currentBytes, stampParts, stampLayout, S, APP_VERSION, openFile, buildPdf, changed, bbox, goToPage, setTool, setZoom, useFavourite, openFiles, nextFile, addLaunchedFiles, closeListFile, addFolder, loadFolders, save };
+window.QuickPDF = { SCRIPT, scanLines, pageLines, detectPageFields, tabOrderOf, tabMode, rebuildPages, addBookmark, readOutline, writeOutline, bmFind, bmMove, bmDelete, protect, unlockPdf, FORM, enterFormMode, applyFormMode, cancelFormMode, FIND, offerRecovery, writeDraft, leftDrafts, currentBytes, stampParts, stampLayout, S, APP_VERSION, openFile, buildPdf, changed, bbox, goToPage, setTool, setZoom, useFavourite, openFiles, nextFile, addLaunchedFiles, closeListFile, addFolder, loadFolders, save };

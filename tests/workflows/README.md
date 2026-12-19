@@ -10,6 +10,7 @@ files with independent tools (qpdf through pikepdf, pypdf, pdftotext, pdffonts) 
 | `chain_edit.js` | Edit existing words → redact a number → save (old words must be gone, not just covered) → save redacted copy → export and copy text (edits in, redacted words out, reading order kept) → export a picture |
 | `hostile.js` | Twelve hostile or broken PDFs (endless loops, memory bomb, pop-up and print floods, attempts to send data out, damaged files). None may freeze pdFU, harm another window, reach the network or open windows |
 | `interrupt.js` | Disk full and locked file while saving, disk full while exporting, the window closing mid-save and mid-shrink. Nothing lost or half-written; plain messages |
+| `autodetect.js` | Find the fields for me on four kinds of form (typed ____ and ☐, drawn lines, boxed government-style, Word table), their scans and OCR'd scans: scored against the fields a person would expect. Also Ctrl+Z, no fields on documents that aren't forms, and a row of letter boxes becoming one comb field |
 | `heavy.js` | Six A1 drawing sheets with 40,000 lines each: open, page through, zoom, 300 markups, find, save (timings) |
 
 ## Running
@@ -18,6 +19,7 @@ files with independent tools (qpdf through pikepdf, pypdf, pdftotext, pdffonts) 
 pip install pikepdf pypdf reportlab pillow
 python3 tests/workflows/make_fixtures.py
 python3 tests/workflows/make_hostile.py
+python3 tests/workflows/make_autodetect.py   # needs PyMuPDF for the scanned copies
 python3 build.py
 python3 -m http.server 8125 --bind 127.0.0.1 --directory site &
 node tests/workflows/chain.js
