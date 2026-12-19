@@ -5671,7 +5671,7 @@ async function runShrink(d, lvl) {
     await loadBaseBytes(r.bytes, S.items);
     S.undo.push(undoEntry); S.redo = [];
     goToPage(page);
-    toast(`📦 ${fmtSize(before)} → ${fmtSize(r.bytes.length)}`, `${Math.round(100 - 100 * r.bytes.length / before)}% smaller · ${r.changed} picture${r.changed === 1 ? '' : 's'} shrunk`, 6000);
+    toast(`${fmtSize(before)} → ${fmtSize(r.bytes.length)}`, `${Math.round(100 - 100 * r.bytes.length / before)}% smaller · ${r.changed} picture${r.changed === 1 ? '' : 's'} shrunk`, 6000);
     status('Look over the pages: Ctrl+Z puts the full quality back. Save as keeps the original file as it was.', 10000);
   } catch (e) {
     d.close(); console.error(e);
