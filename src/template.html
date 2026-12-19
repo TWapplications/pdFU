@@ -491,13 +491,13 @@ body.tool-draw .page { cursor: crosshair; }
 #shapes-menu.open { display: grid; grid-auto-flow: column; grid-template-rows: repeat(5, auto); }
 #hide-menu, #hl-menu { position: fixed; z-index: 70; display: none; flex-direction: column; gap: 2px; width: 250px; padding: 6px;
              background: #23272e; border: 1px solid #454c58; border-radius: 10px; box-shadow: 0 8px 28px #0009; }
-#hide-menu.open, #hl-menu.open.open { display: flex; }
-#hide-menu button, #hl-menu button button { display: flex; align-items: center; gap: 9px; background: transparent; color: var(--bar-fg); border: 0; border-radius: 6px; padding: 7px 9px; cursor: pointer; font: inherit; text-align: left; }
-#hide-menu button:hover, #hl-menu button:hover button:hover { background: #3a404a; }
-#hide-menu button.on, #hl-menu button.on button.on { background: var(--accent); color: #fff; }
-#hide-menu .ico, #hl-menu .ico .ico { display: inline-flex; width: 16px; color: #cfd6e0; }
-#hide-menu .name, #hl-menu .name .name { flex: 1; }
-#hide-menu .key, #hl-menu .key .key { font-size: 11px; color: var(--bar-dim); border: 1px solid #4a515d; border-radius: 4px; padding: 0 5px; }
+#hide-menu.open, #hl-menu.open { display: flex; }
+#hide-menu button, #hl-menu button { display: flex; align-items: center; gap: 9px; background: transparent; color: var(--bar-fg); border: 0; border-radius: 6px; padding: 7px 9px; cursor: pointer; font: inherit; text-align: left; }
+#hide-menu button:hover, #hl-menu button:hover { background: #3a404a; }
+#hide-menu button.on, #hl-menu button.on { background: var(--accent); color: #fff; }
+#hide-menu .ico, #hl-menu .ico { display: inline-flex; width: 16px; color: #cfd6e0; }
+#hide-menu .name, #hl-menu .name { flex: 1; }
+#hide-menu .key, #hl-menu .key { font-size: 11px; color: var(--bar-dim); border: 1px solid #4a515d; border-radius: 4px; padding: 0 5px; }
 #hide-menu .sep { height: 1px; background: #3c424c; margin: 4px 2px; }
 #shapes-menu button { display: flex; align-items: center; gap: 9px; background: transparent; color: var(--bar-fg); border: 0;
                       border-radius: 7px; padding: 7px 9px; cursor: pointer; text-align: left; font: inherit; }
@@ -1138,6 +1138,8 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <label class="set-check"><input type="checkbox" id="set-print-notes"> Print the comment symbols on the pages <span class="dim">(only the small note symbols: the comment text isn't printed)</span></label></div>
   <div class="set-sec"><div class="set-h">Forms</div>
     <label class="set-check"><input type="checkbox" id="set-scripts"> Run forms' own scripts <span class="dim">(totals, number and date formats, checks, fields that fill in from others). They run sealed off from everything but the form's fields, as in Firefox. Turned off, pdFU still does plain sums itself.</span></label></div>
+  <div class="set-sec"><div class="set-h">Dates</div><div class="set-info">The format new date fields get in Prepare form (and from Find the fields for me). Fields already in a PDF keep their own; change one in its Field settings.</div>
+    <div class="set-row"><select id="set-datefmt" style="min-width:260px"></select></div></div>
   <div class="set-sec"><div class="set-h">Unsaved work</div>
     <label class="set-check"><input type="checkbox" id="set-keep-leave"> Offer changes back even after I close and choose Leave <span class="dim">(pdFU always keeps a copy of unsaved changes in case Edge crashes or the computer restarts, and offers it next time. Normally clicking Leave throws the copy away.)</span></label></div>
   <div class="set-sec"><div class="set-h">Quick saving folders</div><div class="set-info" id="set-folders-info"></div>

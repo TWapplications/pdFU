@@ -4268,6 +4268,11 @@ async function openSettings() {
   refreshSigSelect(); renderSettingsStamp();
   $('#set-author').value = noteAuthor(); $('#set-print-notes').checked = !!loadJson(PRINT_NOTES_KEY, false);
   $('#set-scripts').checked = scriptsWanted();
+  const today = new Date(), ex = (f) => f.replace('yyyy', today.getFullYear()).replace('mmm', MONTH3[today.getMonth()][0].toUpperCase() + MONTH3[today.getMonth()].slice(1))
+    .replace('mm', String(today.getMonth() + 1).padStart(2, '0')).replace(/dd|d/, (k) => (k === 'dd' ? String(today.getDate()).padStart(2, '0') : today.getDate()));
+  $('#set-datefmt').innerHTML = `<option value="">Automatic, from Edge's language: ${autoDateFmt()}</option>` +
+    DATE_FORMATS.map((f) => `<option value="${f}">${f}  (today: ${ex(f)})</option>`).join('');
+  $('#set-datefmt').value = DATE_FORMATS.includes(loadJson(DATE_FMT_KEY, '')) ? loadJson(DATE_FMT_KEY, '') : '';
   $('#set-keep-leave').checked = !!loadJson(KEEP_ON_LEAVE_KEY, false);
   const n = (await loadFolders().catch(() => [])).length;
   $('#set-folders-info').textContent = n ? `${n} folder${n === 1 ? '' : 's'} save without asking` : 'No folders yet: Edge asks before each save';
@@ -4278,6 +4283,7 @@ $('#set-close').onclick = () => $('#dlg-settings').close();
 $('#set-author').addEventListener('input', (e) => { saveJson(AUTHOR_KEY, e.target.value.trim()); saveJson(AUTHOR_ASKED_KEY, true); });
 $('#set-print-notes').onchange = (e) => saveJson(PRINT_NOTES_KEY, e.target.checked);
 $('#set-keep-leave').onchange = (e) => saveJson(KEEP_ON_LEAVE_KEY, e.target.checked);
+$('#set-datefmt').onchange = (e) => saveJson(DATE_FMT_KEY, e.target.value);
 $('#set-scripts').onchange = async (e) => {
   saveJson(SCRIPTS_KEY, e.target.checked);
   if (S.pdf && !FORM.on) {                       // this file's fields: the scripts start or stop now (typed answers stay)
@@ -7559,7 +7565,9 @@ function fieldFontCss(font) {                              // [family, weight] f
 const FORM = { on: false, type: 'text', bytes: null, orig: [], drFonts: [], undoLen: 0, redoBefore: null, itemsBefore: null, before: null, panelKey: null,
                tabView: false, tabSig: '', tabNext: null, tabNums: null };
 const isField = (it) => it.kind === 'field';
-const defaultDateFmt = () => (/^en-US/i.test(navigator.language || '') ? 'mm/dd/yyyy' : 'dd/mm/yyyy');
+const DATE_FMT_KEY = 'quickpdf.dateFmt.v1';     // the date format chosen in Settings ('' = from Edge's language)
+const autoDateFmt = () => (/^en-US/i.test(navigator.language || '') ? 'mm/dd/yyyy' : 'dd/mm/yyyy');
+const defaultDateFmt = () => { const v = loadJson(DATE_FMT_KEY, ''); return DATE_FORMATS.includes(v) ? v : autoDateFmt(); };
 function fieldSig(its) {
   return JSON.stringify(its.map((it) => [it.page, +it.x.toFixed(2), +it.y.toFixed(2), +it.w.toFixed(2), +it.h.toFixed(2), ...FIELD_PROPS.map((k) => it[k] ?? null)]));
 }

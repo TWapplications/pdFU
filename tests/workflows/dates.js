@@ -1,6 +1,6 @@
 // Date fields refuse dates that don't exist (13/05/2027, 02/30/2027) instead of rolling them into another
 // month or year: the box keeps the typing to fix, the saved PDF keeps the last real date, Esc puts it back.
-// Runs with the form's scripts on and off. Uses ad_boxes.pdf from make_autodetect.py.
+// Runs with the form's scripts on and off. Also: Settings → Dates sets the format of new date fields. Uses ad_boxes.pdf from make_autodetect.py.
 const { chromium } = require('playwright'); const fs = require('fs'); const { execFileSync } = require('child_process');
 const OUT = process.env.QP_OUT || __dirname + '/out/';
 const BASE = process.env.QP_URL || 'http://127.0.0.1:8125';
@@ -40,6 +40,20 @@ const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if
     await p.keyboard.press('Escape'); await type('02/29/2028', 'Tab');
     check(await box() === '02/29/2028', `${tag}: 29 February in a leap year is kept`);
     check(!errs.length, `${tag}: no page errors ${errs.join(' | ')}`);
+    await p.context().close();
+  }
+  { // Settings → Dates: new date fields take the chosen format
+    const p = await (await b.newContext({ viewport: { width: 1366, height: 768 } })).newPage();
+    await p.goto(BASE + '/'); await p.waitForFunction(() => window.QuickPDF);
+    await p.click('#b-settings'); await p.selectOption('#set-datefmt', 'dd/mm/yyyy'); await p.click('#set-close');
+    await p.setInputFiles('#file-input', SP + 'ad_boxes.pdf'); await p.waitForFunction(() => QuickPDF.S.pages.length);
+    await p.click('#b-form'); await p.waitForSelector('#fp-auto'); await p.click('#fp-auto'); await p.waitForTimeout(2500);
+    const fmts = await p.evaluate(() => QuickPDF.S.items.filter((i) => i.ftype === 'date').map((i) => i.dateFmt));
+    check(fmts.length > 0 && fmts.every((f) => f === 'dd/mm/yyyy'), `Settings → Dates dd/mm/yyyy: new date fields use it (${fmts})`);
+    await p.click('#fb-done'); await p.waitForTimeout(1500);
+    const id = await p.evaluate(() => [...QuickPDF.S.fieldById.values()].find((w) => w.dateFmt)?.id);
+    await p.click(`.qp-field[data-fid="${id}"]`); await p.keyboard.type('19/12/2026'); await p.keyboard.press('Tab'); await p.waitForTimeout(600);
+    check(!/isn't a real date/.test(await p.$eval('#toast', (e) => (e.classList.contains('on') ? e.innerText : ''))), 'dd/mm/yyyy: 19/12/2026 is accepted');
     await p.context().close();
   }
   await b.close();
