@@ -1101,6 +1101,13 @@ async function loupeTile() {
   } catch (err) { /* page closed while drawing */ }
   finally { LOUPE.busy = false; if (LOUPE.again && LOUPE.on) drawLoupe(); }
 }
+function loupeFieldsChanged() {                 // typed answers and ticks: the lens draws its area again a moment later
+  if (!LOUPE.on) return;
+  clearTimeout(LOUPE.ft);
+  LOUPE.ft = setTimeout(() => { if (LOUPE.on && !LOUPE.busy) { LOUPE.tile = null; drawLoupe(); } else if (LOUPE.on) { LOUPE.tile = null; LOUPE.again = true; } }, 120);
+}
+for (const t of ['input', 'change']) pagesEl.addEventListener(t, (e) => { if (e.target.closest?.('.qp-field')) loupeFieldsChanged(); }, true);
+window.addEventListener('updatefromsandbox', loupeFieldsChanged);
 window.addEventListener('pointermove', loupeAt, { passive: true });
 viewer.addEventListener('pointerleave', () => { if (LOUPE.on) loupeEl.style.display = 'none'; });
 viewer.addEventListener('scroll', () => { if (LOUPE.on) drawLoupe(); }, { passive: true });
