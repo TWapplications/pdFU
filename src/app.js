@@ -16,7 +16,7 @@ const TOOLS = [            // the toolbar; 'shapes' is the drop-down of SHAPES b
   ['pen', 'Pen', 'P'], ['shapes', 'Shapes', ''], ['signature', 'Sign', 'S'], ['stamp', 'Stamp', 'C'], ['note', 'Comment', 'O'], ['hide', 'Hide', ''],
 ];
 const HIDES = [                       // the Hide ▾ drop-down: draw a box, or select the words to cover
-  ['whiteout', 'Whiteout – Draw', 'W'], ['whiteoutsel', 'Whiteout – Select text', 'Q'],
+  ['whiteout', 'Whiteout – Draw', 'W'], ['whiteoutsel', 'Whiteout – Select text', 'U'],
   ['redact', 'Redact – Draw', 'X'], ['redactsel', 'Redact – Select text', 'Z'],
 ];
 const HLS = [['highlight', 'Highlight – Box', 'G'], ['highlightsel', 'Highlight – Select text', 'F'], ['hlpen', 'Highlight – Draw', 'I']];   // the Highlight ▾ drop-down
