@@ -7202,10 +7202,50 @@ function scriptUpdate(w, d) {                   // → true when the page needs 
   }
   return redraw;
 }
+// a date field refuses a date that doesn't exist (13/05/2027, 02/30/2027) instead of letting it roll into another month or year
+const MONTH3 = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+function dateOk(fmt, text) {                     // → true for an empty box, a real date, or something too unusual to judge
+  const t = text.trim();
+  if (!t || !fmt) return true;
+  const toks = fmt.match(/yyyy|yy|mmmm|mmm|mm|m|dd|d|HH|H|hh|h|MM|ss|tt/g) || [];
+  let parts = t.match(/[A-Za-z]+|\d+/g) || [];
+  if (parts.length === 1 && /^\d+$/.test(parts[0]) && toks.every((k) => /^(yyyy|yy|mm|dd)$/.test(k))) {   // typed without separators: 12192026
+    const w = toks.map((k) => k.length), all = parts[0];
+    if (all.length !== w.reduce((a, b) => a + b, 0)) return false;
+    let i = 0; parts = w.map((n) => all.slice(i, (i += n)));
+  }
+  if (parts.length !== toks.length) return true;  // a shape we don't know: the form's own script decides
+  let y = 2000, m = null, d = null;
+  for (let i = 0; i < toks.length; i++) {
+    const k = toks[i], v = parts[i], n = +v;
+    if (/^m{3,4}$/.test(k)) { const j = MONTH3.indexOf(v.slice(0, 3).toLowerCase()); if (j < 0) return false; m = j + 1; continue; }
+    if (!/^\d+$/.test(v)) return k === 'tt' ? /^(am|pm|a|p)$/i.test(v) : false;
+    if (k === 'yyyy' || k === 'yy') y = k === 'yy' ? 2000 + n : n;
+    else if (k === 'mm' || k === 'm') m = n;
+    else if (k === 'dd' || k === 'd') d = n;
+    else if (/^[Hh]/.test(k) && n > (k[0] === 'H' ? 23 : 12)) return false;
+    else if ((k === 'MM' || k === 'ss') && n > 59) return false;
+  }
+  if (m !== null && (m < 1 || m > 12)) return false;
+  if (d !== null) { const last = new Date(y, m || 1, 0).getDate(); if (d < 1 || d > (m ? last : 31)) return false; }
+  return true;
+}
+function badDate(w, el) {                         // → true when the date was refused: the box keeps the typing to fix
+  if (!w.dateFmt || dateOk(w.dateFmt, el.value)) return false;
+  const st = fieldState(w.id);
+  const good = st.good ?? '';
+  storeField(w, good);                           // what gets saved stays the last real date (or empty)
+  st.committed = el.value;
+  toast(`"${el.value.trim()}" isn't a real date`, `Type it as ${w.dateFmt} (months go from 1 to 12). Esc puts back what was there.`, 5000, true);
+  setTimeout(() => { if (el.isConnected) { const typed = el.value; el.focus(); el.value = typed; el.select(); } }, 0);
+  return true;
+}
 // what someone does in a field, told to the scripts the way Adobe and Firefox tell them
 const hasAction = (w, k) => (w.actions instanceof Map ? w.actions.has(k) : !!w.actions?.[k]);
 pagesEl.addEventListener('focusin', (e) => {
   const el = e.target.closest('.qp-field'), w = el && S.fieldById.get(el.dataset.fid);
+  if (w?.dateFmt && !fieldState(w.id).fixing) fieldState(w.id).good = dateOk(w.dateFmt, el.value) ? el.value : '';
+  if (w) fieldState(w.id).fixing = false;
   if (!w || !scriptsOn()) return;
   const st = fieldState(w.id);
   if (st.focused) return;
@@ -7215,6 +7255,7 @@ pagesEl.addEventListener('focusin', (e) => {
 });
 pagesEl.addEventListener('focusout', (e) => {
   const el = e.target.closest('.qp-field'), w = el && S.fieldById.get(el.dataset.fid);
+  if (w?.dateFmt && document.hasFocus() && badDate(w, el)) { fieldState(w.id).fixing = true; return; }   // stays in the box to fix it
   if (!w || !scriptsOn()) return;
   const st = fieldState(w.id);
   st.focused = false;
@@ -7224,6 +7265,8 @@ pagesEl.addEventListener('focusout', (e) => {
 });
 pagesEl.addEventListener('keydown', (e) => {
   const el = e.target.closest('.qp-field'), w = el && S.fieldById.get(el.dataset.fid);
+  if (w?.dateFmt && e.key === 'Escape' && !dateOk(w.dateFmt, el.value)) { el.value = fieldState(w.id).good ?? ''; storeField(w, el.value); }
+  if (w?.dateFmt && e.key === 'Enter' && badDate(w, el)) { e.preventDefault(); e.stopPropagation(); return; }
   if (!w || w.type !== 'text' || !scriptsOn()) return;
   const st = fieldState(w.id);
   st.commitKey = 1;
@@ -7313,7 +7356,7 @@ async function loadFormFields(vals = null) {
     for (const f of list) {
       if (!FIELD_TYPES.has(f.type)) continue;
       const w = { ...f, name };
-      if (f.type === 'text') { w.num = numFromJs(jsOf(f, 'Format')); w.calc = calcFromJs(jsOf(f, 'Calculate')); if (w.calc?.op === 'JS') w.calc = null; }
+      if (f.type === 'text') { w.dateFmt = (jsOf(f, 'Format').match(/AFDate_(?:Format|Keystroke)Ex\(\s*["']([^"']+)/) || jsOf(f, 'Keystroke').match(/AFDate_KeystrokeEx\(\s*["']([^"']+)/) || [])[1] || null; w.num = numFromJs(jsOf(f, 'Format')); w.calc = calcFromJs(jsOf(f, 'Calculate')); if (w.calc?.op === 'JS') w.calc = null; }
       if (!S.allFields.has(name)) S.allFields.set(name, []);
       S.allFields.get(name).push(w);
       S.widgetById.set(w.id, w);
