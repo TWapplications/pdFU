@@ -2528,6 +2528,7 @@ function setTool(t) {
     ` tool-${t === 'select' || t === 'hand' || t === 'text' || t === 'edittext' ? t : HIDE_SEL[t] ? 'hidesel tool-' + t : 'draw'}`;
   if (!HIDE_SEL[t]) window.getSelection()?.removeAllRanges();
   document.querySelectorAll('#tools .btn').forEach((b) => b.classList.toggle('on', b.dataset.tool === t));
+  { const mb = $('#b-toolmore'), cur = document.querySelector(`#tools [data-tool="${t}"]`); mb?.classList.toggle('on', !!cur && cur.offsetParent === null && mb.offsetParent !== null); }
   const isShape = SHAPES.some((s) => s[0] === t);
   if (isShape) S.lastShape = t;
   updateShapesButton(isShape);
@@ -6170,6 +6171,12 @@ function toggleMoreMenu() {
   const r = $('#b-more').getBoundingClientRect();
   m.style.left = Math.max(6, Math.min(r.left, window.innerWidth - 300)) + 'px';
   m.style.top = r.bottom + 6 + 'px';
+  let folded = 0;                                // File buttons hidden for want of room show at the top
+  for (const b of m.querySelectorAll('[data-fold]')) {
+    const src = $('#' + b.dataset.fold), hide = !src || src.offsetParent !== null;
+    b.hidden = hide; b.disabled = !!src?.disabled; if (!hide) folded++;
+  }
+  $('#more-fold').classList.toggle('on', folded > 0);
   m.classList.add('open'); $('#b-more').classList.add('menu-open');
 }
 function closeMoreMenu() { $('#more-menu').classList.remove('open'); $('#b-more')?.classList.remove('menu-open'); }
@@ -6477,6 +6484,8 @@ function hfApply(next) {
 function wireHeaderFooter() {
   $('#b-ocr').onclick = openOcr;
   $('#b-more').onclick = toggleMoreMenu;
+  $('#toolmore-menu').onclick = (e) => { const b = e.target.closest('[data-t]'); if (!b) return; closeToolMore(); if (S.pdf) setTool(b.dataset.t); else status('Open a PDF first.', 3000); };
+  $('#more-menu').addEventListener('click', (e) => { const b = e.target.closest('[data-fold]'); if (b && !b.disabled) { closeMoreMenu(); $('#' + b.dataset.fold).click(); } });
   $('#more-menu').onclick = (e) => { const b = e.target.closest('[data-act]'); if (!b) return; closeMoreMenu(); ({ hf: openHeaderFooter, wm: openWatermark, shrink: openShrink, compare: openCompare, export: openExport })[b.dataset.act](); };
   wireCompare();
   $('#hf-form').addEventListener('input', hfRead);
@@ -9429,17 +9438,32 @@ if (['notes', 'bm'].includes(loadJson(SIDE_KEY, 'pages'))) setSideTab(loadJson(S
 function fitToolbar() {
   const bar = $('.bar1');
   if (!bar || !$('#b-settings')) return;
-  bar.classList.remove('snug', 'words', 'compact', 'tiny');
+  bar.classList.remove('snug', 'words', 'compact', 'tiny', 'fold1', 'fold2', 'tfold1', 'tfold2');
   const wrapped = () => $('#b-settings').getBoundingClientRect().top > $('#b-open').getBoundingClientRect().top + 8;
   // step down only as far as needed: tighter, then names without icons, then icons without names
   if (wrapped()) bar.classList.add('snug');
   if (wrapped()) bar.classList.add('words');
   if (wrapped()) { bar.classList.remove('words'); bar.classList.add('compact'); }
   if (wrapped()) bar.classList.add('tiny');
+  if (!wrapped()) return;
+  // still more than one row: buttons move into menus a step at a time, File's into More ▾ (Save as and Print,
+  // then Pages, Form and OCR), then the less-used tools into the Tools ▾ at the end of Tools (Hand and Comment,
+  // then Pen and Edit text). The fewest steps that give the fewest rows win: nothing is hidden for no gain.
+  const rows = () => [...bar.querySelectorAll(':scope > .grp, :scope > #corner')].map((g) => g.getBoundingClientRect().top)
+    .sort((a, b) => a - b).filter((t, i, a) => i === 0 || t - a[i - 1] > 8).length;   // a pixel or two apart is the same row
+  const STEPS = ['fold1', 'fold2', 'tfold1', 'tfold2'];
+  let best = 0, bestRows = rows();
+  for (let n = 1; n <= STEPS.length; n++) {
+    bar.classList.add(STEPS[n - 1]);
+    const r = rows();
+    if (r < bestRows) { best = n; bestRows = r; }
+  }
+  bar.classList.remove(...STEPS.slice(best));
 }
+
 // a toolbar button showing only its icon: its name (and what it does) shows the moment the mouse is over it,
 // instead of the browser's slow tooltip. Buttons with their name showing keep the ordinary tooltip.
-const TIP_NAMES = { 'b-undo': 'Undo', 'b-redo': 'Redo', 'b-loupe': 'Magnifier', 'b-settings': 'Settings', 'b-help': 'Shortcuts and help' };
+const TIP_NAMES = { 'b-toolmore': 'More tools', 'b-undo': 'Undo', 'b-redo': 'Redo', 'b-loupe': 'Magnifier', 'b-settings': 'Settings', 'b-help': 'Shortcuts and help' };
 const ttip = document.createElement('div');
 ttip.id = 'ttip'; ttip.setAttribute('role', 'tooltip'); document.body.appendChild(ttip);
 let tipBtn = null;
@@ -9484,6 +9508,19 @@ window.addEventListener('blur', hideTip);
 let fitQueued = false;
 window.addEventListener('resize', () => { if (!fitQueued) { fitQueued = true; requestAnimationFrame(() => { fitQueued = false; fitToolbar(); }); } });
 document.fonts?.ready.then(fitToolbar);
+// the tools folded away in a narrow window (Hand, Comment, Pen, Edit text): the ⋯ at the end of Tools lists them
+function toggleToolMore() {
+  const m = $('#toolmore-menu');
+  if (m.classList.contains('open')) { closeToolMore(); return; }
+  const folded = [...document.querySelectorAll('#tools [data-tool]')].filter((b) => !b.classList.contains('shapes-btn') && b.offsetParent === null);
+  m.innerHTML = folded.map((b) => { const t = TOOLS.find((x) => x[0] === b.dataset.tool);
+    return `<button data-t="${t[0]}" class="${S.tool === t[0] ? 'on' : ''}"><span class="ico">${b.querySelector('.ico').innerHTML}</span><span class="name">${t[1]}</span><span class="key">${t[2]}</span></button>`; }).join('');
+  const r = $('#b-toolmore').getBoundingClientRect();
+  m.style.left = Math.max(6, Math.min(r.left, innerWidth - 256)) + 'px'; m.style.top = r.bottom + 6 + 'px';
+  m.classList.add('open'); $('#b-toolmore').classList.add('menu-open');
+}
+function closeToolMore() { $('#toolmore-menu')?.classList.remove('open'); $('#b-toolmore')?.classList.remove('menu-open'); }
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#toolmore-menu, #b-toolmore')) closeToolMore(); }, true);
 function buildToolbar() {
   $('#tools').innerHTML = TOOLS.map(([id, label, key]) => id === 'shapes'
     ? `<button class="btn shapes-btn" id="b-shapes" title="Box, circle, line, arrow, check mark, cross, speech bubble, revision cloud, numbered marker">` +
@@ -9500,8 +9537,10 @@ function buildToolbar() {
     : id === 'hide'
     ? `<button class="btn shapes-btn" id="b-hide" title="Hide things on the page: Whiteout covers in white, Redact in black. Draw a box, or select the words. Save redacted copy… removes them for good">` +
       `<span class="ico"></span><span class="lbl">Hide</span><span class="caret">▾</span></button>`
-    : `<button class="btn" data-tool="${id}" title="${esc(TOOL_TIPS[id])} (${key})"><span class="ico">${TOOL_ICONS[id] || SHAPE_ICONS[id].replace('width="20" height="20"', 'width="16" height="16"')}</span><span class="lbl">${label}</span><span class="k">${key}</span></button>`).join('');
+    : `<button class="btn" data-tool="${id}" title="${esc(TOOL_TIPS[id])} (${key})"><span class="ico">${TOOL_ICONS[id] || SHAPE_ICONS[id].replace('width="20" height="20"', 'width="16" height="16"')}</span><span class="lbl">${label}</span><span class="k">${key}</span></button>`).join('') +
+    `<button class="btn" id="b-toolmore" title="More tools: the ones that don't fit on the bar"><span class="ico"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></span></button>`;
   $('#tools').onclick = (e) => {
+    if (e.target.closest('#b-toolmore')) { closeSigMenu(); closeShapesMenu(); closeStampMenu(); closeHideMenu(); toggleToolMore(); return; }
     if (e.target.closest('#b-shapes')) { closeSigMenu(); toggleShapesMenu(); return; }
     for (const k in DROPS) if (e.target.closest('#b-' + k)) { closeSigMenu(); closeShapesMenu(); closeStampMenu(); closeHideMenu(); toggleDropMenu(k); return; }
     if (e.target.closest('#b-hide')) { closeSigMenu(); closeShapesMenu(); closeStampMenu(); toggleHideMenu(); return; }

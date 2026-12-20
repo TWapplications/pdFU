@@ -88,6 +88,11 @@ select.sig { background: #1d2026; color: var(--bar-fg); border: 1px solid var(--
 #more-menu button:hover { background: #3a404a; }
 #more-menu .sep { height: 1px; background: #3c424c; margin: 4px 2px; }
 #more-menu .ico { flex: none; width: 16px; color: #cfd6e0; text-align: center; }
+#more-fold { display: none; flex-direction: column; gap: 2px; } #more-fold.on { display: flex; } #more-fold button[hidden] { display: none; }
+#more-menu button:disabled { opacity: .45; cursor: default; } #more-menu button:disabled:hover { background: transparent; }
+#b-toolmore { display: none; } .bar1.tfold1 #b-toolmore { display: inline-flex; }
+.bar1.tfold1 #tools [data-tool=hand], .bar1.tfold1 #tools [data-tool=note], .bar1.tfold2 #tools [data-tool=pen], .bar1.tfold2 #tools [data-tool=edittext] { display: none; }   /* very narrow: into the ⋯ */
+.bar1.fold1 #b-saveas, .bar1.fold1 #b-print, .bar1.fold2 #b-pages, .bar1.fold2 #b-form, .bar1.fold2 #b-ocr { display: none; }   /* very narrow: into More ▾ */
 #more-menu .sub { display: block; font-size: 12px; color: var(--bar-dim); margin-top: 1px; }
 #b-more .caret { font-size: 10px; opacity: .7; }
 #dlg-export { width: min(480px, 94vw); }
@@ -489,15 +494,15 @@ body.tool-draw .page { cursor: crosshair; }
 #shapes-menu { position: fixed; z-index: 70; display: none; grid-template-columns: 1fr 1fr; gap: 2px; width: 410px;
                background: #2d323a; border: 1px solid #4a515d; border-radius: 10px; padding: 6px; box-shadow: 0 10px 30px #0008; }
 #shapes-menu.open { display: grid; grid-auto-flow: column; grid-template-rows: repeat(5, auto); }
-#hide-menu, #hl-menu { position: fixed; z-index: 70; display: none; flex-direction: column; gap: 2px; width: 250px; padding: 6px;
+#hide-menu, #hl-menu, #toolmore-menu { position: fixed; z-index: 70; display: none; flex-direction: column; gap: 2px; width: 250px; padding: 6px;
              background: #23272e; border: 1px solid #454c58; border-radius: 10px; box-shadow: 0 8px 28px #0009; }
-#hide-menu.open, #hl-menu.open { display: flex; }
-#hide-menu button, #hl-menu button { display: flex; align-items: center; gap: 9px; background: transparent; color: var(--bar-fg); border: 0; border-radius: 6px; padding: 7px 9px; cursor: pointer; font: inherit; text-align: left; }
-#hide-menu button:hover, #hl-menu button:hover { background: #3a404a; }
-#hide-menu button.on, #hl-menu button.on { background: var(--accent); color: #fff; }
-#hide-menu .ico, #hl-menu .ico { display: inline-flex; width: 16px; color: #cfd6e0; }
-#hide-menu .name, #hl-menu .name { flex: 1; }
-#hide-menu .key, #hl-menu .key { font-size: 11px; color: var(--bar-dim); border: 1px solid #4a515d; border-radius: 4px; padding: 0 5px; }
+#hide-menu.open, #hl-menu.open, #toolmore-menu.open { display: flex; }
+#hide-menu button, #hl-menu button, #toolmore-menu button { display: flex; align-items: center; gap: 9px; background: transparent; color: var(--bar-fg); border: 0; border-radius: 6px; padding: 7px 9px; cursor: pointer; font: inherit; text-align: left; }
+#hide-menu button:hover, #hl-menu button:hover, #toolmore-menu button:hover { background: #3a404a; }
+#hide-menu button.on, #hl-menu button.on, #toolmore-menu button.on { background: var(--accent); color: #fff; }
+#hide-menu .ico, #hl-menu .ico, #toolmore-menu .ico { display: inline-flex; width: 16px; color: #cfd6e0; }
+#hide-menu .name, #hl-menu .name, #toolmore-menu .name { flex: 1; }
+#hide-menu .key, #hl-menu .key, #toolmore-menu .key { font-size: 11px; color: var(--bar-dim); border: 1px solid #4a515d; border-radius: 4px; padding: 0 5px; }
 #hide-menu .sep { height: 1px; background: #3c424c; margin: 4px 2px; }
 #shapes-menu button { display: flex; align-items: center; gap: 9px; background: transparent; color: var(--bar-fg); border: 0;
                       border-radius: 7px; padding: 7px 9px; cursor: pointer; text-align: left; font: inherit; }
@@ -1321,6 +1326,14 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 <div id="ctx-menu" role="menu"></div>
 <div id="hide-menu" role="menu"></div>
 <div id="more-menu" role="menu">
+  <div id="more-fold">   <!-- a very narrow window: File buttons that don't fit on the bar (fitToolbar) -->
+    <button data-fold="b-saveas"><span class="ico"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><rect x="5" y="5" width="8.5" height="9.5" rx="1"/><path d="M3 11V2.5A1 1 0 0 1 4 1.5h6"/></svg></span><span class="name">Save as…<span class="sub">a copy under a new name · Ctrl+Shift+S</span></span></button>
+    <button data-fold="b-print"><span class="ico"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><path d="M4.5 6V1.5h7V6"/><rect x="1.5" y="6" width="13" height="5.5" rx="1"/><path d="M4.5 9.5h7v5h-7z"/></svg></span><span class="name">Print…<span class="sub">Ctrl+P</span></span></button>
+    <button data-fold="b-pages"><span class="ico"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><rect x="1.5" y="2" width="5.5" height="7" rx=".8"/><rect x="9" y="2" width="5.5" height="7" rx=".8"/><path d="M1.5 12.5h13M1.5 14.5h9"/></svg></span><span class="name">Pages<span class="sub">put pages in order, add, turn or remove</span></span></button>
+    <button data-fold="b-form"><span class="ico"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><rect x="1.5" y="1.5" width="13" height="13" rx="1.5"/><path d="M4.5 8.2l2.3 2.3 4.7-5"/></svg></span><span class="name">Form<span class="sub">make a fill-in form, or find its fields</span></span></button>
+    <button data-fold="b-ocr"><span class="ico"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><path d="M1.5 5V2.5a1 1 0 0 1 1-1H5M11 1.5h2.5a1 1 0 0 1 1 1V5M14.5 11v2.5a1 1 0 0 1-1 1H11M5 14.5H2.5a1 1 0 0 1-1-1V11M5 6h6M5 8h6M5 10h4"/></svg></span><span class="name">OCR<span class="sub">read the words on scanned pages</span></span></button>
+    <div class="sep"></div>
+  </div>
   <button data-act="hf"><span class="ico">☰</span><span class="name">Header &amp; footer…<span class="sub">page numbers, dates, a logo on every page</span></span></button>
   <button data-act="wm"><span class="ico"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><path d="M3 1.5h7l3 3v10H3z"/><path d="M5.5 11.5l5-5" stroke-dasharray="2 1.6"/></svg></span><span class="name">Watermark…<span class="sub">DRAFT, COPY, CONFIDENTIAL or a logo across the pages</span></span></button>
   <button data-act="shrink"><span class="ico"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><path d="M2 2l4.5 4.5M6.5 2.8v3.7H2.8M14 14l-4.5-4.5M9.5 13.2V9.5h3.7M14 2L9.5 6.5M13.2 6.5H9.5V2.8M2 14l4.5-4.5M2.8 9.5h3.7v3.7"/></svg></span><span class="name">Shrink…<span class="sub">a smaller file, for email</span></span></button>
@@ -1342,6 +1355,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
   <div id="cmp-body"><div class="cmp-col" id="cmp-a"></div><div class="cmp-col" id="cmp-b"></div><div id="cmp-list"></div></div>
 </div>
 <div id="hl-menu" role="menu"></div>
+<div id="toolmore-menu" role="menu"></div>
 <div id="toast" role="status" aria-live="polite"></div>
 <div id="update"><span>A new version of pdFU is ready.</span><button class="go" id="update-go">Restart now</button><button class="later" id="update-later">Later</button></div>
 
