@@ -9437,6 +9437,50 @@ function fitToolbar() {
   if (wrapped()) { bar.classList.remove('words'); bar.classList.add('compact'); }
   if (wrapped()) bar.classList.add('tiny');
 }
+// a toolbar button showing only its icon: its name (and what it does) shows the moment the mouse is over it,
+// instead of the browser's slow tooltip. Buttons with their name showing keep the ordinary tooltip.
+const TIP_NAMES = { 'b-undo': 'Undo', 'b-redo': 'Redo', 'b-loupe': 'Magnifier', 'b-settings': 'Settings', 'b-help': 'Shortcuts and help' };
+const ttip = document.createElement('div');
+ttip.id = 'ttip'; ttip.setAttribute('role', 'tooltip'); document.body.appendChild(ttip);
+let tipBtn = null;
+function tipText(btn) {
+  const lbl = btn.querySelector('.lbl'), shown = lbl && lbl.offsetParent !== null && lbl.getBoundingClientRect().width > 0;
+  if (shown) return null;                        // the name is on the button already
+  const name = (lbl?.textContent || TIP_NAMES[btn.id] || '').trim(), raw = btn.dataset.tipTitle ?? btn.title ?? '';
+  if (!name) return null;
+  let d = raw, key = '';
+  const end = d.match(/\s*\(([^()]{1,12})\)\s*$/), lead = d.match(/^([^:(]{1,30}?)\s*\(([^()]{1,12})\)\s*:/);
+  if (end && !/\(\w{1,2}\)/.test(d.slice(0, end.index))) { key = end[1]; d = d.slice(0, end.index); }   // several keys listed (Highlight ▾): none picked out
+  else if (lead) { key = lead[2]; d = lead[1] + ':' + d.slice(lead[0].length); }
+  const pre = d.match(/^([^:]{1,30}):\s*/);   // "Text: click where…" → "Click where…"
+  if (pre) d = d.slice(pre[0].length);
+  d = d.trim(); d = d && d[0].toUpperCase() + d.slice(1);
+  if (d.toLowerCase() === name.toLowerCase()) d = '';
+  return { name, key, d };
+}
+function hideTip() {
+  if (tipBtn && tipBtn.dataset.tipTitle != null) { tipBtn.title = tipBtn.dataset.tipTitle; delete tipBtn.dataset.tipTitle; }
+  tipBtn = null; ttip.classList.remove('on');
+}
+function showTip(btn) {
+  const t = tipText(btn);
+  if (!t) return;
+  tipBtn = btn;
+  btn.dataset.tipTitle = btn.title; btn.title = '';            // no browser tooltip on top of ours
+  ttip.innerHTML = `<b><span>${esc(t.name)}</span>${t.key ? `<span class="k">${esc(t.key)}</span>` : ''}</b>${t.d ? `<span class="d">${esc(t.d)}</span>` : ''}`;
+  ttip.classList.add('on');
+  const r = btn.getBoundingClientRect(), w = ttip.offsetWidth;
+  ttip.style.left = clamp(r.left + r.width / 2 - w / 2, 6, innerWidth - w - 6) + 'px';
+  ttip.style.top = r.bottom + 6 + 'px';
+}
+document.addEventListener('pointerover', (e) => {
+  const btn = e.target.closest?.('#bar1 button');
+  if (btn === tipBtn) return;
+  hideTip();
+  if (btn && e.pointerType !== 'touch') showTip(btn);
+});
+document.addEventListener('pointerdown', hideTip, true);         // clicking: the menu or the tool takes over
+window.addEventListener('blur', hideTip);
 let fitQueued = false;
 window.addEventListener('resize', () => { if (!fitQueued) { fitQueued = true; requestAnimationFrame(() => { fitQueued = false; fitToolbar(); }); } });
 document.fonts?.ready.then(fitToolbar);

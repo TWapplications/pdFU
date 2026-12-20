@@ -821,6 +821,12 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 .bar1.words #tools .ico { display: none; }   /* then the names without their icons */
 .bar1.tiny .btn { padding-left: 4px; padding-right: 4px; } .bar1.tiny { gap: 13px 5px; } .bar1.tiny .grp { padding: 3px 3px; }   /* still too wide: tighter */
 .bar1.compact #tools .lbl, .bar1.compact .shapes-btn .caret { display: none; } .bar1.compact #tools .btn .ico { margin-right: 0; }   /* labels don't fit on one row: icons only (set by fitToolbar) */
+#ttip { position: fixed; z-index: 200; display: none; flex-direction: column; gap: 3px; max-width: 290px; padding: 7px 10px; pointer-events: none;
+        background: #23272e; color: #e3e7ee; border: 1px solid #454c58; border-radius: 8px; box-shadow: 0 6px 20px #0008; font-size: 12.5px; line-height: 1.4; }
+#ttip.on { display: flex; }
+#ttip b { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; color: #fff; }
+#ttip .k { font-weight: 400; font-size: 11px; color: var(--bar-dim); border: 1px solid #4a515d; border-radius: 4px; padding: 0 5px; white-space: nowrap; }
+#ttip .d { color: #b9c0cc; }
 </style>
 </head>
 <body class="tool-select">
