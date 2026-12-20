@@ -34,6 +34,16 @@ button, select, input { font: inherit; }
 .grp .label { margin-left: 6px; }
 #tools { display: inline-flex; gap: 2px; }
 #swatches { display: inline-flex; gap: 3px; }
+#sw-wrap { display: contents; } #sw-cur, #sw-any { display: none; }   /* a narrow window: the swatches fold into one colour button (fitStyle) */
+#g-style.swfold #sw-cur { display: inline-flex; align-items: center; gap: 3px; height: 24px; padding: 0 5px 0 3px; background: #2a2f37; border: 1px solid #4a515d; border-radius: 5px; color: var(--bar-fg); cursor: pointer; }
+#g-style.swfold #sw-cur i { width: 18px; height: 16px; border-radius: 3px; border: 1px solid #0008; box-shadow: inset 0 0 0 1px #fff3; }
+#g-style.swfold #sw-cur .caret { font-size: 9px; color: var(--bar-dim); }
+#g-style.swfold #sw-wrap { display: none; position: fixed; z-index: 70; flex-wrap: wrap; align-items: center; gap: 6px; width: 158px; padding: 8px;
+  background: #23272e; border: 1px solid #454c58; border-radius: 10px; box-shadow: 0 8px 28px #0009; }
+#g-style.swfold #sw-wrap.open { display: flex; }
+#g-style.swfold #swatches { flex-wrap: wrap; gap: 6px; } #g-style.swfold #swatches .swatch { width: 22px; height: 22px; }
+#g-style.swfold #sw-any { display: block; width: 100%; margin-top: 4px; font-size: 12px; color: var(--bar-dim); }
+#g-style.swfold #cur-color { width: 100%; height: 26px; margin: 2px 0 0; visibility: visible !important; }
 .btn { background: transparent; color: var(--bar-fg); border: 1px solid transparent; border-radius: 6px;
        padding: 5px 7px; cursor: pointer; white-space: nowrap; }
 .btn:hover { background: #3a404a; }
@@ -870,8 +880,9 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 <div id="tabs" role="tablist"></div>
   <div class="grp" id="g-style" title="Colour, line width and text size for the current tool or the selected item">
     <span class="cap">Style</span>
-    <span id="swatches"></span>
-    <input type="color" id="cur-color" title="Custom colour for the current tool">
+    <button type="button" id="sw-cur" title="Colour: click for the standard colours and any other"><i></i><span class="caret">▾</span></button>
+    <span id="sw-wrap"><span id="swatches"></span>
+    <span id="sw-any">Any colour</span><input type="color" id="cur-color" title="Custom colour for the current tool"></span>
     <span id="sty-text" class="sty"><select id="i-font" title="Font"></select><input class="num" id="i-size" type="number" min="5" max="96" step="0.5" value="12" title="Text size (5–96)">
       <button class="fmt" id="f-bold" title="Bold"><b>B</b></button><button class="fmt" id="f-italic" title="Italic"><i>I</i></button><button class="fmt" id="f-underline" title="Underline"><u>U</u></button><button class="fmt" id="f-strike" title="Strikethrough"><s>S</s></button></span>
     <span id="sty-line" class="sty"><span class="label">Thickness</span><input class="num" id="i-width" type="number" min="1" max="40" value="2" title="Thickness of outlines, lines, underlines and arrows (1–20)">

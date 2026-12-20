@@ -2449,6 +2449,7 @@ function updateStyleBar() {
   const ln = targets.find((i) => LINE_STYLE_KINDS.has(i.kind));
   $('#i-width').value = ln ? ln.width : t === 'hlpen' ? S.hlWidth : S.width;
   $('#i-dash').value = ln ? ln.dash || '' : S.dash || '';
+  fitStyle();
 }
 // change the text style: the text being typed, the selected text, and the style for new text
 async function setTextStyle(change) {
@@ -2562,7 +2563,26 @@ function setColor(c, live = false) {
 function markSwatch(c) {             // ring around the colour the current tool will use
   c = (c || '').toLowerCase();
   document.querySelectorAll('#swatches .swatch').forEach((b) => b.classList.toggle('on', b.dataset.c.toLowerCase() === c));
+  const chip = $('#sw-cur i'); if (chip) chip.style.background = c || $('#cur-color').value;   // the colour button of a narrow window
 }
+// a narrow window: when the Style box would need a second line, its swatches fold into one colour button
+function fitStyle() {
+  const g = $('#g-style');
+  if (!g || !$('#tabbar').classList.contains('on')) return;
+  g.classList.remove('swfold'); closeSwatches();
+  const tops = [...g.querySelectorAll(':scope > :not(.cap), #sw-wrap > *')].filter((e) => e.offsetParent !== null && e.getBoundingClientRect().width > 0).map((e) => e.getBoundingClientRect().top);
+  if (tops.length && Math.max(...tops) - Math.min(...tops) > 8) g.classList.add('swfold');
+}
+function closeSwatches() { $('#sw-wrap')?.classList.remove('open'); }
+$('#sw-cur').addEventListener('pointerdown', (e) => e.preventDefault());     // keep typing in the text box
+$('#sw-cur').onclick = () => {
+  const w = $('#sw-wrap');
+  if (w.classList.contains('open')) { closeSwatches(); return; }
+  const r = $('#sw-cur').getBoundingClientRect();
+  w.style.left = Math.max(6, Math.min(r.left, innerWidth - 170)) + 'px'; w.style.top = r.bottom + 6 + 'px';
+  w.classList.add('open');
+};
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#sw-wrap, #sw-cur')) closeSwatches(); }, true);
 function applyStyleToSelection() {
   const sel = styleTargets().filter((i) => S.items.includes(i));
   if (!sel.length) return;
@@ -9506,7 +9526,7 @@ document.addEventListener('pointerover', (e) => {
 document.addEventListener('pointerdown', hideTip, true);         // clicking: the menu or the tool takes over
 window.addEventListener('blur', hideTip);
 let fitQueued = false;
-window.addEventListener('resize', () => { if (!fitQueued) { fitQueued = true; requestAnimationFrame(() => { fitQueued = false; fitToolbar(); }); } });
+window.addEventListener('resize', () => { if (!fitQueued) { fitQueued = true; requestAnimationFrame(() => { fitQueued = false; fitToolbar(); fitStyle(); }); } });
 document.fonts?.ready.then(fitToolbar);
 // the tools folded away in a narrow window (Hand, Comment, Pen, Edit text): the ⋯ at the end of Tools lists them
 function toggleToolMore() {
@@ -9593,7 +9613,7 @@ function buildToolbar() {
   }
   updateHlButton();
   $('#swatches').innerHTML = SWATCHES.map((c) => `<button class="swatch" data-c="${c}" style="background:${c}" title="${c}"></button>`).join(' ');
-  $('#swatches').onclick = (e) => { const b = e.target.closest('[data-c]'); if (b) setColor(b.dataset.c); };
+  $('#swatches').onclick = (e) => { const b = e.target.closest('[data-c]'); if (b) { setColor(b.dataset.c); closeSwatches(); } };
   $('#swatches').addEventListener('pointerdown', (e) => e.preventDefault());     // keep typing in the text box
   $('#cur-color').oninput = (e) => { const ck = HIDE_SEL[S.tool] || S.tool; if (S.colors[ck]) { S.colors[ck] = e.target.value; markSwatch(e.target.value); } if (S.editor) setColor(e.target.value, true); };
   $('#cur-color').onchange = (e) => setColor(e.target.value);
@@ -9731,6 +9751,7 @@ function nextFile(dir = 1) {
 function updateFileSwitcher() {             // the file tabs
   const n = S.list.length, el = $('#tabs');
   $('#tabbar').classList.toggle('on', !!S.pdf);      // always there with a PDF open: Style lives at its right end
+  fitStyle();
   if (!S.pdf || !n) { el.innerHTML = ''; return; }
   el.innerHTML = '<div id="tablist">' + S.list.map((e, i) => {
     const cur = i === S.listIdx, mark = cur && S.dirty ? '<span class="dot" title="Unsaved changes">●</span>' : e.saved ? '<span class="tk" title="Saved">✓</span>' : '';
