@@ -1037,7 +1037,7 @@ async function renderDetail(pg, scale, vis) {
 const LOUPE = { on: false, power: 3, D: 240, pg: null, x: 0, y: 0, cx: 0, cy: 0, k: 0, tile: null, busy: false, base: null, dirty: true, raf: 0 };
 const loupeEl = document.createElement('div');
 loupeEl.id = 'loupe';
-loupeEl.innerHTML = '<div class="clip"><div class="stage"><canvas class="low"></canvas><canvas class="tile"></canvas><svg class="hl" preserveAspectRatio="none"></svg><svg class="ann" preserveAspectRatio="none"></svg></div></div><span class="pow"></span><span class="tip">Scroll to zoom · Esc to close</span>';
+loupeEl.innerHTML = '<div class="clip"><div class="stage"><canvas class="low"></canvas><canvas class="tile"></canvas><svg class="hl" preserveAspectRatio="none"></svg><svg class="ann" preserveAspectRatio="none"></svg></div></div><span class="pow"></span><span class="tip">+ / − to zoom · Esc to close</span>';
 
 document.body.appendChild(loupeEl);
 function setLoupe(on) {
@@ -1045,7 +1045,7 @@ function setLoupe(on) {
   document.body.classList.toggle('loupe-on', LOUPE.on);
   $('#b-loupe')?.classList.toggle('on', LOUPE.on);
   if (!LOUPE.on) { loupeEl.style.display = 'none'; LOUPE.pg = null; LOUPE.tile = null; }
-  else { loupeEl.classList.remove('used'); status('Magnifier: move over the page. Scroll = stronger or weaker. Q or Esc turns it off.', 5000); drawLoupe(); }
+  else { loupeEl.classList.remove('used'); status('Magnifier: move over the page. + and − = stronger or weaker. Q or Esc turns it off.', 5000); drawLoupe(); }
 }
 function loupeAt(e) {
   LOUPE.x = e.clientX; LOUPE.y = e.clientY;
@@ -1111,13 +1111,11 @@ window.addEventListener('updatefromsandbox', loupeFieldsChanged);
 window.addEventListener('pointermove', loupeAt, { passive: true });
 viewer.addEventListener('pointerleave', () => { if (LOUPE.on) loupeEl.style.display = 'none'; });
 viewer.addEventListener('scroll', () => { if (LOUPE.on) drawLoupe(); }, { passive: true });
-viewer.addEventListener('wheel', (e) => {                      // the wheel sets the power while the lens shows
-  if (!LOUPE.on || e.ctrlKey || loupeEl.style.display === 'none') return;
-  e.preventDefault();
-  LOUPE.power = clamp(LOUPE.power + (e.deltaY < 0 ? 0.5 : -0.5), 2, 6);
-  loupeEl.classList.add('used');                            // the hint fades once scrolled; it shows again next time the lens is turned on
+function loupePower(d) {                         // + and − set the power while the lens is on (the wheel scrolls the page as usual)
+  LOUPE.power = clamp(LOUPE.power + d, 2, 6);
+  loupeEl.classList.add('used');                            // the hint fades once used; it shows again next time the lens is turned on
   drawLoupe();
-}, { passive: false });
+}
 function evictFarPages() {
   const v = viewer.getBoundingClientRect();
   for (const pg of S.pages) {
@@ -4687,6 +4685,7 @@ window.addEventListener('keydown', (e) => {
   if (typing || e.altKey) return;
   if (e.key === 'Escape' && LOUPE.on && !S.drag) { setLoupe(false); return; }
   if (k === 'q' && S.pdf) { e.preventDefault(); setLoupe(!LOUPE.on); return; }
+  if (LOUPE.on && ['+', '=', '-', '_'].includes(e.key)) { e.preventDefault(); loupePower(e.key === '+' || e.key === '=' ? 0.5 : -0.5); return; }
   if (e.key === 'Escape') {
     if (S.drag && S.drag.type === 'draw') { S.items.pop(); S.drag = null; renderAllAnnots(); return; }
     if (S.tool !== 'select') setTool('select'); else { S.selected.clear(); renderAllAnnots(); }
