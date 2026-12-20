@@ -268,6 +268,19 @@ body.side-notes #notes-list { display: block; }
 #pagenav { position: absolute; right: 22px; bottom: 16px; z-index: 20; display: none; align-items: center; gap: 2px;
            background: #23272eee; color: var(--bar-fg); border: 1px solid #454c58; border-radius: 22px; padding: 4px 6px; box-shadow: 0 4px 16px #0006; }
 #pagenav.on { display: flex; }
+#loupebar { position: absolute; right: 22px; top: 14px; z-index: 20; display: none; align-items: center; gap: 2px;
+            background: #23272eee; color: var(--bar-fg); border: 1px solid #454c58; border-radius: 22px; padding: 4px 6px 4px 12px; box-shadow: 0 4px 16px #0006; }
+body.loupe-on #loupebar { display: flex; }
+body.thumbs-on #loupebar { right: 186px; }
+body.thumbs-on.side-notes #loupebar, body.thumbs-on.side-bm #loupebar { right: 312px; }
+body:has(#find.on) #loupebar { top: 62px; }   /* under the Find bar when both are open */
+#loupebar svg { opacity: .8; margin-right: 4px; }
+#loupebar button { background: transparent; color: var(--bar-fg); border: 0; border-radius: 50%; width: 30px; height: 30px; cursor: pointer; font-size: 17px; display: inline-flex; align-items: center; justify-content: center; }
+#loupebar button:hover { background: #3a404a; }
+#loupebar button:disabled { opacity: .35; cursor: default; background: transparent; }
+#loupebar #lb-close { font-size: 19px; }
+#loupebar #lb-pow { min-width: 34px; text-align: center; font-size: 13px; font-variant-numeric: tabular-nums; }
+#loupebar .div { width: 1px; height: 18px; background: #454c58; margin: 0 3px; }
 #pagenav { opacity: .45; transition: opacity .15s; }
 #pagenav:hover, #pagenav:focus-within, #pagenav.wake { opacity: 1; }
 #pagenav.single .navpages { display: none; }
@@ -914,6 +927,14 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
       <div class="hint">…or drag a PDF onto this window. &nbsp;Press <b>?</b> for shortcuts.</div>
     </div>
   </div>
+</div>
+<div id="loupebar" title="Magnifier">
+  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-linecap="round"><circle cx="10" cy="10" r="7" stroke-width="2.2"/><line x1="15.3" y1="15.3" x2="21" y2="21" stroke-width="2.6"/></svg>
+  <button id="lb-out" title="Magnifier weaker (−)">−</button>
+  <span id="lb-pow">3×</span>
+  <button id="lb-in" title="Magnifier stronger (+)">+</button>
+  <span class="div"></span>
+  <button id="lb-close" title="Turn the magnifier off (Q or Esc)">×</button>
 </div>
 <div id="pagenav">
   <button id="nav-find" title="Find text (Ctrl+F)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><line x1="15.5" y1="15.5" x2="21" y2="21"/></svg></button>

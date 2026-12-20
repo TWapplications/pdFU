@@ -45,8 +45,12 @@ const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if
   await p.keyboard.press('+'); await p.keyboard.press('+'); await p.waitForTimeout(300); const up = await pow();
   await p.keyboard.press('-'); await p.waitForTimeout(300); const down = await pow();
   check(parseFloat(up) === parseFloat(pow0) + 1 && parseFloat(down) === parseFloat(pow0) + 0.5, `+ and − change the power (${pow0} → ${up} → ${down})`);
+  await p.click('#lb-in'); await p.click('#lb-in'); const pill = await p.textContent('#lb-pow');
+  check(pill === parseFloat(down) + 1 + '×', `the pill's + raises the power too (${down} → ${pill})`);
+  await p.click('#lb-close'); await p.waitForTimeout(200);
+  check(!(await p.evaluate(() => document.body.classList.contains('loupe-on'))) && !(await p.isVisible('#loupebar')), "the pill's × turns the lens off and hides the pill");
   const zoom = await p.evaluate(() => QuickPDF.S.zoom);
-  await p.keyboard.press('Escape'); await p.keyboard.press('+'); await p.waitForTimeout(300);
+  await p.keyboard.press('+'); await p.waitForTimeout(300);
   check(await p.evaluate((z) => QuickPDF.S.zoom === z, zoom), 'with the lens off, + does nothing to the page zoom');
   check(!errs.length, `no page errors ${errs.join(' | ')}`);
   await b.close();
