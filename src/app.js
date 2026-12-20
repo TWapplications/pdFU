@@ -1037,7 +1037,7 @@ async function renderDetail(pg, scale, vis) {
 const LOUPE = { on: false, power: 3, D: 240, pg: null, x: 0, y: 0, cx: 0, cy: 0, k: 0, tile: null, busy: false, base: null, dirty: true, raf: 0 };
 const loupeEl = document.createElement('div');
 loupeEl.id = 'loupe';
-loupeEl.innerHTML = '<div class="clip"><div class="stage"><canvas class="low"></canvas><canvas class="tile"></canvas><svg class="hl" preserveAspectRatio="none"></svg><svg class="ann" preserveAspectRatio="none"></svg></div></div><span class="pow"></span><span class="tip">+ / − to zoom · Esc to close</span>';
+loupeEl.innerHTML = '<div class="clip"><div class="stage"><canvas class="low"></canvas><canvas class="tile"></canvas><svg class="hl" preserveAspectRatio="none"></svg><svg class="ann" preserveAspectRatio="none"></svg></div></div><span class="pow"></span>';
 
 document.body.appendChild(loupeEl);
 function loupeBarShow() {                        // the pill at the top right: − 3× + and ×, while the lens is on
@@ -1052,7 +1052,7 @@ function setLoupe(on) {
   document.body.classList.toggle('loupe-on', LOUPE.on);
   $('#b-loupe')?.classList.toggle('on', LOUPE.on);
   if (!LOUPE.on) { loupeEl.style.display = 'none'; LOUPE.pg = null; LOUPE.tile = null; }
-  else { loupeBarShow(); loupeEl.classList.remove('used'); status('Magnifier: move over the page. + and − = stronger or weaker. Q or Esc turns it off.', 5000); drawLoupe(); }
+  else { loupeBarShow(); status('Magnifier: move over the page. + and − = stronger or weaker. Q or Esc turns it off.', 5000); drawLoupe(); }
 }
 function loupeAt(e) {
   LOUPE.x = e.clientX; LOUPE.y = e.clientY;
@@ -1120,8 +1120,7 @@ viewer.addEventListener('pointerleave', () => { if (LOUPE.on) loupeEl.style.disp
 viewer.addEventListener('scroll', () => { if (LOUPE.on) drawLoupe(); }, { passive: true });
 function loupePower(d) {                         // + and − set the power while the lens is on (the wheel scrolls the page as usual)
   LOUPE.power = clamp(LOUPE.power + d, 2, 6);
-  loupeEl.classList.add('used');
-  loupeBarShow();                            // the hint fades once used; it shows again next time the lens is turned on
+  loupeBarShow();
   drawLoupe();
 }
 function evictFarPages() {
