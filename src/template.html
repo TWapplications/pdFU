@@ -178,6 +178,12 @@ select.sig { background: #1d2026; color: var(--bar-fg); border: 1px solid var(--
 #signed-badge { display: none; margin-right: 12px; color: #9fd3a8; white-space: nowrap; cursor: help; }
 #signed-badge.on { display: inline; }
 #dlg-signed { width: min(520px, 94vw); }
+#dlg-redact { width: min(540px, 94vw); border-top: 5px solid #d32f2f; }
+#dlg-redact h2 { color: #c62828; }
+#dlg-redact p { margin: 0 0 10px; font-size: 14px; line-height: 1.45; color: #333; }
+#dlg-redact .primary { background: #d32f2f; border-color: #d32f2f; }
+#dlg-redact .primary:hover { background: #b71c1c; }
+#dlg-redact #redact-keep { color: #555; }
 #dlg-signed p { margin: 0 0 10px; font-size: 14px; line-height: 1.45; color: #333; }
 #dlg-signed .who { font-size: 13px; color: #555; background: #f3f6f9; border-radius: 6px; padding: 8px 10px; }
 
@@ -1217,7 +1223,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <tr><td>M</td><td>Numbered marker: 1, 2, 3… (double-click one to change its number)</td></tr>
     <tr><td>Space</td><td>Place your ★ favourite signature (click to place, drag to size)</td></tr>
     <tr><td>S / Sign ▾</td><td>Last used signature. The Sign ▾ menu picks another one or adds a new one (drawn, typed in a handwriting font, or a picture)</td></tr>
-    <tr><td>W / X</td><td>Whiteout / black Redact: draw a box (in the Hide ▾ menu)</td></tr>
+    <tr><td>W / X</td><td>Whiteout / black Redact: draw a box (in the Hide ▾ menu). Both only cover: the words underneath can still be searched and copied until you use Hide ▾ → "Save redacted copy…". Saving normally with Redact boxes asks first</td></tr>
     <tr><td>U / Z</td><td>Whiteout / Redact by selecting text: drag across the words (double-click a word, triple-click a line) and they're covered, line by line. In Select, right-click selected text to highlight, whiteout or redact it. These only cover: use Hide ▾ → "Save redacted copy…" to really remove what's underneath</td></tr>
     <tr><td>Page Up / Down</td><td>Previous / next page. The box at the bottom right also has ◀ ▶, a page number you can type, and the page previews button</td></tr>
     <tr><td>C</td><td>Stamp. Stamp ▾ picks a stamp, sets the size, and "+ New stamp…" makes your own with today's date, an extra line and a signature line (with your signature on it if you like). Put it on this page, all pages or e.g. 1-3, 5. Double-click a stamp to change its wording, size or pages</td></tr>
@@ -1255,6 +1261,13 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
   <p>To keep the signed original as it is, save your changes as a copy.</p>
   <div class="row"><button id="signed-over" title="Overwrite the signed file anyway">Save over it anyway</button><span class="grow"></span>
     <button id="signed-cancel">Cancel</button><button class="primary" id="signed-copy">Save as a copy…</button></div>
+</dialog>
+<dialog id="dlg-redact">
+  <h2>The redacted words are still in this file</h2>
+  <p>The black Redact boxes only <b>cover</b> the words. Saved normally, anyone who gets this file can still search, copy or uncover what is under them.</p>
+  <p><b>Save redacted copy…</b> saves a separate copy with everything under the boxes removed for good (those pages are saved as pictures). This file stays as it is, so you can keep working on it.</p>
+  <div class="row"><button id="redact-keep" title="Save normally: the words under the Redact boxes stay in the file">Save with the words still in</button><span class="grow"></span>
+    <button id="redact-cancel">Cancel</button><button class="primary" id="redact-copy">Save redacted copy…</button></div>
 </dialog>
 <dialog id="dlg-pass">
   <h2 id="pass-title">🔒 Password</h2>

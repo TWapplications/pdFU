@@ -40,7 +40,10 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
   await p.evaluate(() => { const S = QuickPDF.S; S.items.push({ id: 9001, page: 0, kind: 'redact', x: 60, y: 165, w: 300, h: 22, color: '#000000' }); QuickPDF.changed(); });
 
   console.log('== normal save');
-  const out = await dl(() => p.click('#b-saveas'), C + 'edit_out.pdf');
+  const out = await dl(async () => {                 // a Redact box is there, so a normal save asks first
+    await p.click('#b-saveas'); await p.waitForSelector('#dlg-redact[open]', { timeout: 5000 });
+    check(true, 'the normal save warns about the Redact box'); await p.click('#redact-keep');
+  }, C + 'edit_out.pdf');
   let t = text(out);
   check(t.includes('$1,375.50') && t.includes('Taylor Quinn'), 'new words in the saved file');
   check(!t.includes('Jordan Smith') && !t.includes('1,250.00'), 'replaced words are gone from the saved file (not just covered)', (t.match(/Jordan Smith|1,250\.00/g) || []).join(','));

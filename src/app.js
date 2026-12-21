@@ -49,9 +49,9 @@ const TOOL_TIPS = {
   stamp: 'Stamp: click to place, or drag to size it. Stamp ▾ picks a stamp, makes your own (date, signature line) and sets the size. Double-click a stamp to change it',
   signature: 'Signature: click to place, or drag to set the size. Esc to cancel',
   note: 'Comment: click to add a sticky note and type. Click a note to open it. Saved as real PDF comments: Adobe, Bluebeam and Edge show them too',
-  whiteout: 'Whiteout: drag a white box to cover something (you can type on top of it)',
+  whiteout: 'Whiteout: drag a white box to cover something (you can type on top of it). It only hides it from view: the words underneath can still be searched and copied. Hide ▾ → "Save redacted copy…" removes them',
   redact: 'Redact: drag a black box. This covers content; use "Save redacted…" to permanently remove it',
-  whiteoutsel: 'Whiteout – Select text: drag across words (double-click a word, triple-click a line) and they are covered in the page colour',
+  whiteoutsel: 'Whiteout – Select text: drag across words (double-click a word, triple-click a line) and they are covered in the page colour. They can still be searched and copied: Hide ▾ → "Save redacted copy…" removes them',
   redactsel: 'Redact – Select text: drag across words (double-click a word, triple-click a line) and they get a black box. Use "Save redacted copy…" to permanently remove them',
 };
 const DEFAULT_COLORS = {
@@ -2359,7 +2359,8 @@ async function coverSelection(kind) {
   const n = boxes.length;
   status(kind === 'highlight' ? `Highlighted ${n} line${n > 1 ? 's' : ''}. Ctrl+Z undoes.` : kind === 'redact'
     ? `Redacted ${n} line${n > 1 ? 's' : ''}. This only covers the words: use Hide ▾ → "Save redacted copy…" to remove them for good. Ctrl+Z undoes.`
-    : `Covered ${n} line${n > 1 ? 's' : ''}. Ctrl+Z undoes.`, 7000);
+    : `Covered ${n} line${n > 1 ? 's' : ''} with Whiteout. The words are still in the file and can be searched or copied: Hide ▾ → "Save redacted copy…" removes them. Ctrl+Z undoes.`, 9000);
+  if (kind === 'whiteout') whiteoutWarn();
   return true;
 }
 document.addEventListener('pointerup', (e) => {
@@ -2526,7 +2527,14 @@ $('#i-dash').onchange = (e) => {
 };
 
 /* ============================== tools & style ============================== */
+let whiteoutWarned = false;
+function whiteoutWarn() {                          // once a session: Whiteout looks like it hides words, but they stay in the file
+  if (whiteoutWarned) return;
+  whiteoutWarned = true;
+  toast('Whiteout does not remove the words', 'They are only covered: anyone can still search or copy them. To remove them for good, use Hide ▾ → Save redacted copy…', 9000, true);
+}
 function setTool(t) {
+  if (t === 'whiteout' || t === 'whiteoutsel') whiteoutWarn();
   if (S.editor) commitEditor();
   if (NOTE) closeNote();
   S.tool = t;
@@ -3710,8 +3718,9 @@ async function rasterPage(i) {        // page + its annotations as one flat imag
 /* ============================== saving / printing ============================== */
 async function save() {
   if (!S.pdf) return;
-  if (!S.fileHandle) return saveAs();
   if (S.editor) commitEditor();
+  if (!S.fileHandle) return saveAs();
+  if (!(await redactGate())) return;
   if (S.signed && !S.signedOk) {
     const c = await askSigned();
     if (c === 'cancel') return;
@@ -4017,7 +4026,7 @@ async function checkSigned() {
   try { sigs = await pdf.getSignatures?.(); } catch (e) { /* not readable: treat as unsigned */ }
   if (pdf !== S.pdf) return;
   S.signed = sigs?.length ? sigs : null;
-  S.signedOk = false;
+  S.signedOk = false; S.redactOk = null;          // a newly opened file asks again before saving over Redact boxes
   showSigned();
   if (S.signed) toast('🔏 This PDF is digitally signed', `${signedWho()} · saving changes over it makes the signature invalid`, 7000, true);
 }
@@ -4030,6 +4039,26 @@ function showSigned() {
   const b = $('#signed-badge');
   b.classList.toggle('on', !!(S.signed && S.pdf));
   b.title = S.signed ? signedWho() + '. Saving changes over this file makes the signature show as invalid: use Save as for a copy.' : '';
+}
+// Black Redact boxes only cover the words until "Save redacted copy…" removes them, so a normal save asks first:
+// once per file, and again whenever a Redact box has been added since. Whiteout (used for fixing typos) doesn't ask.
+function redactIds() { return S.items.filter((i) => i.kind === 'redact').map((i) => i.id); }
+async function redactGate() {                     // true: go on with the normal save
+  const ids = redactIds();
+  if (!ids.length || ids.every((id) => S.redactOk?.has(id))) return true;
+  const d = $('#dlg-redact');
+  const c = await new Promise((ok) => {
+    const done = (v) => { d.onclose = null; d.close(); ok(v); };
+    $('#redact-copy').onclick = () => done('copy');
+    $('#redact-keep').onclick = () => done('keep');
+    $('#redact-cancel').onclick = () => done('cancel');
+    d.onclose = () => ok('cancel');
+    d.showModal();
+    $('#redact-copy').focus();
+  });
+  if (c === 'copy') { saveAs(true); return false; }
+  if (c === 'keep') { S.redactOk = new Set(ids); return true; }
+  return false;
 }
 function askSigned() {                       // 'copy', 'over' or 'cancel'
   const d = $('#dlg-signed');
@@ -4333,6 +4362,8 @@ async function saveAs(redacted = false) {
   if (!S.pdf) return;
   const base = (S.fileName || 'document.pdf').replace(/\.pdf$/i, '');
   const suggested = redacted ? `${base} (redacted).pdf` : `${base}.pdf`;
+  if (S.editor) commitEditor();
+  if (!redacted && !(await redactGate())) return;
   if (!(await lockAllows('save'))) return;
   let handle = null;
   if (window.showSaveFilePicker) {

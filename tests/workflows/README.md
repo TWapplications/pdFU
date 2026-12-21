@@ -13,6 +13,7 @@ files with independent tools (qpdf through pikepdf, pypdf, pdftotext, pdffonts) 
 | `autodetect.js` | Find the fields for me on four kinds of form (typed ____ and ☐, drawn lines, boxed government-style, Word table), their scans and OCR'd scans: scored against the fields a person would expect. Also Ctrl+Z, no fields on documents that aren't forms, and a row of letter boxes becoming one comb field |
 | `dates.js` | Date fields refuse dates that don't exist (month 13, 30 February) with the form's scripts on and off: the box stays to fix it, the saved PDF keeps the last real date, Esc puts it back, 29 February in a leap year is fine |
 | `loupe.js` | The magnifier keeps up with forms: text typed and boxes ticked under the lens show in it straight away; the mouse wheel scrolls the page with the lens on, and + / − (keys or the pill at the top right) set its power |
+| `checklist.js` | Redact boxes and a normal save (asks first, once per set of boxes; Save redacted copy removes the words), Whiteout's warning, a watermark applied twice, a digitally signed file (signed.pdf), U / Q and the magnifier bar |
 | `heavy.js` | Six A1 drawing sheets with 40,000 lines each: open, page through, zoom, 300 markups, find, save (timings) |
 
 ## Running
