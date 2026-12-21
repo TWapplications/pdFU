@@ -883,7 +883,8 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 #folder-list li:last-child { border-bottom: 0; }
 #folder-list li.empty { color: #888; }
 #folder-list button { padding: 3px 10px; }
-#dlg-folders:not(.from-save) #folders-once { display: none; }
+#dlg-folders:not(.from-save) #folders-once, #dlg-folders:not(.from-save) .fs-never { display: none; }
+#dlg-folders .fs-never { display: block; margin-top: 10px; font-size: 13px; }
 #help .about, #dlg-settings .about { border-top: 1px solid #e3e7ee; padding-top: 12px; color: #555; font-size: 12.5px; line-height: 1.5; }
 #help .about .build, #dlg-settings .about .build { color: #999; }
 #busy span { background: #000a; padding: 12px 22px; border-radius: 10px; }
@@ -1278,13 +1279,16 @@ html.light #viewer, html.light #thumbs, html.light #bm-tree, html.light #notes-l
 </dialog>
 <dialog id="dlg-folders">
   <h2>Quick saving</h2>
-  <p class="fs-intro">Edge asks <b>"Save changes to … ?"</b> before pdFU may change a file. To skip that, add the folder where you keep
+  <p class="fs-intro"><span class="bname">Edge</span> asks <b>"Save changes to … ?"</b> before pdFU may change a file. To skip that, add the folder where you keep
     your PDFs. Files in it, and in all its subfolders, then save straight away.</p>
-  <p class="hint">Edge asks once to allow the folder, and may ask again once each time you start pdFU. If it offers
+  <p class="hint"><span class="bname">Edge</span> asks once to allow the folder, and may ask again once each time you start pdFU. If it offers
     <b>"Allow on every visit"</b>, choose that and it stops asking.</p>
+  <p class="hint fs-desk"><span class="bname">Edge</span> never allows the <b>Desktop</b> itself (or your main user folder), on any computer. A folder
+    inside it works: make one such as <b>Desktop\PDFs</b>, keep your PDFs there and add that.</p>
   <ul id="folder-list"></ul>
+  <label class="fs-never"><input type="checkbox" id="folders-never"> Don't offer quick saving when I save</label>
   <div class="row"><button class="primary" id="folders-add">Add folder…</button><span class="grow"></span>
-    <button id="folders-once">Just save this time</button><button id="folders-close">Close</button></div>
+    <button id="folders-once" autofocus>Just save this time</button><button id="folders-close">Close</button></div>
 </dialog>
 
 <dialog id="help">

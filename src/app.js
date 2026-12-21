@@ -3957,7 +3957,7 @@ async function save() {
   let target = null;
   try { target = await folderHandleFor(S.fileHandle); } catch (e) { console.warn(e); }
   if (!target && (await S.fileHandle.queryPermission?.({ mode: 'readwrite' })) !== 'granted') {
-    if (!S.folderTipShown && window.showDirectoryPicker && !(await loadFolders()).length) {
+    if (!S.folderTipShown && window.showDirectoryPicker && !loadJson(FOLDERS_NEVER_KEY, false) && !(await loadFolders()).length) {
       S.folderTipShown = true;
       const choice = await openFoldersDialog(true);
       if (choice === 'cancel') return;
@@ -4364,15 +4364,21 @@ $('#folder-list').onclick = async (e) => {
   list.splice(+b.dataset.i, 1);
   await saveFolders(list); renderFolderList();
 };
+// the browser's own name in the Quick saving dialog (the Desktop rule is the same in Edge and Chrome)
+const BROWSER_NAME = /\bEdg\//.test(navigator.userAgent) ? 'Edge' : /\b(Chrome|Chromium)\//.test(navigator.userAgent) ? 'Chrome' : 'Your browser';
+document.querySelectorAll('.bname').forEach((e) => (e.textContent = BROWSER_NAME));
 let foldersResolve = null;
+const FOLDERS_NEVER_KEY = 'quickpdf-folders-never';      // "Don't offer quick saving when I save"
 function openFoldersDialog(fromSave = false) {
   renderFolderList();
+  $('#folders-never').checked = false;
   $('#dlg-folders').classList.toggle('from-save', fromSave);
   $('#dlg-folders').showModal();
   return new Promise((ok) => { foldersResolve = ok; });
 }
 function closeFolders(choice) {
   const r = foldersResolve; foldersResolve = null;
+  if ($('#dlg-folders').classList.contains('from-save') && $('#folders-never').checked) saveJson(FOLDERS_NEVER_KEY, true);
   $('#dlg-folders').close();
   if (r) r(choice);
 }
