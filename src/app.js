@@ -10811,7 +10811,7 @@ function updateFileSwitcher() {             // the file tabs
     return `<div class="tab${cur ? ' cur' : ''}" data-i="${i}" role="tab" title="${esc(e.name)}">${mark}` +
            `<span class="nm"><span class="h">${esc(base.slice(0, cut))}</span><span class="t">${esc(base.slice(cut))}</span></span>` +
            `<button class="x" data-close="${i}" title="Close this file (middle-click a tab also closes it)">×</button></div>`;
-  }).join('') + '</div>' + `<button class="add" id="tab-add" title="Open more PDFs here, next to these (you can select several)">+</button>` +
+  }).join('') + '</div>' + `<button class="add" id="tab-add" title="Open more PDFs here, next to these (you can select several)" aria-label="Open more PDFs"><svg viewBox="0 0 12 12" width="12" height="12"><path d="M6 1.5v9M1.5 6h9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button>` +
     (unsavedTabs().length > 1 ? `<button class="saveall" id="tab-saveall" title="Save every file with unsaved changes, one after another (Ctrl+Alt+S)">Save all (${unsavedTabs().length})</button>` : '') +
     (n > 1 ? `<span class="count">${S.listIdx + 1} of ${n} · Ctrl+PgUp/PgDn</span>` : '');
   const cur = el.querySelector('.tab.cur'), list = $('#tablist');

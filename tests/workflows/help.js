@@ -28,6 +28,8 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
   check(await p.isVisible('#help .h-none'), 'nothing found says so');
   await p.click('#help .set-tab[data-pane="keys"]'); await p.waitForTimeout(150);
   check(await p.inputValue('#help-q') === '' && await p.isVisible('#help .set-pane[data-pane="keys"]'), 'clicking a page clears the search');
+  await p.click('#help .set-tab[data-pane="about"]'); await p.waitForTimeout(150);
+  check(await p.isVisible('#help .set-abt >> text=Version'), 'About: the version, as in Settings');
   await p.click('#help-close'); await p.waitForTimeout(150);
   check(!(await p.evaluate(() => document.querySelector('#help').open)), 'the X closes it');
   await p.keyboard.press('?'); await p.waitForTimeout(200);
