@@ -8132,7 +8132,7 @@ async function labelFor(it, side = 'auto') {
   try { runs = await pageRuns(pg); } catch (e) { return ''; }
   // a short name: the label part nearest the field, without list numbers or fill-in lines, at most 4 words
   const clean = (s, nearEnd = false) => {
-    const parts = s.replace(/_{2,}|\.{3,}|…+/g, '\t').split(/\t|\s{2,}|:\s*/).map((x) => x.trim()).filter((x) => /\p{L}/u.test(x));
+    const parts = s.replace(/[\p{C}\p{Co}\uFFFD]/gu, ' ').replace(/_{2,}|\.{3,}|…+/g, '\t').split(/\t|\s{2,}|:\s*/).map((x) => x.trim()).filter((x) => /\p{L}/u.test(x));
     let t = (nearEnd ? parts[parts.length - 1] : parts[0]) || '';
     t = t.replace(/^(\(?[0-9a-z]{1,3}[.)]|[•\-–*])\s+/i, '').replace(/\./g, '').replace(/[\s.,;:!?*]+$/, '').replace(/\s+/g, ' ').trim();
     const w = t.split(' ');
@@ -8366,7 +8366,7 @@ const adOverlap = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.ma
 const adTypeFor = (label) => (/\b(date|d\.o\.b|dob)\b/i.test(label) ? 'date' : /sign(ature|ed)?\b/i.test(label) && !/assign|design/i.test(label) ? 'signature' : 'text');
 // a short field name from label text, as labelFor makes them
 function adClean(s) {
-  const parts = s.replace(/_{2,}|\.{3,}|…+/g, '\t').replace(AD_BOX_GLYPHS, '\t').split(/\t|\s{2,}|:\s*/).map((x) => x.trim()).filter((x) => /\p{L}/u.test(x));
+  const parts = s.replace(/[\p{C}\p{Co}\uFFFD]/gu, ' ').replace(/_{2,}|\.{3,}|…+/g, '\t').replace(AD_BOX_GLYPHS, '\t').split(/\t|\s{2,}|:\s*/).map((x) => x.trim()).filter((x) => /\p{L}/u.test(x));
   let t = parts[parts.length - 1] || '';
   t = t.replace(/^(\(?[0-9a-z]{1,3}[.)]|[•\-–*])\s+/i, '').replace(/\./g, '').replace(/[\s.,;:!?*]+$/, '').replace(/\s+/g, ' ').trim();
   const w = t.split(' ');
@@ -8494,6 +8494,7 @@ async function detectPageFields(pg) {
                   font: FONT_KEY[await fieldFont(r0)] || 'Helv', bg, color: fg });
   };
   // table values: a cell with words, under a column of cells topped by a heading
+  const headPads = new Set();
   const cellAbove = (c) => cells.find((o) => o !== c && Math.abs(o.x - c.x) < 3 && Math.abs(o.w - c.w) < 3 && Math.abs(o.y + o.h - c.y) < 2.5);
   for (const c of cells) {
     const inside = runsIn(c);
@@ -8502,15 +8503,19 @@ async function detectPageFields(pg) {
     if (cells.some((o) => o !== c && Math.abs(o.y - c.y) < 1.5 && Math.abs(o.h - c.h) < 1.5 && o.x >= c.x - 0.5 && o.x + o.w <= c.x + c.w + 0.5 && o.w < c.w - 1 &&
                           inside.every((r) => runsIn(o).includes(r)))) continue;
     let head = c, steps = 0;
-    for (let up; (up = cellAbove(head)); ) { head = up; steps++; }
-    if (!steps) continue;
+    const gap = [];                                           // empty boxes between the value and its heading (part of the heading)
+    for (let up; (up = cellAbove(head)); ) { if (head !== c) (runsIn(head).length ? steps++ : gap.push(head)); head = up; }
+    if (head === c) continue;
+    steps++;
     const heads = runsIn(head), text = inside.map((r) => r.text).join(' ');
     // a heading row of at least two columns, and short values (not a paragraph)
-    if (!heads.length || text.length > 60 || inside.length > 3 || !cells.some((o) => o !== head && Math.abs(o.y - head.y) < 2 && Math.abs(o.h - head.h) < 2 && runsIn(o).length)) continue;
+    if (!heads.length || text.length > 60 || inside.length > 3 || !cells.some((o) => o !== head && Math.abs(o.y - head.y) < 2 && runsIn(o).length)) continue;
+    gap.forEach((g) => headPads.add(g));
     const name = adClean(heads.sort((a, b) => a.top - b.top || a.x - b.x).map((r) => r.text).join(' ').replace(/\s*\([^)]*\)/g, '').trim() || heads[0].text);
     const ins = Math.min(1.5, c.w * 0.1, c.h * 0.1);
     await valueField(inside, c.x + ins, c.y + ins, c.w - 2 * ins, c.h - 2 * ins, name + (steps > 1 ? ' ' + steps : ''));
   }
+  for (let i = cands.length - 1; i >= 0; i--) if (cands[i].src === 1 && headPads.has(cands[i].cell)) cands.splice(i, 1);
   // underlined values (Heat Number: 8149M6-CY7638): the words on an underline, after a label
   const under = (r) => hs.filter((l) => l.lw <= 2 && l.y > r.base - 0.5 && l.y - r.base < r.size * 0.4 && l.x1 < r.x + r.w && l.x2 > r.x);
   const covered = (r) => { const ls = under(r); let got = 0; for (const l of ls) got += Math.max(0, Math.min(l.x2, r.x + r.w) - Math.max(l.x1, r.x)); return got / Math.max(1, r.w); };

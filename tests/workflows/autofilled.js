@@ -35,6 +35,10 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
     return { v: t.getText(), heat: fm.getTextField('Heat Number').getText(), size: (s.match(/([\d.]+) Tf/) || [])[1] }; }).catch((e) => ({ err: e.message }));
   check(saved.v === '46' && saved.heat === '8149M6-CY7638', 'the saved form holds the values', JSON.stringify(saved));
   check(saved.size === '7.5', 'the saved field is drawn at the page\'s text size (not squeezed to fit)', saved.size);
+  // the same report with an empty box under "C.E." (a heading one row shorter than the rest)
+  await p.setInputFiles('#file-input', SP + 'filled_report2.pdf'); await p.waitForFunction(() => QuickPDF.S.pages[0]?.base && QuickPDF.S.fileName === 'filled_report2.pdf').catch(() => {}); await p.waitForTimeout(800);
+  const c2 = await p.evaluate(async () => (await QuickPDF.detectPageFields(QuickPDF.S.pages[0])).filter((c) => /^C ?E/i.test(c.label || '')).map((c) => c.label + '=' + (c.value ?? '')));
+  check(c2.length === 1 && c2[0] === 'CE=.40', 'an empty box under a heading is part of it: one "CE" field, no "CE 2"', c2.join(', '));
   check(!errs.length, 'no page errors', errs.join(' | '));
   await b.close();
   console.log(fails.length ? 'FAILED: ' + fails.join('; ') : 'ALL PASSED');
