@@ -841,7 +841,27 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 #toast .sub { font-weight: normal; opacity: .85; margin-left: 6px; }
 #toast.warn { background: #8a5a00; }
 #dlg-folders { max-width: 520px; }
-#dlg-settings { width: 500px; }
+#dlg-settings { width: 820px; max-width: calc(100vw - 40px); height: min(560px, calc(100vh - 40px)); padding: 0; overflow: hidden; }
+/* Settings: sections down the left, one page at a time on the right (which scrolls on its own) */
+#dlg-settings .dlg-xbar { position: absolute; top: 14px; right: 16px; }
+#dlg-settings .dlg-x { margin: 0; }
+#dlg-settings .set-wrap { display: grid; grid-template-columns: 210px minmax(0, 1fr); height: 100%; }
+#dlg-settings .set-nav { display: flex; flex-direction: column; gap: 2px; padding: 18px 10px 14px; background: #f3f5f8; border-right: 1px solid #e3e7ee; overflow: auto; }
+#dlg-settings .set-nav h2 { margin: 0 0 12px 10px; font-size: 18px; }
+#dlg-settings .set-tab { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px; border: 0; border-radius: 8px; background: none; color: #333; font-size: 13.5px; text-align: left; cursor: pointer; }
+#dlg-settings .set-tab svg { flex: none; color: #6a717c; }
+#dlg-settings .set-tab:hover { background: #e6e9ee; }
+#dlg-settings .set-tab.on { background: #fff; color: #111; font-weight: 600; box-shadow: 0 1px 3px #0001, inset 3px 0 0 var(--accent); }
+#dlg-settings .set-tab.on svg { color: var(--accent); }
+#dlg-settings .set-about { margin-top: auto; padding: 12px 10px 0; font-size: 11.5px; line-height: 1.5; }
+#dlg-settings .set-main { overflow: auto; padding: 20px 26px 24px; }
+#dlg-settings .set-pane { display: none; }
+#dlg-settings .set-pane.on { display: block; }
+#dlg-settings .set-ptitle { margin: 2px 40px 14px 0; font-size: 20px; font-weight: 700; }
+#dlg-settings .set-main::-webkit-scrollbar { width: 12px; }
+#dlg-settings .set-main::-webkit-scrollbar-track { background: transparent; margin: 12px 0; }
+#dlg-settings .set-main::-webkit-scrollbar-thumb { background: #c2c7cf padding-box; border: 3px solid transparent; border-radius: 6px; }
+@media (max-width: 640px) { #dlg-settings .set-wrap { grid-template-columns: 150px minmax(0, 1fr); } #dlg-settings .set-tab svg { display: none; } }
 #dlg-hf { width: 900px; max-width: 96vw; }
 #dlg-hf .hf-body { display: flex; gap: 22px; align-items: flex-start; }
 #dlg-hf .hf-opts { flex: 1; min-width: 0; }
@@ -926,9 +946,10 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 #wm-pv-label { min-width: 150px; text-align: center; line-height: 1.3; }
 #wm-pv-label small { display: block; color: #6a717c; font-size: 11.5px; min-height: 15px; }
 #dlg-wm .danger-btn { color: #c62828; }
-#dlg-settings .set-sec { padding: 12px 0; border-top: 1px solid #e3e7ee; }
-#dlg-settings .set-sec:first-of-type { border-top: 0; padding-top: 2px; }
-#dlg-settings .set-h { font-weight: 700; }
+#dlg-settings .set-sec { padding: 14px 16px 16px; margin-bottom: 12px; border: 1px solid #e3e7ee; border-radius: 10px; background: #fff; }
+#dlg-settings .set-h { font-weight: 650; font-size: 14px; }
+#dlg-settings .set-h + .set-row { margin-top: 9px; }
+#dlg-settings .set-pane[data-pane="comments"] .set-h { display: none; }   /* the page title already says it */
 #dlg-settings .set-info { color: #666; font-size: 12.5px; margin: 2px 0 8px; }
 #dlg-settings .set-row { display: flex; flex-wrap: wrap; gap: 6px; }
 #set-splash { margin-top: 8px; }
@@ -947,8 +968,9 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 #folder-list button { padding: 3px 10px; }
 #dlg-folders:not(.from-save) #folders-once, #dlg-folders:not(.from-save) .fs-never { display: none; }
 #dlg-folders .fs-never { display: block; margin-top: 10px; font-size: 13px; }
-#help .about, #dlg-settings .about { border-top: 1px solid #e3e7ee; padding-top: 12px; color: #555; font-size: 12.5px; line-height: 1.5; }
+#help .about { border-top: 1px solid #e3e7ee; padding-top: 12px; color: #555; font-size: 12.5px; line-height: 1.5; }
 #help .about .build, #dlg-settings .about .build { color: #999; }
+#dlg-settings .set-about { color: #666; }
 #busy span { background: #000a; padding: 12px 22px; border-radius: 10px; }
 @media (max-width: 2000px) { .btn .k { display: none; } }
 .bar1.snug .btn { padding-left: 4px; padding-right: 4px; } .bar1.snug { gap: 13px 5px; } .bar1.snug .grp { padding: 3px 3px; }   /* names don't fit: tighter first */
@@ -1353,30 +1375,20 @@ html.light #viewer, html.light #thumbs, html.light #bm-tree, html.light #notes-l
   <div class="row"><button id="wm-remove" class="danger-btn">Remove watermark</button><span class="grow"></span><button id="wm-cancel">Cancel</button><button class="primary" id="wm-ok">Apply</button></div>
 </dialog>
 <dialog id="dlg-settings">
-  <div class="dlg-xbar"><button type="button" class="dlg-x" data-same="set-close" title="Close (Esc)" aria-label="Close"><svg viewBox="0 0 12 12" width="12" height="12"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button></div>
-  <h2>Settings</h2>
-  <div class="set-sec"><div class="set-h">Appearance</div>
-    <div class="set-row" id="set-theme"><button data-theme="auto">Automatic, like Windows</button><button data-theme="light">Light</button><button data-theme="dark">Dark</button></div></div>
-  <div class="set-sec"><div class="set-h">Signatures</div><div class="set-info" id="set-sig-info"></div>
-    <div class="set-row"><button id="set-sig-new">+ New signature…</button><button id="set-sig-manage">Manage, rename, choose ★ favourite…</button></div></div>
-  <div class="set-sec"><div class="set-h">Stamp size for new stamps</div><div class="set-info">You can still drag a stamp's corner to resize it.</div>
-    <div class="set-row" id="set-stamp"></div></div>
-  <div class="set-sec"><div class="set-h">Comments</div><div class="set-info">Your name is shown as the author of comments you add. Comments by other people keep their names.</div>
-    <div class="set-row"><input id="set-author" placeholder="Your name" autocomplete="name" style="min-width:220px"></div>
-    <label class="set-check"><input type="checkbox" id="set-print-notes"> Print the comment symbols on the pages <span class="dim">(only the small note symbols: the comment text isn't printed)</span></label></div>
-  <div class="set-sec"><div class="set-h">Forms</div>
-    <label class="set-check"><input type="checkbox" id="set-scripts"> Run forms' own scripts <span class="dim">(totals, number and date formats, checks, fields that fill in from others). They run sealed off from everything but the form's fields, as in Firefox. Turned off, pdFU still does plain sums itself.</span></label></div>
-  <div class="set-sec"><div class="set-h">Dates</div><div class="set-info">The format new date fields get in Prepare form (and from Find the fields for me). Fields already in a PDF keep their own; change one in its Field settings.</div>
-    <div class="set-row"><select id="set-datefmt" style="min-width:260px"></select></div></div>
-  <div class="set-sec"><div class="set-h">Unsaved work</div>
-    <label class="set-check"><input type="checkbox" id="set-keep-leave"> Offer changes back even after I close and choose Leave <span class="dim">(pdFU always keeps a copy of unsaved changes in case <span class="bname">Edge</span> crashes or the computer restarts, and offers it next time. Normally clicking Leave throws the copy away.)</span></label></div>
-  <div class="set-sec"><div class="set-h">Start screen</div>
+  <div class="dlg-xbar"><button type="button" class="dlg-x" id="set-close" title="Close (Esc)" aria-label="Close"><svg viewBox="0 0 12 12" width="12" height="12"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button></div>
+  <div class="set-wrap"><nav class="set-nav"><h2>Settings</h2><button type="button" class="set-tab" data-pane="general"><svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="3"/><path d="M10 1.8v2.4M10 15.8v2.4M1.8 10h2.4M15.8 10h2.4M4.2 4.2l1.7 1.7M14.1 14.1l1.7 1.7M4.2 15.8l1.7-1.7M14.1 5.9l1.7-1.7"/></svg><span>General</span></button><button type="button" class="set-tab" data-pane="sign"><svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 14.5c2-3 3.5-8 5.5-8 1.6 0 .2 6 2 6 1.3 0 2-2.5 3.2-2.5 1 0 1 1.8 2.3 1.8h2"/><path d="M2.5 17.5h15"/></svg><span>Signatures &amp; stamps</span></button><button type="button" class="set-tab" data-pane="comments"><svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.5h14v9H8.5L5 16.5v-3H3z"/></svg><span>Comments</span></button><button type="button" class="set-tab" data-pane="forms"><svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="2.5" width="14" height="15" rx="1.5"/><path d="M6 7h8M6 10.5h8M6 14h4"/></svg><span>Forms &amp; dates</span></button><button type="button" class="set-tab" data-pane="saving"><svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5h9.5l3 3v12H4z"/><path d="M7 2.5v4h6v-4M7 17.5v-5h6v5"/></svg><span>Saving</span></button><div class="set-about about"><b>pdFU</b> · PDF editing. Fast. Free. For <u>U</u>.<br>Version {{RELEASE}}<span class="build">{{BUILD}}</span><br>© 2026 Taylor White. All rights reserved.</div></nav>
+  <div class="set-main"><div class="set-pane" data-pane="general"><h3 class="set-ptitle">General</h3><div class="set-sec"><div class="set-h">Appearance</div>
+    <div class="set-row" id="set-theme"><button data-theme="auto">Automatic, like Windows</button><button data-theme="light">Light</button><button data-theme="dark">Dark</button></div></div><div class="set-sec"><div class="set-h">Start screen</div>
     <label class="set-check"><input type="checkbox" id="set-recent-on"> Show files I opened recently</label>
-    <div class="set-recent-n" id="set-recent-n-row">Show the last <select id="set-recent-n"></select> <span id="set-recent-word">files</span></div></div>
-  <div class="set-sec"><div class="set-h">Quick saving folders</div><div class="set-info" id="set-folders-info"></div>
-    <div class="set-row"><button id="set-folders">Quick saving folders…</button></div><div id="set-splash"></div></div>
-  <div class="row about"><span><b>pdFU</b> · PDF editing. Fast. Free. For <u>U</u>.<br>Version {{RELEASE}}<span class="build">{{BUILD}}</span><br>© 2026 Taylor White. All rights reserved.</span>
-    <span class="grow"></span><button class="primary" id="set-close">Close</button></div>
+    <div class="set-recent-n" id="set-recent-n-row">Show the last <select id="set-recent-n"></select> <span id="set-recent-word">files</span></div><div id="set-splash"></div></div></div><div class="set-pane" data-pane="sign"><h3 class="set-ptitle">Signatures &amp; stamps</h3><div class="set-sec"><div class="set-h">Signatures</div><div class="set-info" id="set-sig-info"></div>
+    <div class="set-row"><button id="set-sig-new">+ New signature…</button><button id="set-sig-manage">Manage, rename, choose ★ favourite…</button></div></div><div class="set-sec"><div class="set-h">Stamp size for new stamps</div><div class="set-info">You can still drag a stamp's corner to resize it.</div>
+    <div class="set-row" id="set-stamp"></div></div></div><div class="set-pane" data-pane="comments"><h3 class="set-ptitle">Comments</h3><div class="set-sec"><div class="set-h">Comments</div><div class="set-info">Your name is shown as the author of comments you add. Comments by other people keep their names.</div>
+    <div class="set-row"><input id="set-author" placeholder="Your name" autocomplete="name" style="min-width:220px"></div>
+    <label class="set-check"><input type="checkbox" id="set-print-notes"> Print the comment symbols on the pages <span class="dim">(only the small note symbols: the comment text isn't printed)</span></label></div></div><div class="set-pane" data-pane="forms"><h3 class="set-ptitle">Forms &amp; dates</h3><div class="set-sec"><div class="set-h">Forms</div>
+    <label class="set-check"><input type="checkbox" id="set-scripts"> Run forms' own scripts <span class="dim">(totals, number and date formats, checks, fields that fill in from others). They run sealed off from everything but the form's fields, as in Firefox. Turned off, pdFU still does plain sums itself.</span></label></div><div class="set-sec"><div class="set-h">Dates</div><div class="set-info">The format new date fields get in Prepare form (and from Find the fields for me). Fields already in a PDF keep their own; change one in its Field settings.</div>
+    <div class="set-row"><select id="set-datefmt" style="min-width:260px"></select></div></div></div><div class="set-pane" data-pane="saving"><h3 class="set-ptitle">Saving</h3><div class="set-sec"><div class="set-h">Unsaved work</div>
+    <label class="set-check"><input type="checkbox" id="set-keep-leave"> Offer changes back even after I close and choose Leave <span class="dim">(pdFU always keeps a copy of unsaved changes in case <span class="bname">Edge</span> crashes or the computer restarts, and offers it next time. Normally clicking Leave throws the copy away.)</span></label></div><div class="set-sec"><div class="set-h">Quick saving folders</div><div class="set-info" id="set-folders-info"></div>
+    <div class="set-row"><button id="set-folders">Quick saving folders…</button></div></div></div></div></div>
 </dialog>
 <dialog id="dlg-folders">
   <h2>Quick saving</h2>
