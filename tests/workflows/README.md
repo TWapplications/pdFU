@@ -27,6 +27,7 @@ files with independent tools (qpdf through pikepdf, pypdf, pdftotext, pdffonts) 
 | `orgplus.js` | Pages: a + before each page and after the last; it adds a blank page or pages from a PDF right there; Esc closes its menu, not the Pages view |
 | `crashundo.js` | After a crash, the recovered work keeps its Undo and Redo history (back to the last page change) |
 | `recent.js` | Recent files on the start screen: newest first, no repeats; one click opens one again; × and Clear; a file that has gone is taken off with a message |
+| `splashfolders.js` | Settings → show quick saving folders on the start screen: off by default; on, only the ticked folders show; remembered |
 | `extract.js` | Pages: Save as new PDF… saves the selected pages (order shown, markups, turning) as a PDF of their own, named after the file and pages; the open file is unchanged |
 | `locked.js` | More → Save a locked copy…: answers and markups become part of the page; no fields, annotations or editable markups left; comments left out; no "Sign here"; the working file unchanged |
 | `saveall.js` | Save all: the button shows with 2+ files changed; Ctrl+Alt+S saves each in turn, leaves unchanged files alone, and comes back to the tab you were on |

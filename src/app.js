@@ -4497,6 +4497,29 @@ $('#dlg-folders').addEventListener('cancel', () => setTimeout(() => closeFolders
 // Edge keeps a link to each file opened through its Open dialog, Explorer or a drag (not the file itself), so it
 // can be opened again; Edge may ask once to allow it. Also the quick saving folders, to open a file from one.
 const RECENT_MAX = 12;
+// Settings → Quick saving folders: whether they show on the start screen, and which (off by default)
+const SPLASH_FOLDERS_KEY = 'quickpdf.splashFolders.v1';
+const splashPref = () => ({ on: false, off: [], ...loadJson(SPLASH_FOLDERS_KEY, {}) });
+async function splashFolders() {                   // [{ h, i }] to show, i = its place in the folders list
+  const pref = splashPref();
+  if (!pref.on) return [];
+  return (await loadFolders()).map((h, i) => ({ h, i })).filter((f) => !pref.off.includes(f.h.name));
+}
+async function renderSplashSetting() {
+  const pref = splashPref(), folders = await loadFolders().catch(() => []), box = $('#set-splash');
+  if (!box) return;
+  if (!folders.length) { box.innerHTML = ''; return; }
+  box.innerHTML = `<label class="set-check"><input type="checkbox" id="set-splash-on"${pref.on ? ' checked' : ''}> Show them on the start screen, to open a file from one</label>` +
+    `<div class="set-splash-list${pref.on ? '' : ' off'}">` + folders.map((h) =>
+      `<label class="set-check"><input type="checkbox" data-splash="${esc(h.name)}"${pref.off.includes(h.name) ? '' : ' checked'}${pref.on ? '' : ' disabled'}> 📁 ${esc(h.name)}</label>`).join('') + '</div>';
+}
+$('#set-splash')?.addEventListener('change', (e) => {
+  const pref = splashPref();
+  if (e.target.id === 'set-splash-on') pref.on = e.target.checked;
+  else if (e.target.dataset.splash != null) { const n = e.target.dataset.splash; pref.off = pref.off.filter((x) => x !== n); if (!e.target.checked) pref.off.push(n); }
+  saveJson(SPLASH_FOLDERS_KEY, pref);
+  renderSplashSetting(); renderRecent();
+});
 async function recentList() {
   try { return (await idbTx(['recent'], 'readonly', (tx, out) => { const r = tx.objectStore('recent').get('list'); r.onsuccess = () => (out.v = r.result); })).v || []; }
   catch (e) { return []; }
@@ -4530,13 +4553,13 @@ async function renderRecent() {
   const box = $('#recent');
   if (!box) return;
   await recentChain;
-  const list = (await recentList()).slice(0, 6), folders = await loadFolders();
+  const list = (await recentList()).slice(0, 6), folders = await splashFolders();
   if (!list.length && !folders.length) { box.innerHTML = ''; return; }
   box.innerHTML = (list.length ? `<div class="rc-head"><span>Recent files</span><button class="rc-clear" title="Empty this list (the files stay where they are)">Clear</button></div>` +
     list.map((r, i) => `<div class="rc-row" data-rc="${i}" title="Open ${esc(r.name)}"><span class="rc-ico">📄</span><span class="rc-name">${esc(r.name.replace(/\.pdf$/i, ''))}</span>` +
       `<span class="rc-when">${agoText(r.time)}</span><button class="rc-x" data-rcx="${i}" title="Take it off this list (the file stays where it is)">×</button></div>`).join('') : '') +
     (folders.length ? `<div class="rc-head"><span>Open from a quick saving folder</span></div><div class="rc-folders">` +
-      folders.map((f, i) => `<button class="rc-folder" data-rcf="${i}" title="Open a file from ${esc(f.name)}">📁 ${esc(f.name)}</button>`).join('') + '</div>' : '');
+      folders.map((f) => `<button class="rc-folder" data-rcf="${f.i}" title="Open a file from ${esc(f.h.name)}">📁 ${esc(f.h.name)}</button>`).join('') + '</div>' : '');
 }
 $('#recent')?.addEventListener('click', async (e) => {
   const x = e.target.closest('[data-rcx]'), row = e.target.closest('[data-rc]'), fo = e.target.closest('[data-rcf]');
@@ -4769,6 +4792,7 @@ async function openSettings() {
   $('#set-keep-leave').checked = !!loadJson(KEEP_ON_LEAVE_KEY, false);
   const n = (await loadFolders().catch(() => [])).length;
   $('#set-folders-info').textContent = n ? `${n} folder${n === 1 ? '' : 's'} save without asking` : `No folders yet: ${BR} asks before each save`;
+  await renderSplashSetting();
   $('#dlg-settings').showModal();
 }
 $('#b-settings').onclick = openSettings;
@@ -5562,7 +5586,7 @@ function renderOrg() {
     const h = Math.round(z * Math.min(e.h / e.w, 1.6));
     const tag = e.src === 'ext' ? `<span class="org-tag" title="${esc(orgTitle(e))}">+ ${esc(ORG.ext.get(e.ext)?.name.replace(/\.pdf$/i, '') || 'added')}</span>`
               : e.src === 'blank' ? '<span class="org-tag">Blank</span>' : '';
-    const ins = (at, end = '') => `<button class="org-ins${end}" data-ins="${at}" style="top:${6 + h / 2 - 12}px" title="Add pages here, ${at === 0 ? 'before page 1' : at === ORG.list.length ? 'after the last page' : `between pages ${at} and ${at + 1}`}">+</button>`;
+    const ins = (at, end = '') => `<button class="org-ins${end}" data-ins="${at}" style="top:${6 + h / 2 - 12}px" title="Add pages here, ${at === 0 ? 'before page 1' : at === ORG.list.length ? 'after the last page' : `between pages ${at} and ${at + 1}`}"><svg viewBox="0 0 12 12" width="12" height="12"><path d="M6 1.5v9M1.5 6h9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>`;
     return `<div class="org-card${ORG.sel.has(e.id) ? ' sel' : ''}" data-id="${e.id}" title="${esc(orgTitle(e))}">` + ins(n) + (n === ORG.list.length - 1 ? ins(n + 1, ' end') : '') +
       `<div class="org-pv" style="width:${z}px;height:${h}px">${tag}</div>` +
       `<div class="org-foot"><button class="org-b" data-a="rl" title="Turn left ([)">↺</button><span class="org-n">${n + 1}</span>` +
