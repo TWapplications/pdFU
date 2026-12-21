@@ -1271,7 +1271,7 @@ html.light #viewer, html.light #thumbs, html.light #bm-tree, html.light #notes-l
   <div class="set-sec"><div class="set-h">Dates</div><div class="set-info">The format new date fields get in Prepare form (and from Find the fields for me). Fields already in a PDF keep their own; change one in its Field settings.</div>
     <div class="set-row"><select id="set-datefmt" style="min-width:260px"></select></div></div>
   <div class="set-sec"><div class="set-h">Unsaved work</div>
-    <label class="set-check"><input type="checkbox" id="set-keep-leave"> Offer changes back even after I close and choose Leave <span class="dim">(pdFU always keeps a copy of unsaved changes in case Edge crashes or the computer restarts, and offers it next time. Normally clicking Leave throws the copy away.)</span></label></div>
+    <label class="set-check"><input type="checkbox" id="set-keep-leave"> Offer changes back even after I close and choose Leave <span class="dim">(pdFU always keeps a copy of unsaved changes in case <span class="bname">Edge</span> crashes or the computer restarts, and offers it next time. Normally clicking Leave throws the copy away.)</span></label></div>
   <div class="set-sec"><div class="set-h">Quick saving folders</div><div class="set-info" id="set-folders-info"></div>
     <div class="set-row"><button id="set-folders">Quick saving folders…</button></div></div>
   <div class="row about"><span><b>pdFU</b> · PDF editing. Fast. Free. For <u>U</u>.<br>Version {{RELEASE}}<span class="build">{{BUILD}}</span><br>© 2026 Taylor White. All rights reserved.</span>
@@ -1279,11 +1279,11 @@ html.light #viewer, html.light #thumbs, html.light #bm-tree, html.light #notes-l
 </dialog>
 <dialog id="dlg-folders">
   <h2>Quick saving</h2>
-  <p class="fs-intro"><span class="bname">Edge</span> asks <b>"Save changes to … ?"</b> before pdFU may change a file. To skip that, add the folder where you keep
+  <p class="fs-intro"><span class="bname cap">Edge</span> asks <b>"Save changes to … ?"</b> before pdFU may change a file. To skip that, add the folder where you keep
     your PDFs. Files in it, and in all its subfolders, then save straight away.</p>
-  <p class="hint"><span class="bname">Edge</span> asks once to allow the folder, and may ask again once each time you start pdFU. If it offers
+  <p class="hint"><span class="bname cap">Edge</span> asks once to allow the folder, and may ask again once each time you start pdFU. If it offers
     <b>"Allow on every visit"</b>, choose that and it stops asking.</p>
-  <p class="hint fs-desk"><span class="bname">Edge</span> never allows the <b>Desktop</b> itself (or your main user folder), on any computer. A folder
+  <p class="hint fs-desk"><span class="bname cap">Edge</span> never allows the <b>Desktop</b> itself (or your main user folder), on any computer. A folder
     inside it works: make one such as <b>Desktop\PDFs</b>, keep your PDFs there and add that.</p>
   <ul id="folder-list"></ul>
   <label class="fs-never"><input type="checkbox" id="folders-never"> Don't offer quick saving when I save</label>
@@ -1334,7 +1334,7 @@ html.light #viewer, html.light #thumbs, html.light #bm-tree, html.light #notes-l
     <tr><td>Bookmarks</td><td>The Bookmarks tab (next to Pages) shows a PDF's clickable table of contents; click one to go there. <b>Ctrl+B</b> (when no text box is selected) or + Add adds one for the spot you're looking at (select a heading first to use its words). Double-click or F2 renames, Del deletes, drag to reorder (drop onto the middle of another to put it inside). Saved as real PDF bookmarks that Adobe, Edge and phones show</td></tr>
     <tr><td>Passwords</td><td>A PDF that needs a password asks for it when it opens, and stays protected with the same password when you save. Click the lock at the bottom right to add, change or remove a password. Limits the author set (no printing, no changes…) are kept; to go past them, type the permissions password when asked</td></tr>
     <tr><td>Signed PDFs</td><td>A PDF with a digital signature (certificate) shows 🔏 at the bottom right. Save asks first, because saving over it makes the signature show as invalid: Save as a copy keeps the signed original untouched</td></tr>
-    <tr><td>Recovery</td><td>Unsaved changes are kept safe in this browser as you work. If Edge closes, crashes or the computer restarts before you save, pdFU offers them back the next time it opens</td></tr>
+    <tr><td>Recovery</td><td>Unsaved changes are kept safe in this browser as you work. If <span class="bname">Edge</span> closes, crashes or the computer restarts before you save, pdFU offers them back the next time it opens</td></tr>
     <tr><td>Ctrl+Z / Ctrl+Y</td><td>Undo / redo</td></tr>
     <tr><td>Ctrl+S</td><td>Save. Ctrl+Shift+S = Save as, Ctrl+O = Open, Ctrl+P = Print. ⚙ Settings has Quick saving folders (no "Save changes?" question)</td></tr>
   </table>
@@ -1453,7 +1453,7 @@ html.light #viewer, html.light #thumbs, html.light #bm-tree, html.light #notes-l
 </dialog>
 <dialog id="dlg-recover">
   <h2>Recover unsaved work?</h2>
-  <p class="rec-intro">pdFU closed before these changes were saved (Edge was closed, crashed, or the computer restarted).</p>
+  <p class="rec-intro">pdFU closed before these changes were saved (<span class="bname cap">Edge</span> was closed, crashed, or the computer restarted).</p>
   <div id="rec-list"></div>
   <div class="row"><span class="grow rec-note">Recovered work opens as unsaved: save it to keep it.</span><button id="rec-later" title="Close this. You'll be asked again next time">Decide later</button></div>
 </dialog>

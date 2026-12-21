@@ -96,6 +96,10 @@ function cloudSegs(it) {
 }
 // remembered Style settings: corner radius for new rounded boxes, size of new ticks / crosses / markers
 const RADIUS_KEY = 'quickpdf.boxRadius.v1', MARK_SIZE_KEY = 'quickpdf.markSize.v1', MARK_KINDS = new Set(['check', 'cross', 'marker']);
+// the browser pdFU runs in, by name in messages: BR starts a sentence ("Your browser"), br is mid-sentence ("your browser")
+const BR = /\bEdg\//.test(navigator.userAgent) ? 'Edge' : /\b(Chrome|Chromium)\//.test(navigator.userAgent) ? 'Chrome' : 'Your browser';
+const br = BR === 'Your browser' ? 'your browser' : BR;
+document.querySelectorAll('.bname').forEach((e) => (e.textContent = e.classList.contains('cap') ? BR : br));
 function loadJson(key, dflt) { try { const v = JSON.parse(localStorage.getItem(key)); return v ?? dflt; } catch (e) { return dflt; } }
 function saveJson(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch (e) { /* ignore */ } }
 // Text and speech bubbles turned with their page (Pages view → Rotate): it.prot, a quarter turn
@@ -2687,7 +2691,7 @@ $('#i-font').onchange = async (e) => {
   let v = e.target.value;
   if (v === '__more') {
     await localFonts();
-    if (!localFontList) { alert('This computer did not share its fonts (Edge may have blocked or not asked). The standard fonts still work.'); updateStyleBar(); return; }
+    if (!localFontList) { alert(`This computer did not share its fonts (${BR} may have blocked or not asked). The standard fonts still work.`); updateStyleBar(); return; }
     updateStyleBar(); $('#i-font').focus(); return;
   }
   await setTextStyle({ fam: v });
@@ -3962,10 +3966,10 @@ async function save() {
       const choice = await openFoldersDialog(true);
       if (choice === 'cancel') return;
       try { target = await folderHandleFor(S.fileHandle); } catch (e) { console.warn(e); }
-      if (choice === 'added' && !target) status(`"${S.fileHandle.name}" is not inside the folder you chose, so Edge asks for this file.`, 8000);
+      if (choice === 'added' && !target) status(`"${S.fileHandle.name}" is not inside the folder you chose, so ${br} asks for this file.`, 8000);
     }
     if (!target && (await S.fileHandle.requestPermission?.({ mode: 'readwrite' })) !== 'granted') {
-      status('Not saved: Edge was not allowed to change the file.', 6000);
+      status(`Not saved: ${BR} was not allowed to change the file.`, 6000);
       return;
     }
   }
@@ -4365,8 +4369,6 @@ $('#folder-list').onclick = async (e) => {
   await saveFolders(list); renderFolderList();
 };
 // the browser's own name in the Quick saving dialog (the Desktop rule is the same in Edge and Chrome)
-const BROWSER_NAME = /\bEdg\//.test(navigator.userAgent) ? 'Edge' : /\b(Chrome|Chromium)\//.test(navigator.userAgent) ? 'Chrome' : 'Your browser';
-document.querySelectorAll('.bname').forEach((e) => (e.textContent = BROWSER_NAME));
 let foldersResolve = null;
 const FOLDERS_NEVER_KEY = 'quickpdf-folders-never';      // "Don't offer quick saving when I save"
 function openFoldersDialog(fromSave = false) {
@@ -4570,12 +4572,12 @@ async function openSettings() {
   $('#set-scripts').checked = scriptsWanted();
   const today = new Date(), ex = (f) => f.replace('yyyy', today.getFullYear()).replace('mmm', MONTH3[today.getMonth()][0].toUpperCase() + MONTH3[today.getMonth()].slice(1))
     .replace('mm', String(today.getMonth() + 1).padStart(2, '0')).replace(/dd|d/, (k) => (k === 'dd' ? String(today.getDate()).padStart(2, '0') : today.getDate()));
-  $('#set-datefmt').innerHTML = `<option value="">Automatic, from Edge's language: ${autoDateFmt()}</option>` +
+  $('#set-datefmt').innerHTML = `<option value="">Automatic, from ${br}'s language: ${autoDateFmt()}</option>` +
     DATE_FORMATS.map((f) => `<option value="${f}">${f}  (today: ${ex(f)})</option>`).join('');
   $('#set-datefmt').value = DATE_FORMATS.includes(loadJson(DATE_FMT_KEY, '')) ? loadJson(DATE_FMT_KEY, '') : '';
   $('#set-keep-leave').checked = !!loadJson(KEEP_ON_LEAVE_KEY, false);
   const n = (await loadFolders().catch(() => [])).length;
-  $('#set-folders-info').textContent = n ? `${n} folder${n === 1 ? '' : 's'} save without asking` : 'No folders yet: Edge asks before each save';
+  $('#set-folders-info').textContent = n ? `${n} folder${n === 1 ? '' : 's'} save without asking` : `No folders yet: ${BR} asks before each save`;
   $('#dlg-settings').showModal();
 }
 $('#b-settings').onclick = openSettings;
@@ -4675,7 +4677,7 @@ async function writeFile(handle, data) {
 function saveError(e, head) {
   const why = e?.name === 'QuotaExceededError' ? 'There is not enough free space on the disk.'
     : e?.name === 'NoModificationAllowedError' || e?.name === 'NotReadableError' ? 'The file is open in another program, or it is read-only.'
-      : e?.name === 'NotAllowedError' ? 'Edge was not allowed to change the file.' : e?.message || String(e);
+      : e?.name === 'NotAllowedError' ? `${BR} was not allowed to change the file.` : e?.message || String(e);
   return `${head}: ${why}\n\nThe file on disk was not changed, and your changes are still here. Free some space or close the file in the other program, then save again, or use Save as to save somewhere else.`;
 }
 function download(bytes, name) {
