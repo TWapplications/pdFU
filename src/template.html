@@ -710,6 +710,11 @@ body.organizing #b-pages { background: var(--accent); color: #fff; }
 
 /* ---------- dialogs ---------- */
 dialog { border: 0; border-radius: 12px; padding: 18px 20px; box-shadow: 0 10px 40px #0007; }
+/* a slim rounded scrollbar that stops short of the corners, so a long dialog keeps its round corners */
+dialog::-webkit-scrollbar { width: 12px; }
+dialog::-webkit-scrollbar-track { background: transparent; margin: 12px 0; }
+dialog::-webkit-scrollbar-thumb { background: #c2c7cf padding-box; border: 3px solid transparent; border-radius: 6px; }
+dialog::-webkit-scrollbar-thumb:hover { background-color: #a3a9b3; }
 dialog::backdrop { background: #0006; }
 dialog h2 { margin: 0 0 10px; font-size: 17px; }
 dialog .row { display: flex; gap: 8px; align-items: center; margin-top: 12px; }
