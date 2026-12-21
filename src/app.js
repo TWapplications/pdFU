@@ -6142,6 +6142,44 @@ function ocrStop(err = new Error('cancelled')) {    // a page can't be interrupt
 }
 async function pageLetters(pi) { return (await pageFindText(pi)).s.replace(/\s/g, '').length; }
 // a picture of page pi for the reader: 300 dpi, page furniture (fields, comments) left out, turned by rot
+// Long straight lines and solid black bars confuse the reader: it takes a Redact box for a picture and drops the text
+// beside it, and text touching a cell border is often skipped. So they are painted out of the picture the reader sees
+// (never out of the page itself): anything dark running 0.45" or more across, and thin lines that long up and down.
+function ocrUnline(g, w, h, dpi) {
+  const d = g.getImageData(0, 0, w, h), px = d.data, n = w * h;
+  const L = Math.round(dpi * 0.45), T = Math.max(4, Math.round(dpi * 0.025));   // a line: 0.45" or longer, 0.025" or thinner
+  const dark = new Uint8Array(n);
+  for (let j = 0, i = 0; j < n; j++, i += 4) dark[j] = px[i] * 0.3 + px[i + 1] * 0.59 + px[i + 2] * 0.11 < 235 ? 1 : 0;   // the faint edges of lines too
+  const thick = (x, y, dx, dy) => {             // how far the dark goes across the line at (x, y)
+    let k = 1;
+    for (let s = 1; s <= T + 1; s++) { const xx = x + dx * s, yy = y + dy * s; if (xx < 0 || yy < 0 || xx >= w || yy >= h || !dark[yy * w + xx]) break; k++; }
+    for (let s = 1; s <= T + 1; s++) { const xx = x - dx * s, yy = y - dy * s; if (xx < 0 || yy < 0 || xx >= w || yy >= h || !dark[yy * w + xx]) break; k++; }
+    return k;
+  };
+  const kill = new Uint8Array(n);
+  for (let y = 0; y < h; y++) {
+    let run = 0;
+    for (let x = 0; x <= w; x++) {
+      if (x < w && dark[y * w + x]) { run++; continue; }
+      if (run >= L) kill.fill(1, y * w + x - run, y * w + x);   // across: rules, underlines and solid bars (Redact boxes) all go
+      run = 0;
+    }
+  }
+  for (let x = 0; x < w; x++) {
+    let run = 0;
+    for (let y = 0; y <= h; y++) {
+      if (y < h && dark[y * w + x]) { run++; continue; }
+      if (run >= L) {
+        const y0 = y - run, ok = [0.2, 0.5, 0.8].every((f) => thick(x, y0 + Math.floor(run * f), 1, 0) <= T);
+        if (ok) for (let k = y0; k < y; k++) kill[k * w + x] = 1;
+      }
+      run = 0;
+    }
+  }
+  let hit = 0;
+  for (let j = 0, i = 0; j < n; j++, i += 4) if (kill[j]) { px[i] = px[i + 1] = px[i + 2] = 255; hit++; }
+  if (hit) g.putImageData(d, 0, 0);
+}
 async function ocrPicture(pi, rot, dpi = 300) {       // pi: a page number here, or a page of another PDF
   const page = typeof pi === 'number' ? S.pages[pi].proxy : pi;
   const one = page.getViewport({ scale: 1 });
@@ -6153,6 +6191,7 @@ async function ocrPicture(pi, rot, dpi = 300) {       // pi: a page number here,
   g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
   try {
     await page.render({ canvasContext: g, viewport: vp, annotationMode: S.pdfjs.AnnotationMode.DISABLE }).promise;
+    ocrUnline(g, c.width, c.height, 72 * scale);
     const blob = await new Promise((ok) => c.toBlob(ok, 'image/png'));
     return { png: new Uint8Array(await blob.arrayBuffer()), vp, dpi: Math.round(72 * scale) };
   } finally { c.width = c.height = 0; }
