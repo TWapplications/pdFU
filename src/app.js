@@ -2166,7 +2166,8 @@ function openEditor(pg, item, x, y, noSnapshot = false) {
   ta.addEventListener('input', styleEditor);
   ta.addEventListener('keydown', (e) => {
     e.stopPropagation();
-    if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); commitEditor(); viewer.focus(); }
+    if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); commitEditor(); viewer.focus(); return; }
+    fmtKey(e);
   });
   // picking a colour from the colour box keeps the text box open, so the colour goes on these words
   ta.addEventListener('blur', () => setTimeout(() => { if (S.editor && S.editor.ta === ta && document.activeElement !== ta && document.activeElement !== $('#cur-color')) commitEditor(); }, 0));
@@ -2533,6 +2534,18 @@ async function setTextStyle(change) {
   if (ed && targets.length) { ed.styled = true; styleEditor(); renderAnnots(ed.pg.index); }
   else if (targets.length) changed();
   updateStyleBar();
+}
+// Ctrl+B / I / U: bold, italic, underline for the text being typed or the selected text boxes
+const FMT_KEYS = { b: 'bold', i: 'italic', u: 'underline' };
+function fmtKey(e) {
+  const k = e.key.toLowerCase();
+  if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || !FMT_KEYS[k]) return false;
+  const tx = styleTargets().find((i) => i.kind === 'text');
+  if (!tx) { if (S.editor) e.preventDefault(); return !!S.editor; }   // a comment bubble has no bold: just don't let Edge act on it
+  e.preventDefault();
+  const f = FMT_KEYS[k], cur = f === 'underline' ? !!tx.underline : !!tx.font?.[f];
+  setTextStyle({ [f]: !cur });
+  return true;
 }
 for (const k of ['bold', 'italic', 'underline', 'strike']) {
   const b = $('#f-' + k);
@@ -4783,6 +4796,7 @@ window.addEventListener('keydown', (e) => {
     if (k === 'f' || k === 'g') { e.preventDefault(); k === 'f' ? openFind() : findStep(e.shiftKey ? -1 : 1); return; }
     if (k === 's') { e.preventDefault(); e.shiftKey ? saveAs() : save(); return; }
     if (k === 'o') { e.preventDefault(); openDialog(); return; }
+    if (!typing && S.pdf && fmtKey(e)) return;
     if (k === 'b' && !typing && !S.editor && S.pdf) { e.preventDefault(); addBookmark(); return; }
     if (k === 'p') { e.preventDefault(); printDoc(); return; }
     if (e.key === 'PageDown' || e.key === 'PageUp') { e.preventDefault(); nextFile(e.key === 'PageDown' ? 1 : -1); return; }
