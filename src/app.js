@@ -2441,7 +2441,7 @@ async function localFontBytes(ps) {
   fontBytesCache.set(ps, bytes);
   return bytes;
 }
-async function fontForRun(pg, run) {
+async function fontForRun(pg, run, local = true) {   // (local: look for it on this computer, which may ask)
   let fo = null;
   try { if (pg.proxy.commonObjs.has(run.fontName)) fo = pg.proxy.commonObjs.get(run.fontName); } catch (e) { /* not loaded */ }
   const raw = (fo?.name || '').replace(/^[A-Z]{6}\+/, ''), low = raw.toLowerCase();
@@ -2452,7 +2452,7 @@ async function fontForRun(pg, run) {
   else if ((/times|georgia|garamond|cambria|bookman|roman|palatino|minion|serif/.test(low) && !/sans/.test(low)) || fo?.isSerifFont || run.family === 'serif') std = 'Times';
   const f = { fam: 'std:' + std, name: raw || 'unknown', std, bold, italic, css: STD_CSS[std] };
   f.exact = /^(helvetica|times|courier)/.test(low);              // the PDF's own standard fonts
-  if (!f.exact && raw) {
+  if (!f.exact && raw && local) {
     const d = await findLocalFont(raw, bold, italic);
     if (d) { f.fam = 'local:' + d.family; f.ps = d.postscriptName; f.css = `"${d.family.replace(/"/g, '')}"`; f.local = d.fullName; f.bold = /bold/i.test(d.style); f.italic = /italic|oblique/i.test(d.style); }
   }
@@ -8448,7 +8448,7 @@ async function detectPageFields(pg) {
     }
     if (!inside.length) {
       if (c.w <= 20 && c.h <= 20 && Math.abs(c.w - c.h) <= 3) { cands.push({ x: c.x, y: c.y, w: c.w, h: c.h, type: 'check', label: '', src: 1, cell: c }); continue; }
-      if (c.w < 14 || c.h < 8) continue;
+      if (c.w < 14 || c.h < 8 || (c.h < 10 && c.w > 120)) continue;   // (a thin strip between a frame and the table in it)
       // small labels just under the box (AGE   HEIGHT   WEIGHT): a field over each
       const under = textRuns.filter((r) => r.top >= c.y + c.h - 1.5 && r.top - (c.y + c.h) < 10 && r.size <= 10 && r.x >= c.x - 3 && r.x < c.x + c.w - 10).sort((a, b) => a.x - b.x);
       if (under.length >= 2 && under[0].x - c.x < c.w * 0.25) {
@@ -8475,6 +8475,98 @@ async function detectPageFields(pg) {
       cands.push({ x: right + 4, y: c.y + pad, w: c.x + c.w - right - 4 - pad, h: c.h - 2 * pad, type: adTypeFor(lab), label: adClean(lab), src: 1, cell: c });
     }
   }
+  // 3b. a filled-in form (a report with its values typed in): a field over each value, holding that value, so the
+  // next report only needs what changes. Table values under their column headings, underlined values after a
+  // label, and "Label: value" lines.
+  const usedRuns = new Set(), filled = [];
+  const fieldFont = async (r) => { const f = await fontForRun(pg, r, false); return (f.std === 'Times' ? 'Ti' : f.std === 'Courier' ? 'Co' : 'He') + (f.bold ? 'Bo' : '') + ''; };
+  const FONT_KEY = { He: 'Helv', HeBo: 'HeBo', Ti: 'TiRo', TiBo: 'TiBo', Co: 'Cour', CoBo: 'CoBo' };
+  const valueField = async (over, x, y, w, h, label, colour) => {
+    over.sort((a, b) => a.top - b.top || a.x - b.x);
+    const r0 = over[0], left = Math.min(...over.map((r) => r.x)), right = Math.max(...over.map((r) => r.x + r.w));
+    const mid = (left + right) / 2, align = Math.abs(mid - (x + w / 2)) < w * 0.12 && left - x > 4 ? 1 : x + w - right < 4 && left - x > w * 0.3 ? 2 : 0;
+    const lines = [];
+    for (const r of over) { const ln = lines.find((l) => Math.abs(l.base - r.base) < r.size * 0.3); if (ln) ln.t.push(r); else lines.push({ base: r.base, t: [r] }); }
+    const value = lines.map((l) => l.t.sort((a, b) => a.x - b.x).map((r) => r.text).join(' ')).join('\n');
+    const { bg, fg } = colour || sampleColours(pg, { x, y, w, h });
+    over.forEach((r) => usedRuns.add(r));
+    filled.push({ x, y, w, h, type: lines.length > 1 ? 'multiline' : 'text', label, src: 4, over, value, align, fontSize: Math.round(r0.size * 2) / 2,
+                  font: FONT_KEY[await fieldFont(r0)] || 'Helv', bg, color: fg });
+  };
+  // table values: a cell with words, under a column of cells topped by a heading
+  const cellAbove = (c) => cells.find((o) => o !== c && Math.abs(o.x - c.x) < 3 && Math.abs(o.w - c.w) < 3 && Math.abs(o.y + o.h - c.y) < 2.5);
+  for (const c of cells) {
+    const inside = runsIn(c);
+    if (!inside.length || inside.some((r) => usedRuns.has(r))) continue;
+    // the innermost box only (a table's first column also makes a wider box with the frame around the table)
+    if (cells.some((o) => o !== c && Math.abs(o.y - c.y) < 1.5 && Math.abs(o.h - c.h) < 1.5 && o.x >= c.x - 0.5 && o.x + o.w <= c.x + c.w + 0.5 && o.w < c.w - 1 &&
+                          inside.every((r) => runsIn(o).includes(r)))) continue;
+    let head = c, steps = 0;
+    for (let up; (up = cellAbove(head)); ) { head = up; steps++; }
+    if (!steps) continue;
+    const heads = runsIn(head), text = inside.map((r) => r.text).join(' ');
+    // a heading row of at least two columns, and short values (not a paragraph)
+    if (!heads.length || text.length > 60 || inside.length > 3 || !cells.some((o) => o !== head && Math.abs(o.y - head.y) < 2 && Math.abs(o.h - head.h) < 2 && runsIn(o).length)) continue;
+    const name = adClean(heads.sort((a, b) => a.top - b.top || a.x - b.x).map((r) => r.text).join(' ').replace(/\s*\([^)]*\)/g, '').trim() || heads[0].text);
+    const ins = Math.min(1.5, c.w * 0.1, c.h * 0.1);
+    await valueField(inside, c.x + ins, c.y + ins, c.w - 2 * ins, c.h - 2 * ins, name + (steps > 1 ? ' ' + steps : ''));
+  }
+  // underlined values (Heat Number: 8149M6-CY7638): the words on an underline, after a label
+  const under = (r) => hs.filter((l) => l.lw <= 2 && l.y > r.base - 0.5 && l.y - r.base < r.size * 0.4 && l.x1 < r.x + r.w && l.x2 > r.x);
+  const covered = (r) => { const ls = under(r); let got = 0; for (const l of ls) got += Math.max(0, Math.min(l.x2, r.x + r.w) - Math.max(l.x1, r.x)); return got / Math.max(1, r.w); };
+  for (const r of textRuns) {
+    if (usedRuns.has(r) || covered(r) < 0.6 || cells.some((c) => adOverlap(box(r), c) > 0.5 * r.w * (r.bottom - r.top))) continue;
+    const line = textRuns.filter((o) => Math.abs(o.base - r.base) < r.size * 0.3).sort((a, b) => a.x - b.x);
+    const label = line.filter((o) => o.x + o.w <= r.x + 1 && r.x - (o.x + o.w) < r.size * 3 && /:\s*$/.test(o.text)).pop();
+    if (!label) continue;
+    const vals = [r];                                          // the value may come as several pieces
+    for (const o of line) if (o.x > r.x && !usedRuns.has(o) && covered(o) >= 0.6 && o.x - (vals[vals.length - 1].x + vals[vals.length - 1].w) < r.size * 1.5) vals.push(o);
+    const ls = vals.flatMap(under);
+    ls.forEach((l) => usedLines.add(l));
+    const x = Math.min(...vals.map((o) => o.x), ...ls.map((l) => l.x1)), lineY = Math.min(...ls.map((l) => l.y));
+    const next = line.find((o) => o.x > Math.max(...vals.map((v) => v.x + v.w)) + 2 && !vals.includes(o));
+    const end = Math.max(...vals.map((o) => o.x + o.w), ...ls.map((l) => l.x2));
+    const x2 = Math.max(end, Math.min(next ? next.x - 8 : pg.w - 30, end + 120));      // a little room to grow
+    const bottom = lineY - 0.8, top = Math.min(...vals.map((o) => o.top)) - 1;        // the words' own height, so the new text sits where the old did
+    await valueField(vals, x, top, x2 - x, bottom - top, adClean(label.text));
+  }
+  // "Label: value" with no underline, and a label with nothing after it (Grain Size:)
+  const blanks = [], labelled = [];
+  for (const r of textRuns) {
+    if (usedRuns.has(r) || cells.some((c) => c.w < pg.w * 0.6 && adOverlap(box(r), c) > 0.5 * r.w * (r.bottom - r.top))) continue;   // (big frames are fine, table cells are not)
+    const m = /^([^:]{1,40}?\p{L}[^:]{0,40}):\s*(.*)$/u.exec(r.text);
+    if (!m || /\.\s/.test(m[1]) || m[1].trim().split(/\s+/).length > 5) continue;     // a label, not a sentence
+    const line = textRuns.filter((o) => o !== r && Math.abs(o.base - r.base) < r.size * 0.3 && o.x > r.x).sort((a, b) => a.x - b.x);
+    const wall = Math.min(...vs.filter((v) => v.x > r.x + r.w && v.y1 < r.top && v.y2 > r.bottom).map((v) => v.x), pg.w - 30);
+    let vals = [], x;
+    if (m[2]) {                                                // the value in the same piece of text
+      x = adSpan(r, r.text.length - m[2].length, r.text.length)[0];
+      vals.push(r);
+    } else {
+      for (const o of line) { if (usedRuns.has(o) || o.x >= wall || o.x - ((vals.at(-1) || r).x + (vals.at(-1) || r).w) > r.size * 2) break; vals.push(o); }
+      x = vals.length ? vals[0].x : r.x + r.w + r.size * 0.4;
+    }
+    const valText = m[2] || vals.map((o) => o.text).join(' ');
+    if (valText.split(/\s+/).length > 12 || (/\.$/.test(valText) && valText.split(/\s+/).length > 6)) continue;   // a sentence, not a value
+    const after = line.find((o) => o.x > Math.max(x, ...vals.map((v) => v.x + v.w)) + 2 && !vals.includes(o));
+    const x2 = Math.min(after ? after.x - 8 : 1e9, wall - 4, Math.max(x, ...vals.map((v) => v.x + v.w)) + 160);
+    if (x2 - x < 40) continue;
+    const top = r.top - 1, h = r.bottom - r.top + 2;
+    if (vals.length) {
+      if (m[2]) {                                            // a field over just the value part of this piece
+        const { bg, fg } = sampleColours(pg, { x, y: top, w: x2 - x, h });
+        usedRuns.add(r);
+        filled.push({ x, y: top, w: x2 - x, h, type: 'text', label: adClean(m[1]), src: 4, over: [r], value: m[2].trim(), align: 0, fontSize: Math.round(r.size * 2) / 2,
+                      font: FONT_KEY[await fieldFont(r)] || 'Helv', bg, color: fg });
+      } else await valueField(vals, x, top, x2 - x, h, adClean(m[1]));
+      labelled.push(r);
+    } else if (!m[2]) {
+      blanks.push({ x, y: top, w: x2 - x, h, type: adTypeFor(m[1]), label: adClean(m[1]), src: 4, value: '', fontSize: Math.round(r.size * 2) / 2, lx: r.x });
+    }
+  }
+  // an empty "Label:" only among filled-in ones (on a blank form it is more likely a heading, e.g. for tick boxes)
+  for (const b of blanks) if (labelled.some((r) => Math.abs(r.x - b.lx) < 3 && Math.abs(r.top - b.y) < 45)) filled.push(b);
+  cands.push(...filled);
   // 4. write-on lines: a line with nothing drawn around it, minus any words sitting on it
   for (const l of hs) {
     if (usedLines.has(l) || l.lw > (ink ? 4 : 1.6) || l.x2 - l.x1 < 25) continue;      // (a scan's slight tilt makes its lines look thicker)
@@ -8533,7 +8625,7 @@ async function detectPageFields(pg) {
   const out = [];
   for (const c of cands.sort((a, b) => a.src - b.src || (b.comb || 0) - (a.comb || 0))) {
     if (c.w < 5 || c.h < 5 || c.gone) continue;
-    if (c.src !== 0 && textRuns.some((r) => { if (r === c.run) return false; const b = box(r); return adOverlap(b, c) > 0.5 * b.w * b.h; })) continue;
+    if (c.src !== 0 && textRuns.some((r) => { if (r === c.run || c.over?.includes(r)) return false; const b = box(r); return adOverlap(b, c) > 0.5 * b.w * b.h; })) continue;
     if (out.some((o) => adOverlap(o, c) > 0.4 * Math.min(o.w * o.h, c.w * c.h))) continue;
     out.push(c);
   }
@@ -8561,7 +8653,7 @@ async function detectPageFields(pg) {
       c.label = adClean(head.text) + ' ' + row; c.col = true;
     }
   }
-  for (const c of out) if (c.type === 'text' && c.label) c.type = adTypeFor(c.label);
+  for (const c of out) if (c.type === 'text' && c.label && !(c.src === 4 && c.value)) c.type = adTypeFor(c.label);   // (a filled-in value stays as typed)
   return out;
 }
 // does the page show a picture (a scan, or a photo of a form)?
@@ -8595,6 +8687,12 @@ async function autoDetectFields() {
     if (c.type === 'check') { const s = Math.min(c.w, c.h); Object.assign(it, { x: c.x + (c.w - s) / 2, y: c.y + (c.h - s) / 2, w: s, h: s }); }
     it.border = false;                                       // the page already draws the box or line
     if (c.comb) Object.assign(it, { maxLen: c.comb, comb: true });
+    if (c.src === 4) {                                       // a filled-in value: keep it, in the page's own look, covering the print
+      Object.assign(it, { value: c.value, fontSize: c.fontSize || 0, align: c.align || 0 });
+      if (c.font) it.font = c.font;
+      if (c.color) it.color = c.color;
+      if (c.value) it.bg = c.bg || '#ffffff';
+    }
     it.name = uniqueName(c.label || `${FIELD_WORD[c.type]} 1`);
     S.items.push(it); added.push(it);
   }
@@ -8895,6 +8993,7 @@ async function writeFormFields(srcBytes, fields) {
       common(fld, f0);
       const ts = await textStyle(f0);
       for (const f of its) { const { page, opt } = place(f); fld.addToPage(page, { ...opt, font: ts.font }); lastWidget(fld, f); }
+      if (f0.fontSize > 0) fld.setFontSize(f0.fontSize);   // first: its drawing otherwise guesses a size from the box's height
       fld.updateAppearances(ts.font);
       fld.acroField.setDefaultAppearance(ts.da);         // after: pdf-lib's drawing rewrites it (its own font name, Auto turned into a fixed size)
       const acts = {};
@@ -9073,8 +9172,8 @@ function renderFormPanel(force = false) {
   const all = S.items.filter(isField);
   if (!sel.length) {
     el.innerHTML = `<h3>Prepare form</h3>
-      <button type="button" id="fp-auto" class="fp-auto" title="Adds a field at each empty box, write-on line, ____ and ☐ on every page. You can check and change them afterwards">✨ Find the fields for me</button>
-      <p class="fp-hint fp-autohint">Adds a field at each empty box, write-on line, ____ and ☐ on every page. Or place them yourself:</p>
+      <button type="button" id="fp-auto" class="fp-auto" title="Adds a field at each empty box, write-on line, ____ and ☐ on every page. On a filled-in report, also over each value (table values, underlined values, Label: value), keeping it, so next time you only change what's new. You can check and change them afterwards">✨ Find the fields for me</button>
+      <p class="fp-hint fp-autohint">Adds a field at each empty box, write-on line, ____ and ☐ on every page, and over the values of a filled-in report (keeping them). Or place them yourself:</p>
       <p>1. Pick a kind of field in the bar above.<br>2. Click on the page where it goes, or drag a box.<br>3. Set it up here: click a field to see its settings.</p>
       <p class="fp-hint">Names come from the words next to each field. Fields with the same name share one answer (handy for a job number on every page).
       Radio buttons placed one after another form a group: only one of them can be chosen.</p>
