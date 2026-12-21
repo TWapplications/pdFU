@@ -22,6 +22,17 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
   const rows = () => p.$$eval('#recent .rc-name', (r) => r.map((x) => x.textContent).join(' | '));
   check(await rows() === 'Report B | Report A | Gone', 'listed newest first, no repeats', await rows());
   await p.screenshot({ path: process.env.QP_SHOT || '/dev/null' }).catch(() => {});
+  // Settings → Start screen: how many (1 to 10, a drop-down), and off hides the list
+  await p.click('#b-settings'); await p.waitForTimeout(300);
+  check(await p.$eval('#set-recent-n', (s) => [...s.options].map((o) => o.value).join(',')) === '1,2,3,4,5,6,7,8,9,10' && await p.isChecked('#set-recent-on') && await p.inputValue('#set-recent-n') === '6',
+    'Settings: on, 6, and a drop-down of 1 to 10');
+  await p.selectOption('#set-recent-n', '2'); await p.waitForTimeout(300);
+  check(await rows() === 'Report B | Report A', 'choosing 2 shows the last 2', await rows());
+  await p.uncheck('#set-recent-on'); await p.waitForTimeout(300);
+  check(await rows() === '' && await p.isDisabled('#set-recent-n'), 'unticked: no recent files, the number is greyed', await rows());
+  await p.check('#set-recent-on'); await p.selectOption('#set-recent-n', '10'); await p.waitForTimeout(300);
+  await p.click('#set-close'); await p.reload(); await p.waitForFunction(() => window.QuickPDF); await p.waitForTimeout(800);
+  check(await rows() === 'Report B | Report A | Gone', 'ticked again: back, and the choice is kept after a restart', await rows());
   await p.click('#recent [data-rc="1"]'); await p.waitForTimeout(1200);
   check(await p.evaluate(() => QuickPDF.S.fileName) === 'Report A.pdf', 'one click opens it again');
   await close(); await p.waitForTimeout(500);

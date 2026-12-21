@@ -925,6 +925,8 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 #dlg-settings .set-info { color: #666; font-size: 12.5px; margin: 2px 0 8px; }
 #dlg-settings .set-row { display: flex; flex-wrap: wrap; gap: 6px; }
 #set-splash { margin-top: 8px; }
+#dlg-settings .set-recent-n { margin: 7px 0 0 24px; font-size: 13px; } #dlg-settings .set-recent-n.off { opacity: .5; }
+#dlg-settings .set-recent-n select { margin: 0 4px; padding: 2px 4px; }
 #set-splash .set-splash-list { margin-left: 24px; }
 #set-splash .set-splash-list.off { opacity: .5; }
 #set-theme button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
@@ -1360,6 +1362,9 @@ html.light #viewer, html.light #thumbs, html.light #bm-tree, html.light #notes-l
     <div class="set-row"><select id="set-datefmt" style="min-width:260px"></select></div></div>
   <div class="set-sec"><div class="set-h">Unsaved work</div>
     <label class="set-check"><input type="checkbox" id="set-keep-leave"> Offer changes back even after I close and choose Leave <span class="dim">(pdFU always keeps a copy of unsaved changes in case <span class="bname">Edge</span> crashes or the computer restarts, and offers it next time. Normally clicking Leave throws the copy away.)</span></label></div>
+  <div class="set-sec"><div class="set-h">Start screen</div>
+    <label class="set-check"><input type="checkbox" id="set-recent-on"> Show files I opened recently</label>
+    <div class="set-recent-n" id="set-recent-n-row">Show the last <select id="set-recent-n"></select> <span id="set-recent-word">files</span></div></div>
   <div class="set-sec"><div class="set-h">Quick saving folders</div><div class="set-info" id="set-folders-info"></div>
     <div class="set-row"><button id="set-folders">Quick saving folders…</button></div><div id="set-splash"></div></div>
   <div class="row about"><span><b>pdFU</b> · PDF editing. Fast. Free. For <u>U</u>.<br>Version {{RELEASE}}<span class="build">{{BUILD}}</span><br>© 2026 Taylor White. All rights reserved.</span>

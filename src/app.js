@@ -4497,6 +4497,21 @@ $('#dlg-folders').addEventListener('cancel', () => setTimeout(() => closeFolders
 // Edge keeps a link to each file opened through its Open dialog, Explorer or a drag (not the file itself), so it
 // can be opened again; Edge may ask once to allow it. Also the quick saving folders, to open a file from one.
 const RECENT_MAX = 12;
+// Settings → Start screen: show recent files or not, and how many (1 to 10). The list is still kept while hidden.
+const RECENT_PREF_KEY = 'quickpdf.recentShow.v1';
+const recentPref = () => { const p = { on: true, n: 6, ...loadJson(RECENT_PREF_KEY, {}) }; p.n = clamp(Math.round(+p.n) || 6, 1, 10); return p; };
+function renderRecentSetting() {
+  const p = recentPref(), sel = $('#set-recent-n');
+  if (!sel) return;
+  if (!sel.options.length) sel.innerHTML = Array.from({ length: 10 }, (_, i) => `<option value="${i + 1}">${i + 1}</option>`).join('');
+  $('#set-recent-on').checked = p.on; sel.value = p.n; sel.disabled = !p.on;
+  $('#set-recent-n-row').classList.toggle('off', !p.on);
+  $('#set-recent-word').textContent = p.n === 1 ? 'file' : 'files';
+}
+for (const id of ['#set-recent-on', '#set-recent-n']) $(id)?.addEventListener('change', () => {
+  saveJson(RECENT_PREF_KEY, { on: $('#set-recent-on').checked, n: +$('#set-recent-n').value || 6 });
+  renderRecentSetting(); renderRecent();
+});
 // Settings → Quick saving folders: whether they show on the start screen, and which (off by default)
 const SPLASH_FOLDERS_KEY = 'quickpdf.splashFolders.v1';
 const splashPref = () => ({ on: false, off: [], ...loadJson(SPLASH_FOLDERS_KEY, {}) });
@@ -4553,7 +4568,7 @@ async function renderRecent() {
   const box = $('#recent');
   if (!box) return;
   await recentChain;
-  const list = (await recentList()).slice(0, 6), folders = await splashFolders();
+  const rp = recentPref(), list = rp.on ? (await recentList()).slice(0, rp.n) : [], folders = await splashFolders();
   if (!list.length && !folders.length) { box.innerHTML = ''; return; }
   box.innerHTML = (list.length ? `<div class="rc-head"><span>Recent files</span><button class="rc-clear" title="Empty this list (the files stay where they are)">Clear</button></div>` +
     list.map((r, i) => `<div class="rc-row" data-rc="${i}" title="Open ${esc(r.name)}"><span class="rc-ico">📄</span><span class="rc-name">${esc(r.name.replace(/\.pdf$/i, ''))}</span>` +
@@ -4792,7 +4807,7 @@ async function openSettings() {
   $('#set-keep-leave').checked = !!loadJson(KEEP_ON_LEAVE_KEY, false);
   const n = (await loadFolders().catch(() => [])).length;
   $('#set-folders-info').textContent = n ? `${n} folder${n === 1 ? '' : 's'} save without asking` : `No folders yet: ${BR} asks before each save`;
-  await renderSplashSetting();
+  renderRecentSetting(); await renderSplashSetting();
   $('#dlg-settings').showModal();
 }
 $('#b-settings').onclick = openSettings;
