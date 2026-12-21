@@ -2531,7 +2531,7 @@ let whiteoutWarned = false;
 function whiteoutWarn() {                          // once a session: Whiteout looks like it hides words, but they stay in the file
   if (whiteoutWarned) return;
   whiteoutWarned = true;
-  toast('Whiteout does not remove the words', 'They are only covered: anyone can still search or copy them. To remove them for good, use Hide ▾ → Save redacted copy…', 9000, true);
+  toast('Whiteout does not remove the words', 'They can still be searched and copied. Hide ▾ → Save redacted copy… removes them', 9000, true);
 }
 function setTool(t) {
   if (t === 'whiteout' || t === 'whiteoutsel') whiteoutWarn();
