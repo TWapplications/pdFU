@@ -502,6 +502,7 @@ body.tool-draw .page { cursor: crosshair; }
 .editor { position: absolute; z-index: 5; border: 1px dashed var(--accent); background: rgba(255,255,255,.35);
           outline: none; resize: none; overflow: hidden; padding: 0; margin: 0; white-space: pre; line-height: 1.2;
           font-family: Helvetica, Arial, sans-serif; min-width: 30px; }
+.editor.rich { width: max-content; height: auto; cursor: text; }
 .editor-grip { position: absolute; z-index: 6; width: 20px; height: 20px; display: flex; align-items: center; justify-content: center;
                background: var(--accent); color: #fff; border-radius: 5px; cursor: move; box-shadow: 0 1px 4px #0005; touch-action: none; }
 .editor-grip:hover { filter: brightness(1.15); }
@@ -1255,7 +1256,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <tr><td>V</td><td>Select: click an item, drag to move, drag a corner to resize. Del deletes, arrows nudge, double-click text to edit</td></tr>
     <tr><td>H</td><td>Hand / pan (or drag with the middle mouse button)</td></tr>
     <tr><td>T</td><td>Text: click and type. Esc or click elsewhere to finish</td></tr>
-    <tr><td>Ctrl+B / I / U</td><td>Bold / italic / underline while typing in a text box, or for the selected text boxes</td></tr>
+    <tr><td>Ctrl+B / I / U</td><td>Bold / italic / underline, like in Word. While typing in a text box: the words you select, or the next words you type (B I U S in Style do the same). On a selected text box that is not open: all of it</td></tr>
     <tr><td>D</td><td>Edit text: click a line of the PDF's own text to change it. It keeps the same size and colour, and the same font when possible. Drag an edited line to move it (the old words stay covered). Delete the edit to bring the original back</td></tr>
     <tr><td>G / F / I</td><td>Highlight ▾: G draws a see-through box, F highlights the words you select (drag across them, double-click a word, triple-click a line), I draws a see-through stroke freehand (Thickness in Style sets how wide)</td></tr>
     <tr><td>Shapes ▾</td><td>All shapes are in the Shapes menu, or use these keys:</td></tr>

@@ -306,12 +306,41 @@ function toast(msg, sub = '', ms = 2200, warn = false) {   // short banner that 
 function busy(on, text = 'Working…') { $('#busy').classList.toggle('on', on); $('#busy-text').textContent = text; }
 const measureCtx = document.createElement('canvas').getContext('2d');
 measureCtx.fontKerning = 'none';          // widths as the PDF will have them (PDF text isn't kerned)
-const fontCss = (it) => (it.font ? `${it.font.italic ? 'italic ' : ''}${it.font.bold ? 'bold ' : ''}${it.size}px ${it.font.css}` : `${it.size}px ${FONT_CSS}`);
+// A text box's words as runs: { t, b, i, u, s } (bold, italic, underline, strikethrough). A box in one style has no
+// it.runs: its style is the box's own (it.font, it.underline, it.strike). A box with mixed styles keeps it.runs,
+// and it.text stays the plain words (search, export, copy).
+function textRuns(it) { return it.runs?.length ? it.runs : [{ t: it.text, b: !!it.font?.bold, i: !!it.font?.italic, u: !!it.underline, s: !!it.strike }]; }
+const runKey = (r) => (r.b ? 'b' : '') + (r.i ? 'i' : '');
+function runLines(it) {                     // the runs cut into lines
+  const lines = [[]];
+  for (const r of textRuns(it)) r.t.split('\n').forEach((p, k) => { if (k) lines.push([]); if (p) lines[lines.length - 1].push({ ...r, t: p }); });
+  return lines;
+}
+const runCss = (it, r) => `${r.i ? 'italic ' : ''}${r.b ? 'bold ' : ''}${it.size}px ${it.font ? it.font.css : FONT_CSS}`;
+const screenWidth = (it) => (r) => { measureCtx.font = runCss(it, r); return measureCtx.measureText(r.t).width; };
+// where each piece of each line goes: lines [{ y (baseline), w, segs: [{ ...run, x, w }] }]
+function textLayout(it, widthOf) {
+  return runLines(it).map((line, i) => {
+    let x = it.x;
+    const segs = line.map((r) => { const w = widthOf(r), sg = { ...r, x, w }; x += w; return sg; });
+    return { y: it.y + it.size * BASELINE + i * it.size * LINE_H, w: x - it.x, segs };
+  });
+}
+// tidy runs: join neighbours in the same style; none at all when the whole box is in the box's own style
+function setRuns(it, runs) {
+  const out = [];
+  for (const r of runs) {
+    if (!r.t) continue;
+    const q = { t: r.t, b: !!r.b, i: !!r.i, u: !!r.u, s: !!r.s }, last = out[out.length - 1];
+    if (last && ['b', 'i', 'u', 's'].every((k) => last[k] === q[k])) last.t += q.t; else out.push(q);
+  }
+  it.text = out.map((r) => r.t).join('');
+  const base = { b: !!it.font?.bold, i: !!it.font?.italic, u: !!it.underline, s: !!it.strike };
+  if (out.every((r) => ['b', 'i', 'u', 's'].every((k) => r[k] === base[k]))) delete it.runs; else it.runs = out;
+}
 function textSize(it) {
-  measureCtx.font = fontCss(it);
-  const lines = it.text.split('\n');
-  const w = Math.max(4, ...lines.map((l) => measureCtx.measureText(l).width));
-  return { w, h: lines.length * it.size * LINE_H, lines };
+  const L = textLayout(it, screenWidth(it));
+  return { w: Math.max(4, ...L.map((l) => l.w)), h: L.length * it.size * LINE_H, lines: it.text.split('\n') };
 }
 function bbox(it) {
   if (BOX_KINDS.has(it.kind) || SQUARE_KINDS.has(it.kind) || it.kind === 'note' || it.kind === 'field') return { x: it.x, y: it.y, w: it.w, h: it.h };
@@ -1348,20 +1377,17 @@ $('#nav-input').addEventListener('blur', () => { navCur = -1; updatePageLabel();
 
 /* ============================== drawing annotations (SVG) ============================== */
 // underline / strikethrough bars for a text item: [x, y, w, h] per line
-function textDecoBars(it, widthOf) {
-  if (!it.underline && !it.strike) return [];
+function textDecoBars(it, L) {
   const out = [], th = Math.max(0.5, it.size * 0.065);
-  it.text.split('\n').forEach((l, i) => {
-    const w = widthOf(l); if (!w) return;
-    const base = it.y + it.size * BASELINE + i * it.size * LINE_H;
-    if (it.underline) out.push([it.x, base + it.size * 0.1, w, th]);
-    if (it.strike) out.push([it.x, base - it.size * 0.3, w, th]);
-  });
+  for (const line of L) for (const sg of line.segs) {
+    if (!sg.w) continue;
+    if (sg.u) out.push([sg.x, line.y + it.size * 0.1, sg.w, th]);
+    if (sg.s) out.push([sg.x, line.y - it.size * 0.3, sg.w, th]);
+  }
   return out;
 }
-function textDecoSvg(it, c) {
-  measureCtx.font = fontCss(it);
-  return textDecoBars(it, (l) => measureCtx.measureText(l).width).map(([x, y, w, h]) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${c}"/>`).join('');
+function textDecoSvg(it, c, L) {
+  return textDecoBars(it, L).map(([x, y, w, h]) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${c}"/>`).join('');
 }
 function itemSvg(it, z, inline = false) {
   if (it.kind === 'field') return fieldSvg(it, z);
@@ -1437,11 +1463,12 @@ function itemSvg(it, z, inline = false) {
       if (it.img) return `<image href="${inline ? S.images[it.img] : imgHref(it.img)}" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" preserveAspectRatio="none"/>`;
       return `<path d="${sigPath(it.strokes, it.x, it.y, it.w, it.h)}" fill="none" stroke="${c}" stroke-width="${it.width}" stroke-linecap="round" stroke-linejoin="round"/>`;
     case 'text': {
-      const lines = it.text.split('\n'), f = it.font;
+      const f = it.font;
       const cov = it.cover ? `<rect x="${it.cover.x}" y="${it.cover.y}" width="${it.cover.w}" height="${it.cover.h}" fill="${it.cover.c}"/>` : '';
       if (S.editor?.item === it) return cov;               // being edited: the text box shows the words
-      return cov + textDecoSvg(it, c) + `<text font-family="${esc(f ? f.css : FONT_CSS)}"${f?.bold ? ' font-weight="bold"' : ''}${f?.italic ? ' font-style="italic"' : ''} font-size="${it.size}" fill="${c}" xml:space="preserve">` +
-        lines.map((l, i) => `<tspan x="${it.x}" y="${it.y + it.size * BASELINE + i * it.size * LINE_H}">${esc(l) || ' '}</tspan>`).join('') + '</text>';
+      const L = textLayout(it, screenWidth(it));
+      return cov + textDecoSvg(it, c, L) + `<text font-family="${esc(f ? f.css : FONT_CSS)}" font-size="${it.size}" fill="${c}" xml:space="preserve">` +
+        L.map((l) => `<tspan x="${it.x}" y="${l.y}">` + (l.segs.length ? l.segs.map((sg) => `<tspan${sg.b ? ' font-weight="bold"' : ''}${sg.i ? ' font-style="italic"' : ''}>${esc(sg.t)}</tspan>`).join('') : ' ') + '</tspan>').join('') + '</text>';
     }
   }
   return '';
@@ -2134,14 +2161,74 @@ function newTextStyle() {                       // style for a new text box, fro
   if (t.strike) out.strike = true;
   return out;
 }
+// A text box is typed in a rich box (contenteditable), so a few words can be bold, italic or underlined:
+// Ctrl+B with words selected changes those words; with none selected, the next words typed.
+const FMT_CMD = { bold: 'bold', italic: 'italic', underline: 'underline', strike: 'strikeThrough' };
+const FMT_FLAG = { bold: 'b', italic: 'i', underline: 'u', strike: 's' };
+function richFill(el, it) {
+  el.textContent = '';
+  for (const r of textRuns(it)) {
+    if (!r.t) continue;                          // an empty box stays empty: the caret then has one place to be
+    const sp = document.createElement('span');
+    sp.textContent = r.t;
+    sp.style.fontWeight = r.b ? 'bold' : 'normal'; sp.style.fontStyle = r.i ? 'italic' : 'normal';
+    sp.style.textDecoration = [r.u && 'underline', r.s && 'line-through'].filter(Boolean).join(' ') || 'none';
+    el.appendChild(sp);
+  }
+}
+function richRead(el) {                        // the words and their styles, as the page shows them
+  const runs = [];
+  const style = (node) => {
+    const e = node.parentElement, cs = getComputedStyle(e);
+    let u = false, s = false;
+    for (let a = e; a && a !== el.parentElement; a = a.parentElement) {
+      const d = getComputedStyle(a).textDecorationLine;
+      if (/underline/.test(d)) u = true;
+      if (/line-through/.test(d)) s = true;
+      if (a === el) break;
+    }
+    return { b: (parseInt(cs.fontWeight, 10) || 400) >= 600, i: /italic|oblique/.test(cs.fontStyle), u, s };
+  };
+  const walk = (n) => {
+    for (const c of n.childNodes) {
+      if (c.nodeType === 3) { if (c.data) runs.push({ t: c.data.replace(/\u00a0/g, ' ').replace(/\r/g, ''), ...style(c) }); }
+      else if (c.nodeName === 'BR') { if (c !== el.lastChild || c.previousSibling) runs.push({ t: '\n', ...style(c.previousSibling?.nodeType === 3 ? c.previousSibling : c) }); }
+      else if (c.nodeType === 1) {
+        if (/^(DIV|P)$/.test(c.nodeName) && runs.length) runs.push({ t: '\n', ...style(c.firstChild || c) });
+        walk(c);
+      }
+    }
+  };
+  walk(el);
+  let text = runs.map((r) => r.t).join('');
+  const keep = text.replace(/\s+$/, '').length;           // no blank lines or spaces at the end
+  let n = 0;
+  const out = [];
+  for (const r of runs) { if (n >= keep) break; out.push({ ...r, t: r.t.slice(0, keep - n) }); n += r.t.length; }
+  return { text: text.slice(0, keep), runs: out };
+}
+function richButtons() {                       // B I U S show the style where the caret is
+  const ed = S.editor;
+  if (!ed?.rich || document.activeElement !== ed.ta) return;
+  for (const k of Object.keys(FMT_CMD)) $('#f-' + k).classList.toggle('on', document.queryCommandState(FMT_CMD[k]));
+}
+document.addEventListener('selectionchange', () => {
+  const ed = S.editor;
+  if (!ed?.rich) return;
+  const sel = getSelection();
+  if (sel.rangeCount && ed.ta.contains(sel.anchorNode)) ed.range = sel.getRangeAt(0).cloneRange();
+  richButtons();
+});
 function openEditor(pg, item, x, y, noSnapshot = false) {
   if (S.editor) commitEditor();
-  const ta = document.createElement('textarea');
-  ta.className = 'editor' + (item && item.kind === 'bubble' ? ' in-bubble' : '');
-  ta.spellcheck = true;
   const it = item || { id: S.nextId++, page: pg.index, kind: 'text', x, y, text: '', color: S.colors.text, size: S.fontSize, ...newTextStyle() };
-  ta.value = it.text;
-  S.editor = { ta, item: it, isNew: !item, pg, noSnapshot };
+  const rich = it.kind === 'text';
+  const ta = document.createElement(rich ? 'div' : 'textarea');
+  ta.className = 'editor' + (rich ? ' rich' : '') + (it.kind === 'bubble' ? ' in-bubble' : '');
+  ta.spellcheck = true;
+  if (rich) { ta.contentEditable = 'true'; ta.setAttribute('role', 'textbox'); ta.setAttribute('aria-multiline', 'true'); richFill(ta, it); }
+  else ta.value = it.text;
+  S.editor = { ta, item: it, isNew: !item, pg, noSnapshot, rich };
   if (it.kind === 'text') {                         // grip to drag the box while typing (even when it's still empty)
     const g = document.createElement('div');
     g.className = 'editor-grip'; g.title = 'Drag to move this text';
@@ -2160,20 +2247,52 @@ function openEditor(pg, item, x, y, noSnapshot = false) {
       g.addEventListener('pointermove', move); g.addEventListener('pointerup', up); g.addEventListener('pointercancel', up);
     });
   }
-  styleEditor();
   pg.el.appendChild(ta);
+  styleEditor();
   ta.focus({ preventScroll: true });
   renderAnnots(pg.index);
   ta.addEventListener('input', styleEditor);
   ta.addEventListener('keydown', (e) => {
     e.stopPropagation();
     if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); commitEditor(); viewer.focus(); return; }
+    if (rich && e.key === 'Enter' && !e.altKey) { e.preventDefault(); document.execCommand('insertText', false, '\n'); return; }
     fmtKey(e);
   });
+  if (rich) {
+    ta.addEventListener('paste', (e) => {              // words only: no colours, fonts or pictures from elsewhere
+      e.preventDefault(); e.stopPropagation();
+      const t = e.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n');
+      if (t) document.execCommand('insertText', false, t);
+    });
+    ta.addEventListener('drop', (e) => e.preventDefault());
+    ta.addEventListener('focus', () => {               // back from the colour box or a button: the caret where it was
+      const r = S.editor?.ta === ta && S.editor.range;
+      if (r && ta.contains(r.startContainer)) { const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); }
+      if (S.editor?.ta === ta && !ta.textContent) {      // still empty: keep the box's underline / strikethrough for the first words
+        if (it.underline && !document.queryCommandState('underline')) document.execCommand('underline');
+        if (it.strike && !document.queryCommandState('strikeThrough')) document.execCommand('strikeThrough');
+      }
+    });
+  }
   // picking a colour from the colour box keeps the text box open, so the colour goes on these words
   ta.addEventListener('blur', () => setTimeout(() => { if (S.editor && S.editor.ta === ta && document.activeElement !== ta && document.activeElement !== $('#cur-color')) commitEditor(); }, 0));
   if (it.kind === 'text') { $('#cur-color').value = it.color; markSwatch(it.color); }
-  setTimeout(() => { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }, 0);
+  const toEnd = () => {
+    const sel = getSelection(); sel.selectAllChildren(ta); sel.collapseToEnd();
+    S.editor.range = sel.getRangeAt(0).cloneRange();
+    if (!it.text) {                                    // an empty box: the first words take the box's style
+      if (it.underline) document.execCommand('underline');
+      if (it.strike) document.execCommand('strikeThrough');
+    }
+    richButtons();
+  };
+  if (rich) toEnd();
+  // the click that opened the box can take the focus back: return it, without moving a caret that's already in use
+  setTimeout(() => {
+    if (S.editor?.ta !== ta) return;
+    if (!rich) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); return; }
+    if (document.activeElement !== ta) ta.focus({ preventScroll: true });
+  }, 0);
   updateStyleBar();
 }
 function styleEditor() {
@@ -2185,19 +2304,20 @@ function styleEditor() {
     if (need > item.h + 0.5) { item.h = need; renderAnnots(item.page); }      // the bubble grows as you type
     return;
   }
-  const t = textSize({ ...item, text: ta.value || ' ' });
-  if (item.font) Object.assign(ta.style, { fontFamily: item.font.css, fontWeight: item.font.bold ? 'bold' : 'normal', fontStyle: item.font.italic ? 'italic' : 'normal',
-                                           background: item.cover ? item.cover.c : '' });
-  Object.assign(ta.style, { left: item.x * z - 1 + 'px', top: item.y * z - 1 + 'px', fontSize: item.size * z + 'px',
-                            color: item.color, width: (t.w + item.size) * z + 2 + 'px', height: t.h * z + 2 + 'px' });
-  if (S.editor.grip) Object.assign(S.editor.grip.style, { left: item.x * z - 22 + 'px', top: item.y * z - 1 + Math.max(0, (t.h * z + 2 - 20) / 2) + 'px' });
+  Object.assign(ta.style, { fontFamily: item.font ? item.font.css : '', fontWeight: item.font?.bold ? 'bold' : 'normal', fontStyle: item.font?.italic ? 'italic' : 'normal',
+                            background: item.cover ? item.cover.c : '' });
+  Object.assign(ta.style, { left: item.x * z - 1 + 'px', top: item.y * z - 1 + 'px', fontSize: item.size * z + 'px', color: item.color,
+                            minWidth: Math.max(30, item.size * z) + 'px', minHeight: item.size * LINE_H * z + 'px', paddingRight: item.size * z + 'px' });
+  const h = ta.offsetHeight;
+  if (S.editor.grip) Object.assign(S.editor.grip.style, { left: item.x * z - 22 + 'px', top: item.y * z - 1 + Math.max(0, (h - 20) / 2) + 'px' });
 }
 function commitEditor() {
   const ed = S.editor;
   if (!ed) return;
   S.editor = null;
   setTimeout(updateStyleBar, 0);
-  const text = ed.ta.value.replace(/\s+$/, '');
+  const read = ed.rich ? richRead(ed.ta) : null;
+  const text = read ? read.text : ed.ta.value.replace(/\s+$/, '');
   ed.ta.remove(); ed.grip?.remove();
   const exists = S.items.includes(ed.item);
   if (ed.item.kind === 'bubble') {                    // a bubble stays even when empty
@@ -2217,7 +2337,7 @@ function commitEditor() {
   }
   if (exists && text === ed.item.text && !ed.styled) { renderAnnots(ed.pg.index); return; }
   snapshot();
-  ed.item.text = text;
+  if (read) setRuns(ed.item, read.runs); else ed.item.text = text;
   if (!exists) S.items.push(ed.item);
   changed();
 }
@@ -2507,9 +2627,11 @@ function updateStyleBar() {
   $('#sty-mark').style.display = MARK_KINDS.has(t) || marks.length ? '' : 'none';
   $('#i-mark').value = marks.length ? +marks[0].h.toFixed(1) : stampSizeFor(MARK_KINDS.has(t) ? t : 'check');
   const tx = targets.find((i) => i.kind === 'text');
-  const st = tx ? { fam: fontFam(tx), bold: !!tx.font?.bold, italic: !!tx.font?.italic, underline: !!tx.underline, strike: !!tx.strike } : S.textStyle;
+  const all = (f) => textRuns(tx).every((r) => r[f]);
+  const st = tx ? { fam: fontFam(tx), bold: all('b'), italic: all('i'), underline: all('u'), strike: all('s') } : S.textStyle;
   fillFontSelect(st.fam);
   for (const k of ['bold', 'italic', 'underline', 'strike']) $('#f-' + k).classList.toggle('on', !!st[k]);
+  richButtons();
   const sz = targets.find((i) => i.kind === 'text' || i.kind === 'bubble');
   $('#i-size').value = sz ? +sz.size.toFixed(1) : S.fontSize;
   const ln = targets.find((i) => LINE_STYLE_KINDS.has(i.kind));
@@ -2520,7 +2642,12 @@ function updateStyleBar() {
 // change the text style: the text being typed, the selected text, and the style for new text
 async function setTextStyle(change) {
   const targets = styleTargets().filter((i) => i.kind === 'text');
-  const ed = S.editor;
+  const ed = S.editor, fmt = Object.keys(change).find((k) => FMT_CMD[k]);
+  if (ed?.rich && fmt) {                       // typing: the selected words, or the next ones typed
+    if (document.activeElement !== ed.ta) ed.ta.focus({ preventScroll: true });
+    document.execCommand(FMT_CMD[fmt]); ed.styled = true; styleEditor(); richButtons();
+    return;
+  }
   if (!targets.length || !ed) {
     Object.assign(S.textStyle, change); saveTextStyle();
     if (S.textStyle.fam.startsWith('local:')) S.textFontCache = await makeFont(S.textStyle.fam, S.textStyle.bold, S.textStyle.italic);
@@ -2531,6 +2658,7 @@ async function setTextStyle(change) {
     if ('fam' in change || 'bold' in change || 'italic' in change) it.font = { ...(await makeFont(cur.fam, cur.bold, cur.italic)), ...(it.font?.orig ? { orig: it.font.orig } : {}) };
     if ('underline' in change) it.underline = change.underline;
     if ('strike' in change) it.strike = change.strike;
+    if (it.runs && fmt) setRuns(it, it.runs.map((r) => ({ ...r, [FMT_FLAG[fmt]]: change[fmt] })));
   }
   if (ed && targets.length) { ed.styled = true; styleEditor(); renderAnnots(ed.pg.index); }
   else if (targets.length) changed();
@@ -2544,8 +2672,8 @@ function fmtKey(e) {
   const tx = styleTargets().find((i) => i.kind === 'text');
   if (!tx) { if (S.editor) e.preventDefault(); return !!S.editor; }   // a comment bubble has no bold: just don't let Edge act on it
   e.preventDefault();
-  const f = FMT_KEYS[k], cur = f === 'underline' ? !!tx.underline : !!tx.font?.[f];
-  setTextStyle({ [f]: !cur });
+  const f = FMT_KEYS[k];
+  setTextStyle({ [f]: !textRuns(tx).every((r) => r[FMT_FLAG[f]]) });
   return true;
 }
 for (const k of ['bold', 'italic', 'underline', 'strike']) {
@@ -3446,18 +3574,21 @@ function itemOps(it, ctx) {
     case 'text': {
       if (it.cover) { ops.push(P.setFillingRgbColor(...hexRgb(it.cover.c))); rect(it.cover.x, it.cover.y, it.cover.w, it.cover.h); ops.push(P.fill()); }
       if (!it.text.trim()) break;
-      const [fname, fnt, fset] = ctx.fontFor(it), fb = it.font?.fauxBold, skew = it.font?.fauxItalic ? 0.2 : 0;
-      const safeOf = (line) => [...line].map((ch) => (fset.has(ch.codePointAt(0)) ? ch : '?')).join('');
+      const safeOf = (fset, t) => [...t].map((ch) => (fset.has(ch.codePointAt(0)) ? ch : '?')).join('');
+      const L = textLayout(it, (sg) => { const [, fnt, fset] = ctx.fontFor(it, sg); return fnt.widthOfTextAtSize(safeOf(fset, sg.t), it.size); });
       ops.push(P.setFillingRgbColor(r, g, b));
-      for (const [bx, by, bw, bh] of textDecoBars(it, (l) => fnt.widthOfTextAtSize(safeOf(l), it.size))) rect(bx, by, bw, bh);
-      if (it.underline || it.strike) ops.push(P.fill());
-      ops.push(P.beginText(), P.setFontAndSize(fname, it.size));
-      if (fb) ops.push(P.setStrokingRgbColor(r, g, b), P.setLineWidth(it.size * 0.035), P.setTextRenderingMode(P.TextRenderingMode.FillAndStroke));
-      it.text.split('\n').forEach((line, i) => {
+      const bars = textDecoBars(it, L);
+      for (const [bx, by, bw, bh] of bars) rect(bx, by, bw, bh);
+      if (bars.length) ops.push(P.fill());
+      ops.push(P.beginText(), P.setStrokingRgbColor(r, g, b), P.setLineWidth(it.size * 0.035));
+      let stroked = false;
+      for (const line of L) for (const sg of line.segs) {
+        const [fname, fnt, fset, f] = ctx.fontFor(it, sg), fb = !!f?.fauxBold, skew = f?.fauxItalic ? 0.2 : 0;
+        if (fb !== stroked) { ops.push(P.setTextRenderingMode(fb ? P.TextRenderingMode.FillAndStroke : P.TextRenderingMode.Fill)); stroked = fb; }
         // y axis points down in our space, so flip the text back upright
-        ops.push(P.setTextMatrix(1, 0, skew, -1, it.x, it.y + it.size * BASELINE + i * it.size * LINE_H), P.showText(fnt.encodeText(safeOf(line))));
-      });
-      if (fb) ops.push(P.setTextRenderingMode(P.TextRenderingMode.Fill));
+        ops.push(P.setFontAndSize(fname, it.size), P.setTextMatrix(1, 0, skew, -1, sg.x, line.y), P.showText(fnt.encodeText(safeOf(fset, sg.t))));
+      }
+      if (stroked) ops.push(P.setTextRenderingMode(P.TextRenderingMode.Fill));
       ops.push(P.endText());
       break;
     }
@@ -3631,9 +3762,23 @@ async function buildPdf({ redacted = false, notes = true } = {}) {
   const charset = new Set(font.getCharacterSet());
   const redactPages = new Set(redacted ? S.items.filter((i) => i.kind === 'whiteout' || i.kind === 'redact' || i.cover).map((i) => i.page) : []);
   // fonts for edited PDF text: the standard PDF fonts, or the same font from this computer (embedded, only the letters used)
-  const fonts = {}, fkOf = new Map();
+  const fonts = {}, fkOf = new Map(), runFonts = new Map();
+  const fontItems = [];
   for (const it of S.items) {
-    if (it.kind !== 'text' || !it.font || !it.text.trim() || redactPages.has(it.page)) continue;
+    if (it.kind !== 'text' || !it.text.trim() || redactPages.has(it.page)) continue;
+    if (!it.runs) { fontItems.push(it); continue; }
+    const by = {};                                       // a mixed box: one font per style it uses
+    for (const r of it.runs) (by[runKey(r)] ||= { kind: 'text', text: '', b: r.b, i: r.i }).text += r.t;
+    for (const v of Object.values(by)) {
+      const fam = fontFam(it);
+      v.font = it.font && !!it.font.bold === v.b && !!it.font.italic === v.i ? it.font
+        : fam === 'std:Helvetica' && !v.b && !v.i ? undefined : await makeFont(fam, v.b, v.i);
+      fontItems.push(v);
+    }
+    runFonts.set(it, by);
+  }
+  for (const it of fontItems) {
+    if (!it.font) continue;
     const f = it.font, key = f.ps ? 'L:' + f.ps : 'S:' + stdFace(f);
     if (key in fonts) { const k = fonts[key] ? key : 'S:' + stdFace(f); fkOf.set(it, k); if (!fonts[k]) fonts[k] = await doc.embedFont(stdFace(f)); continue; }
     fonts[key] = null;
@@ -3720,10 +3865,10 @@ async function buildPdf({ redacted = false, notes = true } = {}) {
       },
       inkState: (a) => (ctx.inks[a] ||= page.node.newExtGState('QPInk', doc.context.register(doc.context.obj({ Type: 'ExtGState', ca: a, CA: a, BM: 'Multiply' })))),
       inks: {},
-      fontFor: (it) => {                     // [resource name, font, character set] for a text item
-        const k = fkOf.get(it);
-        if (!k || !fonts[k]) return [ctx.fontName(), font, charset];
-        return [(ctx.fnames[k] ||= page.node.newFontDictionary('QPF', fonts[k].ref)), fonts[k], fontSets[k]];
+      fontFor: (it, r) => {                  // [resource name, font, character set, font details] for a text item (one style of it)
+        const v = r && runFonts.get(it)?.[runKey(r)], src = v || it, k = fkOf.get(src);
+        if (!k || !fonts[k]) return [ctx.fontName(), font, charset, null];
+        return [(ctx.fnames[k] ||= page.node.newFontDictionary('QPF', fonts[k].ref)), fonts[k], fontSets[k], src.font];
       },
       fnames: {},
       hlState: () => (hl ||= page.node.newExtGState('QPHL', doc.context.register(doc.context.obj({ Type: 'ExtGState', ca: 0.5, CA: 0.5, BM: 'Multiply' })))),

@@ -28,7 +28,7 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
   await p.keyboard.press('d');
   const edit = async (x, y, from, to) => {
     await p.mouse.move(...at(x, y)); await p.waitForTimeout(150); await p.mouse.click(...at(x, y)); await p.waitForTimeout(400);
-    const ta = p.locator('textarea.editor'); const v = await ta.inputValue();
+    const ta = p.locator('.editor'); const v = await ta.evaluate((e) => e.value ?? e.textContent);
     await ta.fill(v.replace(from, to)); await p.keyboard.press('Escape'); await p.waitForTimeout(200);
   };
   await edit(100, 96, '1,250.00', '1,375.50');
