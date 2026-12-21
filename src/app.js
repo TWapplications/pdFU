@@ -5294,7 +5294,7 @@ window.addEventListener('keydown', (e) => {
   if (FORM.on && !document.querySelector('dialog[open]') && formKey(e, typing)) return;
   if (mod && !document.querySelector('dialog[open]')) {
     if (k === 'f' || k === 'g') { e.preventDefault(); k === 'f' ? openFind() : findStep(e.shiftKey ? -1 : 1); return; }
-    if (k === 's') { e.preventDefault(); e.shiftKey ? saveAs() : save(); return; }
+    if (k === 's') { e.preventDefault(); e.altKey ? saveAll() : e.shiftKey ? saveAs() : save(); return; }
     if (k === 'o') { e.preventDefault(); openDialog(); return; }
     if (!typing && S.pdf && fmtKey(e)) return;
     if (k === 'b' && !typing && !S.editor && S.pdf) { e.preventDefault(); addBookmark(); return; }
@@ -10710,6 +10710,7 @@ function updateFileSwitcher() {             // the file tabs
            `<span class="nm"><span class="h">${esc(base.slice(0, cut))}</span><span class="t">${esc(base.slice(cut))}</span></span>` +
            `<button class="x" data-close="${i}" title="Close this file (middle-click a tab also closes it)">×</button></div>`;
   }).join('') + '</div>' + `<button class="add" id="tab-add" title="Open more PDFs here, next to these (you can select several)">+</button>` +
+    (unsavedTabs().length > 1 ? `<button class="saveall" id="tab-saveall" title="Save every file with unsaved changes, one after another (Ctrl+Alt+S)">Save all (${unsavedTabs().length})</button>` : '') +
     (n > 1 ? `<span class="count">${S.listIdx + 1} of ${n} · Ctrl+PgUp/PgDn</span>` : '');
   const cur = el.querySelector('.tab.cur'), list = $('#tablist');
   if (cur) {                                   // keep the current tab in view (without scrolling the page)
@@ -10717,6 +10718,27 @@ function updateFileSwitcher() {             // the file tabs
     if (l < list.scrollLeft) list.scrollLeft = l - 20;
     else if (l + cur.offsetWidth > list.scrollLeft + list.clientWidth) list.scrollLeft = l + cur.offsetWidth - list.clientWidth + 20;
   }
+}
+// the tabs with unsaved changes (the one showing, and others kept aside)
+const unsavedTabs = () => S.list.map((e, i) => i).filter((i) => (i === S.listIdx ? S.dirty : !!S.list[i].stash));
+// Save all: each file with unsaved changes in turn, then back to the one you were on. A file never saved before
+// asks where (Save as); stops if one isn't saved (cancelled or not allowed)
+async function saveAll() {
+  if (S.editor) commitEditor();
+  const todo = unsavedTabs();
+  if (!todo.length) { status('Nothing to save: every file is saved.', 4000); return; }
+  const back = S.listIdx;
+  let done = 0;
+  for (const i of todo) {
+    if (i !== S.listIdx) { await openEntry(i); if (S.listIdx !== i) break; }
+    await save();
+    if (S.dirty) break;
+    done++;
+  }
+  const left = unsavedTabs().length;
+  if (!left && back !== S.listIdx && S.list[back]) await openEntry(back);
+  if (left) status(`Saved ${done} of ${todo.length} files. ${S.fileName} isn't saved: Save all again for the rest.`, 9000);
+  else toast('✓ All saved', `${done} file${done === 1 ? '' : 's'}`);
 }
 async function closeListFile(i) {
   const e = S.list[i];
@@ -10759,6 +10781,7 @@ function closeDocument() {                    // the last tab was closed: back t
 }
 $('#tabs').addEventListener('click', (e) => {
   if (e.target.closest('#tab-add')) { addDialog(); return; }
+  if (e.target.closest('#tab-saveall')) { saveAll(); return; }
   const x = e.target.closest('[data-close]');
   if (x) { closeListFile(+x.dataset.close); return; }
   const t = e.target.closest('.tab');

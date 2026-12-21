@@ -657,6 +657,9 @@ body.dragover #viewer::after { content: "Drop the PDF to open it"; position: abs
 #tabs .add { flex: none; align-self: center; width: 28px; height: 26px; margin: 0 4px 3px; border: 1px solid #3a404a; border-radius: 7px; background: #2a2f37;
              color: var(--bar-fg); font-size: 18px; line-height: 1; cursor: pointer; padding: 0; }
 #tabs .add:hover { background: var(--accent); border-color: var(--accent); color: #fff; }
+#tabs .saveall { flex: none; align-self: center; height: 26px; margin: 0 4px 3px; padding: 0 10px; border: 1px solid var(--accent); border-radius: 7px; background: transparent;
+  color: var(--bar-fg); font: inherit; font-size: 12.5px; cursor: pointer; white-space: nowrap; }
+#tabs .saveall:hover { background: var(--accent); color: #fff; }
 #tabs .count { flex: none; align-self: center; color: #7f8896; font-size: 11.5px; padding: 0 10px 4px 4px; white-space: nowrap; }
 
 
@@ -1413,7 +1416,7 @@ html.light #viewer, html.light #thumbs, html.light #bm-tree, html.light #notes-l
     <tr><td>Signed PDFs</td><td>A PDF with a digital signature (certificate) shows 🔏 at the bottom right. Save asks first, because saving over it makes the signature show as invalid: Save as a copy keeps the signed original untouched</td></tr>
     <tr><td>Recovery</td><td>Unsaved changes are kept safe in this browser as you work. If <span class="bname">Edge</span> closes, crashes or the computer restarts before you save, pdFU offers them back the next time it opens</td></tr>
     <tr><td>Ctrl+Z / Ctrl+Y</td><td>Undo / redo</td></tr>
-    <tr><td>Ctrl+S</td><td>Save. Ctrl+Shift+S = Save as, Ctrl+O = Open, Ctrl+P = Print. ⚙ Settings has Quick saving folders (no "Save changes?" question)</td></tr>
+    <tr><td>Ctrl+S</td><td>Save. Ctrl+Shift+S = Save as, Ctrl+Alt+S = Save all (every tab with changes), Ctrl+O = Open, Ctrl+P = Print. ⚙ Settings has Quick saving folders (no "Save changes?" question)</td></tr>
   </table>
   <div class="row about"><span><b>pdFU</b> · PDF editing. Fast. Free. For <u>U</u>.<br>Version {{RELEASE}}<span class="build">{{BUILD}}</span><br>© 2026 Taylor White. All rights reserved.</span>
     <span class="grow"></span><button class="primary" id="help-close">Close</button></div>
