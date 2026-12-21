@@ -2356,6 +2356,13 @@ const STD_FACES = { Helvetica: ['Helvetica', 'Helvetica-Bold', 'Helvetica-Obliqu
                     Times: ['Times-Roman', 'Times-Bold', 'Times-Italic', 'Times-BoldItalic'],
                     Courier: ['Courier', 'Courier-Bold', 'Courier-Oblique', 'Courier-BoldOblique'] };
 const stdFace = (f) => STD_FACES[f.std || 'Helvetica'][(f.bold ? 1 : 0) + (f.italic ? 2 : 0)];
+let spaceCtx = null;
+function spaceWidth(p) {                         // how wide one space is in this text's font (a close stand-in)
+  spaceCtx ||= document.createElement('canvas').getContext('2d');
+  const fam = /mono|courier/i.test(p.family + p.fontName) ? 'Courier New, monospace' : /serif/i.test(p.family) && !/sans/i.test(p.family) ? 'Times New Roman, serif' : 'Arial, Helvetica, sans-serif';
+  spaceCtx.font = `100px ${fam}`;
+  return (spaceCtx.measureText(' ').width / 100) * p.size || p.size * 0.278;
+}
 function pageRuns(pg) {
   return (pg.runsP ||= (async () => {
     const tc = await pg.proxy.getTextContent(), U = S.pdfjs.Util, parts = [];
@@ -2382,7 +2389,8 @@ function pageRuns(pg) {
         const end = run && run.x + run.w, gap = run ? p.x - end : 0;
         if (run && gap < p.size * 1.2 && gap > -p.size && Math.max(p.size, run.size) / Math.min(p.size, run.size) < 1.3 &&
             p.fontName === run.parts[run.parts.length - 1].fontName) {          // a change of font (e.g. a bold label) starts a new piece
-          if (gap > 0.18 * p.size && !/\s$/.test(run.text) && !/^\s/.test(p.str)) run.text += ' ';
+          // a gap is one or more spaces (PDFs keep several spaces as one wide gap): as many as fit, at least one
+          if (gap > 0.18 * p.size && !/\s$/.test(run.text) && !/^\s/.test(p.str)) run.text += ' '.repeat(Math.max(1, Math.round(gap / spaceWidth(p))));
           run.text += p.str; run.w = Math.max(run.w, p.x + p.w - run.x); run.parts.push(p); run.size = Math.max(run.size, p.size);
         } else runs.push(run = { text: p.str, x: p.x, w: p.w, base: p.base, size: p.size, parts: [p] });
       }
