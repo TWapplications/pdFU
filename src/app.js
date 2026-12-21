@@ -10584,6 +10584,23 @@ function buildToolbar() {
   buildZoomMenu();
   $('#b-loupe').onclick = () => setLoupe(!LOUPE.on);
   $('#b-help').onclick = () => $('#help').showModal(); $('#help-close').onclick = () => $('#help').close();
+  // Help: a page each for Shortcuts, How to and Features; the search box looks through all of them
+  const helpPane = (k) => { for (const el of document.querySelectorAll('#help [data-pane]')) el.classList.toggle('on', el.dataset.pane === k); $('#help .set-main').scrollTop = 0; };
+  const helpSearch = () => {
+    const q = $('#help-q').value.trim().toLowerCase(), dlg = $('#help');
+    dlg.classList.toggle('searching', !!q);
+    let any = false;
+    for (const it of dlg.querySelectorAll('.h-item')) {
+      const hit = !q || it.textContent.toLowerCase().includes(q);
+      it.classList.toggle('h-hide', !hit); any = any || (!!q && hit);
+      if (it.tagName === 'DETAILS') it.open = !!q && hit;
+    }
+    for (const g of dlg.querySelectorAll('.h-grp, .set-pane')) g.classList.toggle('h-hide', !!q && !g.querySelector('.h-item:not(.h-hide)'));
+    dlg.classList.toggle('nothing', !!q && !any);
+  };
+  $('#help .set-nav').addEventListener('click', (e) => { const t = e.target.closest('.set-tab'); if (t) { $('#help-q').value = ''; helpSearch(); helpPane(t.dataset.pane); } });
+  $('#help-q').addEventListener('input', helpSearch);
+  helpPane('keys');
 }
 
 
