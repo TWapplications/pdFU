@@ -16,7 +16,7 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
   await ctx.addInitScript(() => { delete window.showOpenFilePicker; delete window.showSaveFilePicker; delete window.showDirectoryPicker; });
   await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: (process.env.QP_URL || 'http://127.0.0.1:8125') + '' });
   const p = await ctx.newPage();
-  const errs = []; p.on('pageerror', (e) => errs.push(String(e.stack || e))); p.on('dialog', (d) => { errs.push('dialog: ' + d.message().slice(0, 100)); d.accept(); });
+  const errs = []; p.on('pageerror', (e) => errs.push(String(e.stack || e))); const msgs = []; p.on('dialog', (d) => { msgs.push(d.message()); errs.push('dialog: ' + d.message().slice(0, 100)); d.accept(); });
   await require('./qpmsg')(p); await p.goto((process.env.QP_URL || 'http://127.0.0.1:8125') + '/'); await p.waitForFunction(() => window.QuickPDF);
   await p.evaluate(() => QuickPDF.setZoom(1));
   await p.setInputFiles('#file-input', SP + 'edittest.pdf'); await p.waitForTimeout(1500);
@@ -59,6 +59,16 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
   check(!t.includes('4417'), 'redacted copy: the account number is really gone', t.match(/Account.*$/m)?.[0]);
   check(!t.includes('Jordan Smith') && !t.includes('1,250.00'), 'redacted copy: replaced words not in it either');
   check(verify(red).qpdf_problems.length === 0, 'redacted copy: qpdf no problems');
+  check(errs.some((e) => /dialog: Save redacted copy/.test(e)), 'Save redacted copy asks first (with the OCR tick box)');
+  check(/Taylor Quinn/.test(t) && /Invoice/.test(t), 'redacted copy: OCR made the visible words searchable again', t.replace(/\s+/g, ' ').slice(0, 120));
+  check(!/Jordan|1,250/.test(t), 'redacted copy: OCR did not bring back covered or replaced words');
+  await p.waitForTimeout(300);
+  check(msgs.some((m) => /Redacted copy saved/.test(m) && /OCR read \d+ visible word/.test(m)), 'the saved message says OCR read the visible words');
+  await p.evaluate(() => localStorage.setItem('quickpdf-redact-ocr', 'false'));       // the tick box remembers: off this time
+  const red2 = await dl(() => p.evaluate(() => document.querySelector('#b-redacted').click()), C + 'edit_red_noocr.pdf');
+  await p.waitForTimeout(1500);
+  check(!/Taylor Quinn/.test(text(red2)), 'with the tick box off, the flat page has no text');
+  await p.evaluate(() => localStorage.removeItem('quickpdf-redact-ocr'));
 
   console.log('== export text (with the redact mark still on the page)');
   await p.keyboard.press('Escape');
@@ -86,7 +96,7 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
   const png = await dl(() => p.click('#ex-save'), C + 'edit_export.png');
   console.log('   png bytes', fs.statSync(png).size);
   fs.copyFileSync(png, C + 'edit_export_nomarks.png');
-  const bad = errs.filter((e) => !/Redacted copy saved/.test(e));
+  const bad = errs.filter((e) => !/Redacted copy saved|dialog: Save redacted copy/.test(e));
   check(bad.length === 0, 'no script errors or unexpected pop-ups', bad.join(' | ').slice(0, 300));
   console.log(fails.length ? `\n${fails.length} FAILED: ${fails.join('; ')}` : '\nALL PASSED');
   await b.close();

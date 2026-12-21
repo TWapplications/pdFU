@@ -203,6 +203,11 @@ select.sig { background: #1d2026; color: var(--bar-fg); border: 1px solid var(--
                       border: 1px solid #ccd3de; border-radius: 8px; outline: none; }
 #dlg-msg #msg-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px #436cc033; }
 #dlg-msg.has-input #msg-input { display: block; }
+#dlg-msg .m-check { display: none; margin: 14px 0 0; padding: 10px 12px; gap: 10px; align-items: flex-start; background: #f1f5fd; border: 1px solid #d9e3f6; border-radius: 10px; cursor: pointer; }
+#dlg-msg.has-check .m-check { display: flex; }
+#dlg-msg .m-check input { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--accent); cursor: pointer; }
+#dlg-msg .m-check b { display: block; font-size: 14px; font-weight: 600; color: #1d2128; }
+#dlg-msg .m-check span span { display: block; margin-top: 2px; font-size: 12.5px; line-height: 1.45; color: #5d6574; }
 #dlg-msg .row { margin-top: 16px; }
 #dlg-msg .row button { border-radius: 8px; padding: 7px 16px; font-weight: 500; }
 #dlg-msg .row button:focus-visible { outline: 3px solid #436cc055; outline-offset: 1px; }
@@ -908,7 +913,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
     <button class="btn" id="b-open" title="Open a PDF (Ctrl+O)">Open</button>
     <button class="btn" id="b-save" title="Save (Ctrl+S)">Save</button>
     <button class="btn" id="b-saveas" title="Save as a new file (Ctrl+Shift+S)">Save as</button>
-    <button class="btn" id="b-redacted" style="display:none" title="Save a copy where everything under Whiteout/Redact boxes is gone for good: pages with a box are flattened into pictures (run OCR on the copy to search them again); other pages keep their text">Save redacted…</button>
+    <button class="btn" id="b-redacted" style="display:none" title="Save a copy where everything under Whiteout/Redact boxes is gone for good: pages with a box are flattened into pictures (OCR can make them searchable again); other pages keep their text">Save redacted…</button>
     <button class="btn" id="b-print" title="Open a print-ready copy (Ctrl+P)">Print</button>
     <button class="btn" id="b-pages" title="Pages: put pages in order, add blank pages or pages from other PDFs, turn or remove pages">Pages</button>
     <button class="btn" id="b-form" title="Prepare form: add fill-in fields (text boxes, tick boxes, lists, dates, signature boxes) or change the ones there">Form</button>
@@ -1307,6 +1312,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
   <div class="m-head"><span class="m-ico" aria-hidden="true"></span><h2 id="msg-title"></h2></div>
   <div class="m-text" id="msg-text"></div>
   <input id="msg-input" type="text" autocomplete="off" spellcheck="false" aria-labelledby="msg-title">
+  <label class="m-check"><input type="checkbox" id="msg-check"><span id="msg-check-text"></span></label>
   <div class="row"><span class="grow"></span><button id="msg-cancel">Cancel</button><button class="primary" id="msg-ok">OK</button></div>
 </dialog>
 <dialog id="dlg-redact">

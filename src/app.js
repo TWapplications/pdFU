@@ -252,16 +252,17 @@ function msgParts(text) {
   }).join('');
   return { title, body };
 }
-function msgBox({ text, kind, ok = 'OK', cancel = null, input = null }) {
+function msgBox({ text, kind, ok = 'OK', cancel = null, input = null, check = null }) {
   const run = () => new Promise((done) => {
     const d = $('#dlg-msg'), { title, body } = msgParts(text);
     kind ||= msgKind(title);
-    d.className = 'k-' + kind + (cancel ? ' has-cancel' : '') + (input !== null ? ' has-input' : '');
+    d.className = 'k-' + kind + (cancel ? ' has-cancel' : '') + (input !== null ? ' has-input' : '') + (check ? ' has-check' : '');
     d.querySelector('.m-ico').innerHTML = MSG_ICONS[kind] || 'i';
     $('#msg-title').textContent = title; $('#msg-text').innerHTML = body;
     $('#msg-ok').textContent = ok; $('#msg-cancel').textContent = cancel || 'Cancel';
     const inp = $('#msg-input'); inp.value = input ?? '';
-    const finish = (yes) => { d.onclose = null; d.oncancel = null; if (d.open) d.close(); done(yes ? { ok: true, value: inp.value } : { ok: false, value: null }); };
+    $('#msg-check').checked = !!check?.on; $('#msg-check-text').innerHTML = check ? check.label : '';
+    const finish = (yes) => { d.onclose = null; d.oncancel = null; if (d.open) d.close(); done(yes ? { ok: true, value: inp.value, checked: $('#msg-check').checked } : { ok: false, value: null }); };
     $('#msg-ok').onclick = () => finish(true);
     $('#msg-cancel').onclick = () => finish(false);
     inp.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); finish(true); } };
@@ -4449,6 +4450,17 @@ async function saveAs(redacted = false) {
   const suggested = redacted ? `${base} (redacted).pdf` : `${base}.pdf`;
   if (S.editor) commitEditor();
   if (!redacted && !(await redactGate())) return;
+  const flat = redacted ? [...new Set(S.items.filter((i) => i.kind === 'whiteout' || i.kind === 'redact' || i.cover).map((i) => i.page))].sort((a, b) => a - b) : [];
+  let ocr = false, ocrOut = null, ocrErr = null;
+  if (redacted) {
+    const one = flat.length === 1, nums = flat.map((i) => i + 1), pages = one ? 'Page ' + nums[0] : 'Pages ' + nums.slice(0, -1).join(', ') + ' and ' + nums.at(-1);
+    const r = await msgBox({ kind: 'info', ok: 'Save copy', cancel: 'Cancel',
+      text: `Save redacted copy\n\nA separate copy with everything under the boxes gone for good. Your working file stays as it is.\n\n` +
+        `• ${pages} ${one ? 'becomes a flat picture' : 'become flat pictures'}, so ${one ? 'its' : 'their'} words can't be selected or edited\n• Other pages keep their real text`,
+      check: { on: loadJson(REDACT_OCR_KEY, true), label: `<b>Make ${one ? 'the flat page' : 'the flat pages'} searchable (OCR)</b><span>Reads the words you can see, so Find and copy work again. What's under the boxes is gone and can't be read back</span>` } });
+    if (!r.ok) return;
+    ocr = r.checked; localStorage.setItem(REDACT_OCR_KEY, JSON.stringify(ocr));
+  }
   if (!(await lockAllows('save'))) return;
   let handle = null;
   if (window.showSaveFilePicker) {
@@ -4457,17 +4469,29 @@ async function saveAs(redacted = false) {
     } catch (e) { if (e.name === 'AbortError') return; handle = null; }
   }
   const ok = await writeOut(async () => {
-    const bytes = await protect(await buildPdf({ redacted }));
+    let bytes = await buildPdf({ redacted });
+    if (ocr) {
+      try {
+        ocrOut = await ocrRedacted(bytes, flat, (k, pi) => busy(true, `Reading page ${pi + 1} for search` + (flat.length > 1 ? ` (${k + 1} of ${flat.length})` : '') + '…'));
+        bytes = ocrOut.bytes;
+      } catch (e) { console.error(e); ocrErr = e; ocrStop(); }
+      busy(true, 'Saving…');
+    }
+    bytes = await protect(bytes);
     if (handle) { await writeFile(handle, bytes); return handle.name; }
     download(bytes, suggested);
     return suggested + ' (to your Downloads folder)';
   }, !redacted);
   if (ok && handle && !redacted) { S.fileHandle = handle; S.fileName = handle.name; S.signedOk = true; updateTitle(); markListSaved(); }   // the copy's signature is already broken: don't ask again
   if (ok && redacted) {
-    const pg = [...new Set(S.items.filter((i) => i.kind === 'whiteout' || i.kind === 'redact' || i.cover).map((i) => i.page + 1))].sort((a, b) => a - b);
+    const pg = flat.map((i) => i + 1), one = pg.length === 1;
+    const words = !ocr ? `${one ? 'Its' : 'Their'} words can't be selected or edited. Run OCR on the copy to make them searchable again`
+      : ocrErr ? `OCR didn't work this time, so ${one ? 'its' : 'their'} words can't be searched yet. Open the copy and use OCR (top bar) to try again`
+      : !ocrOut?.words ? `OCR found no words to read on ${one ? 'it' : 'them'}`
+      : `OCR read ${ocrOut.words} visible word${ocrOut.words === 1 ? '' : 's'} on ${one ? 'it' : 'them'}, so Find and copy work. Check names and numbers that matter: OCR can misread`;
     say(`Redacted copy saved\n\nWhatever was under the boxes is gone for good. It can't be searched, copied or uncovered, in pdFU or anywhere else.\n\n` +
-      `• ${pg.length === 1 ? 'Page ' + pg[0] + ' is' : 'Pages ' + pg.join(', ') + ' are'} now a flat picture: the page, your markups and the boxes merged into one layer\n` +
-      `• ${pg.length === 1 ? 'Its' : 'Their'} words can't be selected or edited. Run OCR on the copy to make them searchable again\n` +
+      `• ${pg.length === 1 ? 'Page ' + pg[0] + ' is' : 'Pages ' + pg.slice(0, -1).join(', ') + ' and ' + pg.at(-1) + ' are'} now a flat picture: the page, your markups and the boxes merged into one layer\n` +
+      `• ${words}\n` +
       `• Other pages keep their real text\n` +
       `• Comments (sticky notes) are left out, and your working file is unchanged`, 'ok');
   }
@@ -5463,6 +5487,7 @@ async function restoreDocState(entry, pushTo) {
 // Tesseract reads a picture of each page (in a worker, on this computer) and the words go into the PDF as
 // invisible text lying exactly over the printed ones, as Adobe's "Recognize text" does: the page looks the
 // same, but Find, selecting, copying and Edit text work. It becomes part of the file (Ctrl+Z takes it out).
+const REDACT_OCR_KEY = 'quickpdf-redact-ocr';
 const OCR = { worker: null, ready: null, jobs: new Map(), next: 1, running: false, cancel: false };
 const OCR_MIN_CHARS = 10;                  // fewer letters than this on a page: it counts as a scan with no text yet
 function ocrWorker() {
@@ -5497,8 +5522,8 @@ function ocrStop(err = new Error('cancelled')) {    // a page can't be interrupt
 }
 async function pageLetters(pi) { return (await pageFindText(pi)).s.replace(/\s/g, '').length; }
 // a picture of page pi for the reader: 300 dpi, page furniture (fields, comments) left out, turned by rot
-async function ocrPicture(pi, rot, dpi = 300) {
-  const page = S.pages[pi].proxy;
+async function ocrPicture(pi, rot, dpi = 300) {       // pi: a page number here, or a page of another PDF
+  const page = typeof pi === 'number' ? S.pages[pi].proxy : pi;
   const one = page.getViewport({ scale: 1 });
   const scale = (dpi / 72) * Math.min(1, 6000 / (Math.max(one.width, one.height) * dpi / 72), Math.sqrt(36e6 / (one.width * one.height * (dpi / 72) ** 2)));
   const vp = page.getViewport({ scale, rotation: (page.rotate + rot) % 360 });
@@ -5608,6 +5633,24 @@ async function ocrWrite(bytes, results) {
   }
   if (!words) return { words: 0 };
   return { words, bytes: await doc.save({ useObjectStreams: false }) };
+}
+// The redacted copy's flat pages, read with OCR so Find and copy work on them again. It reads the
+// picture, where the boxes are already solid: the covered words can't come back.
+async function ocrRedacted(bytes, list, show) {
+  if (!list.length || OCR.running) return { words: 0, bytes };
+  const pdf = await S.pdfjs.getDocument(docParams(bytes.slice())).promise;
+  Object.assign(OCR, { running: true, cancel: false });
+  try {
+    await ocrWorker();
+    const results = new Map();
+    for (let k = 0; k < list.length; k++) {
+      show(k, list[k]);
+      const r = await ocrPage(await pdf.getPage(list[k] + 1));
+      if (r) results.set(list[k], r);
+    }
+    const out = await ocrWrite(bytes, results);
+    return out.words ? out : { words: 0, bytes };
+  } finally { OCR.running = false; closeDoc(pdf); }
 }
 async function ocrPlan() {                   // how many pages have no text yet
   const scans = [];
@@ -9742,7 +9785,7 @@ function buildToolbar() {
   wireWatermark();
   $('#hide-menu').innerHTML = HIDES.map(([id, label, key]) =>
     `<button data-hide="${id}" title="${esc(TOOL_TIPS[id])}"><span class="ico">${TOOL_ICONS[id]}</span><span class="name">${label}</span><span class="key">${key}</span></button>`).join('') +
-    '<div class="sep"></div><button data-act="redacted" title="Saves a separate copy with everything under the boxes gone for good. Pages with boxes become flat pictures: run OCR on the copy to search them again. Other pages keep their text"><span class="ico"></span><span class="name">Save redacted copy…</span></button>';
+    '<div class="sep"></div><button data-act="redacted" title="Saves a separate copy with everything under the boxes gone for good. Pages with boxes become flat pictures, and OCR can make them searchable again. Other pages keep their text"><span class="ico"></span><span class="name">Save redacted copy…</span></button>';
   $('#hide-menu').onclick = (e) => {
     const b = e.target.closest('button');
     if (!b) return;
