@@ -4953,13 +4953,47 @@ function download(bytes, name) {
 // printer (crisp like Adobe or Word) and turns each sheet to suit its page. Where that viewer is turned off
 // (some IT setups open PDFs in another app), pages go as 300 dpi pictures instead.
 let printFrame = null;
-async function printDoc() {
+// "1-3, 7" → [0, 1, 2, 6] (page indexes), or an error message
+function parsePages(txt, n) {
+  const out = [];
+  for (const part of String(txt).split(/[,;\s]+/).filter(Boolean)) {
+    const m = /^(\d+)(?:\s*[-–]\s*(\d+))?$/.exec(part);
+    if (!m) return `"${part}" isn't a page number or a range like 1-3.`;
+    const a = +m[1], b = m[2] ? +m[2] : a;
+    if (a < 1 || b < 1 || a > n || b > n) return `This file has ${n} page${n === 1 ? '' : 's'}, so ${part} can't be printed.`;
+    for (let i = Math.min(a, b); i <= Math.max(a, b); i++) out.push(i - 1);
+  }
+  return out.length ? out : 'Type the pages to print, for example 3 or 1-3, 7.';
+}
+async function printSome() {
+  if (!S.pdf) return;
+  if (S.editor) commitEditor();
+  const n = S.pages.length;
+  let txt = String(currentPage() + 1), pages;
+  for (;;) {
+    txt = await askText(`Print some pages\n\nWhich pages? For example 3, or 1-3, 7. This file has ${n} page${n === 1 ? '' : 's'}; the one you're on is filled in.`, txt, 'Print');
+    if (txt == null) return;
+    pages = parsePages(txt, n);
+    if (Array.isArray(pages)) break;
+    await msgBox({ text: pages, kind: 'info' });
+  }
+  return printDoc(pages);
+}
+async function printDoc(only = null) {
   if (!S.pdf) return;
   if (S.editor) commitEditor();
   if (!(await lockAllows('print'))) return;
   busy(true, 'Preparing for print…');
   let bytes;
-  try { bytes = await buildPdf({ notes: !!loadJson(PRINT_NOTES_KEY, false) }); }
+  try {
+    bytes = await buildPdf({ notes: !!loadJson(PRINT_NOTES_KEY, false) });
+    if (Array.isArray(only)) {                  // just these pages, in the order asked
+      const P = PDFLib, full = await P.PDFDocument.load(bytes, { updateMetadata: false }), out = await P.PDFDocument.create({ updateMetadata: false });
+      for (const pg of await out.copyPages(full, only)) out.addPage(pg);
+      keepForm(full, out);
+      bytes = await out.save({ useObjectStreams: false });
+    }
+  }
   catch (e) { busy(false); alert('Could not prepare the print copy:\n' + e.message); return; }
   if (navigator.pdfViewerEnabled && !window.QP_PRINT_PICTURES) {
     try { await printWithViewer(bytes); return; } catch (e) { console.warn('PDF viewer print failed, printing pictures', e); }
@@ -7212,7 +7246,7 @@ function wireHeaderFooter() {
   $('#b-more').onclick = toggleMoreMenu;
   $('#toolmore-menu').onclick = (e) => { const b = e.target.closest('[data-t]'); if (!b) return; closeToolMore(); if (S.pdf) setTool(b.dataset.t); else status('Open a PDF first.', 3000); };
   $('#more-menu').addEventListener('click', (e) => { const b = e.target.closest('[data-fold]'); if (b && !b.disabled) { closeMoreMenu(); $('#' + b.dataset.fold).click(); } });
-  $('#more-menu').onclick = (e) => { const b = e.target.closest('[data-act]'); if (!b) return; closeMoreMenu(); ({ hf: openHeaderFooter, wm: openWatermark, shrink: openShrink, lock: saveLocked, compare: openCompare, export: openExport })[b.dataset.act](); };
+  $('#more-menu').onclick = (e) => { const b = e.target.closest('[data-act]'); if (!b) return; closeMoreMenu(); ({ hf: openHeaderFooter, wm: openWatermark, shrink: openShrink, lock: saveLocked, printsome: printSome, compare: openCompare, export: openExport })[b.dataset.act](); };
   wireCompare();
   $('#hf-form').addEventListener('input', hfRead);
   $('#hf-form').addEventListener('change', hfRead);
