@@ -599,7 +599,7 @@ body.tool-draw .page { cursor: crosshair; }
 #shapes-menu button.on .key { color: #dfe8ff; border-color: #ffffff66; }
 
 /* ---------- empty state ---------- */
-#empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; opacity: 0; visibility: hidden; transition: opacity .15s; }
+#empty { position: absolute; inset: 0; display: flex; align-items: safe center; justify-content: center; overflow: auto; padding: 16px 0; opacity: 0; visibility: hidden; transition: opacity .15s; }
 #empty.show { opacity: 1; visibility: visible; }
 #empty .card { background: #fff; border-radius: 14px; padding: 36px 48px; text-align: center; box-shadow: 0 8px 30px #0005; max-width: 580px; }
 #empty .brand { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 0 0 12px; }
@@ -611,6 +611,21 @@ body.tool-draw .page { cursor: crosshair; }
 #empty p { color: #555; margin: 6px 0 18px; }
 #empty .big { background: var(--accent); color: #fff; border: 0; border-radius: 8px; padding: 11px 26px; font-size: 15px; cursor: pointer; }
 #empty .hint { font-size: 12px; color: #888; margin-top: 16px; }
+#recent { text-align: left; margin-top: 4px; }
+#recent .rc-head { display: flex; align-items: baseline; justify-content: space-between; margin: 18px 2px 6px; font-size: 12px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; color: #6b7280; }
+#recent .rc-clear { background: none; border: 0; color: #6b7280; font-size: 12px; cursor: pointer; text-transform: none; letter-spacing: 0; padding: 0; }
+#recent .rc-clear:hover { color: var(--accent); text-decoration: underline; }
+#recent .rc-row { display: flex; align-items: center; gap: 9px; padding: 6px 8px; border-radius: 7px; cursor: pointer; }
+#recent .rc-row:hover { background: #eceef1; }
+#recent .rc-ico { font-size: 14px; }
+#recent .rc-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #1f2937; font-size: 14px; }
+#recent .rc-when { color: #8a919c; font-size: 12px; white-space: nowrap; }
+#recent .rc-x { visibility: hidden; width: 22px; height: 22px; border: 0; border-radius: 5px; background: none; color: #6b7280; font-size: 16px; line-height: 1; cursor: pointer; }
+#recent .rc-row:hover .rc-x { visibility: visible; }
+#recent .rc-x:hover { background: #dde3ec; color: #111; }
+#recent .rc-folders { display: flex; flex-wrap: wrap; gap: 6px; }
+#recent .rc-folder { border: 1px solid #d3d8df; background: #f7f8fa; color: #1f2937; border-radius: 7px; padding: 5px 10px; font: inherit; font-size: 13px; cursor: pointer; }
+#recent .rc-folder:hover { border-color: var(--accent); background: #eceef1; }
 body.dragover #viewer::after { content: "Drop the PDF to open it"; position: absolute; inset: 10px; border: 3px dashed #fff;
    border-radius: 14px; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 22px; background: #0004; }
 
@@ -653,6 +668,8 @@ body.dragover #viewer::after { content: "Drop the PDF to open it"; position: abs
 #org-count { color: var(--bar-dim); margin-right: 6px; white-space: nowrap; }
 #org-bar .sep { width: 1px; align-self: stretch; background: var(--line); margin: 2px 6px; }
 #org-bar .grow { flex: 1; }
+@media (max-width: 1200px) { #org-bar .org-zoom { display: none; } }        /* narrow windows: one row still */
+@media (max-width: 1060px) { #org-bar .nw { display: none; } }
 #org-bar .primary-btn { background: var(--accent); color: #fff; padding: 5px 16px; font-weight: 600; }
 #org-bar .primary-btn:hover { filter: brightness(1.1); background: var(--accent); }
 .org-zoom { display: inline-flex; align-items: center; gap: 5px; color: var(--bar-dim); margin-right: 10px; font-size: 14px; }
@@ -957,6 +974,12 @@ html.light { --bg: #dfe1e5; }
 html.dark #empty .card { background: #31353c; border: 1px solid #ffffff26; box-shadow: 0 10px 34px #0009; }
 html.dark #empty h1 { color: #7fa1e6; } html.dark #empty .slogan { color: #b4c8ee; }
 html.dark #empty p { color: #d3d7de; } html.dark #empty .hint { color: #aab0ba; }
+html.dark #recent .rc-head, html.dark #recent .rc-clear, html.dark #recent .rc-x { color: #9aa1ab; }
+html.dark #recent .rc-name, html.dark #recent .rc-folder { color: #e3e6ea; }
+html.dark #recent .rc-when { color: #8d949e; }
+html.dark #recent .rc-row:hover, html.dark #recent .rc-folder:hover { background: #3d424a; }
+html.dark #recent .rc-x:hover { background: #4a505a; color: #fff; }
+html.dark #recent .rc-folder { background: #3a3f47; border-color: #4a505a; }
 /* light: the style bar's boxes white like Word's, and their open lists too (Edge colours a list from its box) */
 html.light #i-font, html.light #i-dash, html.light #i-size, html.light #i-width, html.light #i-radius, html.light #i-mark { background: #fff; color: #1b1e23; border-color: #c4c9d1; color-scheme: light; }
 html.light #i-font option, html.light #i-font optgroup, html.light #i-dash option { background: #fff; color: #1b1e23; }
@@ -1061,6 +1084,7 @@ html.light #viewer, html.light #thumbs, html.light #bm-tree, html.light #notes-l
       <p>Everything stays on this computer. Nothing is uploaded.</p>
       <button class="big" id="b-open2">Open a PDF</button>
       <div class="hint">…or drag a PDF onto this window. &nbsp;Press <b>?</b> for shortcuts.</div>
+      <div id="recent"></div>
     </div>
   </div>
 </div>
@@ -1124,11 +1148,12 @@ html.light #viewer, html.light #thumbs, html.light #bm-tree, html.light #notes-l
     <b>Pages</b><span id="org-count"></span>
     <span class="sep"></span>
     <button class="btn" id="org-blank" title="Add a blank page after the selected page (or at the end)">+ Blank page</button>
-    <button class="btn" id="org-insert" title="Add the pages of other PDFs after the selected page (Ctrl+O). You can also drag PDFs from Explorer onto the pages">+ Pages from PDF…</button>
-    <button class="btn" id="org-dup" title="Duplicate the selected pages (Ctrl+D)">⧉ Duplicate</button>
-    <button class="btn" id="org-rl" title="Turn the selected pages left ([)">↺ Left</button>
-    <button class="btn" id="org-rr" title="Turn the selected pages right (])">↻ Right</button>
-    <button class="btn" id="org-del" title="Remove the selected pages (Del)">🗑 Remove</button>
+    <button class="btn" id="org-insert" title="Add the pages of other PDFs after the selected page (Ctrl+O). You can also drag PDFs from Explorer onto the pages">+ <span class="nw">Pages from </span>PDF…</button>
+    <button class="btn" id="org-dup" title="Duplicate the selected pages (Ctrl+D)">⧉<span class="nw"> Duplicate</span></button>
+    <button class="btn" id="org-rl" title="Turn the selected pages left ([)">↺<span class="nw"> Left</span></button>
+    <button class="btn" id="org-rr" title="Turn the selected pages right (])">↻<span class="nw"> Right</span></button>
+    <button class="btn" id="org-del" title="Remove the selected pages (Del)">🗑<span class="nw"> Remove</span></button>
+    <button class="btn" id="org-extract" title="Save the selected pages as a new PDF of their own, with your markups. This file stays as it is">⇩ Save as new PDF…</button>
     <span class="sep"></span>
     <button class="btn icon" id="org-undo" title="Undo (Ctrl+Z)">↶</button><button class="btn icon" id="org-redo" title="Redo (Ctrl+Y)">↷</button>
     <span class="grow"></span>

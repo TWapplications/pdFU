@@ -756,6 +756,7 @@ async function openFile(file, handle = null) {
     if (token !== S.docToken) { closeDoc(pdf); return false; }
     if (S.pdf) closeDoc(S.pdf);
     if (NOTE) closeNote(true);
+    rememberRecent(handle);
     Object.assign(S, { pdf, baseBytes: bytes, fileName: file.name, fileHandle: handle, items, hf, wm, others, undo: [], redo: [],
                        dirty: false, selected: new Set(), lock: lock && { ...lock, plain: bytes }, bm, bmTouched: false });
     bmSel = bmCur = null;
@@ -4402,8 +4403,8 @@ function askSigned() {                       // 'copy', 'over' or 'cancel'
 const IDB_NAME = 'quickpdf', IDB_STORE = 'folders';
 function idb() {
   return new Promise((ok, fail) => {
-    const r = indexedDB.open(IDB_NAME, 2);
-    r.onupgradeneeded = () => { for (const st of [IDB_STORE, 'drafts', 'draftbytes']) if (!r.result.objectStoreNames.contains(st)) r.result.createObjectStore(st); };
+    const r = indexedDB.open(IDB_NAME, 3);
+    r.onupgradeneeded = () => { for (const st of [IDB_STORE, 'drafts', 'draftbytes', 'recent']) if (!r.result.objectStoreNames.contains(st)) r.result.createObjectStore(st); };
     r.onsuccess = () => ok(r.result);
     r.onerror = () => fail(r.error);
   });
@@ -4492,6 +4493,80 @@ $('#folders-add').onclick = async () => {
 $('#folders-once').onclick = () => closeFolders('once');
 $('#folders-close').onclick = () => closeFolders($('#dlg-folders').classList.contains('from-save') ? 'cancel' : 'close');
 $('#dlg-folders').addEventListener('cancel', () => setTimeout(() => closeFolders('cancel'), 0));
+/* ---------- Recent files: the start screen lists them, one click to open again ---------- */
+// Edge keeps a link to each file opened through its Open dialog, Explorer or a drag (not the file itself), so it
+// can be opened again; Edge may ask once to allow it. Also the quick saving folders, to open a file from one.
+const RECENT_MAX = 12;
+async function recentList() {
+  try { return (await idbTx(['recent'], 'readonly', (tx, out) => { const r = tx.objectStore('recent').get('list'); r.onsuccess = () => (out.v = r.result); })).v || []; }
+  catch (e) { return []; }
+}
+const recentSave = (list) => idbTx(['recent'], 'readwrite', (tx) => tx.objectStore('recent').put(list, 'list'));
+let recentChain = Promise.resolve();
+function rememberRecent(handle) { recentChain = recentChain.then(() => rememberRecentNow(handle)); return recentChain; }   // one at a time
+async function rememberRecentNow(handle) {
+  if (!handle || handle.kind !== 'file' || !/\.pdf$/i.test(handle.name)) return;
+  try {
+    const out = [{ handle, name: handle.name, time: Date.now() }];
+    for (const r of await recentList()) {
+      if (out.length >= RECENT_MAX) break;
+      if (!(await r.handle.isSameEntry(handle).catch(() => false))) out.push(r);
+    }
+    await recentSave(out);
+  } catch (e) { console.warn('recent files', e); }
+}
+function agoText(t) {
+  const m = Math.round((Date.now() - t) / 60000);
+  if (m < 1) return 'just now';
+  if (m < 60) return m + ' min ago';
+  const h = Math.round(m / 60);
+  if (h < 24) return h + (h === 1 ? ' hour ago' : ' hours ago');
+  const d = Math.round(h / 24);
+  if (d === 1) return 'yesterday';
+  if (d < 7) return d + ' days ago';
+  return new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: d > 300 ? 'numeric' : undefined });
+}
+async function renderRecent() {
+  const box = $('#recent');
+  if (!box) return;
+  await recentChain;
+  const list = (await recentList()).slice(0, 6), folders = await loadFolders();
+  if (!list.length && !folders.length) { box.innerHTML = ''; return; }
+  box.innerHTML = (list.length ? `<div class="rc-head"><span>Recent files</span><button class="rc-clear" title="Empty this list (the files stay where they are)">Clear</button></div>` +
+    list.map((r, i) => `<div class="rc-row" data-rc="${i}" title="Open ${esc(r.name)}"><span class="rc-ico">📄</span><span class="rc-name">${esc(r.name.replace(/\.pdf$/i, ''))}</span>` +
+      `<span class="rc-when">${agoText(r.time)}</span><button class="rc-x" data-rcx="${i}" title="Take it off this list (the file stays where it is)">×</button></div>`).join('') : '') +
+    (folders.length ? `<div class="rc-head"><span>Open from a quick saving folder</span></div><div class="rc-folders">` +
+      folders.map((f, i) => `<button class="rc-folder" data-rcf="${i}" title="Open a file from ${esc(f.name)}">📁 ${esc(f.name)}</button>`).join('') + '</div>' : '');
+}
+$('#recent')?.addEventListener('click', async (e) => {
+  const x = e.target.closest('[data-rcx]'), row = e.target.closest('[data-rc]'), fo = e.target.closest('[data-rcf]');
+  if (e.target.closest('.rc-clear')) { await recentSave([]); renderRecent(); return; }
+  if (x) { const l = await recentList(); l.splice(+x.dataset.rcx, 1); await recentSave(l); renderRecent(); return; }
+  if (fo) {
+    const dir = (await loadFolders())[+fo.dataset.rcf];
+    if (!dir || !window.showOpenFilePicker) return;
+    try { const hs = await window.showOpenFilePicker({ startIn: dir, multiple: true, types: OPEN_TYPES }); openFiles(hs.map((h) => ({ handle: h, name: h.name }))); }
+    catch (err) { if (err.name !== 'AbortError') console.warn(err); }
+    return;
+  }
+  if (!row) return;
+  const list = await recentList(), r = list[+row.dataset.rc];
+  if (!r) return;
+  try {
+    let ok = (await r.handle.queryPermission?.({ mode: 'read' })) ?? 'granted';
+    if (ok !== 'granted') ok = await r.handle.requestPermission({ mode: 'read' });
+    if (ok !== 'granted') return;
+    await r.handle.getFile();                               // still there?
+  } catch (err) {
+    if (err.name === 'NotFoundError') {
+      list.splice(+row.dataset.rc, 1); await recentSave(list); renderRecent();
+      alert(`${r.name} isn't where it was any more (moved, renamed or deleted), so it was taken off the list.`);
+    } else console.warn(err);
+    return;
+  }
+  openFiles([{ handle: r.handle, name: r.handle.name }]);
+});
+
 /* ---------- Recovery: unsaved work survives Edge closing, a crash or a restart ---------- */
 // While a file has unsaved changes, a copy of the work (the clean PDF, the markups, form answers, header &
 // footer) is kept in this browser's storage, a moment after each change. Saving or discarding removes it.
@@ -4753,6 +4828,7 @@ async function saveAs(redacted = false) {
     download(bytes, suggested);
     return suggested + ' (to your Downloads folder)';
   }, !redacted);
+  if (ok && handle) rememberRecent(handle);
   if (ok && handle && !redacted) { S.fileHandle = handle; S.fileName = handle.name; S.signedOk = true; updateTitle(); markListSaved(); }   // the copy's signature is already broken: don't ask again
   if (ok && redacted) {
     const pg = flat.map((i) => i + 1), one = pg.length === 1;
@@ -5404,8 +5480,40 @@ function markOrgSel() {
 function updateOrgBar() {
   const n = ORG.list.length, s = ORG.sel.size;
   $('#org-count').textContent = `${n} page${n === 1 ? '' : 's'}` + (s ? ` · ${s} selected` : '');
-  $('#org-del').disabled = $('#org-dup').disabled = $('#org-rl').disabled = $('#org-rr').disabled = !s;
+  $('#org-del').disabled = $('#org-dup').disabled = $('#org-rl').disabled = $('#org-rr').disabled = $('#org-extract').disabled = !s;
   $('#org-undo').disabled = !ORG.undo.length; $('#org-redo').disabled = !ORG.redo.length;
+}
+// the selected pages as a new PDF of their own (with markups and form answers); this file is left as it is
+const pageRanges = (nums) => nums.reduce((out, n) => { const l = out.at(-1); if (l && n === l[1] + 1) l[1] = n; else out.push([n, n]); return out; }, [])
+  .map(([a, b]) => (a === b ? '' + a : `${a}-${b}`)).join(', ');
+async function orgSaveSelected() {
+  const nums = [], picked = [];
+  ORG.list.forEach((e, n) => { if (ORG.sel.has(e.id)) { nums.push(n + 1); picked.push(e); } });
+  if (!picked.length) { status('Select the pages first: click one, Ctrl+click or Shift+click for several.', 5000); return; }
+  if (!(await lockAllows('save'))) return;
+  const P = PDFLib, base = (S.fileName || 'document.pdf').replace(/\.pdf$/i, '');
+  const name = `${base} (page${nums.length === 1 ? '' : 's'} ${pageRanges(nums).replace(/, /g, ',')}).pdf`;
+  let bytes;
+  busy(true, 'Making the new PDF…');
+  try {
+    const full = await P.PDFDocument.load(await buildPdf(), { updateMetadata: false }), out = await P.PDFDocument.create({ updateMetadata: false }), ext = new Map();
+    for (const e of picked) {
+      if (e.src === 'blank') { out.addPage([e.w, e.h]); continue; }
+      let src = full;
+      if (e.src === 'ext') { if (!ext.has(e.ext)) ext.set(e.ext, await P.PDFDocument.load(ORG.ext.get(e.ext).bytes, { updateMetadata: false })); src = ext.get(e.ext); }
+      const [pg] = await out.copyPages(src, [e.i]);
+      if (e.rot) pg.setRotation(P.degrees((pg.getRotation().angle + 90 * e.rot) % 360));
+      out.addPage(pg);
+    }
+    keepForm(full, out);
+    try { const t = full.getTitle(); if (t) out.setTitle(t); } catch (e) { /* ignore */ }
+    bytes = await out.save({ useObjectStreams: false });
+  } catch (e) { console.error(e); busy(false); alert('Could not make the new PDF: ' + (e.message || e)); return; }
+  busy(false);
+  const where = await saveBlob(new Blob([bytes], { type: 'application/pdf' }), name, 'PDF', 'application/pdf', '.pdf');
+  if (!where) return;
+  status(`Saved page${nums.length === 1 ? '' : 's'} ${pageRanges(nums)} as ${where}. This file is unchanged.`, 8000);
+  toast('✓ Saved', where);
 }
 // page pictures, a few at a time, with the annotations drawn on top
 async function pumpOrg() {
@@ -5625,6 +5733,7 @@ function wireOrganizer() {
   });
   scroller.addEventListener('pointerdown', (ev) => { if (ev.target === scroller || ev.target === grid) { ORG.sel.clear(); markOrgSel(); } });
   $('#org-blank').onclick = () => orgAddBlank();
+  $('#org-extract').onclick = orgSaveSelected;
   $('#org-insert').onclick = () => orgPickFiles();
   $('#org-dup').onclick = orgDuplicate;
   $('#org-del').onclick = orgDelete;
@@ -10604,7 +10713,7 @@ function markListSaved() {                  // called after a save: tick it off,
   updateFileSwitcher();
 }
 
-function showSplash() { if (!S.pdf && !S.launching) $('#empty').classList.add('show'); }
+function showSplash() { if (!S.pdf && !S.launching) { $('#empty').classList.add('show'); renderRecent(); } }
 function hideSplash() { $('#empty').classList.remove('show'); }
 
 (async function start() {
