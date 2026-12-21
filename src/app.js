@@ -4789,6 +4789,74 @@ $('#set-sig-manage').onclick = () => { $('#dlg-settings').close(); openSigManage
 $('#set-sig-new').onclick = () => { $('#dlg-settings').close(); newSignature(); };
 $('#set-folders').onclick = () => { $('#dlg-settings').close(); openFoldersDialog(false); };
 $('#set-stamp').onclick = (e) => { const b = e.target.closest('[data-h]'); if (b) { setStampDefaultH(+b.dataset.h); renderSettingsStamp(); } };
+// A locked copy, for sending: form answers and markups become part of the page, so they can't be changed (or
+// lifted back into editable markups by pdFU). Every annotation's own picture is pressed into the page, then the
+// annotations and the form go. Links stay; comments (sticky notes) only if asked.
+async function lockPdf(bytes, keepNotes) {
+  const P = PDFLib, doc = await P.PDFDocument.load(bytes, { updateMetadata: false }), ctx = doc.context, N = P.PDFName.of;
+  doc.getInfoDict().delete(N(META_KEY));
+  doc.catalog.delete(N(META_KEY + 'Images'));
+  const num = (o) => (o instanceof P.PDFNumber ? o.asNumber() : 0);
+  for (const page of doc.getPages()) {
+    const annots = page.node.Annots();
+    if (!annots) continue;
+    const keep = [], ops = [];
+    for (let i = 0; i < annots.size(); i++) {
+      const ref = annots.get(i), a = ctx.lookup(ref);
+      if (!(a instanceof P.PDFDict)) continue;
+      const sub = a.lookup(N('Subtype'))?.asString?.() || '';
+      if (sub === '/Link' || (keepNotes && (sub === '/Text' || sub === '/Popup'))) { keep.push(ref); continue; }
+      if (sub === '/Popup' || sub === '/Text') continue;            // comments: left out
+      const flags = num(a.lookup(N('F')));
+      if (flags & (2 | 32)) continue;                                // hidden, or not for showing
+      const ft = (a.lookup(N('FT')) || a.lookup(N('Parent'))?.lookup?.(N('FT')))?.asString?.();
+      if (ft === '/Sig') continue;                                   // a signature box: its "Sign here" isn't part of the page
+      // its picture: the normal one, or for a tick box or choice, the one for the state it's in
+      const apd = a.lookup(N('AP')), n = apd instanceof P.PDFDict ? apd.get(N('N')) : null, nd = n && ctx.lookup(n);
+      const as = a.lookup(N('AS')), raw = nd instanceof P.PDFStream ? n : nd instanceof P.PDFDict && as ? nd.get(as) : null;
+      const apRef = raw instanceof P.PDFStream ? ctx.register(raw) : raw;      // (a picture written inline gets its own number)
+      const ap = apRef instanceof P.PDFRef ? ctx.lookup(apRef) : null;
+      const rect = a.lookup(N('Rect'));
+      if (!(ap instanceof P.PDFStream) || !rect) continue;
+      const bb = ap.dict.lookup(N('BBox')), mt = ap.dict.lookup(N('Matrix'));
+      if (!bb) continue;
+      const [x0, y0, x1, y1] = bb.asArray().map(num), m = mt ? mt.asArray().map(num) : [1, 0, 0, 1, 0, 0];
+      const pts = [[x0, y0], [x1, y0], [x0, y1], [x1, y1]].map(([x, y]) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]);
+      const bx0 = Math.min(...pts.map((q) => q[0])), by0 = Math.min(...pts.map((q) => q[1])), bw = Math.max(...pts.map((q) => q[0])) - bx0, bh = Math.max(...pts.map((q) => q[1])) - by0;
+      const [r0, r1, r2, r3] = rect.asArray().map(num), rx = Math.min(r0, r2), ry = Math.min(r1, r3), rw = Math.abs(r2 - r0), rh = Math.abs(r3 - r1);
+      if (bw <= 0 || bh <= 0 || rw <= 0 || rh <= 0) continue;
+      if (!ap.dict.get(N('Subtype'))) { ap.dict.set(N('Type'), N('XObject')); ap.dict.set(N('Subtype'), N('Form')); }
+      const sx = rw / bw, sy = rh / bh, name = page.node.newXObject('QPLock', apRef);
+      ops.push(P.pushGraphicsState(), P.concatTransformationMatrix(sx, 0, 0, sy, rx - bx0 * sx, ry - by0 * sy), P.drawObject(name), P.popGraphicsState());
+    }
+    if (ops.length) page.pushOperators(...ops);
+    if (keep.length) page.node.set(N('Annots'), ctx.obj(keep)); else page.node.delete(N('Annots'));
+  }
+  doc.catalog.delete(N('AcroForm'));
+  return doc.save({ useObjectStreams: false });
+}
+async function saveLocked() {
+  if (!S.pdf) return;
+  if (S.editor) commitEditor();
+  if (FORM.on && !(await applyFormMode())) return;
+  if (!(await redactGate())) return;
+  const notes = S.items.some((i) => i.kind === 'note');
+  const r = await msgBox({ kind: 'info', ok: 'Save locked copy', cancel: 'Cancel',
+    text: `Save a locked copy\n\nA separate copy for sending: form answers, markups, stamps and signatures become part of the page, so they can't be changed or moved. Your working file stays as it is, still editable.\n\n• Fill-in fields become plain text (they can't be typed in any more)\n• Links keep working`,
+    check: notes ? { on: false, label: '<b>Keep the comments (sticky notes)</b><span>Off: they are left out of the copy</span>' } : null });
+  if (!r.ok) return;
+  if (!(await lockAllows('save'))) return;
+  const base = (S.fileName || 'document.pdf').replace(/\.pdf$/i, '');
+  let bytes;
+  busy(true, 'Making the locked copy…');
+  try { bytes = await protect(await lockPdf(await buildPdf(), !!r.checked)); }
+  catch (e) { console.error(e); busy(false); alert('Could not make the locked copy: ' + (e.message || e)); return; }
+  busy(false);
+  const where = await saveBlob(new Blob([bytes], { type: 'application/pdf' }), `${base} (locked).pdf`, 'PDF', 'application/pdf', '.pdf');
+  if (!where) return;
+  status(`Saved a locked copy as ${where}. Your working file is unchanged.`, 8000);
+  toast('✓ Locked copy saved', where);
+}
 async function saveAs(redacted = false) {
   if (!S.pdf) return;
   const base = (S.fileName || 'document.pdf').replace(/\.pdf$/i, '');
@@ -7144,7 +7212,7 @@ function wireHeaderFooter() {
   $('#b-more').onclick = toggleMoreMenu;
   $('#toolmore-menu').onclick = (e) => { const b = e.target.closest('[data-t]'); if (!b) return; closeToolMore(); if (S.pdf) setTool(b.dataset.t); else status('Open a PDF first.', 3000); };
   $('#more-menu').addEventListener('click', (e) => { const b = e.target.closest('[data-fold]'); if (b && !b.disabled) { closeMoreMenu(); $('#' + b.dataset.fold).click(); } });
-  $('#more-menu').onclick = (e) => { const b = e.target.closest('[data-act]'); if (!b) return; closeMoreMenu(); ({ hf: openHeaderFooter, wm: openWatermark, shrink: openShrink, compare: openCompare, export: openExport })[b.dataset.act](); };
+  $('#more-menu').onclick = (e) => { const b = e.target.closest('[data-act]'); if (!b) return; closeMoreMenu(); ({ hf: openHeaderFooter, wm: openWatermark, shrink: openShrink, lock: saveLocked, compare: openCompare, export: openExport })[b.dataset.act](); };
   wireCompare();
   $('#hf-form').addEventListener('input', hfRead);
   $('#hf-form').addEventListener('change', hfRead);

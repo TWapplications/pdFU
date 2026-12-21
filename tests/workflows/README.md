@@ -28,6 +28,7 @@ files with independent tools (qpdf through pikepdf, pypdf, pdftotext, pdffonts) 
 | `crashundo.js` | After a crash, the recovered work keeps its Undo and Redo history (back to the last page change) |
 | `recent.js` | Recent files on the start screen: newest first, no repeats; one click opens one again; × and Clear; a file that has gone is taken off with a message |
 | `extract.js` | Pages: Save as new PDF… saves the selected pages (order shown, markups, turning) as a PDF of their own, named after the file and pages; the open file is unchanged |
+| `locked.js` | More → Save a locked copy…: answers and markups become part of the page; no fields, annotations or editable markups left; comments left out; no "Sign here"; the working file unchanged |
 | `themes.js` | Settings → Appearance: Automatic follows Windows and changes with it; Light / Dark stay put and are remembered; light toolbar, dark dialogs, the page stays white |
 | `heavy.js` | Six A1 drawing sheets with 40,000 lines each: open, page through, zoom, 300 markups, find, save (timings) |
 
