@@ -4,8 +4,10 @@
   dist/pdFU.html   single file you can double-click
   site/                the installable app for the web address (index.html, manifest, offline worker, icons)
 
-Run ./get_libs.sh once first. The version is VERSION, or the QUICKPDF_VERSION environment variable."""
+Run ./get_libs.sh once first. The version is VERSION, or the QUICKPDF_VERSION environment variable.
+The light and dark themes are made from the stylesheet by themes.py."""
 import base64
+import themes
 import gzip
 import io
 import os
@@ -110,6 +112,7 @@ logo_b64 = base64.b64encode((HERE / "src" / "icon-192.png").read_bytes()).decode
 app_js = (HERE / "src" / "app.js").read_text()
 assert "</script" not in app_js
 template = (HERE / "src" / "template.html").read_text()
+template, n_theme = themes.build(template)          # light / dark themes from the one stylesheet
 template = (template.replace("{{RESOURCES}}", res_html).replace("{{APP_JS}}", app_js)
             .replace("{{ICON_B64}}", icon_b64).replace("{{LOGO_B64}}", logo_b64).replace("{{VERSION}}", VERSION)
             .replace("{{RELEASE}}", RELEASE).replace("{{BUILD}}", f" (build {BUILD})" if BUILD else ""))

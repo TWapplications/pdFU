@@ -10,6 +10,10 @@
 <link rel="icon" href="data:image/png;base64,{{ICON_B64}}">
 <meta name="app-version" content="{{VERSION}}">
 {{PWA_HEAD}}
+<script>/* the theme before anything is drawn: no flash of the other one */
+try { const t = localStorage.getItem('quickpdf-theme') || 'auto';
+  document.documentElement.className = t === 'dark' || (t === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light'; } catch (e) { document.documentElement.className = 'light'; }
+</script>
 <style>
 :root {
   --bar: #23272e; --bar2: #2d323a; --bar-fg: #e8eaed; --bar-dim: #a9b0bb;
@@ -870,6 +874,7 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 #dlg-settings .set-h { font-weight: 700; }
 #dlg-settings .set-info { color: #666; font-size: 12.5px; margin: 2px 0 8px; }
 #dlg-settings .set-row { display: flex; flex-wrap: wrap; gap: 6px; }
+#set-theme button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
 #dlg-settings .set-check { display: block; margin-top: 9px; font-size: 13px; } #dlg-settings .set-check .dim { color: #777; font-size: 12px; }
 #dlg-folders p { margin: 0 0 8px; color: #333; line-height: 1.45; }
 #dlg-folders .hint { color: #666; font-size: 12.5px; }
@@ -916,6 +921,16 @@ body.wco .grp.edit { display: none; }
 #ttip .k em { font-style: normal; margin-right: 4px; }
 #ttip .k i { font-style: normal; margin: 0 3px; }
 #ttip kbd { font: 600 11px/1 inherit; font-family: inherit; color: #e8ecf2; background: #353b45; border: 1px solid #4f5866; border-bottom-width: 2px; border-radius: 5px; padding: 3px 6px; min-width: 20px; text-align: center; }
+/* ---------- themes: what the colour swap in themes.py can't do by itself ---------- */
+html.dark dialog { background: #1f232a; color: #e3e6ea; color-scheme: dark; }
+html.dark dialog::backdrop { background: #000a; }
+html.dark dialog a { color: #8fb0f2; }
+html.dark dialog :is(input:not([type=checkbox], [type=radio], [type=range], [type=color], [type=button]), select, textarea) { background-color: #16191e; color: #e3e6ea; border-color: #48505c; }
+html.dark { --bg: #3f4246; }
+html.dark #empty .card { background: #1f232a; box-shadow: 0 8px 30px #0008; }
+html.dark #empty h1 { color: #6f93dc; } html.dark #empty .slogan { color: #9db6e6; }
+html.dark #empty p { color: #b6bcc6; } html.dark #empty .hint { color: #8a919c; }
+html.light #viewer, html.light #thumbs, html.light #bm-tree, html.light #notes-list, html.light #form-panel, html.light #org-scroll { color-scheme: light; }
 </style>
 </head>
 <body class="tool-select">
@@ -1240,6 +1255,8 @@ body.wco .grp.edit { display: none; }
 </dialog>
 <dialog id="dlg-settings">
   <h2>Settings</h2>
+  <div class="set-sec"><div class="set-h">Appearance</div>
+    <div class="set-row" id="set-theme"><button data-theme="auto">Automatic, like Windows</button><button data-theme="light">Light</button><button data-theme="dark">Dark</button></div></div>
   <div class="set-sec"><div class="set-h">Signatures</div><div class="set-info" id="set-sig-info"></div>
     <div class="set-row"><button id="set-sig-new">+ New signature…</button><button id="set-sig-manage">Manage, rename, choose ★ favourite…</button></div></div>
   <div class="set-sec"><div class="set-h">Stamp size for new stamps</div><div class="set-info">You can still drag a stamp's corner to resize it.</div>

@@ -9980,6 +9980,29 @@ function buildToolbar() {
 }
 
 
+/* ============================== light and dark ============================== */
+// Settings → Appearance: Automatic follows Windows (and changes with it), or always Light, or always Dark.
+// The page's <head> already set the class before anything was drawn; this keeps it up to date.
+const THEME_KEY = 'quickpdf-theme';
+const darkQuery = matchMedia('(prefers-color-scheme: dark)');
+function applyTheme() {
+  const t = localStorage.getItem(THEME_KEY) || 'auto';
+  const dark = t === 'dark' || (t === 'auto' && darkQuery.matches);
+  document.documentElement.classList.toggle('dark', dark);
+  document.documentElement.classList.toggle('light', !dark);
+  const bar = getComputedStyle(document.documentElement).getPropertyValue('--bar').trim();
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', bar || '#23272e');   // the installed app's window frame
+  document.querySelectorAll('#set-theme button').forEach((b) => b.classList.toggle('on', b.dataset.theme === t));
+}
+darkQuery.addEventListener('change', applyTheme);
+$('#set-theme').onclick = (e) => {
+  const b = e.target.closest('[data-theme]');
+  if (!b) return;
+  localStorage.setItem(THEME_KEY, b.dataset.theme);
+  applyTheme();
+};
+applyTheme();
+
 /* ============================== the installed app's title bar ============================== */
 // In the installed app Edge can hand over its title bar (Window Controls Overlay): Undo / Redo move up there,
 // next to the window's own buttons, and the Edit group leaves the toolbar. In a browser tab nothing changes.

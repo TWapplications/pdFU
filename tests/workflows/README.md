@@ -17,6 +17,7 @@ files with independent tools (qpdf through pikepdf, pypdf, pdftotext, pdffonts) 
 | `tabs.js` | Several documents at once: each tab keeps its unsaved markups, undo and password when you switch; opening files while work is unsaved adds tabs; after a crash every unsaved tab is offered back |
 | `fmtkeys.js` | Ctrl+B / I / U work like a word processor: the next words typed or just the selected words; mixed styles show on the page, save with real bold / italic fonts and come back on reopening; a selected box changes as a whole; with no text box, Ctrl+B still adds a bookmark |
 | `titlebar.js` | The installed app's title bar: Undo / Redo and the file name move up beside the window buttons (Edit group leaves the toolbar); a browser tab keeps them in the toolbar |
+| `themes.js` | Settings → Appearance: Automatic follows Windows and changes with it; Light / Dark stay put and are remembered; light toolbar, dark dialogs, the page stays white |
 | `heavy.js` | Six A1 drawing sheets with 40,000 lines each: open, page through, zoom, 300 markups, find, save (timings) |
 
 ## Running
