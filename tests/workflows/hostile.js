@@ -38,7 +38,7 @@ const withTimeout = (pr, ms) => Promise.race([pr, new Promise((ok) => setTimeout
     // window A: the innocent document, with unsaved work
     const A = await ctx.newPage();
     A.on('dialog', (d) => d.accept().catch(() => {}));
-    await A.goto(BASE + '/'); await A.waitForFunction(() => window.QuickPDF);
+    await require('./qpmsg')(A); await A.goto(BASE + '/'); await A.waitForFunction(() => window.QuickPDF);
     await A.setInputFiles('#file-input', SP + 'five.pdf'); await A.waitForTimeout(1200);
     await A.evaluate(() => { QuickPDF.S.items.push({ id: 777, page: 0, kind: 'rect', x: 100, y: 100, w: 80, h: 40, color: '#e53935', width: 2 }); QuickPDF.changed(); });
     // window B: the hostile file
@@ -48,7 +48,7 @@ const withTimeout = (pr, ms) => Promise.race([pr, new Promise((ok) => setTimeout
     p.on('dialog', (d) => { dialogs.push(d.type() + ': ' + d.message().slice(0, 60)); d.dismiss().catch(() => {}); });
     p.on('pageerror', (e) => errs.push(String(e).slice(0, 150)));
     p.on('crash', () => errs.push('PAGE CRASHED'));
-    await p.goto(BASE + '/'); await p.waitForFunction(() => window.QuickPDF);
+    await require('./qpmsg')(p); await p.goto(BASE + '/'); await p.waitForFunction(() => window.QuickPDF);
     const t0 = Date.now();
     await withTimeout(p.setInputFiles('#file-input', H + file), 15000);
     await p.waitForTimeout(6000);

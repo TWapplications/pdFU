@@ -20,7 +20,7 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
     p.on('pageerror', (e) => p.errs.push(String(e.stack || e)));
     p.on('console', (m) => { if (m.type() === 'error') p.errs.push('console: ' + m.text()); });
     p.on('dialog', (d) => { p.dialogs.push(d.message().slice(0, 100)); d.accept(); });
-    await p.goto((process.env.QP_URL || 'http://127.0.0.1:8125') + '/'); await p.waitForFunction(() => window.QuickPDF);
+    await require('./qpmsg')(p); await p.goto((process.env.QP_URL || 'http://127.0.0.1:8125') + '/'); await p.waitForFunction(() => window.QuickPDF);
     return p;
   };
   const openLocked = async (p, f) => {

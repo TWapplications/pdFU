@@ -14,7 +14,7 @@ const match = (t, g) => { const o = ov(t, g); return o > 0.5 * Math.min(t.w * t.
   const open = async (file) => {
     const p = await (await b.newContext({ viewport: { width: 1366, height: 768 } })).newPage();
     p.errs = []; p.on('pageerror', (e) => p.errs.push(e.message)); p.on('dialog', (d) => { p.msg = d.message(); d.accept(); });
-    await p.goto(BASE + '/'); await p.waitForFunction(() => window.QuickPDF);
+    await require('./qpmsg')(p); await p.goto(BASE + '/'); await p.waitForFunction(() => window.QuickPDF);
     await p.setInputFiles('#file-input', SP + file); await p.waitForFunction(() => QuickPDF.S.pages.length, null, { timeout: 60000 }); await p.waitForTimeout(400);
     await p.click('#b-form'); await p.waitForSelector('#fp-auto'); await p.click('#fp-auto');
     await p.waitForFunction(() => !document.querySelector('#busy.on, .busy.on'), null, { timeout: 60000 }).catch(() => {}); await p.waitForTimeout(800);

@@ -18,7 +18,7 @@ const textOf = (f) => execFileSync('python3', ['-c', 'import sys,pypdf;r=pypdf.P
   const p = await ctx.newPage();
   const errs = []; p.on('pageerror', (e) => errs.push(e.message));
   p.on('dialog', (d) => d.accept());
-  await p.goto(BASE + '/'); await p.waitForFunction(() => window.QuickPDF);
+  await require('./qpmsg')(p); await p.goto(BASE + '/'); await p.waitForFunction(() => window.QuickPDF);
   const open = async (f) => { await p.setInputFiles('#file-input', f); await p.waitForFunction(() => QuickPDF.S.pages.length > 0 && QuickPDF.S.pages[0].base); await p.waitForTimeout(900); };
   const pt = (i, x, y) => p.evaluate(([i, x, y]) => { const pg = QuickPDF.S.pages[i], r = pg.el.getBoundingClientRect(), s = r.width / pg.w; return [r.left + x * s, r.top + y * s]; }, [i, x, y]);
   const drag = async (i, x1, y1, x2, y2) => { const a = await pt(i, x1, y1), z = await pt(i, x2, y2); await p.mouse.move(...a); await p.mouse.down(); await p.mouse.move((a[0] + z[0]) / 2, (a[1] + z[1]) / 2); await p.mouse.move(...z); await p.mouse.up(); await p.waitForTimeout(200); };

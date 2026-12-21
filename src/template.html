@@ -179,6 +179,35 @@ select.sig { background: #1d2026; color: var(--bar-fg); border: 1px solid var(--
 #signed-badge { display: none; margin-right: 12px; color: #9fd3a8; white-space: nowrap; cursor: help; }
 #signed-badge.on { display: inline; }
 #dlg-signed { width: min(520px, 94vw); }
+/* pdFU's own message card: in place of the browser's plain alert, confirm and prompt boxes */
+#dlg-msg { width: min(430px, 92vw); padding: 20px 22px 16px; border-radius: 16px; }
+#dlg-msg[open] { animation: msg-in .14s ease-out; }
+@keyframes msg-in { from { opacity: 0; transform: translateY(6px) scale(.97); } }
+@media (prefers-reduced-motion: reduce) { #dlg-msg[open] { animation: none; } }
+#dlg-msg .m-head { display: flex; align-items: center; gap: 12px; }
+#dlg-msg .m-ico { flex: none; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; font-size: 18px; font-weight: 800; line-height: 1; }
+#dlg-msg .m-ico svg { width: 19px; height: 19px; }
+#dlg-msg.k-info .m-ico, #dlg-msg.k-ask .m-ico { background: #e7effd; color: #2f6fdb; }
+#dlg-msg.k-ok .m-ico { background: #e3f4e8; color: #2e8b4a; }
+#dlg-msg.k-warn .m-ico { background: #fff1d6; color: #b7791f; }
+#dlg-msg.k-error .m-ico, #dlg-msg.k-danger .m-ico { background: #fde7e7; color: #d33a3a; }
+#dlg-msg h2 { margin: 0; font-size: 16px; font-weight: 650; line-height: 1.3; color: #1d2128; }
+#dlg-msg .m-text { margin: 12px 0 0; font-size: 14px; line-height: 1.5; color: #4a5160; overflow-wrap: anywhere; }
+#dlg-msg .m-text:empty { display: none; }
+#dlg-msg .m-text p { margin: 0 0 8px; }
+#dlg-msg .m-text ul { margin: 0 0 8px; padding-left: 18px; }
+#dlg-msg .m-text li { margin: 3px 0; }
+#dlg-msg .m-text li::marker { color: #9aa3b0; }
+#dlg-msg .m-text .m-detail { font-size: 12.5px; color: #6b7380; background: #f4f6f9; border-radius: 8px; padding: 7px 10px; white-space: pre-wrap; }
+#dlg-msg #msg-input { display: none; width: 100%; box-sizing: border-box; margin: 12px 0 0; padding: 8px 10px; font: inherit; font-size: 14px;
+                      border: 1px solid #ccd3de; border-radius: 8px; outline: none; }
+#dlg-msg #msg-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px #436cc033; }
+#dlg-msg.has-input #msg-input { display: block; }
+#dlg-msg .row { margin-top: 16px; }
+#dlg-msg .row button { border-radius: 8px; padding: 7px 16px; font-weight: 500; }
+#dlg-msg .row button:focus-visible { outline: 3px solid #436cc055; outline-offset: 1px; }
+#dlg-msg:not(.has-cancel) #msg-cancel { display: none; }
+#dlg-msg.k-danger #msg-ok { background: #d33a3a; border-color: #d33a3a; }
 #dlg-redact { width: min(540px, 94vw); border-top: 5px solid #d32f2f; }
 #dlg-redact h2 { color: #c62828; }
 #dlg-redact p { margin: 0 0 10px; font-size: 14px; line-height: 1.45; color: #333; }
@@ -853,12 +882,22 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 .bar1.words #tools .ico { display: none; }   /* then the names without their icons */
 .bar1.tiny .btn { padding-left: 4px; padding-right: 4px; } .bar1.tiny { gap: 13px 5px; } .bar1.tiny .grp { padding: 3px 3px; }   /* still too wide: tighter */
 .bar1.compact #tools .lbl, .bar1.compact .shapes-btn .caret { display: none; } .bar1.compact #tools .btn .ico { margin-right: 0; }   /* labels don't fit on one row: icons only (set by fitToolbar) */
-#ttip { position: fixed; z-index: 200; display: none; flex-direction: column; gap: 3px; max-width: 290px; padding: 7px 10px; pointer-events: none;
-        background: #23272e; color: #e3e7ee; border: 1px solid #454c58; border-radius: 8px; box-shadow: 0 6px 20px #0008; font-size: 12.5px; line-height: 1.4; }
-#ttip.on { display: flex; }
-#ttip b { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; color: #fff; }
-#ttip .k { font-weight: 400; font-size: 11px; color: var(--bar-dim); border: 1px solid #4a515d; border-radius: 4px; padding: 0 5px; white-space: nowrap; }
-#ttip .d { color: #b9c0cc; }
+#ttip { position: fixed; z-index: 200; display: none; flex-direction: column; gap: 4px; min-width: 120px; max-width: 280px; padding: 9px 12px 10px; pointer-events: none;
+        background: #262b33; color: #dfe4eb; border: 1px solid #4a525f; border-radius: 12px; box-shadow: 0 8px 24px #0009; font-size: 12.5px; line-height: 1.45; text-align: left; }
+#ttip.on { display: flex; animation: tip-in .12s ease-out; }
+@keyframes tip-in { from { opacity: 0; transform: translateY(-3px); } }
+#ttip.up.on { animation-name: tip-up; } @keyframes tip-up { from { opacity: 0; transform: translateY(3px); } }
+@media (prefers-reduced-motion: reduce) { #ttip.on { animation: none; } }
+#ttip::before { content: ""; position: absolute; left: calc(var(--ax, 50%) - 5px); top: -6px; width: 10px; height: 10px; background: #262b33;
+                border: 1px solid #4a525f; border-right: 0; border-bottom: 0; transform: rotate(45deg); border-radius: 2px 0 0 0; }
+#ttip.up::before { top: auto; bottom: -6px; transform: rotate(225deg); }
+#ttip b { display: flex; align-items: center; gap: 7px; font-size: 13.5px; font-weight: 650; color: #fff; }
+#ttip .ti { display: inline-flex; color: #8fb0f2; } #ttip .ti svg { width: 16px; height: 16px; }
+#ttip .d { color: #b9c1cd; }
+#ttip .k { display: flex; align-items: center; justify-content: flex-end; gap: 3px; margin-top: 3px; color: #8a93a1; font-size: 11px; }
+#ttip .k em { font-style: normal; margin-right: 4px; }
+#ttip .k i { font-style: normal; margin: 0 3px; }
+#ttip kbd { font: 600 11px/1 inherit; font-family: inherit; color: #e8ecf2; background: #353b45; border: 1px solid #4f5866; border-bottom-width: 2px; border-radius: 5px; padding: 3px 6px; min-width: 20px; text-align: center; }
 </style>
 </head>
 <body class="tool-select">
@@ -1262,6 +1301,12 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
   <p>To keep the signed original as it is, save your changes as a copy.</p>
   <div class="row"><button id="signed-over" title="Overwrite the signed file anyway">Save over it anyway</button><span class="grow"></span>
     <button id="signed-cancel">Cancel</button><button class="primary" id="signed-copy">Save as a copy…</button></div>
+</dialog>
+<dialog id="dlg-msg" aria-labelledby="msg-title">
+  <div class="m-head"><span class="m-ico" aria-hidden="true"></span><h2 id="msg-title"></h2></div>
+  <div class="m-text" id="msg-text"></div>
+  <input id="msg-input" type="text" autocomplete="off" spellcheck="false" aria-labelledby="msg-title">
+  <div class="row"><span class="grow"></span><button id="msg-cancel">Cancel</button><button class="primary" id="msg-ok">OK</button></div>
 </dialog>
 <dialog id="dlg-redact">
   <h2>The redacted words are still in this file</h2>

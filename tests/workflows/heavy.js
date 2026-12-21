@@ -7,7 +7,7 @@ const SP = process.env.QP_FIXTURES || __dirname + '/fixtures/', C = process.env.
   const ctx = await b.newContext({ viewport: { width: 1920, height: 1080 }, acceptDownloads: true });
   await ctx.addInitScript(() => { delete window.showSaveFilePicker; delete window.showOpenFilePicker; });
   const p = await ctx.newPage(); const errs = []; p.on('pageerror', (e) => errs.push(String(e)));
-  await p.goto((process.env.QP_URL || 'http://127.0.0.1:8125') + '/'); await p.waitForFunction(() => window.QuickPDF);
+  await require('./qpmsg')(p); await p.goto((process.env.QP_URL || 'http://127.0.0.1:8125') + '/'); await p.waitForFunction(() => window.QuickPDF);
   const lag = () => p.evaluate(() => new Promise((ok) => { const t = performance.now(); setTimeout(() => ok(performance.now() - t), 0); }));
   let t = Date.now();
   await p.setInputFiles('#file-input', SP + 'heavy_drawing.pdf');

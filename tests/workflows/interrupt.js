@@ -38,7 +38,7 @@ const fakePicker = () => {
   let dialogs = [];
   const hook = (pg) => { pg.on('dialog', (d) => { dialogs.push(d.message()); d.accept().catch(() => {}); }); };
   hook(p);
-  await p.goto((process.env.QP_URL || 'http://127.0.0.1:8125') + '/'); await p.waitForFunction(() => window.QuickPDF);
+  await require('./qpmsg')(p); await p.goto((process.env.QP_URL || 'http://127.0.0.1:8125') + '/'); await p.waitForFunction(() => window.QuickPDF);
   await p.setInputFiles('#file-input', SP + 'five.pdf'); await p.waitForTimeout(1200);
   await p.evaluate(() => { QuickPDF.S.items.push({ id: 501, page: 0, kind: 'rect', x: 100, y: 100, w: 80, h: 40, color: '#e53935', width: 2 }); QuickPDF.changed(); });
   await p.waitForTimeout(2500);                                // the recovery copy gets written
@@ -78,7 +78,7 @@ const fakePicker = () => {
   await p.keyboard.press('Control+s'); await p.waitForTimeout(800);
   await p.close({ runBeforeUnload: false });                   // like the power going, or Edge being ended
   p = await ctx.newPage(); hook(p); dialogs = [];
-  await p.goto((process.env.QP_URL || 'http://127.0.0.1:8125') + '/'); await p.waitForFunction(() => window.QuickPDF); await p.waitForTimeout(2000);
+  await require('./qpmsg')(p); await p.goto((process.env.QP_URL || 'http://127.0.0.1:8125') + '/'); await p.waitForFunction(() => window.QuickPDF); await p.waitForTimeout(2000);
   const offered = await p.evaluate(() => document.querySelector('#dlg-recover')?.open);
   check(offered, 'next start offers the unsaved work back');
   if (offered) {
@@ -96,7 +96,7 @@ const fakePicker = () => {
   await p.waitForTimeout(700);
   await p.close({ runBeforeUnload: false });
   p = await ctx.newPage(); hook(p);
-  await p.goto((process.env.QP_URL || 'http://127.0.0.1:8125') + '/'); await p.waitForFunction(() => window.QuickPDF); await p.waitForTimeout(2500);
+  await require('./qpmsg')(p); await p.goto((process.env.QP_URL || 'http://127.0.0.1:8125') + '/'); await p.waitForFunction(() => window.QuickPDF); await p.waitForTimeout(2500);
   const rows = await p.$$eval('#dlg-recover [data-rec]', (r) => r.length).catch(() => 0);
   check(rows >= 1, 'unsaved work from the big file is offered back', `${rows} offered`);
   if (rows) {

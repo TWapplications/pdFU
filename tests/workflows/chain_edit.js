@@ -17,7 +17,7 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
   await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: (process.env.QP_URL || 'http://127.0.0.1:8125') + '' });
   const p = await ctx.newPage();
   const errs = []; p.on('pageerror', (e) => errs.push(String(e.stack || e))); p.on('dialog', (d) => { errs.push('dialog: ' + d.message().slice(0, 100)); d.accept(); });
-  await p.goto((process.env.QP_URL || 'http://127.0.0.1:8125') + '/'); await p.waitForFunction(() => window.QuickPDF);
+  await require('./qpmsg')(p); await p.goto((process.env.QP_URL || 'http://127.0.0.1:8125') + '/'); await p.waitForFunction(() => window.QuickPDF);
   await p.evaluate(() => QuickPDF.setZoom(1));
   await p.setInputFiles('#file-input', SP + 'edittest.pdf'); await p.waitForTimeout(1500);
   const r = await p.locator('.page').first().boundingBox(); const z = await p.evaluate(() => QuickPDF.S.zoom);
@@ -86,7 +86,7 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
   const png = await dl(() => p.click('#ex-save'), C + 'edit_export.png');
   console.log('   png bytes', fs.statSync(png).size);
   fs.copyFileSync(png, C + 'edit_export_nomarks.png');
-  const bad = errs.filter((e) => !/Saved the redacted copy/.test(e));
+  const bad = errs.filter((e) => !/Redacted copy saved/.test(e));
   check(bad.length === 0, 'no script errors or unexpected pop-ups', bad.join(' | ').slice(0, 300));
   console.log(fails.length ? `\n${fails.length} FAILED: ${fails.join('; ')}` : '\nALL PASSED');
   await b.close();

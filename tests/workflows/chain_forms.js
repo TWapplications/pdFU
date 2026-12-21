@@ -17,7 +17,7 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
     p.on('pageerror', (e) => allErrs.push(String(e.stack || e)));
     p.on('console', (m) => { if (m.type() === 'error') allErrs.push('console: ' + m.text()); });
     p.on('dialog', (d) => { allErrs.push('dialog: ' + d.message().slice(0, 100)); d.accept(); });
-    await p.goto((process.env.QP_URL || 'http://127.0.0.1:8125') + '/'); await p.waitForFunction(() => window.QuickPDF);
+    await require('./qpmsg')(p); await p.goto((process.env.QP_URL || 'http://127.0.0.1:8125') + '/'); await p.waitForFunction(() => window.QuickPDF);
     await p.setInputFiles('#file-input', f); await p.waitForTimeout(1800);
     await p.evaluate(() => QuickPDF.setZoom(1)); await p.waitForTimeout(300);
     return p;
@@ -110,7 +110,7 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
   p = await newPage(out2);
   await typeInto(p, 'Qty', '2');
   check(/20/.test(await shown(p, 'Amount') || '') && /21/.test(await shown(p, 'Total') || ''), 'third open: still calculates', `${await shown(p, 'Amount')} / ${await shown(p, 'Total')}`);
-  const errs = allErrs.filter((e) => !/willReadFrequently|Your name, shown as the author/.test(e));
+  const errs = allErrs.filter((e) => !/willReadFrequently|Your name for comments/.test(e));
   check(errs.length === 0, 'no script errors or pop-ups', errs.join(' | ').slice(0, 300));
   console.log(fails.length ? `\n${fails.length} FAILED: ${fails.join('; ')}` : '\nALL PASSED');
   await b.close();

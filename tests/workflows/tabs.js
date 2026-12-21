@@ -18,7 +18,7 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
     const p = await ctx.newPage(); p.errs = []; p.dialogs = [];
     p.on('pageerror', (e) => p.errs.push(e.message));
     p.on('dialog', (d) => { p.dialogs.push(d.message().slice(0, 80)); d.accept(); });
-    await p.goto(BASE + '/'); await p.waitForFunction(() => window.QuickPDF); return p;
+    await require('./qpmsg')(p); await p.goto(BASE + '/'); await p.waitForFunction(() => window.QuickPDF); return p;
   };
   let p = await newPage();
   const settle = () => p.waitForTimeout(1500);

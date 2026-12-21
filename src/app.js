@@ -227,6 +227,64 @@ function imgHref(key) {
   return imgUrls.get(key);
 }
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+/* ---------- pdFU's own message card, in place of the browser's alert / confirm / prompt ---------- */
+// say(text) tells, ask(text) asks yes or no (true/false), askText(text, start) asks for a word (null on Cancel).
+// The text's first paragraph (or first line) is the heading; the rest is the body, where lines starting with
+// "• " become a list and an error's own wording is shown small. One card at a time: the others wait their turn.
+const MSG_ICONS = { info: 'i', ask: '?', ok: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 10.5l3.5 3.5 7.5-8"/></svg>',
+  warn: '!', error: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M6 6l8 8M14 6l-8 8"/></svg>', danger: '!' };
+let msgChain = Promise.resolve(), msgCount = 0;
+function msgKind(t) {
+  if (/^(could not|couldn't|cannot|can't|not saved|failed|that file|this file can't|this browser cannot)/i.test(t)) return 'error';
+  if (/^(saved|done|✓)/i.test(t)) return 'ok';
+  return 'info';
+}
+function msgParts(text) {
+  text = String(text ?? '').trim();
+  let paras = text.split(/\n\s*\n/), title = paras.shift(), rest = paras;
+  if (!rest.length && title.includes('\n')) { const i = title.indexOf('\n'); rest = [title.slice(i + 1)]; title = title.slice(0, i); }
+  const detail = /:$/.test(title);                       // "Could not open x:" + the browser's own error wording
+  if (detail) title = title.slice(0, -1);
+  const body = rest.map((p) => {
+    const lines = p.split('\n'), bullets = lines.filter((l) => /^\s*[•-]\s/.test(l));
+    if (bullets.length && bullets.length === lines.length) return '<ul>' + lines.map((l) => `<li>${esc(l.replace(/^\s*[•-]\s*/, ''))}</li>`).join('') + '</ul>';
+    return detail ? `<p class="m-detail">${esc(p)}</p>` : `<p>${esc(p).replace(/\n/g, '<br>')}</p>`;
+  }).join('');
+  return { title, body };
+}
+function msgBox({ text, kind, ok = 'OK', cancel = null, input = null }) {
+  const run = () => new Promise((done) => {
+    const d = $('#dlg-msg'), { title, body } = msgParts(text);
+    kind ||= msgKind(title);
+    d.className = 'k-' + kind + (cancel ? ' has-cancel' : '') + (input !== null ? ' has-input' : '');
+    d.querySelector('.m-ico').innerHTML = MSG_ICONS[kind] || 'i';
+    $('#msg-title').textContent = title; $('#msg-text').innerHTML = body;
+    $('#msg-ok').textContent = ok; $('#msg-cancel').textContent = cancel || 'Cancel';
+    const inp = $('#msg-input'); inp.value = input ?? '';
+    const finish = (yes) => { d.onclose = null; d.oncancel = null; if (d.open) d.close(); done(yes ? { ok: true, value: inp.value } : { ok: false, value: null }); };
+    $('#msg-ok').onclick = () => finish(true);
+    $('#msg-cancel').onclick = () => finish(false);
+    inp.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); finish(true); } };
+    d.oncancel = (e) => { e.preventDefault(); finish(!cancel); };      // Esc: Cancel, or OK when there's only OK
+    d.onclose = () => finish(false);
+    d.showModal();
+    (input !== null ? inp : cancel && kind === 'danger' ? $('#msg-cancel') : $('#msg-ok')).focus();
+    if (input !== null) inp.select();
+  });
+  msgCount++;
+  const p = msgChain.then(run).finally(() => msgCount--);
+  msgChain = p.catch(() => {});
+  return p;
+}
+function say(text, kind) { if (msgCount < 4) msgBox({ text, kind }); }     // (a form's own scripts can't flood the screen)
+async function ask(text, { ok = 'OK', cancel = 'Cancel', danger = /^(delete|throw away|close .* without|restart anyway|leave without)/i.test(String(text)) } = {}) {
+  return (await msgBox({ text, kind: danger ? 'danger' : 'ask', ok, cancel })).ok;
+}
+async function askText(text, start = '', ok = 'OK') {
+  const r = await msgBox({ text, kind: 'ask', ok, cancel: 'Cancel', input: String(start ?? '') });
+  return r.ok ? r.value : null;
+}
+window.alert = (m) => say(m);
 const hexRgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
 let statusTimer = null;
 function status(msg, ms = 0) {
@@ -612,7 +670,7 @@ function defaultSigSize(aspect, sig = null) {
 /* ============================== opening documents ============================== */
 async function openFile(file, handle = null) {
   if (FORM.on) { toast('Finish the form first', 'Done or Cancel at the top right', 4000); return false; }
-  if (S.dirty && !confirm('You have unsaved changes. Open another file anyway?')) return false;
+  if (S.dirty && !(await ask('You have unsaved changes. Open another file anyway?', { ok: 'Open anyway' }))) return false;
   const token = ++S.docToken;
   busy(true, 'Opening…');
   try {
@@ -1921,12 +1979,12 @@ viewer.addEventListener('dblclick', (e) => {
   if (it) editItem(it);
 });
 const EDITABLE = new Set(['text', 'bubble', 'marker', 'stamp']);
-function editItem(it) {
+async function editItem(it) {
   if (it.kind === 'field') { $('#form-panel [data-p=name]')?.select(); return; }
   const pg = S.pages[it.page];
   if (it.kind === 'text' || it.kind === 'bubble') openEditor(pg, it);
   else if (it.kind === 'marker') {
-    const v = prompt('Number for this marker:', it.n);
+    const v = await askText('Number for this marker', it.n);
     const n = parseInt(v, 10);
     if (v !== null && n >= 0 && n !== it.n) { snapshot(); it.n = n; changed(); }
   } else if (it.kind === 'stamp') stampDialog(it, false);
@@ -2911,8 +2969,8 @@ $('#sn-color-any').addEventListener('input', (e) => { creating.color = e.target.
 $('#sn-dcolor-any').addEventListener('input', (e) => { creating.dateColor = e.target.value; stampCreatorUpdate(); });
 $('#sn-dcolors').onclick = (e) => { const b = e.target.closest('[data-c]'); if (b) { creating.dateColor = b.dataset.c || undefined; stampCreatorUpdate(); } };
 $('#sn-cancel').onclick = () => $('#dlg-stampnew').close();
-$('#sn-del').onclick = () => {
-  if (!confirm(`Delete the stamp "${designName(creating)}"? Stamps already on your PDFs stay.`)) return;
+$('#sn-del').onclick = async () => {
+  if (!(await ask(`Delete the stamp "${designName(creating)}"?\n\nStamps already on your PDFs stay.`, { ok: 'Delete' }))) return;
   S.stamps = S.stamps.filter((d) => d.id !== creating.id); saveStamps(); updateStampButton();
   $('#dlg-stampnew').close();
 };
@@ -3197,15 +3255,15 @@ function renderSigList(selId = sigListSel) {
 
 $('#sigs-close').onclick = () => $('#dlg-sigs').close();
 $('#sigs-new').onclick = () => newSignature();
-$('#sigs-rename').onclick = () => {
+$('#sigs-rename').onclick = async () => {
   const s = sigById(sigListSel);
   if (!s) return;
-  const name = prompt('New name for this signature:', s.name);
+  const name = await askText('New name for this signature', s.name, 'Rename');
   if (name && name.trim()) { s.name = name.trim(); saveSigs(); renderSigList(); }
 };
-$('#sigs-delete').onclick = () => {
+$('#sigs-delete').onclick = async () => {
   const s = sigById(sigListSel);
-  if (!s || !confirm(`Delete the signature "${s.name}"?\n(Signatures already placed in PDFs are not affected.)`)) return;
+  if (!s || !(await ask(`Delete the signature "${s.name}"?\n\nSignatures already placed in PDFs are not affected.`, { ok: 'Delete' }))) return;
   S.sigs.items = S.sigs.items.filter((x) => x !== s);
   if (S.sigs.fav === s.id) S.sigs.fav = S.sigs.items[0]?.id || null;
   saveSigs(); renderSigList(S.sigs.fav);
@@ -4331,7 +4389,7 @@ async function recoverDraft(session) {
 $('#rec-list').addEventListener('click', async (e) => {
   const r = e.target.closest('[data-rec]'), d = e.target.closest('[data-drop]');
   if (r) recoverDraft(r.dataset.rec);
-  if (d && confirm('Throw away this unsaved work for good?')) { await dropDraft(d.dataset.drop); offerRecovery(); }
+  if (d && (await ask('Throw away this unsaved work for good?', { ok: 'Throw away' }))) { await dropDraft(d.dataset.drop); offerRecovery(); }
 });
 $('#rec-later').onclick = () => $('#dlg-recover').close();
 
@@ -4394,10 +4452,11 @@ async function saveAs(redacted = false) {
   if (ok && handle && !redacted) { S.fileHandle = handle; S.fileName = handle.name; S.signedOk = true; updateTitle(); markListSaved(); }   // the copy's signature is already broken: don't ask again
   if (ok && redacted) {
     const pg = [...new Set(S.items.filter((i) => i.kind === 'whiteout' || i.kind === 'redact' || i.cover).map((i) => i.page + 1))].sort((a, b) => a - b);
-    alert(`Saved the redacted copy.\n\nHow: ${pg.length === 1 ? 'page ' + pg[0] + ' was' : 'pages ' + pg.join(', ') + ' were'} flattened into pictures, with the page, your markups and the boxes merged together. ` +
-      'Whatever was under the boxes is gone for good: it can\'t be searched, copied or uncovered, in pdFU, Acrobat or anything else.\n\n' +
-      'Because those pages are now pictures, their words can\'t be selected or edited. Open the copy and run OCR to make them searchable again. ' +
-      'Other pages keep their real text. Comments (sticky notes) are left out of the copy, and your working file is unchanged.');
+    say(`Redacted copy saved\n\nWhatever was under the boxes is gone for good. It can't be searched, copied or uncovered, in pdFU or anywhere else.\n\n` +
+      `• ${pg.length === 1 ? 'Page ' + pg[0] + ' is' : 'Pages ' + pg.join(', ') + ' are'} now a flat picture: the page, your markups and the boxes merged into one layer\n` +
+      `• ${pg.length === 1 ? 'Its' : 'Their'} words can't be selected or edited. Run OCR on the copy to make them searchable again\n` +
+      `• Other pages keep their real text\n` +
+      `• Comments (sticky notes) are left out, and your working file is unchanged`, 'ok');
   }
 }
 async function writeOut(fn, marksClean = true) {
@@ -4919,8 +4978,8 @@ function closeOrganizer() {
   $('#org-grid').innerHTML = '';
   viewer.focus({ preventScroll: true });
 }
-function cancelOrganizer() {
-  if (orgSig(ORG.list) !== ORG.start && !confirm('Leave without changing the pages?')) return;
+async function cancelOrganizer() {
+  if (orgSig(ORG.list) !== ORG.start && !(await ask('Leave without changing the pages?\n\nThe changes you made here are dropped.', { ok: 'Leave', cancel: 'Keep editing' }))) return;
   closeOrganizer();
   status('Pages not changed.', 3000);
 }
@@ -6429,12 +6488,12 @@ function hfPresetList(sel) {
   $('#hf-preset').disabled = !names.length;
   $('#hf-preset-del').disabled = !$('#hf-preset').value;
 }
-function hfPresetSave() {
+async function hfPresetSave() {
   hfRead();
-  const cur = $('#hf-preset').value, name = (prompt('Name for this preset (for example "QC report" or "Drawings"):', cur) || '').trim();
+  const cur = $('#hf-preset').value, name = ((await askText('Name for this preset\n\nFor example "QC report" or "Drawings".', cur, 'Save')) || '').trim();
   if (!name) return;
   const all = hfPresets();
-  if (all[name] && name !== cur && !confirm(`Replace the preset "${name}"?`)) return;
+  if (all[name] && name !== cur && !(await ask(`Replace the preset "${name}"?`, { ok: 'Replace' }))) return;
   const { date, ...keep } = hfEdit;                  // the date is today's when the preset is used, unless it is fixed
   all[name] = hfPack(keep.dateMode === 'fixed' ? hfEdit : keep);
   if (!hfStore(HF_PRESETS_KEY, all)) { alert('Could not save the preset: this browser\'s storage for pdFU is full. Try a smaller picture, or delete an old preset.'); return; }
@@ -6448,9 +6507,9 @@ function hfPresetUse(name) {
   hfFill(); hfRead();
   $('#hf-preset-del').disabled = false;
 }
-function hfPresetDelete() {
+async function hfPresetDelete() {
   const name = $('#hf-preset').value;
-  if (!name || !confirm(`Delete the preset "${name}"?`)) return;
+  if (!name || !(await ask(`Delete the preset "${name}"?`, { ok: 'Delete' }))) return;
   const all = hfPresets(); delete all[name]; hfStore(HF_PRESETS_KEY, all);
   hfPresetList('');
 }
@@ -9067,10 +9126,10 @@ function addNoteAnnots(doc, pages) {
 
 // ---- placing and the note window ----
 let NOTE = null;                // { it, isNew, before }
-function placeNote(pg, x, y) {
+async function placeNote(pg, x, y) {
   let author = noteAuthor();
   if (!author && !loadJson(AUTHOR_ASKED_KEY, false)) {
-    author = (prompt('Your name, shown as the author of your comments (you can change it in ⚙ Settings):', '') || '').trim();
+    author = ((await askText('Your name for comments\n\nIt is shown as the author of the comments you add. You can change it in ⚙ Settings.', '', 'Save')) || '').trim();
     saveJson(AUTHOR_KEY, author); saveJson(AUTHOR_ASKED_KEY, true);
   }
   const before = JSON.stringify(S.items), now = new Date().toISOString();
@@ -9320,8 +9379,8 @@ function bmRestore(entry, pushTo) {
   S.dirty = true; updateTitle(); updateButtons(); renderBookmarks();
 }
 function bmChanged() { S.bmTouched = true; S.dirty = true; updateTitle(); updateButtons(); renderBookmarks(); }
-function bmGo(b) {
-  if (b.url) { if (confirm(`This bookmark is a link to a web page:\n${b.url}\n\nOpen it?`)) window.open(b.url, '_blank', 'noopener'); return; }
+async function bmGo(b) {
+  if (b.url) { if (await ask(`This bookmark links to a web page\n\n${b.url}\n\nOpen it?`, { ok: 'Open' })) window.open(b.url, '_blank', 'noopener'); return; }
   const pg = S.pages[b.page];
   if (!pg) { status('This bookmark doesn\'t go to a page in this file.', 4000); return; }
   const r = pg.el.getBoundingClientRect(), v = viewer.getBoundingClientRect(), sc = r.width / pg.w;
@@ -9415,11 +9474,11 @@ function bmRename(id) {
   inp.onblur = () => finish(true);
   inp.onclick = (e) => e.stopPropagation();
 }
-function bmDelete(id) {
+async function bmDelete(id) {
   const f = bmFind(id);
   if (!f) return;
   const n = (() => { let c = 0; for (const _ of bmWalk(f.b.kids)) c++; return c; })();
-  if (n && !confirm(`Delete "${f.b.title}" and the ${n} bookmark${n === 1 ? '' : 's'} inside it?`)) return;
+  if (n && !(await ask(`Delete "${f.b.title}" and the ${n} bookmark${n === 1 ? '' : 's'} inside it?`, { ok: 'Delete' }))) return;
   bmSnap();
   f.list.splice(f.i, 1);
   const next = f.list[f.i] || f.list[f.i - 1] || f.parent;
@@ -9537,50 +9596,71 @@ function fitToolbar() {
   bar.classList.remove(...STEPS.slice(best));
 }
 
-// a toolbar button showing only its icon: its name (and what it does) shows the moment the mouse is over it,
-// instead of the browser's slow tooltip. Buttons with their name showing keep the ordinary tooltip.
-const TIP_NAMES = { 'b-toolmore': 'More tools', 'b-undo': 'Undo', 'b-redo': 'Redo', 'b-loupe': 'Magnifier', 'b-settings': 'Settings', 'b-help': 'Shortcuts and help' };
+// pdFU's own hover card, in place of the browser's slow plain tooltip: the name (with the button's icon) on top,
+// what it does underneath, and its shortcut as little keys in the corner. Toolbar buttons show it at once,
+// everything else after a short pause. Inside an open dialog the card goes into the dialog, so it shows on top.
+const TIP_NAMES = { 'b-toolmore': 'More tools', 'b-undo': 'Undo', 'b-redo': 'Redo', 'b-loupe': 'Magnifier', 'b-settings': 'Settings', 'b-help': 'Shortcuts and help',
+  'nav-find': 'Find', 'b-zout': 'Zoom out', 'b-zin': 'Zoom in', 'zoom-label': 'Zoom', 'nav-rl': 'Turn left', 'nav-rr': 'Turn right', 'nav-prev': 'Previous page',
+  'nav-next': 'Next page', 'nav-thumbs': 'Side panel', 'lb-out': 'Weaker', 'lb-in': 'Stronger', 'lb-close': 'Close the magnifier', 'sw-cur': 'Colour', 'tab-add': 'Open more files' };
 const ttip = document.createElement('div');
 ttip.id = 'ttip'; ttip.setAttribute('role', 'tooltip'); document.body.appendChild(ttip);
-let tipBtn = null;
-function tipText(btn) {
-  const lbl = btn.querySelector('.lbl'), shown = lbl && lbl.offsetParent !== null && lbl.getBoundingClientRect().width > 0;
-  if (shown) return null;                        // the name is on the button already
-  const name = (lbl?.textContent || TIP_NAMES[btn.id] || '').trim(), raw = btn.dataset.tipTitle ?? btn.title ?? '';
-  if (!name) return null;
+let tipBtn = null, tipTimer = 0;
+function tipText(el) {
+  const raw = (el.dataset.tipTitle ?? el.title ?? '').trim();
+  if (!raw) return null;
+  const lbl = el.querySelector?.('.lbl, .name');
+  let name = (lbl?.firstChild?.textContent || TIP_NAMES[el.id] || '').trim();
+  if (!name && el.matches('button, .btn') && !el.querySelector('svg, img')) { const t = el.textContent.trim(); if (t.length <= 24 && !/[▾×+−]/.test(t)) name = t; }
   let d = raw, key = '';
-  const end = d.match(/\s*\(([^()]{1,12})\)\s*$/), lead = d.match(/^([^:(]{1,30}?)\s*\(([^()]{1,12})\)\s*:/);
-  if (end && !/\(\w{1,2}\)/.test(d.slice(0, end.index))) { key = end[1]; d = d.slice(0, end.index); }   // several keys listed (Highlight ▾): none picked out
-  else if (lead) { key = lead[2]; d = lead[1] + ':' + d.slice(lead[0].length); }
-  const pre = d.match(/^([^:]{1,30}):\s*/);   // "Text: click where…" → "Click where…"
-  if (pre) d = d.slice(pre[0].length);
+  const end = d.match(/\s*\(([^()]{1,16})\)\s*$/), lead = d.match(/^([^:(]{1,30}?)\s*\(([^()]{1,16})\)\s*[:.]?/);
+  if (end && !/\(\w{1,2}\)/.test(d.slice(0, end.index)) && /^(ctrl|shift|alt|[^ ]{1,3}$|[^ ]{1,3} or|page|esc|enter|space|del|f\d)/i.test(end[1])) { key = end[1]; d = d.slice(0, end.index); }
+  else if (lead && /^(ctrl|shift|alt|[^ ]{1,3}$|esc|enter|space|del|f\d)/i.test(lead[2])) { key = lead[2]; d = lead[1] + d.slice(lead[0].length).replace(/^/, ': '); }
+  const pre = d.match(/^([^:.]{1,32}):\s*/);   // "Text: click where…" → name "Text", "Click where…"
+  if (pre) { if (!name) name = pre[1].trim(); if (pre[1].trim().toLowerCase() === name.toLowerCase() || !name) d = d.slice(pre[0].length); }
   d = d.trim(); d = d && d[0].toUpperCase() + d.slice(1);
+  if (!name && d.length <= 34 && !/[.:]/.test(d)) { name = d; d = ''; }
   if (d.toLowerCase() === name.toLowerCase()) d = '';
   return { name, key, d };
 }
+function keyCaps(k) {                         // "Ctrl+Shift+S" → three little keys; "Ctrl++" keeps its plus; "/" and "or" in between
+  const caps = (part) => part.replace(/\+\+$/, '+\u0000').split('+').map((x) => `<kbd>${esc(x === '\u0000' ? '+' : x)}</kbd>`).join('<span>+</span>');
+  return k.split(/\s*(\/|\bor\b)\s*/).map((part) => (/^(\/|or)$/.test(part) ? `<i>${part}</i>` : caps(part))).join('');
+}
 function hideTip() {
+  clearTimeout(tipTimer);
   if (tipBtn && tipBtn.dataset.tipTitle != null) { tipBtn.title = tipBtn.dataset.tipTitle; delete tipBtn.dataset.tipTitle; }
   tipBtn = null; ttip.classList.remove('on');
 }
-function showTip(btn) {
-  const t = tipText(btn);
+function showTip(el) {
+  const t = tipText(el);
   if (!t) return;
-  tipBtn = btn;
-  btn.dataset.tipTitle = btn.title; btn.title = '';            // no browser tooltip on top of ours
-  ttip.innerHTML = `<b><span>${esc(t.name)}</span>${t.key ? `<span class="k">${esc(t.key)}</span>` : ''}</b>${t.d ? `<span class="d">${esc(t.d)}</span>` : ''}`;
+  tipBtn = el;
+  el.dataset.tipTitle = el.title; el.title = '';            // no browser tooltip on top of ours
+  const ico = el.querySelector?.(':scope > .ico svg, :scope > svg');
+  ttip.innerHTML = (t.name ? `<b>${ico ? `<span class="ti">${ico.outerHTML}</span>` : ''}<span>${esc(t.name)}</span></b>` : '') +
+    (t.d ? `<span class="d">${esc(t.d)}</span>` : '') + (t.key ? `<span class="k"><em>Shortcut</em>${keyCaps(t.key)}</span>` : '');
+  const host = el.closest('dialog[open]') || document.body;
+  if (ttip.parentNode !== host) host.appendChild(ttip);
   ttip.classList.add('on');
-  const r = btn.getBoundingClientRect(), w = ttip.offsetWidth;
-  ttip.style.left = clamp(r.left + r.width / 2 - w / 2, 6, innerWidth - w - 6) + 'px';
-  ttip.style.top = r.bottom + 6 + 'px';
+  const r = el.getBoundingClientRect(), w = ttip.offsetWidth, h = ttip.offsetHeight;
+  const below = r.bottom + 10 + h < innerHeight || r.top - 10 - h < 0;
+  const left = clamp(r.left + r.width / 2 - w / 2, 6, innerWidth - w - 6);
+  ttip.classList.toggle('up', !below);
+  ttip.style.left = left + 'px';
+  ttip.style.top = (below ? r.bottom + 9 : r.top - 9 - h) + 'px';
+  ttip.style.setProperty('--ax', clamp(r.left + r.width / 2 - left, 14, w - 14) + 'px');
 }
 document.addEventListener('pointerover', (e) => {
-  const btn = e.target.closest?.('#bar1 button');
-  if (btn === tipBtn) return;
+  const el = e.target.closest?.('[title]:not(dialog):not(input[type=text]):not(textarea):not(.page)');
+  if (el === tipBtn) return;
   hideTip();
-  if (btn && e.pointerType !== 'touch') showTip(btn);
+  if (!el || e.pointerType === 'touch' || !el.title.trim()) return;
+  const now = el.closest('#bar1, #pagenav, #loupebar, #tabbar');
+  tipTimer = setTimeout(() => { if (el.isConnected && el.matches(':hover')) showTip(el); }, now ? 60 : 350);
 });
 document.addEventListener('pointerdown', hideTip, true);         // clicking: the menu or the tool takes over
 window.addEventListener('blur', hideTip);
+document.addEventListener('keydown', hideTip, true);
 let fitQueued = false;
 window.addEventListener('resize', () => { if (!fitQueued) { fitQueued = true; requestAnimationFrame(() => { fitQueued = false; fitToolbar(); fitStyle(); }); } });
 document.fonts?.ready.then(fitToolbar);
@@ -9648,7 +9728,7 @@ function buildToolbar() {
   wireWatermark();
   $('#hide-menu').innerHTML = HIDES.map(([id, label, key]) =>
     `<button data-hide="${id}" title="${esc(TOOL_TIPS[id])}"><span class="ico">${TOOL_ICONS[id]}</span><span class="name">${label}</span><span class="key">${key}</span></button>`).join('') +
-    '<div class="sep"></div><button data-act="redacted" title="Saves a separate copy where everything under the Whiteout and Redact boxes is gone for good. Each page with a box (or an Edit text change) is flattened into one picture (page, markups and boxes together), so nothing underneath can be found, copied or uncovered. Those pages\' words can no longer be selected or edited: run OCR on the copy to make them searchable again. Pages without boxes keep their real text. Your working file stays as it is."><span class="ico"></span><span class="name">Save redacted copy…</span></button>';
+    '<div class="sep"></div><button data-act="redacted" title="Saves a separate copy with everything under the boxes gone for good. Pages with boxes become flat pictures: run OCR on the copy to search them again. Other pages keep their text"><span class="ico"></span><span class="name">Save redacted copy…</span></button>';
   $('#hide-menu').onclick = (e) => {
     const b = e.target.closest('button');
     if (!b) return;
@@ -9711,8 +9791,8 @@ async function setupInstalledApp() {
     const bar = $('#update');
     bar.classList.add('on');
     $('#update-later').onclick = () => bar.classList.remove('on');
-    $('#update-go').onclick = () => {
-      if (S.dirty && !confirm('You have unsaved changes. Restart anyway and lose them?')) return;
+    $('#update-go').onclick = async () => {
+      if (anyUnsaved() && !(await ask('Restart anyway and lose your unsaved changes?', { ok: 'Restart' }))) return;
       S.restarting = true;
       worker.postMessage('skip-waiting');
     };
@@ -9863,7 +9943,7 @@ async function closeListFile(i) {
   const e = S.list[i];
   if (!e) return;
   if (i === S.listIdx) {
-    if (S.dirty && !confirm(`Close ${e.name} without saving your changes?`)) return;
+    if (S.dirty && !(await ask(`Close ${e.name} without saving your changes?`, { ok: 'Close without saving' }))) return;
     if (S.dirty) { clearTimeout(DRAFT.timer); await dropDraft(); }
     S.dirty = false;
     S.list.splice(i, 1);
@@ -9871,7 +9951,7 @@ async function closeListFile(i) {
     S.listIdx = -1;
     await openEntry(Math.min(i, S.list.length - 1));
   } else {
-    if (e.stash && !confirm(`Close ${e.name} without saving your changes?`)) return;
+    if (e.stash && !(await ask(`Close ${e.name} without saving your changes?`, { ok: 'Close without saving' }))) return;
     if (e.stash) dropDraft(draftKey(e));
     S.list.splice(i, 1);
     if (i < S.listIdx) S.listIdx--;
