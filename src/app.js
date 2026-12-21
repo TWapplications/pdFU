@@ -2351,11 +2351,21 @@ function commitEditor() {
 // Click a line of the page's text: it is covered (matching the background) and becomes an editable text item
 // at the same place and size, in the same font when possible: the PDF's standard fonts exactly, otherwise the
 // same font from this computer (Edge asks once to allow fonts), otherwise the closest look-alike.
+// PDF's three built-in fonts are named Helvetica, Times and Courier. A Mac shows them as such; Windows (and others)
+// show them with Arial, Times New Roman and Courier New, which have the same letter widths. Name them as seen here.
+const IS_MAC = /mac|iphone|ipad/i.test(navigator.userAgentData?.platform || navigator.platform || '');
+const STD_LABEL = IS_MAC ? { Helvetica: 'Helvetica', Times: 'Times', Courier: 'Courier' }
+                         : { Helvetica: 'Arial', Times: 'Times New Roman', Courier: 'Courier New' };
 const STD_CSS = { Helvetica: FONT_CSS, Times: "'Times New Roman', Times, 'Liberation Serif', serif", Courier: "'Courier New', Courier, 'Liberation Mono', monospace" };
 const STD_FACES = { Helvetica: ['Helvetica', 'Helvetica-Bold', 'Helvetica-Oblique', 'Helvetica-BoldOblique'],
                     Times: ['Times-Roman', 'Times-Bold', 'Times-Italic', 'Times-BoldItalic'],
                     Courier: ['Courier', 'Courier-Bold', 'Courier-Oblique', 'Courier-BoldOblique'] };
 const stdFace = (f) => STD_FACES[f.std || 'Helvetica'][(f.bold ? 1 : 0) + (f.italic ? 2 : 0)];
+for (const o of document.querySelectorAll('#sn-font option, #wm-font option, #hf-font option')) {   // the other font boxes
+  const k = { sans: 'Helvetica', serif: 'Times', mono: 'Courier' }[o.value];
+  if (k) o.textContent = o.textContent.includes('(') ? o.textContent.replace(/\(.*\)/, `(${STD_LABEL[k]})`) : STD_LABEL[k];
+}
+document.querySelectorAll('.std-names').forEach((e) => (e.textContent = Object.values(STD_LABEL).join(', ')));
 let spaceCtx = null;
 function spaceWidth(p) {                         // how wide one space is in this text's font (a close stand-in)
   spaceCtx ||= document.createElement('canvas').getContext('2d');
@@ -2488,7 +2498,7 @@ async function editPdfText(pg, x, y) {
   openEditor(pg, it);
   status(font.exact ? `Editing in ${font.name}, the PDF's own font. Esc or click elsewhere when done.`
     : font.ps ? `Editing in ${font.local} from this computer, the same font as the original. Esc or click elsewhere when done.`
-    : `The original font (${font.name}) isn't on this computer, so this uses a close look-alike (${font.std}${font.bold ? ' bold' : ''}${font.italic ? ' italic' : ''}).`, 8000);
+    : `The original font (${font.name}) isn't on this computer, so this uses a close look-alike (${STD_LABEL[font.std] || font.std}${font.bold ? ' bold' : ''}${font.italic ? ' italic' : ''}).`, 8000);
 }
 /* ---------- Whiteout / Redact by selecting text ---------- */
 // The words the browser has selected on the pages' text layers, as one tight box per line (page points).
@@ -2595,7 +2605,6 @@ function loadTextStyle() {
 S.textStyle = loadTextStyle();
 const saveTextStyle = () => { try { localStorage.setItem(TEXT_STYLE_KEY, JSON.stringify(S.textStyle)); } catch (e) { /* ignore */ } };
 const guessStd = (name) => { const l = (name || '').toLowerCase(); return /courier|mono|consol/.test(l) ? 'Courier' : /times|georgia|garamond|cambria|bookman|roman|palatino|minion|serif/.test(l) && !/sans/.test(l) ? 'Times' : 'Helvetica'; };
-const STD_LABEL = { Helvetica: 'Helvetica / Arial', Times: 'Times New Roman', Courier: 'Courier' };
 // A font for a family + bold/italic: the standard PDF fonts, or a face from this computer (faux bold/italic when it has none)
 async function makeFont(fam, bold, italic) {
   if (!fam.startsWith('local:')) { const std = fam.slice(4) in STD_CSS ? fam.slice(4) : 'Helvetica'; return { fam: 'std:' + std, name: std, std, bold, italic, css: STD_CSS[std], exact: true }; }
@@ -9093,7 +9102,7 @@ function renderFormPanel(force = false) {
     if (t === 'text') h += calcPanel(f);
   }
   if (sel.every((i) => ['text', 'multiline', 'date', 'dropdown'].includes(i.ftype))) {
-    const std = fieldOptions(Object.entries(STD_FONTS).map(([k, v]) => [k, v[0]]), f.font || 'Helv');
+    const std = fieldOptions(Object.entries(STD_FONTS).map(([k, v]) => [k, v[0].replace(/^\w+/, (n) => STD_LABEL[n] || n)]), f.font || 'Helv');   // named as seen here
     const own = fieldOptions(FORM.drFonts.map((d) => ['dr:' + d.key, d.label]), f.font);
     h += `<div class="fp-row"><label>Font<select data-p="font" title="Built-in fonts work in every PDF reader. Fonts from this form are the ones it already includes">${
       own ? `<optgroup label="Built in">${std}</optgroup><optgroup label="From this form">${own}</optgroup>` : std}</select></label>
