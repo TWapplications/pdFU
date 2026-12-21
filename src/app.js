@@ -8053,7 +8053,7 @@ const FIELD_DEFAULT = { text: [160, 18], multiline: [240, 56], check: [12, 12], 
 const FIELD_WORD = { text: 'Text', multiline: 'Text', check: 'Tick box', radio: 'Choice', dropdown: 'List', date: 'Date', signature: 'Signature' };
 const DATE_FORMATS = ['dd/mm/yyyy', 'mm/dd/yyyy', 'yyyy-mm-dd', 'd mmm yyyy'];
 const FIELD_PROPS = ['ftype', 'name', 'opt', 'options', 'value', 'fontSize', 'align', 'maxLen', 'dateFmt', 'required', 'readOnly', 'border',
-                     'font', 'color', 'bc', 'bw', 'bg', 'num', 'calc', 'aaJs', 'comb'];
+                     'font', 'color', 'bc', 'bw', 'bg', 'num', 'calc', 'aaJs', 'comb', 'fit'];
 // the fonts every PDF reader has built in: [name shown, pdf-lib name, CSS for the preview, weight]
 const STD_FONTS = {
   Helv: ['Helvetica', 'Helvetica', 'Helvetica, Arial, sans-serif', 400], HeBo: ['Helvetica Bold', 'HelveticaBold', 'Helvetica, Arial, sans-serif', 700],
@@ -8089,10 +8089,19 @@ const defaultDateFmt = () => { const v = loadJson(DATE_FMT_KEY, ''); return DATE
 function fieldSig(its) {
   return JSON.stringify(its.map((it) => [it.page, +it.x.toFixed(2), +it.y.toFixed(2), +it.w.toFixed(2), +it.h.toFixed(2), ...FIELD_PROPS.map((k) => it[k] ?? null)]));
 }
+// the largest size up to `size` at which a line of text fits `width` (Shrink long text to fit)
+let fitCtx;
+function fitFieldSize(text, family, weight, size, width) {
+  fitCtx ??= document.createElement('canvas').getContext('2d');
+  fitCtx.font = `${weight} 100px ${family}`;
+  const w = (fitCtx.measureText(text).width / 100) * size;
+  return w > width && w > 0 ? Math.max(4, Math.floor(((size * width) / w) * 4) / 4) : size;
+}
 function fieldSvg(it, z) {
   const sel = S.selected.has(it.id), c = '#2f6fdf', sw = `stroke-width="${sel ? 1.6 : 1}" vector-effect="non-scaling-stroke"`;
-  const fs = Math.max(4, Math.min(it.h * 0.62, it.fontSize || 11));
   const [ff, fw] = fieldFontCss(it.font), ink = it.color || '#222';
+  let fs = Math.max(4, Math.min(it.h * 0.62, it.fontSize || 11));
+  if (it.fit && it.fontSize > 0 && typeof it.value === 'string' && it.value) fs = fitFieldSize(it.value.split('\n')[0], ff, fw, fs, it.w - 4);   // shrink long text to fit
   let out = it.bg ? `<rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" fill="${esc(it.bg)}"${it.ftype === 'radio' ? ` rx="${Math.min(it.w, it.h) / 2}"` : ''}/>` : '';
   out += `<rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" fill="rgb(66 133 244 / 0.16)" stroke="${c}" ${sw}${it.ftype === 'radio' ? ` rx="${Math.min(it.w, it.h) / 2}"` : ''}/>`;
   const cx = it.x + it.w / 2, cy = it.y + it.h / 2, m = Math.min(it.w, it.h);
@@ -8176,7 +8185,7 @@ async function nameNewField(it) {
 }
 function newFieldItem(type, pg, x, y, w = 0, h = 0) {
   return { id: S.nextId++, page: pg.index, kind: 'field', ftype: type, x, y, w, h, name: '', value: type === 'check' || type === 'radio' ? false : '',
-           fontSize: 0, align: 0, maxLen: 0, required: false, readOnly: false, border: type !== 'signature', ...FIELD_STYLE,
+           fontSize: 0, align: 0, maxLen: 0, required: false, readOnly: false, border: type !== 'signature', ...FIELD_STYLE, fit: true,
            ...(type === 'dropdown' ? { options: ['Choice 1', 'Choice 2', 'Choice 3'] } : {}), ...(type === 'date' ? { dateFmt: defaultDateFmt() } : {}) };
 }
 // a new field looks like the fields already there: font, size and colour from the nearest text field,
@@ -8465,7 +8474,11 @@ async function detectPageFields(pg) {
     const lab = inside.map((r) => r.text).join(' '), bottom = Math.max(...inside.map((r) => r.bottom)), right = Math.max(...inside.map((r) => r.x + r.w));
     const small = inside.every((r) => r.size <= 9.5);
     const short = lab.length <= 45 && right - c.x < c.w * 0.75;
-    if (short && bottom - c.y < c.h * 0.6 && c.y + c.h - bottom >= 9 && (small || c.y + c.h - bottom >= 16) && inside.length <= 2) {   // a small label in the box's top: the space under it
+    const free = c.x + c.w - right - 4 - pad;
+    if (inside.every((r) => r.size <= 7) && inside.length <= 3 && lab.length <= 40 && Math.min(...inside.map((r) => r.x)) - c.x < 8 && free >= 28 && c.y + c.h - bottom < 12) {
+      // a tiny label in the box's corner (SHIPPER SIGNATURE, UNIT, DATE on a bill of lading): the space beside it
+      cands.push({ x: right + 4, y: c.y + pad, w: free, h: c.h - 2 * pad, type: adTypeFor(lab), label: adClean(lab), src: 1, cell: c });
+    } else if (short && bottom - c.y < c.h * 0.6 && c.y + c.h - bottom >= 9 && (small || c.y + c.h - bottom >= 16) && inside.length <= 2) {   // a small label in the box's top: the space under it
       const t = adTypeFor(lab), y = bottom + 1, h = c.y + c.h - y - pad;
       cands.push({ x: c.x + pad, y, w: c.w - 2 * pad, h, type: t === 'text' && h > 44 && c.w > 120 ? 'multiline' : t, label: adClean(lab), src: 1, cell: c });
     } else if (short && small && Math.min(...inside.map((r) => r.top)) - c.y > c.h * 0.5 && Math.min(...inside.map((r) => r.top)) - c.y >= 14 && inside.length <= 2) {   // a small label at the bottom: the space above it
@@ -8508,6 +8521,7 @@ async function detectPageFields(pg) {
     if (head === c) continue;
     steps++;
     const heads = runsIn(head), text = inside.map((r) => r.text).join(' ');
+    if (inside.every((r) => heads.some((h) => h.fontName === r.fontName && Math.abs(h.size - r.size) < 0.3))) continue;   // another label in the heading's own style, not a value
     // a heading row of at least two columns, and short values (not a paragraph)
     if (!heads.length || text.length > 60 || inside.length > 3 || !cells.some((o) => o !== head && Math.abs(o.y - head.y) < 2 && runsIn(o).length)) continue;
     gap.forEach((g) => headPads.add(g));
@@ -8782,7 +8796,8 @@ async function importFormFields(bytes) {
                      ...st, align: 0, maxLen: 0, required: f.isRequired(), readOnly: f.isReadOnly(),
                      border: !!bc && (bw ?? 1) > 0, bc: bc || FIELD_STYLE.bc, bw: Math.max(1, Math.min(3, bw || 1)), bg: pdfColorHex(mk?.getBackgroundColor()), value: '' };
         if (type === 'text' || type === 'multiline' || type === 'date') {
-          Object.assign(it, { value: f.getText() || '', align: f.getAlignment?.() || 0, maxLen: f.getMaxLength?.() || 0, comb: !!f.isCombed?.() });
+          Object.assign(it, { value: f.getText() || '', align: f.getAlignment?.() || 0, maxLen: f.getMaxLength?.() || 0, comb: !!f.isCombed?.(),
+                              fit: f.acroField.dict.get(PDFLib.PDFName.of('QPFit')) === PDFLib.PDFBool.True });
           if (type === 'date') it.dateFmt = f.__date;
           const a = f.__aa, keep = {};                // number format and sums; scripts we don't know stay as they are
           it.num = type === 'date' ? null : numFromJs(a.F);
@@ -8998,7 +9013,19 @@ async function writeFormFields(srcBytes, fields) {
       common(fld, f0);
       const ts = await textStyle(f0);
       for (const f of its) { const { page, opt } = place(f); fld.addToPage(page, { ...opt, font: ts.font }); lastWidget(fld, f); }
-      if (f0.fontSize > 0) fld.setFontSize(f0.fontSize);   // first: its drawing otherwise guesses a size from the box's height
+      let size = f0.fontSize;
+      if (f0.fit && size > 0 && val) {                   // Shrink long text to fit: drawn smaller if it must be; readers type at the set size
+        const pad = 2 + (f0.border ? f0.bw || 1 : 0), boxW = Math.min(...its.map((i) => i.w)) - 2 * pad, boxH = Math.min(...its.map((i) => i.h)) - 2 * pad;
+        if (its.some((i) => i.ftype === 'multiline')) {
+          const fits = (z) => { try { const l = P.layoutMultilineText(val, { alignment: 0, font: ts.font, fontSize: z, bounds: { x: 0, y: 0, width: boxW, height: 1e6 } }); return l.lines.length * l.lineHeight <= boxH; } catch (e) { return true; } };
+          while (size > 4 && !fits(size)) size = Math.max(4, size - 0.5);
+        } else {
+          const w = ts.font.widthOfTextAtSize(val.split('\n')[0], size);
+          if (w > boxW && w > 0) size = Math.max(4, Math.floor(((size * boxW) / w) * 4) / 4);
+        }
+        fld.acroField.dict.set(N('QPFit'), P.PDFBool.True);    // pdFU shrinks it again as it's filled in
+      } else if (f0.fit) fld.acroField.dict.set(N('QPFit'), P.PDFBool.True);
+      if (size > 0) fld.setFontSize(size);                // first: its drawing otherwise guesses a size from the box's height
       fld.updateAppearances(ts.font);
       fld.acroField.setDefaultAppearance(ts.da);         // after: pdf-lib's drawing rewrites it (its own font name, Auto turned into a fixed size)
       const acts = {};
@@ -9214,7 +9241,8 @@ function renderFormPanel(force = false) {
     h += `<div class="fp-sample" title="How typed answers will look">Aa Bb Cc 0123</div>`;
   }
   if (sameT && texty) {
-    h += `<div class="fp-row"><label>Text size<select data-p="fontSize">${fieldOptions([[0, 'Auto'], ...[7, 8, 9, 10, 11, 12, 14, 16, 18].map((n) => [n, n + ' pt'])], f.fontSize || 0)}</select></label>`;
+    if (t !== 'dropdown') h += chk('fit', 'Shrink long text to fit', 'Keeps the text size you set, but makes it smaller when the text is too long for the box, instead of cutting it off. (With Auto size, the text always fits.)');
+    h += `<div class="fp-row"><label>Text size<select data-p="fontSize">${fieldOptions([[0, 'Auto'], ...[...new Set([7, 8, 9, 10, 11, 12, 14, 16, 18, ...sel.map((i) => i.fontSize || 0).filter((n) => n > 0)])].sort((a, b) => a - b).map((n) => [n, n + ' pt'])], f.fontSize || 0)}</select></label>`;
     h += t !== 'dropdown' ? `<label>Align<select data-p="align">${fieldOptions([[0, 'Left'], [1, 'Centre'], [2, 'Right']], f.align || 0)}</select></label></div>` : '</div>';
   }
   if (sel.some((i) => i.ftype !== 'signature')) {
@@ -9308,7 +9336,8 @@ function formPanelInput(e, commit) {
   if (!sel.length) return;
   FORM.before ??= JSON.stringify(S.items);
   let v = inp.type === 'checkbox' ? inp.checked : inp.value;
-  if (p === 'fontSize' || p === 'align' || p === 'maxLen' || p === 'bw' || p === 'numDec') v = Math.max(0, parseInt(v, 10) || 0);
+  if (p === 'align' || p === 'maxLen' || p === 'bw' || p === 'numDec') v = Math.max(0, parseInt(v, 10) || 0);
+  if (p === 'fontSize') v = Math.max(0, parseFloat(v) || 0);   // (7.5 pt, from a filled-in report)
   if (p === 'name' && sel.length === 1) FORM.renameFrom ??= sel[0].name;
   if (p === 'options') v = inp.value.split('\n').map((s) => s.trim()).filter(Boolean);
   for (const it of sel) {

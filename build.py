@@ -40,6 +40,25 @@ def classic_worker(src: str) -> bytes:
     return src.encode()
 
 
+def fit_text(src: str) -> str:
+    """A text field marked /QPFit (pdFU's "Shrink long text to fit") keeps its set size, made smaller only as
+    far as needed for its text to fit the box, when pdf.js draws it as it's filled in."""
+    old = "_computeFontSize(e,t,a,n,s,r){"
+    assert src.count(old) == 1, "pdf.js worker changed: update fit_text()"
+    src = src.replace(old, "_computeFontSize(e,t,a,n,s,r){const res=this._qpComputeFontSize(e,t,a,n,s,r),m=this.data.defaultAppearanceData.fontSize;"
+        "if(!this._qpFit||!m||!a)return res;let z=m;"
+        "if(-1===s){const w=this._getTextWidth(a,n)*m;if(w>t&&w>0)z=Math.floor(t/w*m*100)/100}"
+        "else{const L=a.split(/\\r\\n?|\\n/).map(x=>{const c=n.encodeString(x).join(\"\");return{line:c,glyphs:n.charsToGlyphs(c),positions:n.getCharPositions(c)}});"
+        "const big=f=>{let h=0;for(const c of L){h+=this._splitLine(null,n,f,t,r,c).length*f*1.35;if(h>e)return!0}return!1};"
+        "for(;z>4&&big(z);)z=Math.max(4,z-0.5)}"
+        "if(z>=m)return res;z=Math.max(4,z);return[res[0].replace(/[\\d.]+(\\s+Tf)/,z+\"$1\"),z,-1===s?res[2]:1.35*z]}"
+        "_qpComputeFontSize(e,t,a,n,s,r){")
+    old = 'class TextWidgetAnnotation extends WidgetAnnotation{constructor(e){super(e);const{annotationGlobals:t,dict:a}=e;'
+    assert src.count(old) == 1, "pdf.js worker changed: update fit_text()"
+    src = src.replace(old, old + 'this._qpFit=(a.get("QPFit")??a.get("Parent")?.get?.("QPFit"))===!0;')
+    return src
+
+
 def sandbox_module():
     """pdf.js's form-script sandbox and its QuickJS engine as one module: the engine is handed its .wasm
     (embedded) instead of fetching it, so the page still loads nothing from anywhere."""
@@ -63,7 +82,7 @@ resources = {
     "sandbox-worker.mjs": sandbox_worker(),
     "quickjs.wasm": (PDFJS / "wasm" / "quickjs-eval.wasm").read_bytes(),
     "pdf.mjs": (PDFJS / "build" / "pdf.min.mjs").read_bytes(),
-    "pdf.worker.js": classic_worker((PDFJS / "build" / "pdf.worker.min.mjs").read_text()),
+    "pdf.worker.js": classic_worker(fit_text((PDFJS / "build" / "pdf.worker.min.mjs").read_text())),
     "pdf-lib.js": (PDFLIB / "dist" / "pdf-lib.min.js").read_bytes(),
     "fontkit.js": (LIBS / "fontkit" / "package" / "dist" / "fontkit.umd.min.js").read_bytes(),
     "qpdf.js": (LIBS / "qpdf" / "package" / "dist" / "qpdf.js").read_bytes(),

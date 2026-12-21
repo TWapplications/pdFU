@@ -22,6 +22,8 @@ files with independent tools (qpdf through pikepdf, pypdf, pdftotext, pdffonts) 
 | `editspaces.js` | Edit text keeps runs of spaces ("Name:   Taylor" stays three spaces; single spaces stay single) |
 | `selmenu.js` | The font and line style boxes open pdFU's own list: mouse (also while typing in a text box), keyboard (Enter, a letter, Esc), fonts shown in themselves |
 | `autofilled.js` | Find the fields for me on a filled-in report: a field over each value (table values by column heading, an empty box under a heading counted as part of it, underlined values, Label: value lines, an empty Label: among them), keeping the value at the page's size; no slivers or note sentence; saved fields drawn at that size |
+| `fitlong.js` | Shrink long text to fit: on for new fields; a long value drawn smaller in the form builder and the saved file (readers type at the set size), marked so pdFU shrinks it again as it's filled in; off keeps the set size |
+| `cornerlabels.js` | Find the fields for me on boxes with a tiny label in the corner (a bill of lading's signature strip): a field beside each label at the box's full height; a label under a label is not a filled-in value |
 | `themes.js` | Settings → Appearance: Automatic follows Windows and changes with it; Light / Dark stay put and are remembered; light toolbar, dark dialogs, the page stays white |
 | `heavy.js` | Six A1 drawing sheets with 40,000 lines each: open, page through, zoom, 300 markups, find, save (timings) |
 
