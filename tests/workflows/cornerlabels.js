@@ -1,6 +1,7 @@
 // "Find the fields for me" on boxes with a tiny label in their corner (the signature strip of a bill of lading:
 // SHIPPER SIGNATURE, PICKUP DRIVER, UNIT, PRINT NAME PER, DATE, TIME): a field beside each label, the box's full
-// height; a label under another label is not taken for a filled-in value.
+// height (a big section number printed in a box is not part of its label); a label under another label is not
+// taken for a filled-in value.
 const { chromium } = require('playwright');
 const BASE = process.env.QP_URL || 'http://127.0.0.1:8125';
 const SP = process.env.QP_FIXTURES || __dirname + '/fixtures/';

@@ -8474,10 +8474,12 @@ async function detectPageFields(pg) {
     const lab = inside.map((r) => r.text).join(' '), bottom = Math.max(...inside.map((r) => r.bottom)), right = Math.max(...inside.map((r) => r.x + r.w));
     const small = inside.every((r) => r.size <= 9.5);
     const short = lab.length <= 45 && right - c.x < c.w * 0.75;
-    const free = c.x + c.w - right - 4 - pad;
-    if (inside.every((r) => r.size <= 7) && inside.length <= 3 && lab.length <= 40 && Math.min(...inside.map((r) => r.x)) - c.x < 8 && free >= 28 && c.y + c.h - bottom < 12) {
-      // a tiny label in the box's corner (SHIPPER SIGNATURE, UNIT, DATE on a bill of lading): the space beside it
-      cands.push({ x: right + 4, y: c.y + pad, w: free, h: c.h - 2 * pad, type: adTypeFor(lab), label: adClean(lab), src: 1, cell: c });
+    // a tiny label in the box's corner (SHIPPER SIGNATURE, UNIT, DATE on a bill of lading): the space beside it.
+    // A big lone number printed in the box (a section number, 14) isn't part of the label.
+    const tiny = inside.filter((r) => !(r.size > 9 && /^\d{1,3}$/.test(r.text.trim()))), tinyLab = tiny.map((r) => r.text).join(' ');
+    const tRight = tiny.length ? Math.max(...tiny.map((r) => r.x + r.w)) : 0, tBottom = tiny.length ? Math.max(...tiny.map((r) => r.bottom)) : 0, free = c.x + c.w - tRight - 4 - pad;
+    if (tiny.length && tiny.every((r) => r.size <= 7) && tiny.length <= 3 && tinyLab.length <= 40 && Math.min(...tiny.map((r) => r.x)) - c.x < 8 && free >= 28 && c.y + c.h - tBottom < 12) {
+      cands.push({ x: tRight + 4, y: c.y + pad, w: free, h: c.h - 2 * pad, type: adTypeFor(tinyLab), label: adClean(tinyLab), src: 1, cell: c, over: inside.filter((r) => !tiny.includes(r)) });
     } else if (short && bottom - c.y < c.h * 0.6 && c.y + c.h - bottom >= 9 && (small || c.y + c.h - bottom >= 16) && inside.length <= 2) {   // a small label in the box's top: the space under it
       const t = adTypeFor(lab), y = bottom + 1, h = c.y + c.h - y - pad;
       cands.push({ x: c.x + pad, y, w: c.w - 2 * pad, h, type: t === 'text' && h > 44 && c.w > 120 ? 'multiline' : t, label: adClean(lab), src: 1, cell: c });
