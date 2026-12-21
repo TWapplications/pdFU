@@ -932,6 +932,10 @@ html.light { --bg: #dfe1e5; }
 html.dark #empty .card { background: #31353c; border: 1px solid #ffffff26; box-shadow: 0 10px 34px #0009; }
 html.dark #empty h1 { color: #7fa1e6; } html.dark #empty .slogan { color: #b4c8ee; }
 html.dark #empty p { color: #d3d7de; } html.dark #empty .hint { color: #aab0ba; }
+/* light: the style bar's boxes white like Word's, and their open lists too (Edge colours a list from its box) */
+html.light #i-font, html.light #i-dash, html.light #i-size { background: #fff; color: #1b1e23; border-color: #c4c9d1; color-scheme: light; }
+html.light #i-font option, html.light #i-font optgroup, html.light #i-dash option { background: #fff; color: #1b1e23; }
+html.light #i-font:hover, html.light #i-dash:hover { border-color: #9aa3b0; }
 html.light #viewer, html.light #thumbs, html.light #bm-tree, html.light #notes-list, html.light #form-panel, html.light #org-scroll { color-scheme: light; }
 </style>
 </head>
