@@ -1582,6 +1582,7 @@ function updateButtons() {
   $('#b-undo').disabled = !S.undo.length; $('#b-redo').disabled = !S.redo.length;
   const has = !!S.pdf;
   ['#b-save', '#b-saveas', '#b-print', '#b-redacted', '#b-pages', '#b-form', '#b-ocr', '#b-more', '#b-loupe'].forEach((s) => ($(s).disabled = !has));
+  document.body.classList.toggle('nofile', !has);     // the tools and style bar look switched off (still hover cards, and a click says to open a PDF)
 }
 function updateTitle() {
   document.title = (S.dirty ? '• ' : '') + (S.fileName || 'pdFU') + (S.fileName ? ' - pdFU' : '');
@@ -10213,7 +10214,7 @@ function buildToolbar() {
       toggleSigMenu(); return;
     }
     if (e.target.closest('#b-stamp')) { closeSigMenu(); closeShapesMenu(); toggleStampMenu(); return; }
-    const b = e.target.closest('[data-tool]'); if (b && S.pdf) setTool(b.dataset.tool);
+    const b = e.target.closest('[data-tool]'); if (b) { if (S.pdf) setTool(b.dataset.tool); else status('Open a PDF first.', 3000); }
   };
   $('#shapes-menu').innerHTML = SHAPES.map(([id, label, key], i) => (i === SHAPE_COL1 ? '<div></div>'.repeat(SHAPE_ROWS - SHAPE_COL1) : '') +
     `<button data-shape="${id}" title="${esc(TOOL_TIPS[id])}"><span class="ico">${SHAPE_ICONS[id]}</span><span class="name">${label}</span><span class="key">${key}</span></button>`).join('');
