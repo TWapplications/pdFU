@@ -4179,6 +4179,11 @@ const DRAFT_STORE = 'drafts', DRAFT_BYTES = 'draftbytes', DRAFT_DAYS = 30;
 const SESSION = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 try { navigator.locks?.request('quickpdf-' + SESSION, () => new Promise(() => {})); } catch (e) { /* older browser */ }
 const DRAFT = { timer: 0, bytes: null, written: false, busy: false, again: false, warned: false };
+// Each tab with unsaved work has its own recovery copy: the window's id plus the tab's own key.
+let tabSeq = 0;
+const tabKey = (e) => (e ? (e.key ||= ++tabSeq) : 0);
+const draftKey = (e = S.list[S.listIdx]) => (e ? SESSION + '~' + tabKey(e) : SESSION);
+const anyUnsaved = () => S.dirty || S.list.some((e, i) => i !== S.listIdx && e.stash);
 async function idbTx(stores, mode, fn) {
   const db = await idb();
   try {
@@ -4203,9 +4208,10 @@ let leaveAsked = 0;
 for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => { leaveAsked = 0; }, true);   // chose Stay and carried on
 window.addEventListener('pagehide', () => {
   const since = Date.now() - leaveAsked;
-  if (S.dirty && leaveAsked && since > 300 && since < 120000 && !loadJson(KEEP_ON_LEAVE_KEY, false)) {
+  if (anyUnsaved() && leaveAsked && since > 300 && since < 120000 && !loadJson(KEEP_ON_LEAVE_KEY, false)) {
     try { localStorage.setItem(LEFT_PREFIX + SESSION, '1'); } catch (e) { /* storage full */ }
     dropDraft();
+    S.list.forEach((e) => { if (e.stash) dropDraft(draftKey(e)); });
   } else if (!S.dirty && (DRAFT.written || DRAFT.busy)) dropDraft();
 });
 async function writeDraft() {
@@ -4213,25 +4219,26 @@ async function writeDraft() {
   if (!S.dirty || !S.pdf || !S.baseBytes) return;
   DRAFT.busy = true;
   try {
-    let meta = { session: SESSION, name: S.fileName || 'document.pdf', time: Date.now(), items: JSON.stringify(S.items),
+    const key = draftKey();
+    let meta = { session: key, win: SESSION, name: S.fileName || 'document.pdf', time: Date.now(), items: JSON.stringify(S.items),
                  images: { ...S.images }, hf: S.hf ? JSON.stringify(S.hf) : null, wm: S.wm ? JSON.stringify(S.wm) : null, form: { ...S.formVals },
                  handle: S.fileHandle || null, page: currentPage(), pages: S.pages.length, formMode: FORM.on ? { orig: FORM.orig, tabSig: FORM.tabSig } : null,
                  bm: S.bmTouched ? JSON.stringify(S.bm) : null };
     const plain = S.baseBytes;
     let bytes = DRAFT.bytes !== plain ? plain : null;
     if (S.lock?.user) {                         // password-protected: the file and the changes are kept encrypted
-      const { session, name, time, handle, page, pages, ...rest } = meta;
-      meta = { session, name, time, handle, page, pages, sealed: await seal(rest, S.lock.user) };
+      const { session, win, name, time, handle, page, pages, ...rest } = meta;
+      meta = { session, win, name, time, handle, page, pages, sealed: await seal(rest, S.lock.user) };
       if (bytes) bytes = await protect(bytes, { ...S.lock, perms: null, owner: null });
     }
     const put = (m) => idbTx([DRAFT_STORE, DRAFT_BYTES], 'readwrite', (tx) => {
-      tx.objectStore(DRAFT_STORE).put(m, SESSION);
-      if (bytes) tx.objectStore(DRAFT_BYTES).put(bytes, SESSION);
+      tx.objectStore(DRAFT_STORE).put(m, key);
+      if (bytes) tx.objectStore(DRAFT_BYTES).put(bytes, key);
     });
     try { await put(meta); } catch (e) { if (!meta.handle) throw e; meta.handle = null; await put(meta); }   // a file link that can't be kept
     if (bytes) DRAFT.bytes = plain;
     DRAFT.written = true;
-    if (!S.dirty) await dropDraft();               // saved while this copy was being written
+    if (!S.dirty && key === draftKey()) await dropDraft(key);   // saved while this copy was being written
   } catch (e) {
     console.warn('recovery copy', e);
     if (!DRAFT.warned) { DRAFT.warned = true; status('Could not keep a recovery copy of your changes (browser storage full?). Save often.', 8000); }
@@ -4240,11 +4247,11 @@ async function writeDraft() {
     if (DRAFT.again) { DRAFT.again = false; scheduleDraft(); }
   }
 }
-async function dropDraft(session = SESSION) {
+async function dropDraft(session = draftKey()) {
   try {
     await idbTx([DRAFT_STORE, DRAFT_BYTES], 'readwrite', (tx) => { tx.objectStore(DRAFT_STORE).delete(session); tx.objectStore(DRAFT_BYTES).delete(session); });
   } catch (e) { console.warn(e); }
-  if (session === SESSION) { DRAFT.written = false; DRAFT.bytes = null; }
+  if (session === draftKey()) { DRAFT.written = false; DRAFT.bytes = null; }
 }
 async function leftDrafts() {               // copies from windows that are no longer open, newest first
   let metas = [];
@@ -4254,11 +4261,13 @@ async function leftDrafts() {               // copies from windows that are no l
   try { const q = await navigator.locks?.query(); if (q) held = new Set(q.held.map((l) => l.name)); } catch (e) { /* ignore */ }
   const out = [];
   for (const m of metas) {
-    if (!m || m.session === SESSION || held?.has('quickpdf-' + m.session)) continue;
-    if (localStorage.getItem(LEFT_PREFIX + m.session)) { dropDraft(m.session); localStorage.removeItem(LEFT_PREFIX + m.session); continue; }   // closed with Leave
+    const win = m?.win || m?.session;             // the window it came from (its tabs share it)
+    if (!m || win === SESSION || held?.has('quickpdf-' + win)) continue;
+    if (localStorage.getItem(LEFT_PREFIX + win)) { dropDraft(m.session); continue; }   // closed with Leave
     if (Date.now() - m.time > DRAFT_DAYS * 864e5) { dropDraft(m.session); continue; }
     out.push(m);
   }
+  for (const m of metas) { const win = m?.win || m?.session; if (win && win !== SESSION && localStorage.getItem(LEFT_PREFIX + win)) localStorage.removeItem(LEFT_PREFIX + win); }
   return out.sort((a, b) => b.time - a.time);
 }
 function whenText(t) {
@@ -4290,10 +4299,8 @@ async function recoverDraft(session) {
     meta = r.meta; bytes = r.bytes;
   } catch (e) { alert('Could not read the recovered work:\n' + e.message); return; }
   if (!meta || !bytes) { alert('That recovered work is no longer there.'); await dropDraft(session); offerRecovery(); return; }
-  if (S.dirty && !confirm('You have unsaved changes in the open file. Open the recovered file instead?')) return;
   $('#dlg-recover').close();
-  S.dirty = false;
-  const tok = S.docToken;
+  const tok = S.docToken;                         // (unsaved work in the open file stays in its tab)
   await openFiles([{ file: new File([bytes], meta.name, { type: 'application/pdf' }), name: meta.name }]);
   if (!S.pdf || S.docToken === tok || S.fileName !== meta.name) return;
   if (meta.sealed) {                              // a protected PDF: its changes open with the same password
@@ -4702,7 +4709,7 @@ window.addEventListener('drop', async (e) => {
   if (!entries.length) { alert('Please drop a PDF or a picture (PNG, JPG).'); return; }
   openFiles(entries);
 });
-window.addEventListener('beforeunload', (e) => { if (S.dirty && !S.restarting) { e.preventDefault(); e.returnValue = ''; leaveAsked = Date.now(); } });
+window.addEventListener('beforeunload', (e) => { if (anyUnsaved() && !S.restarting) { e.preventDefault(); e.returnValue = ''; leaveAsked = Date.now(); } });
 
 /* ============================== keyboard ============================== */
 window.addEventListener('keydown', (e) => {
@@ -9750,31 +9757,63 @@ function listenForLaunchFiles() {
 // Opening several PDFs at once (Explorer, Open dialog, drag and drop) puts them in one list; the bottom
 // bar switches between them. Each switch re-reads the file, so a file saved earlier shows its signature.
 S.list = []; S.listIdx = -1;
+// Each tab keeps its unsaved work: leaving a tab with changes puts its state aside in memory (and its recovery
+// copy stays under the tab's own key); coming back opens the clean PDF again and puts the work back on it.
+async function stashCurrent() {
+  const e = S.list[S.listIdx];
+  if (!e || !S.dirty || !S.pdf) return;
+  if (S.editor) commitEditor();
+  clearTimeout(DRAFT.timer);
+  await writeDraft();                              // its recovery copy is up to date before it is put aside
+  e.stash = { bytes: S.baseBytes, name: S.fileName, handle: S.fileHandle, lock: S.lock, items: S.items, hf: S.hf, wm: S.wm,
+              form: { ...S.formVals }, bm: S.bm, bmTouched: S.bmTouched, undo: S.undo, redo: S.redo, nextId: S.nextId,
+              page: currentPage(), zoom: S.zoom, signedOk: S.signedOk, redactOk: S.redactOk, pictures: S.fromPictures, drafted: DRAFT.written };
+  S.dirty = false;
+  DRAFT.written = false; DRAFT.bytes = null;       // the next tab's copy starts fresh
+}
 async function openEntry(i) {
   const e = S.list[i];
   if (!e) return false;
+  if (FORM.on) { toast('Finish the form first', 'Done or Cancel at the top right', 4000); return false; }
+  if (i !== S.listIdx) await stashCurrent();
+  const st = e.stash;
   let file;
-  try { file = e.handle ? await e.handle.getFile() : e.file; }
+  try { file = st ? new File([st.bytes], st.name || e.name, { type: 'application/pdf' }) : e.handle ? await e.handle.getFile() : e.file; }
   catch (err) { alert(`Could not open ${e.name}:\n${err.message}`); return false; }
-  S.fromPictures = e.pictures || 0;
-  const ok = await openFile(file, e.handle || null);
-  if (ok) S.listIdx = i;
+  S.fromPictures = st ? 0 : e.pictures || 0;
+  const prev = S.listIdx;
+  S.listIdx = i;                                   // (the recovery copy is written under this tab's key from now on)
+  const ok = await openFile(file, st ? st.handle : e.handle || null);
+  if (!ok) { S.listIdx = prev; updateFileSwitcher(); return false; }
+  if (st) {
+    e.stash = null;
+    Object.assign(S, { fileName: st.name, fileHandle: st.handle, lock: st.lock, items: st.items, hf: st.hf, wm: st.wm, undo: st.undo, redo: st.redo,
+                       nextId: st.nextId, selected: new Set(), fromPictures: st.pictures });
+    if (st.bmTouched) { S.bm = st.bm; S.bmTouched = true; bmUid = Math.max(bmUid, ...[...bmWalk()].map(([b]) => b.id)); }
+    renderBookmarks();
+    await loadFormFields(st.form);
+    S.dirty = true; DRAFT.written = st.drafted; DRAFT.bytes = null;
+    setTimeout(() => { if (S.listIdx === i) { S.signedOk = st.signedOk; S.redactOk = st.redactOk; } }, 1500);   // after the signature check resets them
+    if (st.zoom && st.zoom !== S.zoom) setZoom(st.zoom);
+    showLock(); renderAllAnnots(); updateTitle(); updateButtons();
+    goToPage(Math.min(st.page || 0, S.pages.length - 1));
+    scheduleDraft();
+  }
   updateFileSwitcher();
   return ok;
 }
 async function openFiles(entries, made = false) {          // a new list replaces the old one
   if (!made) entries = await picturesToPdfs(entries);
   if (!entries.length) return;
-  if (S.dirty && !confirm('You have unsaved changes. Open other files anyway?')) return;
-  S.dirty = false;
+  if (anyUnsaved()) return addEntries(entries, true);   // unsaved work stays: the files open as more tabs
   S.list = entries.map((e) => ({ ...e, saved: false })); S.listIdx = -1;
   await openEntry(0);
 }
 async function addLaunchedFiles(handles) {    // files opened from Explorer
   return addEntries(handles.map((h) => ({ handle: h, name: h.name })));
 }
-async function addEntries(entries) {          // add to this window's files (Explorer, the + tab)
-  entries = await picturesToPdfs(entries);
+async function addEntries(entries, made = false) {          // add to this window's files (Explorer, the + tab)
+  if (!made) entries = await picturesToPdfs(entries);
   if (!entries.length) return;
   if (!S.pdf) return openFiles(entries, true);
   // a file is already open: add the new files to this window's list (skipping ones already there)
@@ -9784,13 +9823,16 @@ async function addEntries(entries) {          // add to this window's files (Exp
     if (e.handle) for (const o of S.list) if (o.handle && (await o.handle.isSameEntry(e.handle).catch(() => false))) { dup = true; break; }
     if (!dup) fresh.push({ ...e, saved: false });
   }
-  if (!S.list.length && S.pdf) S.list = [{ handle: S.fileHandle, name: S.fileName, saved: false }], S.listIdx = 0;
+  if (!S.list.length && S.pdf) {
+    if (DRAFT.written) { clearTimeout(DRAFT.timer); await dropDraft(SESSION); }   // its recovery copy moves to the tab's key
+    S.list = [{ handle: S.fileHandle, name: S.fileName, saved: false }], S.listIdx = 0;
+    if (S.dirty) await writeDraft();
+  }
   const firstNew = S.list.length;
   S.list.push(...fresh);
   updateFileSwitcher();
   if (!fresh.length) return;
-  if (!S.dirty) { await openEntry(firstNew); return; }       // nothing unsaved: go straight to the new file
-  toast(`Added ${fresh.length} file${fresh.length === 1 ? '' : 's'}`, 'see the tabs above the page', 3500);
+  await openEntry(firstNew);                                  // straight to the new file (unsaved work stays in its tab)
 }
 function nextFile(dir = 1) {
   if (S.list.length < 2) return;
@@ -9803,7 +9845,7 @@ function updateFileSwitcher() {             // the file tabs
   fitStyle();
   if (!S.pdf || !n) { el.innerHTML = ''; return; }
   el.innerHTML = '<div id="tablist">' + S.list.map((e, i) => {
-    const cur = i === S.listIdx, mark = cur && S.dirty ? '<span class="dot" title="Unsaved changes">●</span>' : e.saved ? '<span class="tk" title="Saved">✓</span>' : '';
+    const cur = i === S.listIdx, mark = (cur ? S.dirty : !!e.stash) ? '<span class="dot" title="Unsaved changes">●</span>' : e.saved ? '<span class="tk" title="Saved">✓</span>' : '';
     const base = e.name.replace(/\.pdf$/i, ''), cut = Math.max(0, base.length - 7);   // shorten in the middle: the end of a name tells files apart
     return `<div class="tab${cur ? ' cur' : ''}" data-i="${i}" role="tab" title="${esc(e.name)}">${mark}` +
            `<span class="nm"><span class="h">${esc(base.slice(0, cut))}</span><span class="t">${esc(base.slice(cut))}</span></span>` +
@@ -9822,12 +9864,15 @@ async function closeListFile(i) {
   if (!e) return;
   if (i === S.listIdx) {
     if (S.dirty && !confirm(`Close ${e.name} without saving your changes?`)) return;
+    if (S.dirty) { clearTimeout(DRAFT.timer); await dropDraft(); }
     S.dirty = false;
     S.list.splice(i, 1);
     if (!S.list.length) { closeDocument(); return; }
     S.listIdx = -1;
     await openEntry(Math.min(i, S.list.length - 1));
   } else {
+    if (e.stash && !confirm(`Close ${e.name} without saving your changes?`)) return;
+    if (e.stash) dropDraft(draftKey(e));
     S.list.splice(i, 1);
     if (i < S.listIdx) S.listIdx--;
     updateFileSwitcher();

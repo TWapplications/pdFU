@@ -67,8 +67,8 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
   console.log('== form fields');
   await p.click('#b-form'); await p.waitForTimeout(800);
   bx = await pageBox(p, 0);
-  await p.click('#form-bar [data-ft=text]'); await p.mouse.click(bx.x + bx.width * 0.5, bx.y + bx.height * 0.6); await p.waitForTimeout(300);
-  await p.click('#form-bar [data-ft=check]'); await p.mouse.click(bx.x + bx.width * 0.15, bx.y + bx.height * 0.6); await p.waitForTimeout(300);
+  await p.click('#form-bar [data-ft=text]'); await p.mouse.click(bx.x + bx.width * 0.5, bx.y + bx.height * 0.55); await p.waitForTimeout(300);
+  await p.click('#form-bar [data-ft=check]'); await p.mouse.click(bx.x + bx.width * 0.15, bx.y + bx.height * 0.55); await p.waitForTimeout(300);
   const fieldsMade = (await items(p)).filter((i) => i.kind === 'field');
   check(fieldsMade.length === 2, 'two fields placed', fieldsMade.map((f) => f.ftype + ':' + f.name).join(', '));
   await p.click('#fb-done'); await p.waitForTimeout(2000);
