@@ -4695,13 +4695,14 @@ async function printDoc() {
   if (!(await lockAllows('print'))) return;
   busy(true, 'Preparing for print…');
   let pdf = null;
-  const urls = [];
+  const urls = [], wide = [];
   try {
     pdf = await S.pdfjs.getDocument(docParams(await buildPdf({ notes: !!loadJson(PRINT_NOTES_KEY, false) }))).promise;
     for (let i = 1; i <= pdf.numPages; i++) {
       busy(true, `Preparing page ${i} of ${pdf.numPages} for print…`);
       const page = await pdf.getPage(i);
       const vp = page.getViewport({ scale: 3 });          // about 216 dpi
+      wide.push(vp.width > vp.height);                     // (turned pages included)
       const c = document.createElement('canvas');
       c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
       await page.render({ canvasContext: c.getContext('2d'), viewport: vp, intent: 'print',
@@ -4725,11 +4726,16 @@ async function printDoc() {
   d.open();
   d.write(`<!DOCTYPE html><html><head><title>${esc(S.fileName || 'pdFU')}</title><style>
     @page { margin: 0; }
+    @page tall { size: portrait; margin: 0; }
+    @page wide { size: landscape; margin: 0; }
     html, body { margin: 0; padding: 0; }
-    .p { height: 100vh; overflow: hidden; display: flex; align-items: center; justify-content: center; break-after: page; }
+    .p { overflow: hidden; display: flex; align-items: center; justify-content: center; break-after: page; }
     .p:last-child { break-after: auto; }
-    img { max-width: 100%; max-height: 100vh; }
-  </style></head><body>${urls.map((u) => `<div class="p"><img src="${u}"></div>`).join('')}</body></html>`);
+    /* each sheet turns to suit its page; vw and vh follow the first sheet, so the short side is the smaller one */
+    .tall { page: tall; height: calc(max(100vw, 100vh) - 1px); }
+    .wide { page: wide; height: calc(min(100vw, 100vh) - 1px); }
+    img { max-width: 100%; max-height: 100%; }
+  </style></head><body>${urls.map((u, i) => `<div class="p ${wide[i] ? 'wide' : 'tall'}"><img src="${u}"></div>`).join('')}</body></html>`);
   d.close();
   const cleanup = () => { frame.remove(); urls.forEach((u) => URL.revokeObjectURL(u)); };
   try {
