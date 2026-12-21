@@ -564,11 +564,11 @@ body.tool-draw .page { cursor: crosshair; }
 #shapes-menu { position: fixed; z-index: 70; display: none; grid-template-columns: 1fr 1fr; gap: 2px; width: 410px;
                background: #2d323a; border: 1px solid #4a515d; border-radius: 10px; padding: 6px; box-shadow: 0 10px 30px #0008; }
 #shapes-menu.open { display: grid; grid-auto-flow: column; grid-template-rows: repeat(5, auto); }
-#hide-menu, #hl-menu, #toolmore-menu { position: fixed; z-index: 70; display: none; flex-direction: column; gap: 2px; width: 250px; padding: 6px;
+#hide-menu, #hl-menu, #toolmore-menu, #org-ins-menu { position: fixed; z-index: 70; display: none; flex-direction: column; gap: 2px; width: 250px; padding: 6px;
              background: #23272e; border: 1px solid #454c58; border-radius: 10px; box-shadow: 0 8px 28px #0009; }
-#hide-menu.open, #hl-menu.open, #toolmore-menu.open { display: flex; }
-#hide-menu button, #hl-menu button, #toolmore-menu button { display: flex; align-items: center; gap: 9px; background: transparent; color: var(--bar-fg); border: 0; border-radius: 6px; padding: 7px 9px; cursor: pointer; font: inherit; text-align: left; }
-#hide-menu button:hover, #hl-menu button:hover, #toolmore-menu button:hover { background: #3a404a; }
+#hide-menu.open, #hl-menu.open, #toolmore-menu.open, #org-ins-menu.open { display: flex; }
+#hide-menu button, #hl-menu button, #toolmore-menu button, #org-ins-menu button { display: flex; align-items: center; gap: 9px; background: transparent; color: var(--bar-fg); border: 0; border-radius: 6px; padding: 7px 9px; cursor: pointer; font: inherit; text-align: left; }
+#hide-menu button:hover, #hl-menu button:hover, #toolmore-menu button:hover, #org-ins-menu button:hover { background: #3a404a; }
 #hide-menu button.on, #hl-menu button.on, #toolmore-menu button.on { background: var(--accent); color: #fff; }
 #hide-menu .ico, #hl-menu .ico, #toolmore-menu .ico { display: inline-flex; width: 16px; color: #cfd6e0; }
 #hide-menu .name, #hl-menu .name, #toolmore-menu .name { flex: 1; }
@@ -658,12 +658,19 @@ body.dragover #viewer::after { content: "Drop the PDF to open it"; position: abs
 .org-zoom { display: inline-flex; align-items: center; gap: 5px; color: var(--bar-dim); margin-right: 10px; font-size: 14px; }
 .org-zoom input { width: 110px; }
 #org-scroll { flex: 1; overflow: auto; position: relative; padding: 20px 24px 30px; color-scheme: dark; scrollbar-color: #6a7079 #45494d; }
-#org-grid { display: flex; flex-wrap: wrap; gap: 22px 28px; align-items: flex-end; }
+#org-grid { display: flex; flex-wrap: wrap; gap: 22px 28px; align-items: flex-end; padding-left: 22px; }
 #org-hint { color: #b8bec8; font-size: 12px; margin: 26px 0 0; text-align: center; }
 .org-card { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 6px; border-radius: 8px; border: 2px solid transparent; cursor: grab; user-select: none; touch-action: none; }
 .org-card:hover { background: #ffffff12; }
 .org-card.sel { border-color: var(--accent); background: #4f86f72e; }
 .org-card.moving { opacity: .35; }
+.org-card { position: relative; }
+/* the + in the gap before each page (and after the last): add pages right there */
+.org-ins { position: absolute; left: -28px; z-index: 3; width: 24px; height: 24px; padding: 0; border-radius: 50%; border: 1px solid #5a616c; background: #2a2f37;
+           color: #c4cad3; font: 600 16px/1 system-ui, sans-serif; cursor: pointer; opacity: .55; transition: opacity .12s, transform .12s; }
+.org-ins.end { left: auto; right: -28px; }
+.org-ins:hover, .org-ins.open, .org-ins:focus-visible { opacity: 1; background: var(--accent); border-color: var(--accent); color: #fff; transform: scale(1.12); }
+#org-ins-menu { width: 190px; }
 .org-pv { position: relative; background: #fff; box-shadow: 0 2px 8px #0007; overflow: hidden; }
 .org-pv canvas, .org-pv svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .org-tag { position: absolute; z-index: 2; left: 4px; top: 4px; max-width: calc(100% - 8px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -963,8 +970,8 @@ html.light #ttip .d { color: #4a525e; }
 html.light #ttip .k { color: #6b7380; }
 html.light #ttip kbd { color: #23272e; background: #f3f5f8; border-color: #c9ced6; }
 /* light mode: menus are white, like the font list and hover cards */
-html.light #more-menu, html.light #zoom-menu, html.light #stamp-menu, html.light #ctx-menu, html.light #sig-menu, html.light #shapes-menu, html.light #hide-menu, html.light #hl-menu, html.light #toolmore-menu { background: #fff; border-color: #d3d8df; box-shadow: 0 8px 26px #0002; }
-html.light #more-menu button:hover, html.light #zoom-menu button:hover, html.light #stamp-menu button:hover, html.light #ctx-menu button:hover, html.light #sig-menu button:hover, html.light #shapes-menu button:hover, html.light #hide-menu button:hover, html.light #hl-menu button:hover, html.light #toolmore-menu button:hover { background: #eef1f5; }
+html.light #more-menu, html.light #zoom-menu, html.light #stamp-menu, html.light #ctx-menu, html.light #sig-menu, html.light #shapes-menu, html.light #hide-menu, html.light #hl-menu, html.light #toolmore-menu, html.light #org-ins-menu { background: #fff; border-color: #d3d8df; box-shadow: 0 8px 26px #0002; }
+html.light #more-menu button:hover, html.light #zoom-menu button:hover, html.light #stamp-menu button:hover, html.light #ctx-menu button:hover, html.light #sig-menu button:hover, html.light #shapes-menu button:hover, html.light #hide-menu button:hover, html.light #hl-menu button:hover, html.light #toolmore-menu button:hover, html.light #org-ins-menu button:hover { background: #eef1f5; }
 html.light #more-menu .sep, html.light #zoom-menu .sep, html.light #stamp-menu .sep, html.light #ctx-menu .sep, html.light #sig-menu .sep, html.light #shapes-menu .sep, html.light #hide-menu .sep, html.light #hl-menu .sep, html.light #toolmore-menu .sep { background: #e3e6ea; }
 html.light #zoom-menu .fits, html.light #zoom-menu .custom { border-color: #e3e6ea; }
 html.light #hide-menu .key, html.light #hl-menu .key, html.light #toolmore-menu .key, html.light #shapes-menu .key { background: #f6f7f9; border-color: #d3d8df; color: #5b6370; }
@@ -1133,6 +1140,7 @@ html.light #viewer, html.light #thumbs, html.light #bm-tree, html.light #notes-l
     <p id="org-hint">Drag pages to reorder them (select several with Ctrl or Shift and drag them together). Drag PDFs here from Explorer to add their pages. Double-click a page to go to it.</p></div>
 </div>
 <div id="org-ghost"></div>
+<div id="org-ins-menu" role="menu"></div>
 </div>
 <div id="statusbar"><span id="status">Ready.</span><span id="docinfo"><span id="lock-badge" role="button" tabindex="0"></span><span id="signed-badge" title="">🔏 Digitally signed</span><span id="file-name"></span><span id="unsaved">● Unsaved changes</span></span></div>
 <input type="file" id="file-input" accept="application/pdf,.pdf,image/png,image/jpeg,image/gif,image/webp,image/bmp" multiple hidden>

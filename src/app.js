@@ -4535,6 +4535,20 @@ window.addEventListener('pagehide', () => {
     S.list.forEach((e) => { if (e.stash) dropDraft(draftKey(e)); });
   } else if (!S.dirty && (DRAFT.written || DRAFT.busy)) dropDraft();
 });
+// the undo/redo history kept with a recovery copy: the newest steps, back to the last page change (those hold the
+// whole file, too heavy to keep rewriting), at most 100 steps and about 8 MB
+function historyTail(stack) {
+  const out = []; let size = 0;
+  for (let i = stack.length - 1; i >= 0 && out.length < 100; i--) {
+    const e = stack[i];
+    const light = typeof e === 'string' || (e && !e.doc && (e.wm !== undefined || e.hf !== undefined || e.bm !== undefined));
+    if (!light) break;
+    size += typeof e === 'string' ? e.length : JSON.stringify(e).length;
+    if (size > 8e6) break;
+    out.unshift(e);
+  }
+  return { list: out, dropped: stack.length - out.length };
+}
 async function writeDraft() {
   if (DRAFT.busy) { DRAFT.again = true; return; }
   if (!S.dirty || !S.pdf || !S.baseBytes) return;
@@ -4545,6 +4559,8 @@ async function writeDraft() {
                  images: { ...S.images }, hf: S.hf ? JSON.stringify(S.hf) : null, wm: S.wm ? JSON.stringify(S.wm) : null, form: { ...S.formVals },
                  handle: S.fileHandle || null, page: currentPage(), pages: S.pages.length, formMode: FORM.on ? { orig: FORM.orig, tabSig: FORM.tabSig } : null,
                  bm: S.bmTouched ? JSON.stringify(S.bm) : null };
+    const u = historyTail(S.undo), r = historyTail(S.redo);   // so Undo and Redo carry on after a crash
+    Object.assign(meta, { undo: u.list, redo: r.list, formUndoLen: FORM.on ? Math.max(0, FORM.undoLen - u.dropped) : null });
     const plain = S.baseBytes;
     let bytes = DRAFT.bytes !== plain ? plain : null;
     if (S.lock?.user) {                         // password-protected: the file and the changes are kept encrypted
@@ -4639,7 +4655,12 @@ async function recoverDraft(session) {
   S.undo = []; S.redo = []; S.selected = new Set();
   if (meta.handle) S.fileHandle = meta.handle;
   await loadFormFields(meta.form || null);
+  const hist = Array.isArray(meta.undo) ? meta.undo : [];
+  S.undo = hist.slice();
   if (meta.formMode) await enterFormMode(meta.formMode);       // was preparing a form: carry on
+  if (meta.formMode && FORM.on && meta.formUndoLen != null) FORM.undoLen = Math.min(meta.formUndoLen, S.undo.length);
+  S.redo = Array.isArray(meta.redo) ? meta.redo.slice() : [];  // Undo and Redo carry on where they were
+  updateButtons();
   S.dirty = true;
   renderAllAnnots(); updateTitle();
   goToPage(Math.min(meta.page || 0, S.pages.length - 1));
@@ -5318,6 +5339,7 @@ function openOrganizer() {
   status('Drag pages to put them in order. Click to select (Ctrl or Shift for several), Del removes, Done applies.', 8000);
 }
 function closeOrganizer() {
+  closeOrgIns();
   ORG.on = false; ORG.drag = null;
   ORG.obs?.disconnect(); ORG.queue = [];
   orgEl().classList.remove('on');
@@ -5362,7 +5384,8 @@ function renderOrg() {
     const h = Math.round(z * Math.min(e.h / e.w, 1.6));
     const tag = e.src === 'ext' ? `<span class="org-tag" title="${esc(orgTitle(e))}">+ ${esc(ORG.ext.get(e.ext)?.name.replace(/\.pdf$/i, '') || 'added')}</span>`
               : e.src === 'blank' ? '<span class="org-tag">Blank</span>' : '';
-    return `<div class="org-card${ORG.sel.has(e.id) ? ' sel' : ''}" data-id="${e.id}" title="${esc(orgTitle(e))}">` +
+    const ins = (at, end = '') => `<button class="org-ins${end}" data-ins="${at}" style="top:${6 + h / 2 - 12}px" title="Add pages here, ${at === 0 ? 'before page 1' : at === ORG.list.length ? 'after the last page' : `between pages ${at} and ${at + 1}`}">+</button>`;
+    return `<div class="org-card${ORG.sel.has(e.id) ? ' sel' : ''}" data-id="${e.id}" title="${esc(orgTitle(e))}">` + ins(n) + (n === ORG.list.length - 1 ? ins(n + 1, ' end') : '') +
       `<div class="org-pv" style="width:${z}px;height:${h}px">${tag}</div>` +
       `<div class="org-foot"><button class="org-b" data-a="rl" title="Turn left ([)">↺</button><span class="org-n">${n + 1}</span>` +
       `<button class="org-b" data-a="rr" title="Turn right (])">↻</button><button class="org-b" data-a="dup" title="Duplicate this page (Ctrl+D)">⧉</button><button class="org-b del" data-a="del" title="Remove this page (Del)">🗑</button></div></div>`;
@@ -5425,8 +5448,8 @@ async function pumpOrg() {
 }
 // where new pages go: after the last selected page, else at the end
 const orgInsertAt = () => { let at = -1; ORG.list.forEach((e, n) => { if (ORG.sel.has(e.id)) at = n; }); return at < 0 ? ORG.list.length : at + 1; };
-function orgAddBlank() {
-  const at = orgInsertAt(), near = ORG.list[at - 1] || ORG.list[at] || { w: 612, h: 792 };
+function orgAddBlank(at = orgInsertAt()) {
+  const near = ORG.list[at - 1] || ORG.list[at] || { w: 612, h: 792 };
   orgSnap();
   const e = { id: orgUid++, src: 'blank', w: near.w, h: near.h };
   ORG.list.splice(at, 0, e);
@@ -5488,17 +5511,17 @@ async function orgInsertFiles(files, at = orgInsertAt()) {
   renderOrg(); orgScrollTo(added[0].id);
   status(`Added ${added.length} page${added.length === 1 ? '' : 's'}. Drag them where you want them, then press Done.`, 6000);
 }
-async function orgPickFiles() {
+async function orgPickFiles(at = orgInsertAt()) {
   if ('showOpenFilePicker' in window) {
     try {
       const hs = await window.showOpenFilePicker({ id: 'quickpdf-insert', multiple: true, types: OPEN_TYPES });
-      orgInsertFiles(await Promise.all(hs.map((h) => h.getFile())));
+      orgInsertFiles(await Promise.all(hs.map((h) => h.getFile())), at);
     } catch (e) { if (e.name !== 'AbortError') console.warn(e); }
     return;
   }
   const inp = document.createElement('input');
   inp.type = 'file'; inp.accept = 'application/pdf,.pdf,image/png,image/jpeg,image/gif,image/webp,image/bmp'; inp.multiple = true;
-  inp.onchange = () => orgInsertFiles([...inp.files]);
+  inp.onchange = () => orgInsertFiles([...inp.files], at);
   inp.click();
 }
 // the gap under the pointer: [index to insert at, x, y, height] of the marker
@@ -5540,6 +5563,8 @@ function wireOrganizer() {
     if (ev.button !== 0) return;
     const card = ev.target.closest('.org-card');
     if (!card) return;
+    const plus = ev.target.closest('[data-ins]');
+    if (plus) { ev.preventDefault(); openOrgIns(plus); return; }
     const id = +card.dataset.id, a = ev.target.closest('[data-a]')?.dataset.a;
     if (a) {                                                       // the little buttons act on that page
       ev.preventDefault();
@@ -5599,8 +5624,8 @@ function wireOrganizer() {
     if (orgSig(ORG.list) === ORG.start) { closeOrganizer(); goToPage(n); }
   });
   scroller.addEventListener('pointerdown', (ev) => { if (ev.target === scroller || ev.target === grid) { ORG.sel.clear(); markOrgSel(); } });
-  $('#org-blank').onclick = orgAddBlank;
-  $('#org-insert').onclick = orgPickFiles;
+  $('#org-blank').onclick = () => orgAddBlank();
+  $('#org-insert').onclick = () => orgPickFiles();
   $('#org-dup').onclick = orgDuplicate;
   $('#org-del').onclick = orgDelete;
   $('#org-rl').onclick = () => orgRotate(-1);
@@ -5614,8 +5639,29 @@ function wireOrganizer() {
   $('#nav-rr').onclick = () => turnCurrentPage(1);
   $('#b-pages').onclick = () => (ORG.on ? applyOrganizer() : openOrganizer());
 }
+// the + between two pages: a blank page or pages from other PDFs, right there
+function openOrgIns(btn) {
+  const m = $('#org-ins-menu'), at = +btn.dataset.ins, r = btn.getBoundingClientRect();
+  if (m.classList.contains('open') && m.dataset.at === String(at)) { closeOrgIns(); return; }
+  m.dataset.at = at;
+  m.innerHTML = `<button data-k="blank"><span class="name">Blank page</span></button><button data-k="pdf"><span class="name">Pages from PDF…</span></button>`;
+  m.classList.add('open');
+  const w = m.offsetWidth, hgt = m.offsetHeight;
+  m.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2)) + 'px';
+  m.style.top = (r.bottom + 6 + hgt > innerHeight - 8 ? r.top - 6 - hgt : r.bottom + 6) + 'px';
+  btn.classList.add('open');
+}
+function closeOrgIns() { $('#org-ins-menu').classList.remove('open'); document.querySelectorAll('.org-ins.open').forEach((b) => b.classList.remove('open')); }
+$('#org-ins-menu').onclick = (e) => {
+  const b = e.target.closest('[data-k]'), at = +$('#org-ins-menu').dataset.at;
+  if (!b) return;
+  closeOrgIns();
+  if (b.dataset.k === 'blank') orgAddBlank(at); else orgPickFiles(at);
+};
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#org-ins-menu, .org-ins')) closeOrgIns(); }, true);
 function organizerKey(e) {                     // keys while the Pages view is open
   const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+  if ($('#org-ins-menu').classList.contains('open') && e.key === 'Escape') { e.preventDefault(); closeOrgIns(); return; }
   if (document.querySelector('dialog[open]') || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) && e.target.id !== 'org-size') return;
   if (mod && k === 'z') { e.preventDefault(); orgUndo(e.shiftKey); return; }
   if (mod && k === 'y') { e.preventDefault(); orgUndo(true); return; }
