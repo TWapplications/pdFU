@@ -2360,7 +2360,7 @@ async function coverSelection(kind) {
   status(kind === 'highlight' ? `Highlighted ${n} line${n > 1 ? 's' : ''}. Ctrl+Z undoes.` : kind === 'redact'
     ? `Redacted ${n} line${n > 1 ? 's' : ''}. This only covers the words: use Hide ▾ → "Save redacted copy…" to remove them for good. Ctrl+Z undoes.`
     : `Covered ${n} line${n > 1 ? 's' : ''} with Whiteout. The words are still in the file and can be searched or copied: Hide ▾ → "Save redacted copy…" removes them. Ctrl+Z undoes.`, 9000);
-  if (kind === 'whiteout') whiteoutWarn();
+  if (kind === 'whiteout') whiteoutWarn(); else if (kind === 'redact') redactWarn();
   return true;
 }
 document.addEventListener('pointerup', (e) => {
@@ -2533,8 +2533,15 @@ function whiteoutWarn() {                          // once a session: Whiteout l
   whiteoutWarned = true;
   toast('Whiteout does not remove the words', 'They can still be searched and copied. Hide ▾ → Save redacted copy… removes them', 9000, true);
 }
+let redactWarned = false;
+function redactWarn() {                            // once a session: the black box alone doesn't remove anything yet
+  if (redactWarned) return;
+  redactWarned = true;
+  toast('Redact only covers the words for now', 'To remove them for good, use Hide ▾ → Save redacted copy… when you are done', 9000, true);
+}
 function setTool(t) {
   if (t === 'whiteout' || t === 'whiteoutsel') whiteoutWarn();
+  if (t === 'redact' || t === 'redactsel') redactWarn();
   if (S.editor) commitEditor();
   if (NOTE) closeNote();
   S.tool = t;
@@ -4378,8 +4385,13 @@ async function saveAs(redacted = false) {
     return suggested + ' (to your Downloads folder)';
   }, !redacted);
   if (ok && handle && !redacted) { S.fileHandle = handle; S.fileName = handle.name; S.signedOk = true; updateTitle(); markListSaved(); }   // the copy's signature is already broken: don't ask again
-  if (ok && redacted) alert('Saved the redacted copy.\n\nEverything under the Whiteout/Redact boxes is permanently removed in that copy ' +
-                            '(those pages are saved as images). Comments (sticky notes) are left out of it. Your original file is unchanged.');
+  if (ok && redacted) {
+    const pg = [...new Set(S.items.filter((i) => i.kind === 'whiteout' || i.kind === 'redact' || i.cover).map((i) => i.page + 1))].sort((a, b) => a - b);
+    alert(`Saved the redacted copy.\n\nHow: ${pg.length === 1 ? 'page ' + pg[0] + ' was' : 'pages ' + pg.join(', ') + ' were'} flattened into pictures, with the page, your markups and the boxes merged together. ` +
+      'Whatever was under the boxes is gone for good: it can\'t be searched, copied or uncovered, in pdFU, Acrobat or anything else.\n\n' +
+      'Because those pages are now pictures, their words can\'t be selected or edited. Open the copy and run OCR to make them searchable again. ' +
+      'Other pages keep their real text. Comments (sticky notes) are left out of the copy, and your working file is unchanged.');
+  }
 }
 async function writeOut(fn, marksClean = true) {
   if (S.editor) commitEditor();
@@ -9629,7 +9641,7 @@ function buildToolbar() {
   wireWatermark();
   $('#hide-menu').innerHTML = HIDES.map(([id, label, key]) =>
     `<button data-hide="${id}" title="${esc(TOOL_TIPS[id])}"><span class="ico">${TOOL_ICONS[id]}</span><span class="name">${label}</span><span class="key">${key}</span></button>`).join('') +
-    '<div class="sep"></div><button data-act="redacted"><span class="ico"></span><span class="name">Save redacted copy…</span></button>';
+    '<div class="sep"></div><button data-act="redacted" title="Saves a separate copy where everything under the Whiteout and Redact boxes is gone for good. Each page with a box (or an Edit text change) is flattened into one picture (page, markups and boxes together), so nothing underneath can be found, copied or uncovered. Those pages\' words can no longer be selected or edited: run OCR on the copy to make them searchable again. Pages without boxes keep their real text. Your working file stays as it is."><span class="ico"></span><span class="name">Save redacted copy…</span></button>';
   $('#hide-menu').onclick = (e) => {
     const b = e.target.closest('button');
     if (!b) return;

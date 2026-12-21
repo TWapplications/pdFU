@@ -35,6 +35,7 @@ const textOf = (f) => execFileSync('python3', ['-c', 'import sys,pypdf;r=pypdf.P
   let w = await word();
   await p.evaluate(() => QuickPDF.setTool('redact')); await drag(0, w.x - 4, w.y - 4, w.x + w.w + 4, w.y + w.h + 4);
   check(await p.evaluate(() => QuickPDF.S.items.filter((i) => i.kind === 'redact').length) === 1, 'a Redact box is drawn');
+  check(/Redact only covers/.test(await p.textContent('#toast')), 'picking Redact reminds you to use Save redacted copy');
   await fakeHandle();
   await p.keyboard.press('Escape'); await p.keyboard.press('Control+s'); await p.waitForTimeout(500);
   check(await dlgOpen('dlg-redact'), 'Ctrl+S with a Redact box asks first');
