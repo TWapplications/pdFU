@@ -20,6 +20,7 @@ files with independent tools (qpdf through pikepdf, pypdf, pdftotext, pdffonts) 
 | `opentyping.js` | Words still being typed count as unsaved work: Open (with Edge's file picker) or clicking another tab while a text box is open keeps them in their own tab, with no save-or-lose question |
 | `print.js` | Print hands the browser's PDF viewer the finished PDF (real text, not pictures); where the viewer is off, the picture fallback turns each sheet to suit its page (mixed landscape / portrait) on A4 and Letter, with no spill-over sheets |
 | `editspaces.js` | Edit text keeps runs of spaces ("Name:   Taylor" stays three spaces; single spaces stay single) |
+| `selmenu.js` | The font and line style boxes open pdFU's own list: mouse (also while typing in a text box), keyboard (Enter, a letter, Esc), fonts shown in themselves |
 | `themes.js` | Settings → Appearance: Automatic follows Windows and changes with it; Light / Dark stay put and are remembered; light toolbar, dark dialogs, the page stays white |
 | `heavy.js` | Six A1 drawing sheets with 40,000 lines each: open, page through, zoom, 300 markups, find, save (timings) |
 

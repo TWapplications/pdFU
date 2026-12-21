@@ -2700,11 +2700,88 @@ $('#i-font').onchange = async (e) => {
   if (v === '__more') {
     await localFonts();
     if (!localFontList) { alert(`This computer did not share its fonts (${BR} may have blocked or not asked). The standard fonts still work.`); updateStyleBar(); return; }
-    updateStyleBar(); $('#i-font').focus(); return;
+    updateStyleBar(); openSelMenu($('#i-font')); return;          // straight back to the list, now with this computer's fonts
   }
   await setTextStyle({ fam: v });
   if (S.styleTarget && S.items.includes(S.styleTarget)) { S.selected = new Set([S.styleTarget.id]); renderAllAnnots(); }
 };
+// The font and line style boxes open pdFU's own list, like the other menus, with each font shown in itself.
+// The <select> stays underneath (its value and change event do the work), so arrow keys on it still work too.
+const SEL_MENU = $('#sel-menu');
+let selOpen = null;
+function openSelMenu(sel) {
+  closeSelMenu();
+  const items = [];
+  let html = '';
+  const add = (o) => {
+    const v = o.value, more = v === '__more';
+    const ff = v.startsWith('std:') ? STD_CSS[v.slice(4)] : o.style.fontFamily;
+    items.push(v);
+    html += `<button type="button" role="option" data-i="${items.length - 1}" class="${v === sel.value ? 'on' : ''}${more ? ' more' : ''}"${ff ? ` style="font-family:${esc(ff)}"` : ''}>` +
+      `<span class="tick">${v === sel.value ? '✓' : ''}</span>${esc(o.textContent)}</button>`;
+  };
+  for (const c of sel.children) {
+    if (c.tagName === 'OPTGROUP') { html += `<div class="sm-head">${esc(c.label.replace(/\s*\(.*\)$/, ''))}</div>`; [...c.children].forEach(add); }
+    else add(c);
+  }
+  SEL_MENU.innerHTML = html;
+  const r = sel.getBoundingClientRect();
+  SEL_MENU.style.minWidth = Math.max(190, r.width) + 'px';
+  SEL_MENU.classList.add('open');
+  const h = SEL_MENU.offsetHeight, w = SEL_MENU.offsetWidth;
+  SEL_MENU.style.left = Math.max(6, Math.min(r.left, innerWidth - w - 6)) + 'px';
+  SEL_MENU.style.top = (r.bottom + 4 + h > innerHeight - 6 ? Math.max(6, r.top - 4 - h) : r.bottom + 4) + 'px';
+  selOpen = { sel, items, kb: Math.max(0, items.indexOf(sel.value)) };
+  SEL_MENU.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
+}
+function closeSelMenu(refocus = false) {
+  if (!selOpen) return;
+  const sel = selOpen.sel; selOpen = null;
+  SEL_MENU.classList.remove('open');
+  if (refocus && !S.editor) sel.focus();
+}
+function pickSel(i) {
+  const { sel, items } = selOpen; closeSelMenu();
+  if (sel.value === items[i] && items[i] !== '__more') return;
+  sel.value = items[i];
+  sel.dispatchEvent(new Event('change'));
+}
+function kbSel(i) {
+  const bs = SEL_MENU.querySelectorAll('button');
+  selOpen.kb = (i + bs.length) % bs.length;
+  bs.forEach((b, k) => b.classList.toggle('kb', k === selOpen.kb));
+  bs[selOpen.kb].scrollIntoView({ block: 'nearest' });
+}
+for (const sel of [$('#i-font'), $('#i-dash')]) {
+  sel.addEventListener('pointerdown', (e) => {                    // instead of the browser's own list
+    if (e.button !== 0) return;
+    e.preventDefault();
+    if (selOpen?.sel === sel) closeSelMenu(); else openSelMenu(sel);
+  });
+  sel.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ' || e.key === 'F4' || (e.altKey && e.key === 'ArrowDown')) { e.preventDefault(); openSelMenu(sel); kbSel(selOpen.kb); }
+  });
+}
+SEL_MENU.addEventListener('pointerdown', (e) => e.preventDefault());   // keep typing in the text box
+SEL_MENU.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b && selOpen) pickSel(+b.dataset.i); });
+SEL_MENU.addEventListener('pointermove', (e) => { const b = e.target.closest('button'); if (b && selOpen) SEL_MENU.querySelectorAll('.kb').forEach((x) => x !== b && x.classList.remove('kb')); });
+document.addEventListener('keydown', (e) => {
+  if (!selOpen) return;
+  const k = e.key;
+  if (k === 'Escape' || k === 'Tab') { e.preventDefault(); e.stopPropagation(); closeSelMenu(true); return; }
+  if (k === 'ArrowDown' || k === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); kbSel(selOpen.kb + (k === 'ArrowDown' ? 1 : -1)); return; }
+  if (k === 'Home' || k === 'End') { e.preventDefault(); e.stopPropagation(); kbSel(k === 'Home' ? 0 : -1); return; }
+  if (k === 'Enter' || k === ' ') { e.preventDefault(); e.stopPropagation(); pickSel(selOpen.kb); return; }
+  if (k.length === 1 && /\S/.test(k) && !e.ctrlKey && !e.metaKey && !e.altKey) {   // jump to the next name starting with that letter
+    e.preventDefault(); e.stopPropagation();
+    const bs = [...SEL_MENU.querySelectorAll('button')], n = bs.length;
+    for (let j = 1; j <= n; j++) { const b = bs[(selOpen.kb + j) % n]; if (b.textContent.trim().toLowerCase().startsWith(k.toLowerCase())) { kbSel((selOpen.kb + j) % n); break; } }
+  }
+}, true);
+document.addEventListener('pointerdown', (e) => { if (selOpen && !SEL_MENU.contains(e.target) && e.target !== selOpen.sel) closeSelMenu(); }, true);
+addEventListener('resize', () => closeSelMenu());
+addEventListener('blur', () => closeSelMenu());
+document.addEventListener('scroll', (e) => { if (selOpen && !SEL_MENU.contains(e.target)) closeSelMenu(); }, true);
 S.radius = loadJson(RADIUS_KEY, 0);
 const HLW_KEY = 'quickpdf.hlPenWidth.v1';
 S.hlWidth = loadJson(HLW_KEY, 12);

@@ -568,6 +568,20 @@ body.tool-draw .page { cursor: crosshair; }
 #hide-menu button.on, #hl-menu button.on, #toolmore-menu button.on { background: var(--accent); color: #fff; }
 #hide-menu .ico, #hl-menu .ico, #toolmore-menu .ico { display: inline-flex; width: 16px; color: #cfd6e0; }
 #hide-menu .name, #hl-menu .name, #toolmore-menu .name { flex: 1; }
+/* pdFU's own list for the font and line style boxes (the browser's own list can't be styled) */
+#sel-menu { position: fixed; z-index: 75; display: none; flex-direction: column; gap: 1px; min-width: 190px; max-width: 320px; max-height: min(420px, 70vh); overflow-y: auto;
+            padding: 6px; background: #23272e; border: 1px solid #454c58; border-radius: 10px; box-shadow: 0 8px 28px #0009; scrollbar-width: thin; }
+#sel-menu.open { display: flex; }
+#sel-menu .sm-head { padding: 7px 9px 3px; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: #a9b0bb; }
+#sel-menu .sm-head:not(:first-child) { margin-top: 4px; border-top: 1px solid #3a404a; padding-top: 9px; }
+#sel-menu button { display: flex; align-items: center; gap: 8px; background: transparent; color: var(--bar-fg); border: 0; border-radius: 6px; padding: 6px 9px; cursor: pointer;
+                   font: inherit; font-size: 14px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; }
+#sel-menu button .tick { width: 14px; flex: none; color: var(--accent); font-size: 13px; }
+#sel-menu button:hover, #sel-menu button.kb { background: #3a404a; }
+#sel-menu button.on { color: #fff; background: var(--accent); }
+#sel-menu button.on .tick { color: #fff; }
+#sel-menu button.more { font-size: 13px; color: #a9b0bb; }
+#sel-menu button.more:hover, #sel-menu button.more.kb { color: var(--bar-fg); }
 #hide-menu .key, #hl-menu .key, #toolmore-menu .key { font-size: 11px; color: var(--bar-dim); border: 1px solid #4a515d; border-radius: 4px; padding: 0 5px; }
 #hide-menu .sep { height: 1px; background: #3c424c; margin: 4px 2px; }
 #shapes-menu button { display: flex; align-items: center; gap: 9px; background: transparent; color: var(--bar-fg); border: 0;
@@ -933,9 +947,13 @@ html.dark #empty .card { background: #31353c; border: 1px solid #ffffff26; box-s
 html.dark #empty h1 { color: #7fa1e6; } html.dark #empty .slogan { color: #b4c8ee; }
 html.dark #empty p { color: #d3d7de; } html.dark #empty .hint { color: #aab0ba; }
 /* light: the style bar's boxes white like Word's, and their open lists too (Edge colours a list from its box) */
-html.light #i-font, html.light #i-dash, html.light #i-size { background: #fff; color: #1b1e23; border-color: #c4c9d1; color-scheme: light; }
+html.light #i-font, html.light #i-dash, html.light #i-size, html.light #i-width, html.light #i-radius, html.light #i-mark { background: #fff; color: #1b1e23; border-color: #c4c9d1; color-scheme: light; }
 html.light #i-font option, html.light #i-font optgroup, html.light #i-dash option { background: #fff; color: #1b1e23; }
 html.light #i-font:hover, html.light #i-dash:hover { border-color: #9aa3b0; }
+html.light #sel-menu { background: #fff; border-color: #d3d8df; box-shadow: 0 8px 26px #0002; }
+html.light #sel-menu button:hover, html.light #sel-menu button.kb { background: #eef1f5; }
+html.light #sel-menu button.on { background: var(--accent); color: #fff; }
+html.light #sel-menu .sm-head:not(:first-child) { border-top-color: #e3e6ea; }
 html.light #viewer, html.light #thumbs, html.light #bm-tree, html.light #notes-list, html.light #form-panel, html.light #org-scroll { color-scheme: light; }
 </style>
 </head>
@@ -1354,6 +1372,7 @@ html.light #viewer, html.light #thumbs, html.light #bm-tree, html.light #notes-l
   <div class="row"><button id="signed-over" title="Overwrite the signed file anyway">Save over it anyway</button><span class="grow"></span>
     <button id="signed-cancel">Cancel</button><button class="primary" id="signed-copy">Save as a copy…</button></div>
 </dialog>
+<div id="sel-menu" role="listbox"></div>
 <dialog id="dlg-msg" aria-labelledby="msg-title">
   <div class="m-head"><span class="m-ico" aria-hidden="true"></span><h2 id="msg-title"></h2></div>
   <div class="m-text" id="msg-text"></div>
