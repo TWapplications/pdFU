@@ -717,6 +717,13 @@ dialog::-webkit-scrollbar-thumb { background: #c2c7cf padding-box; border: 3px s
 dialog::-webkit-scrollbar-thumb:hover { background-color: #a3a9b3; }
 dialog::backdrop { background: #0006; }
 dialog h2 { margin: 0 0 10px; font-size: 17px; }
+/* the X at the top right of long dialogs: it stays there while the dialog scrolls, so you needn't scroll down to Close */
+.dlg-xbar { position: sticky; top: 0; height: 0; z-index: 5; display: flex; justify-content: flex-end; }
+.dlg-x { width: 28px; height: 28px; margin: -6px -8px 0 0; padding: 0; border: 0; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+         background: #eceff3; color: #555; cursor: pointer; box-shadow: 0 1px 4px #0002; }
+.dlg-x:hover { background: #e53935; color: #fff; }
+html.dark .dlg-x { background: #3a404a; color: #d6dae0; }
+html.dark .dlg-x:hover { background: #e53935; color: #fff; }
 dialog .row { display: flex; gap: 8px; align-items: center; margin-top: 12px; }
 dialog .row .grow { flex: 1; }
 #dlg-stamp { width: 400px; }
@@ -1346,6 +1353,7 @@ html.light #viewer, html.light #thumbs, html.light #bm-tree, html.light #notes-l
   <div class="row"><button id="wm-remove" class="danger-btn">Remove watermark</button><span class="grow"></span><button id="wm-cancel">Cancel</button><button class="primary" id="wm-ok">Apply</button></div>
 </dialog>
 <dialog id="dlg-settings">
+  <div class="dlg-xbar"><button type="button" class="dlg-x" data-same="set-close" title="Close (Esc)" aria-label="Close"><svg viewBox="0 0 12 12" width="12" height="12"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button></div>
   <h2>Settings</h2>
   <div class="set-sec"><div class="set-h">Appearance</div>
     <div class="set-row" id="set-theme"><button data-theme="auto">Automatic, like Windows</button><button data-theme="light">Light</button><button data-theme="dark">Dark</button></div></div>
@@ -1385,6 +1393,7 @@ html.light #viewer, html.light #thumbs, html.light #bm-tree, html.light #notes-l
 </dialog>
 
 <dialog id="help">
+  <div class="dlg-xbar"><button type="button" class="dlg-x" data-same="help-close" title="Close (Esc)" aria-label="Close"><svg viewBox="0 0 12 12" width="12" height="12"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button></div>
   <h2>Shortcuts</h2>
   <table>
     <tr><td>V</td><td>Select: click an item, drag to move, drag a corner to resize. Del deletes, arrows nudge, double-click text to edit</td></tr>

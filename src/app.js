@@ -4812,6 +4812,8 @@ async function openSettings() {
 }
 $('#b-settings').onclick = openSettings;
 $('#set-close').onclick = () => $('#dlg-settings').close();
+// the X at the top of a long dialog does what its Close button at the bottom does
+for (const x of document.querySelectorAll('.dlg-x')) x.onclick = () => document.getElementById(x.dataset.same)?.click();
 $('#set-author').addEventListener('input', (e) => { saveJson(AUTHOR_KEY, e.target.value.trim()); saveJson(AUTHOR_ASKED_KEY, true); });
 $('#set-print-notes').onchange = (e) => saveJson(PRINT_NOTES_KEY, e.target.checked);
 $('#set-keep-leave').onchange = (e) => saveJson(KEEP_ON_LEAVE_KEY, e.target.checked);
