@@ -853,7 +853,18 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 #dlg-settings .set-tab:hover { background: #e6e9ee; }
 #dlg-settings .set-tab.on { background: #fff; color: #111; font-weight: 600; box-shadow: 0 1px 3px #0001, inset 3px 0 0 var(--accent); }
 #dlg-settings .set-tab.on svg { color: var(--accent); }
-#dlg-settings .set-about { margin-top: auto; padding: 12px 10px 0; font-size: 11.5px; line-height: 1.5; }
+#dlg-settings .set-tab-about { margin-top: auto; }
+#dlg-settings .set-abt { text-align: center; padding: 48px 20px 0; }
+#dlg-settings .set-abt-brand { display: flex; align-items: center; justify-content: center; gap: 10px; }
+#dlg-settings .set-abt-brand img { width: 56px; height: 56px; }
+#dlg-settings .set-abt-name { font-size: 46px; font-weight: 800; line-height: 1; letter-spacing: -.02em; color: #436cc0; }
+#dlg-settings .set-abt-name span { color: #e23b3b; }
+#dlg-settings .set-abt-slogan { margin: 12px 0 22px; font-size: 16px; font-weight: 600; color: #2f4f86; }
+#dlg-settings .set-abt-slogan u { text-underline-offset: 2px; text-decoration-thickness: 2px; }
+#dlg-settings .set-abt-ver { margin: 0; font-size: 14px; font-weight: 600; }
+#dlg-settings .set-abt-ver .build { font-weight: 400; margin-left: 4px; }
+#dlg-settings .set-abt-note { margin: 18px 0 4px; font-size: 13px; color: #555; }
+#dlg-settings .set-abt-copy { margin: 0; font-size: 12px; color: #888; }
 #dlg-settings .set-main { overflow: auto; padding: 20px 26px 24px; }
 #dlg-settings .set-pane { display: none; }
 #dlg-settings .set-pane.on { display: block; }
@@ -970,7 +981,6 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 #dlg-folders .fs-never { display: block; margin-top: 10px; font-size: 13px; }
 #help .about { border-top: 1px solid #e3e7ee; padding-top: 12px; color: #555; font-size: 12.5px; line-height: 1.5; }
 #help .about .build, #dlg-settings .about .build { color: #999; }
-#dlg-settings .set-about { color: #666; }
 #busy span { background: #000a; padding: 12px 22px; border-radius: 10px; }
 @media (max-width: 2000px) { .btn .k { display: none; } }
 .bar1.snug .btn { padding-left: 4px; padding-right: 4px; } .bar1.snug { gap: 13px 5px; } .bar1.snug .grp { padding: 3px 3px; }   /* names don't fit: tighter first */
@@ -1014,7 +1024,7 @@ html.dark dialog :is(input:not([type=checkbox], [type=radio], [type=range], [typ
 html.dark { --bg: #3f4246; }
 html.light { --bg: #dfe1e5; }
 html.dark #empty .card { background: #31353c; border: 1px solid #ffffff26; box-shadow: 0 10px 34px #0009; }
-html.dark #empty h1 { color: #7fa1e6; } html.dark #empty .slogan { color: #b4c8ee; }
+html.dark #empty h1, html.dark #dlg-settings .set-abt-name { color: #7fa1e6; } html.dark #dlg-settings .set-abt-slogan { color: #b4c8ee; } html.dark #empty .slogan { color: #b4c8ee; }
 html.dark #empty p { color: #d3d7de; } html.dark #empty .hint { color: #aab0ba; }
 html.dark #recent .rc-head, html.dark #recent .rc-clear, html.dark #recent .rc-x { color: #9aa1ab; }
 html.dark #recent .rc-name, html.dark #recent .rc-folder { color: #e3e6ea; }
@@ -1376,7 +1386,7 @@ html.light #viewer, html.light #thumbs, html.light #bm-tree, html.light #notes-l
 </dialog>
 <dialog id="dlg-settings">
   <div class="dlg-xbar"><button type="button" class="dlg-x" id="set-close" title="Close (Esc)" aria-label="Close"><svg viewBox="0 0 12 12" width="12" height="12"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button></div>
-  <div class="set-wrap"><nav class="set-nav"><h2>Settings</h2><button type="button" class="set-tab" data-pane="general"><svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="3"/><path d="M10 1.8v2.4M10 15.8v2.4M1.8 10h2.4M15.8 10h2.4M4.2 4.2l1.7 1.7M14.1 14.1l1.7 1.7M4.2 15.8l1.7-1.7M14.1 5.9l1.7-1.7"/></svg><span>General</span></button><button type="button" class="set-tab" data-pane="sign"><svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 14.5c2-3 3.5-8 5.5-8 1.6 0 .2 6 2 6 1.3 0 2-2.5 3.2-2.5 1 0 1 1.8 2.3 1.8h2"/><path d="M2.5 17.5h15"/></svg><span>Signatures &amp; stamps</span></button><button type="button" class="set-tab" data-pane="comments"><svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.5h14v9H8.5L5 16.5v-3H3z"/></svg><span>Comments</span></button><button type="button" class="set-tab" data-pane="forms"><svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="2.5" width="14" height="15" rx="1.5"/><path d="M6 7h8M6 10.5h8M6 14h4"/></svg><span>Forms &amp; dates</span></button><button type="button" class="set-tab" data-pane="saving"><svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5h9.5l3 3v12H4z"/><path d="M7 2.5v4h6v-4M7 17.5v-5h6v5"/></svg><span>Saving</span></button><div class="set-about about"><b>pdFU</b> · PDF editing. Fast. Free. For <u>U</u>.<br>Version {{RELEASE}}<span class="build">{{BUILD}}</span><br>© 2026 Taylor White. All rights reserved.</div></nav>
+  <div class="set-wrap"><nav class="set-nav"><h2>Settings</h2><button type="button" class="set-tab" data-pane="general"><svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="3"/><path d="M10 1.8v2.4M10 15.8v2.4M1.8 10h2.4M15.8 10h2.4M4.2 4.2l1.7 1.7M14.1 14.1l1.7 1.7M4.2 15.8l1.7-1.7M14.1 5.9l1.7-1.7"/></svg><span>General</span></button><button type="button" class="set-tab" data-pane="sign"><svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 14.5c2-3 3.5-8 5.5-8 1.6 0 .2 6 2 6 1.3 0 2-2.5 3.2-2.5 1 0 1 1.8 2.3 1.8h2"/><path d="M2.5 17.5h15"/></svg><span>Signatures &amp; stamps</span></button><button type="button" class="set-tab" data-pane="comments"><svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.5h14v9H8.5L5 16.5v-3H3z"/></svg><span>Comments</span></button><button type="button" class="set-tab" data-pane="forms"><svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="2.5" width="14" height="15" rx="1.5"/><path d="M6 7h8M6 10.5h8M6 14h4"/></svg><span>Forms &amp; dates</span></button><button type="button" class="set-tab" data-pane="saving"><svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5h9.5l3 3v12H4z"/><path d="M7 2.5v4h6v-4M7 17.5v-5h6v5"/></svg><span>Saving</span></button><button type="button" class="set-tab set-tab-about" data-pane="about"><svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7.5"/><path d="M10 9v5"/><circle cx="10" cy="6.2" r=".4" fill="currentColor"/></svg><span>About</span></button></nav>
   <div class="set-main"><div class="set-pane" data-pane="general"><h3 class="set-ptitle">General</h3><div class="set-sec"><div class="set-h">Appearance</div>
     <div class="set-row" id="set-theme"><button data-theme="auto">Automatic, like Windows</button><button data-theme="light">Light</button><button data-theme="dark">Dark</button></div></div><div class="set-sec"><div class="set-h">Start screen</div>
     <label class="set-check"><input type="checkbox" id="set-recent-on"> Show files I opened recently</label>
@@ -1388,7 +1398,7 @@ html.light #viewer, html.light #thumbs, html.light #bm-tree, html.light #notes-l
     <label class="set-check"><input type="checkbox" id="set-scripts"> Run forms' own scripts <span class="dim">(totals, number and date formats, checks, fields that fill in from others). They run sealed off from everything but the form's fields, as in Firefox. Turned off, pdFU still does plain sums itself.</span></label></div><div class="set-sec"><div class="set-h">Dates</div><div class="set-info">The format new date fields get in Prepare form (and from Find the fields for me). Fields already in a PDF keep their own; change one in its Field settings.</div>
     <div class="set-row"><select id="set-datefmt" style="min-width:260px"></select></div></div></div><div class="set-pane" data-pane="saving"><h3 class="set-ptitle">Saving</h3><div class="set-sec"><div class="set-h">Unsaved work</div>
     <label class="set-check"><input type="checkbox" id="set-keep-leave"> Offer changes back even after I close and choose Leave <span class="dim">(pdFU always keeps a copy of unsaved changes in case <span class="bname">Edge</span> crashes or the computer restarts, and offers it next time. Normally clicking Leave throws the copy away.)</span></label></div><div class="set-sec"><div class="set-h">Quick saving folders</div><div class="set-info" id="set-folders-info"></div>
-    <div class="set-row"><button id="set-folders">Quick saving folders…</button></div></div></div></div></div>
+    <div class="set-row"><button id="set-folders">Quick saving folders…</button></div></div></div><div class="set-pane" data-pane="about"><div class="set-abt"><div class="set-abt-brand"><img src="data:image/png;base64,{{LOGO_B64}}" alt=""><span class="set-abt-name">pd<span>FU</span></span></div><p class="set-abt-slogan">PDF editing. Fast. Free. For <u>U</u>.</p><p class="set-abt-ver">Version {{RELEASE}}<span class="build">{{BUILD}}</span></p><p class="set-abt-note">Everything stays on this computer. Nothing is uploaded.</p><p class="set-abt-copy">© 2026 Taylor White. All rights reserved.</p></div></div></div></div>
 </dialog>
 <dialog id="dlg-folders">
   <h2>Quick saving</h2>
