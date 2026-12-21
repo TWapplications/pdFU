@@ -10279,6 +10279,20 @@ function buildToolbar() {
 }
 
 
+/* ============================== the app window's size ============================== */
+// Edge sometimes opens the installed app at half size although it was closed filling the screen. pdFU remembers
+// whether its window filled the screen, and if it did, stretches it back on start. (A web app can't ask Windows to
+// maximize its window; this fills the screen the same way. Ignored where the browser doesn't allow it.)
+const WIN_KEY = 'quickpdf.winFull.v1';
+const appWindow = () => matchMedia('(display-mode: standalone), (display-mode: window-controls-overlay)').matches;
+const fillsScreen = () => outerWidth >= screen.availWidth - 16 && outerHeight >= screen.availHeight - 16;
+if (appWindow()) {
+  if (localStorage.getItem(WIN_KEY) === '1' && !fillsScreen()) {
+    try { moveTo(screen.availLeft || 0, screen.availTop || 0); resizeTo(screen.availWidth, screen.availHeight); } catch (e) { /* not allowed here */ }
+  }
+  let winTimer;
+  addEventListener('resize', () => { clearTimeout(winTimer); winTimer = setTimeout(() => localStorage.setItem(WIN_KEY, fillsScreen() ? '1' : '0'), 600); });
+}
 /* ============================== light and dark ============================== */
 // Settings → Appearance: Automatic follows Windows (and changes with it), or always Light, or always Dark.
 // The page's <head> already set the class before anything was drawn; this keeps it up to date.
