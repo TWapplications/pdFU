@@ -4689,15 +4689,68 @@ function download(bytes, name) {
 }
 // Print from inside the app: draw every page (with your additions) as a sharp picture into a hidden
 // frame, then open the normal print dialog. Works the same in a browser tab and in the installed app.
+// Print hands the finished PDF to the browser's own PDF viewer, which sends the real text and drawings to the
+// printer (crisp like Adobe or Word) and turns each sheet to suit its page. Where that viewer is turned off
+// (some IT setups open PDFs in another app), pages go as 300 dpi pictures instead.
+let printFrame = null;
 async function printDoc() {
   if (!S.pdf) return;
   if (S.editor) commitEditor();
   if (!(await lockAllows('print'))) return;
   busy(true, 'Preparing for print…');
+  let bytes;
+  try { bytes = await buildPdf({ notes: !!loadJson(PRINT_NOTES_KEY, false) }); }
+  catch (e) { busy(false); alert('Could not prepare the print copy:\n' + e.message); return; }
+  if (navigator.pdfViewerEnabled && !window.QP_PRINT_PICTURES) {
+    try { await printWithViewer(bytes); return; } catch (e) { console.warn('PDF viewer print failed, printing pictures', e); }
+  }
+  return printAsPictures(bytes);
+}
+// The browser's PDF viewer runs a PDF's own scripts, which pdFU never does: the print copy goes without them
+// (open actions, page and field triggers, document scripts). Values the scripts worked out are already filled in.
+async function scriptFree(bytes) {
+  const P = PDFLib, N = P.PDFName.of;
+  const doc = await P.PDFDocument.load(bytes, { updateMetadata: false });
+  const clean = (d) => {                        // also the dictionaries written inside this one (an action in a link)
+    if (d instanceof P.PDFArray) { for (let i = 0; i < d.size(); i++) clean(d.get(i)); return; }
+    if (!(d instanceof P.PDFDict)) return;
+    d.delete(N('OpenAction')); d.delete(N('AA'));
+    if (d.get(N('S')) === N('JavaScript')) d.set(N('JS'), P.PDFString.of(''));
+    const names = d.lookup(N('Names'));
+    if (names instanceof P.PDFDict) names.delete(N('JavaScript'));
+    for (const [, v] of d.entries()) if (v instanceof P.PDFDict || v instanceof P.PDFArray) clean(v);
+  };
+  clean(doc.catalog);
+  for (const [, o] of doc.context.enumerateIndirectObjects()) clean(o instanceof P.PDFStream ? o.dict : o);
+  return doc.save({ useObjectStreams: false });
+}
+async function printWithViewer(bytes) {
+  bytes = await scriptFree(bytes);
+  if (printFrame) { URL.revokeObjectURL(printFrame.src); printFrame.remove(); printFrame = null; }   // the last print's copy
+  const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+  const f = document.createElement('iframe');
+  f.title = 'Print copy';
+  Object.assign(f.style, { position: 'fixed', right: '0', bottom: '0', width: '1px', height: '1px', border: '0', opacity: '0', pointerEvents: 'none' });
+  document.body.appendChild(f);
+  printFrame = f;
+  try {
+    await new Promise((ok, fail) => { f.onload = ok; f.onerror = fail; f.src = url; setTimeout(() => fail(new Error('the PDF viewer did not open')), 15000); });
+    await new Promise((r) => setTimeout(r, 400));     // the viewer gets ready just after its page loads
+    busy(false);
+    f.contentWindow.focus();
+    f.contentWindow.print();                          // the browser's print window, showing the PDF itself
+  } catch (e) {
+    f.remove(); URL.revokeObjectURL(url); printFrame = null;
+    throw e;
+  }
+  // the copy stays until the next print (the print window may still be reading it)
+}
+async function printAsPictures(bytes) {
+  busy(true, 'Preparing for print…');
   let pdf = null;
   const urls = [], wide = [];
   try {
-    pdf = await S.pdfjs.getDocument(docParams(await buildPdf({ notes: !!loadJson(PRINT_NOTES_KEY, false) }))).promise;
+    pdf = await S.pdfjs.getDocument(docParams(bytes)).promise;
     for (let i = 1; i <= pdf.numPages; i++) {
       busy(true, `Preparing page ${i} of ${pdf.numPages} for print…`);
       const page = await pdf.getPage(i);
