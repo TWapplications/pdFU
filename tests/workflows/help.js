@@ -1,0 +1,41 @@
+// The ? window: Shortcuts, How to and Features down the left (like Settings); the search box looks through all three;
+// features open with a click; X, Esc and the ? key work.
+const { chromium } = require('playwright');
+const BASE = process.env.QP_URL || 'http://127.0.0.1:8125';
+const fails = [];
+const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL ') + what + (detail ? '  [' + detail + ']' : '')); if (!ok) fails.push(what); };
+(async () => {
+  const b = await chromium.launch(), p = await b.newPage({ viewport: { width: 1280, height: 760 } }), errs = [];
+  p.on('pageerror', (e) => errs.push(e.message));
+  await p.goto(BASE + '/'); await p.waitForFunction(() => window.QuickPDF);
+  await p.click('#b-help'); await p.waitForTimeout(300);
+  check(await p.isVisible('#help .set-pane[data-pane="keys"]') && !(await p.isVisible('#help .set-pane[data-pane="how"]')), 'opens on Shortcuts');
+  const keys = await p.$$eval('#help .h-key', (r) => r.length);
+  check(keys > 40, 'every shortcut listed', keys);
+  await p.click('#help .set-tab[data-pane="how"]'); await p.waitForTimeout(150);
+  check(await p.isVisible('#help .h-how >> text=Sign a PDF'), 'How to: step-by-step cards');
+  await p.click('#help .set-tab[data-pane="feat"]'); await p.waitForTimeout(150);
+  const f = p.locator('#help .h-feat', { hasText: 'Compare' }).first();
+  check(!(await f.evaluate((d) => d.open)), 'Features start folded');
+  await f.locator('summary').click(); await p.waitForTimeout(150);
+  check(await f.evaluate((d) => d.open) && (await f.textContent()).includes('side by side'), 'a click opens one');
+  // search across all three
+  await p.fill('#help-q', 'redact'); await p.waitForTimeout(200);
+  const vis = await p.evaluate(() => [...document.querySelectorAll('#help .h-item')].filter((e) => e.offsetParent).map((e) => e.className.split(' ')[0]));
+  check(vis.includes('h-key') && vis.includes('h-how') && vis.includes('h-feat') && vis.length < 12, 'search shows matches from Shortcuts, How to and Features', vis.join(','));
+  check(await p.evaluate(() => [...document.querySelectorAll('#help .h-item')].filter((e) => e.offsetParent).every((e) => e.textContent.toLowerCase().includes('redact'))), 'and only things that match');
+  await p.fill('#help-q', 'zzqx'); await p.waitForTimeout(200);
+  check(await p.isVisible('#help .h-none'), 'nothing found says so');
+  await p.click('#help .set-tab[data-pane="keys"]'); await p.waitForTimeout(150);
+  check(await p.inputValue('#help-q') === '' && await p.isVisible('#help .set-pane[data-pane="keys"]'), 'clicking a page clears the search');
+  await p.click('#help-close'); await p.waitForTimeout(150);
+  check(!(await p.evaluate(() => document.querySelector('#help').open)), 'the X closes it');
+  await p.keyboard.press('?'); await p.waitForTimeout(200);
+  check(await p.evaluate(() => document.querySelector('#help').open), 'the ? key opens it');
+  await p.keyboard.press('Escape'); await p.waitForTimeout(150);
+  check(!(await p.evaluate(() => document.querySelector('#help').open)), 'Esc closes it');
+  check(!errs.length, 'no page errors', errs.join(' | '));
+  await b.close();
+  console.log(fails.length ? 'FAILED: ' + fails.join('; ') : 'ALL PASSED');
+  process.exit(fails.length ? 1 : 0);
+})();
