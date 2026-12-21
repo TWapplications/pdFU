@@ -5516,8 +5516,8 @@ window.addEventListener('blur', closeShapesMenu);
 // A grid of every page. Nothing changes in the document until Done: then the clean copy of the PDF
 // (S.baseBytes) is rebuilt in the new order and the annotations move with their pages.
 // Entries: { id, src: 'doc' | 'ext' | 'blank', i (page in its file), ext (key of an inserted PDF), w, h }
-const ORG = { on: false, list: [], start: '', sel: new Set(), anchor: null, undo: [], redo: [], ext: new Map(), size: 150, drag: null, thumbs: new Map(), queue: [], busy: false, obs: null };
-const ORG_SIZE_KEY = 'quickpdf.orgSize.v1';
+const ORG = { on: false, list: [], start: '', sel: new Set(), anchor: null, undo: [], redo: [], ext: new Map(), size: 220, drag: null, thumbs: new Map(), queue: [], busy: false, obs: null };
+const ORG_SIZE_KEY = 'quickpdf.orgSize.v2';   // v2: the range grew to 140–520, so an old saved size starts fresh
 let orgUid = 1;
 const orgSig = (l) => JSON.stringify(l.map((e) => [e.src, e.i, e.ext, e.w, e.h, e.rot || 0]));
 const orgEl = () => $('#organizer');
@@ -5530,7 +5530,7 @@ function openOrganizer() {
   ORG.start = orgSig(ORG.list);
   Object.assign(ORG, { on: true, sel: new Set(), anchor: null, undo: [], redo: [], ext: new Map(), drag: null });
   ORG.thumbs.clear();
-  ORG.size = clamp(+localStorage.getItem(ORG_SIZE_KEY) || 150, 90, 300);
+  ORG.size = clamp(+localStorage.getItem(ORG_SIZE_KEY) || 220, 140, 520);
   $('#org-size').value = ORG.size;
   orgEl().classList.add('on');
   document.body.classList.add('organizing');
