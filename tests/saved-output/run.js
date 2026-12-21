@@ -63,7 +63,7 @@ const LOGO = 'data:image/png;base64,' + fs.readFileSync(path.join(__dirname, 'lo
     await p.keyboard.press('d');
     await p.mouse.click(r.x + (META.edit_at[0] * pg.w - 40 + 30) * sx, r.y + (META.edit_at[1] * pg.h - 4) * sy);
     await p.waitForTimeout(500);
-    if (await p.locator('textarea.editor').count()) { await p.locator('textarea.editor').fill('EDITED 4471'); await p.keyboard.press('Escape'); }
+    if (await p.locator('.editor').count()) { await p.locator('.editor').fill('EDITED 4471'); await p.keyboard.press('Escape'); }
     else problems.push(`page ${i + 1}: Edit text did not open on the PDF's text`);
     await p.waitForTimeout(150);
     for (let k = 0; k < KINDS.length; k++) {

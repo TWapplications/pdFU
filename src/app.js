@@ -4601,8 +4601,9 @@ async function saveAs(redacted = false) {
     const one = flat.length === 1, nums = flat.map((i) => i + 1), pages = one ? 'Page ' + nums[0] : 'Pages ' + nums.slice(0, -1).join(', ') + ' and ' + nums.at(-1);
     const r = await msgBox({ kind: 'info', ok: 'Save copy', cancel: 'Cancel',
       text: `Save redacted copy\n\nA separate copy with everything under the boxes gone for good. Your working file stays as it is.\n\n` +
-        `• ${pages} ${one ? 'becomes a flat picture' : 'become flat pictures'}, so ${one ? 'its' : 'their'} words can't be selected or edited\n• Other pages keep their real text`,
-      check: { on: loadJson(REDACT_OCR_KEY, true), label: `<b>Make ${one ? 'the flat page' : 'the flat pages'} searchable (OCR)</b><span>Reads the words you can see, so Find and copy work again. What's under the boxes is gone and can't be read back</span>` } });
+        (flat.length === S.pages.length ? `• ${one ? 'The page becomes a flat picture, so its' : 'All pages become flat pictures, so their'} words can't be selected or edited`
+          : `• ${pages} ${one ? 'becomes a flat picture' : 'become flat pictures'}, so ${one ? 'its' : 'their'} words can't be selected or edited\n• Other pages keep their real text`),
+      check: { on: loadJson(REDACT_OCR_KEY, true), label: `<b>Make ${one ? 'the flat page' : 'the flat pages'} searchable (OCR)</b><span>Reads the words you can see, so Find and copy work again. What's under the boxes is already removed</span>` } });
     if (!r.ok) return;
     ocr = r.checked; localStorage.setItem(REDACT_OCR_KEY, JSON.stringify(ocr));
   }
@@ -4637,7 +4638,7 @@ async function saveAs(redacted = false) {
     say(`Redacted copy saved\n\nWhatever was under the boxes is gone for good. It can't be searched, copied or uncovered, in pdFU or anywhere else.\n\n` +
       `• ${pg.length === 1 ? 'Page ' + pg[0] + ' is' : 'Pages ' + pg.slice(0, -1).join(', ') + ' and ' + pg.at(-1) + ' are'} now a flat picture: the page, your markups and the boxes merged into one layer\n` +
       `• ${words}\n` +
-      `• Other pages keep their real text\n` +
+      (pg.length < S.pages.length ? `• Other pages keep their real text\n` : '') +
       `• Comments (sticky notes) are left out, and your working file is unchanged`, 'ok');
   }
 }
