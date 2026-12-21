@@ -10089,9 +10089,9 @@ S.list = []; S.listIdx = -1;
 // Each tab keeps its unsaved work: leaving a tab with changes puts its state aside in memory (and its recovery
 // copy stays under the tab's own key); coming back opens the clean PDF again and puts the work back on it.
 async function stashCurrent() {
+  if (S.editor) commitEditor();                  // words still being typed count as changes
   const e = S.list[S.listIdx];
   if (!e || !S.dirty || !S.pdf) return;
-  if (S.editor) commitEditor();
   clearTimeout(DRAFT.timer);
   await writeDraft();                              // its recovery copy is up to date before it is put aside
   e.stash = { bytes: S.baseBytes, name: S.fileName, handle: S.fileHandle, lock: S.lock, items: S.items, hf: S.hf, wm: S.wm,
@@ -10132,6 +10132,7 @@ async function openEntry(i) {
   return ok;
 }
 async function openFiles(entries, made = false) {          // a new list replaces the old one
+  if (S.editor) commitEditor();                  // a text box still being typed in is unsaved work too
   if (!made) entries = await picturesToPdfs(entries);
   if (!entries.length) return;
   if (anyUnsaved()) return addEntries(entries, true);   // unsaved work stays: the files open as more tabs
@@ -10142,6 +10143,7 @@ async function addLaunchedFiles(handles) {    // files opened from Explorer
   return addEntries(handles.map((h) => ({ handle: h, name: h.name })));
 }
 async function addEntries(entries, made = false) {          // add to this window's files (Explorer, the + tab)
+  if (S.editor) commitEditor();
   if (!made) entries = await picturesToPdfs(entries);
   if (!entries.length) return;
   if (!S.pdf) return openFiles(entries, true);
