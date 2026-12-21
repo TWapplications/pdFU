@@ -4016,8 +4016,9 @@ async function buildPdf({ redacted = false, notes = true } = {}) {
   return out.save();
 }
 
-async function rasterPage(i) {        // page + its annotations as one flat image (~216 dpi)
-  const pg = S.pages[i], scale = 3;
+async function rasterPage(i) {        // page + its annotations as one flat image: 400 dpi, sharper than a 300 dpi print
+  // very large pages (drawings) are kept under about 70 million dots, which the browser can draw and save
+  const pg = S.pages[i], scale = Math.min(400 / 72, Math.sqrt(70e6 / (pg.w * pg.h)));
   const vp = pg.proxy.getViewport({ scale });
   const c = document.createElement('canvas');
   c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);

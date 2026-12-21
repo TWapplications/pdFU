@@ -29,6 +29,7 @@ files with independent tools (qpdf through pikepdf, pypdf, pdftotext, pdffonts) 
 | `recent.js` | Recent files on the start screen: newest first, no repeats; one click opens one again; × and Clear; a file that has gone is taken off with a message; Settings → Start screen: on/off and how many (1–10) |
 | `splashfolders.js` | Settings → show quick saving folders on the start screen: off by default; on, only the ticked folders show; remembered |
 | `help.js` | The ? window: Shortcuts, How to and Features pages; search finds matches across all three; features open with a click; X, Esc and ? work |
+| `redactsharp.js` | Save redacted copy: the pages that become pictures are 400 dpi and lossless, so they stay sharp |
 | `extract.js` | Pages: Save as new PDF… saves the selected pages (order shown, markups, turning) as a PDF of their own, named after the file and pages; the open file is unchanged |
 | `locked.js` | More → Save a locked copy…: answers and markups become part of the page; no fields, annotations or editable markups left; comments left out; no "Sign here"; the working file unchanged |
 | `saveall.js` | Save all: the button shows with 2+ files changed; Ctrl+Alt+S saves each in turn, leaves unchanged files alone, and comes back to the tab you were on |
