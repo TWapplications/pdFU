@@ -1581,6 +1581,7 @@ function updateButtons() {
 }
 function updateTitle() {
   document.title = (S.dirty ? '• ' : '') + (S.fileName || 'pdFU') + (S.fileName ? ' - pdFU' : '');
+  $('#tb-title').textContent = document.title;
   $('#file-name').textContent = S.fileName || '';
   $('#file-name').title = S.fileName || '';
   $('#unsaved').classList.toggle('on', !!(S.dirty && S.fileName));
@@ -9858,7 +9859,7 @@ document.addEventListener('pointerover', (e) => {
   if (el === tipBtn) return;
   hideTip();
   if (!el || e.pointerType === 'touch' || !el.title.trim()) return;
-  const now = el.closest('#bar1, #pagenav, #loupebar, #tabbar');
+  const now = el.closest('#titlebar, #bar1, #pagenav, #loupebar, #tabbar');
   tipTimer = setTimeout(() => { if (el.isConnected && el.matches(':hover')) showTip(el); }, now ? 60 : 350);
 });
 document.addEventListener('pointerdown', hideTip, true);         // clicking: the menu or the tool takes over
@@ -9978,6 +9979,20 @@ function buildToolbar() {
   $('#b-help').onclick = () => $('#help').showModal(); $('#help-close').onclick = () => $('#help').close();
 }
 
+
+/* ============================== the installed app's title bar ============================== */
+// In the installed app Edge can hand over its title bar (Window Controls Overlay): Undo / Redo move up there,
+// next to the window's own buttons, and the Edit group leaves the toolbar. In a browser tab nothing changes.
+function titleBarMode() {
+  const wco = navigator.windowControlsOverlay, on = !!(wco && wco.visible);
+  document.body.classList.toggle('wco', on);
+  const home = $('.grp.edit'), dest = on ? $('#tb-edit') : home;
+  for (const id of ['b-undo', 'b-redo']) if ($('#' + id).parentNode !== dest) dest.appendChild($('#' + id));
+  $('#tb-title').textContent = document.title;
+  if (typeof fitStyle === 'function') fitStyle();
+}
+navigator.windowControlsOverlay?.addEventListener('geometrychange', titleBarMode);
+titleBarMode();
 
 /* ============================== installed app (web address only) ============================== */
 // Only runs when pdFU is served from its web address; the single-file version skips all of this.

@@ -897,6 +897,18 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 #ttip::before { content: ""; position: absolute; left: calc(var(--ax, 50%) - 5px); top: -6px; width: 10px; height: 10px; background: #262b33;
                 border: 1px solid #4a525f; border-right: 0; border-bottom: 0; transform: rotate(45deg); border-radius: 2px 0 0 0; }
 #ttip.up::before { top: auto; bottom: -6px; transform: rotate(225deg); }
+#titlebar { display: none; }
+body.wco #titlebar { display: flex; align-items: center; gap: 4px; flex: none; position: relative;
+  height: env(titlebar-area-height, 33px); padding-left: calc(env(titlebar-area-x, 0px) + 8px);
+  width: env(titlebar-area-width, 100%); background: var(--bar); color: var(--bar-fg); app-region: drag; -webkit-app-region: drag; user-select: none; }
+body.wco #bar1 { border-top: 1px solid #1b1e23; }
+#tb-logo { width: 16px; height: 16px; margin-right: 6px; }
+#tb-edit { display: flex; gap: 2px; }
+#tb-edit .btn { app-region: no-drag; -webkit-app-region: no-drag; height: 26px; min-width: 30px; padding: 0 6px; }
+#tb-edit .btn svg { width: 16px; height: 16px; }
+#tb-title { position: absolute; left: 50%; transform: translateX(-50%); max-width: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 12.5px; color: var(--bar-dim); pointer-events: none; }
+body.wco .grp.edit { display: none; }
 #ttip b { display: flex; align-items: center; gap: 7px; font-size: 13.5px; font-weight: 650; color: #fff; }
 #ttip .ti { display: inline-flex; color: #8fb0f2; } #ttip .ti svg { width: 16px; height: 16px; }
 #ttip .d { color: #b9c1cd; }
@@ -907,6 +919,13 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 </style>
 </head>
 <body class="tool-select">
+
+<!-- The installed app's title bar (Window Controls Overlay): Undo / Redo and the file's name beside Edge's own window buttons -->
+<div id="titlebar">
+  <img id="tb-logo" src="data:image/png;base64,{{ICON_B64}}" alt="">
+  <span id="tb-edit"></span>
+  <span id="tb-title"></span>
+</div>
 
 <div class="bar bar1" id="bar1">
   <div class="grp file">
