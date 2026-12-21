@@ -4701,13 +4701,15 @@ async function printDoc() {
     for (let i = 1; i <= pdf.numPages; i++) {
       busy(true, `Preparing page ${i} of ${pdf.numPages} for print…`);
       const page = await pdf.getPage(i);
-      const vp = page.getViewport({ scale: 3 });          // about 216 dpi
+      const base = page.getViewport({ scale: 1 });        // 72 per inch
+      // 300 dpi, like a normal office print; very large pages (drawings) are capped at about 40 million dots
+      const vp = page.getViewport({ scale: Math.min(300 / 72, Math.sqrt(40e6 / (base.width * base.height))) });
       wide.push(vp.width > vp.height);                     // (turned pages included)
       const c = document.createElement('canvas');
       c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
       await page.render({ canvasContext: c.getContext('2d'), viewport: vp, intent: 'print',
                           annotationMode: S.pdfjs.AnnotationMode.ENABLE }).promise;
-      const blob = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.92));
+      const blob = await new Promise((ok) => c.toBlob(ok, 'image/png'));   // lossless: no blur around letters
       urls.push(URL.createObjectURL(blob));
       c.width = c.height = 0;
       page.cleanup();
