@@ -6211,9 +6211,27 @@ function ocrLines(tsv, k = 1) {
   }
   return [...lines.values()].filter((l) => l.words.length);
 }
+// A word of only marks is dust or a line, unless it is a separator (| / + - = …) the reader is sure of: as tall
+// as the letters beside it and between two words with an ordinary space each side ("LOT | HEAT", "+0.002 / -0.000").
+// Dust is a few dots high. A table border is often twice the height of the words, and always has a wide gap on
+// one side (the cell's padding) or no word beside it at all.
+const OCR_SEP = /^[|/\\+\-\u2013\u2014=±×%#<>]{1,2}$/;
+function ocrSeparator(w, l) {
+  const { t, conf, h } = w;
+  if (!OCR_SEP.test(t) || conf < 50) return false;
+  const k = l.words.indexOf(w), L = l.words[k - 1], R = l.words[k + 1];
+  const real = (v) => v && /[\p{L}\p{N}]/u.test(v.t);
+  if (!real(L) || !real(R)) return false;
+  const hs = l.words.filter((w) => /[\p{L}\p{N}]/u.test(w.t) && !/[[\]|(){}]/.test(w.t)).map((w) => w.h).sort((a, b) => a - b);
+  if (!hs.length) return false;
+  const med = hs[(hs.length - 1) >> 1];       // plain words only: "[04" read with a cell's border is border-tall
+  const gl = w.x - L.x - L.w, gr = R.x - w.x - w.w;
+  return h >= med * 0.5 && h <= med * 1.6 && gl >= 0 && gr >= 0 && gl <= med && gr <= med;
+}
 function ocrKeep(lines) {                   // without dust, and without short bits the reader doubts
-  return lines.map((l) => ({ ...l, words: l.words.filter(({ t, conf }) => {
-    const specks = (!/[\p{L}\p{N}&]/u.test(t)) || (t.length === 1 && /\p{L}/u.test(t) && !/[aAI]/.test(t) && conf < 50);   // dust and lines read as | : i
+  return lines.map((l) => ({ ...l, words: l.words.filter((w) => {
+    const { t, conf } = w;
+    const specks = (!/[\p{L}\p{N}&]/u.test(t) && !ocrSeparator(w, l)) || (t.length === 1 && /\p{L}/u.test(t) && !/[aAI]/.test(t) && conf < 50);   // dust and lines read as | : i
     const unsure = conf < 20 && [...t.matchAll(/[\p{L}\p{N}]/gu)].length < 3;     // a doubtful real word still helps Find: keep it
     return !specks && !unsure;
   }) })).filter((l) => l.words.length);
