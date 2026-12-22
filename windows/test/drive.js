@@ -37,11 +37,29 @@ const sl = (t) => new Promise((r) => setTimeout(r, t));
     const t = await has(5); check(/On the Desktop/.test(t), 'a file right on the Desktop opens', t);
     await p.waitForFunction(() => /On the Desktop/.test(QuickPDF.S.fileName), null, { timeout: 8000 }).catch(() => {});
     await saves(path.join(D, 'On the Desktop.pdf'), 'and saves with nothing asked');
+  } else if (step === 'windows') {                     // Windows' own Save and Open windows, in Documents
+    const docs = process.env.PDFU_DOCS, as = path.join(docs, 'Saved as.pdf'), other = path.join(docs, 'In Documents.pdf');
+    const type = (t) => { const r = require('child_process').spawnSync('powershell', ['-NoProfile', '-Command', `Start-Sleep 2; Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.SendKeys]::SendWait('${t}{ENTER}')`]); if (r.status) console.log(String(r.stderr)); };
+    fs.copyFileSync(path.join(F, 'PO 3.pdf'), other);
+    await p.click('#b-saveas'); await sl(1500);
+    const d = await p.evaluate(() => document.querySelector('dialog[open]')?.id || ''); if (d) console.log('dialog', d);
+    type(as); await sl(2500);
+    check(fs.existsSync(as) && fs.statSync(as).size > 1000, 'Save as, in Documents', fs.existsSync(as) ? `${fs.statSync(as).size} bytes` : 'not there');
+    const n = await p.evaluate(() => document.querySelectorAll('.tab').length);
+    p.click('#tab-add').catch(() => {}); await sl(1000); type(other); const t = await has(n + 1); check(/In Documents/.test(t), 'Open, from Documents', t);
+    await p.waitForFunction(() => /In Documents/.test(QuickPDF.S.fileName), null, { timeout: 8000 }).catch(() => {});
+    await saves(other, 'and saves in Documents with nothing asked');
+    await draw();                                       // unsaved, for the X
+  } else if (step === 'unsaved') {
+    const q = await p.evaluate(() => (document.querySelector('#dlg-msg[open]')?.innerText || '').replace(/\s+/g, ' '));
+    check(/not saved/.test(q), 'the X with unsaved work: it asks', q);
+    await p.click('#dlg-msg button:has-text("Stay")').catch(() => {}); await sl(4500);        // past "isn't answering"
+    await p.keyboard.press('Control+s'); await sl(1500); check(!(await p.evaluate(() => QuickPDF.S.dirty)), 'Stay stays, and it can be saved');
   } else {
     await sl(1500); await p.waitForSelector('.rc-row', { timeout: 10000 }).catch(() => {});
     const n = await p.evaluate(() => document.querySelectorAll('.rc-row').length); check(n >= 1, 'recent files are remembered', String(n));
     await p.click('.rc-row >> nth=0').catch(() => {}); const t = await has(1); check(!!t, 'a recent file opens with nothing asked', t);
-    const name = await p.evaluate(() => QuickPDF.S.fileName).catch(() => ''); const f = [path.join(D, name || '-'), path.join(F, name || '-')].find((x) => fs.existsSync(x));
+    const name = await p.evaluate(() => QuickPDF.S.fileName).catch(() => ''); const f = [path.join(D, name || '-'), path.join(F, name || '-'), path.join(process.env.PDFU_DOCS, name || '-')].find((x) => fs.existsSync(x));
     if (f) await saves(f, 'and saves with nothing asked'); else check(false, 'found the recent file', name);
   }
   await p.screenshot({ path: path.join(O, step + '-page.png') }).catch(() => {});

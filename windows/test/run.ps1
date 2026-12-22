@@ -88,7 +88,12 @@ Start-Process $Exe -ArgumentList ('"' + (Join-Path $desk 'On the Desktop.pdf') +
 node "$PSScriptRoot\drive.js" desktop; $bad += $LASTEXITCODE
 Shot 'after'
 # close it as the X does; open again: the size is kept and a file from before opens without a question
-$p = Get-Process pdFU; [void](Press 23); if (-not $p.WaitForExit(8000)) { 'FAIL did not close'; $bad++; $p.Kill() } else { 'ok   closes with the X' }
+function PressX { $h, $r = Where-Is; [Mouse]::Click($r.Rr - 31, $r.T + 22) }
+node "$PSScriptRoot\drive.js" windows; $bad += $LASTEXITCODE
+Shot 'saved-as'
+PressX; Start-Sleep 1; Shot 'unsaved'
+node "$PSScriptRoot\drive.js" unsaved; $bad += $LASTEXITCODE
+$p = Get-Process pdFU; PressX; if (-not $p.WaitForExit(8000)) { 'FAIL did not close'; $bad++; $p.Kill() } else { 'ok   closes with the X' }
 Start-Sleep 2; Start-Process $Exe
 node "$PSScriptRoot\drive.js" again; $bad += $LASTEXITCODE
 Shot 'again'

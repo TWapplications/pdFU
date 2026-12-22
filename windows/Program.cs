@@ -27,7 +27,7 @@ namespace PdFU {
                 if (!mine && Send(files)) return 0;
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
-                Mail.CleanUp();
+                Directory.CreateDirectory(Data); Mail.CleanUp();
                 var w = new MainWindow(files);
                 if (mine) Listen(w);
                 Application.Run(w);
