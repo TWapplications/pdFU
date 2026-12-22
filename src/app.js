@@ -304,6 +304,7 @@ const TITLE_ICONS = { '🔒': 'lock', '🔓': 'unlock', '🔏': 'signed', '🔎'
 const icoTitle = (t) => esc(t).replace(/^(🔒|🔓|🔏|🔎|📄|📋) /u, (m, e) => eico(TITLE_ICONS[e]));
 function toast(msg, sub = '', ms = 2200, warn = false) {   // short banner that fades away by itself
   const el = $('#toast');
+  if (!warn && $('#toast-rest') && el.classList.contains('on')) return;   // that one has a button to click: a passing hint doesn't replace it
   el.classList.toggle('warn', warn);
   el.innerHTML = icoTitle(msg) + (sub ? `<span class="sub">${esc(sub)}</span>` : '');
   el.style.top = $('#main').getBoundingClientRect().top + 14 + 'px';   // just under the toolbar (and file tabs)
@@ -11251,7 +11252,12 @@ function countLaunch(files) {
   clearTimeout(LAUNCH.timer);
   LAUNCH.timer = setTimeout(() => {
     const all = LAUNCH.names, one = new Set(all).size === 1; LAUNCH.names = [];
-    if (all.length > 1 && one) toast(`${BR} sent the same file ${all.length} times`, 'to open the others: Ctrl+O (it starts in the same folder), select them all, Open', 9000, true);
+    if (all.length > 1 && one) {
+      toast(`${BR} sent the same file ${all.length} times`, `${br} leaves out the others you selected`, 20000, true);
+      const b = document.createElement('button'); b.id = 'toast-rest'; b.textContent = 'Open the others…'; b.title = 'Opens the same folder: Ctrl+A picks every PDF, Ctrl+click picks some';
+      b.onclick = () => { clearTimeout(toastTimer); $('#toast').classList.remove('on'); addDialog(); };
+      $('#toast').append(b);
+    }
     else if (all.length > 1) status(`${all.length} files from Windows, now in tabs`, 6000);
   }, 1800);
 }
