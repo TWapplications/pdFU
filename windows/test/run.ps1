@@ -86,6 +86,7 @@ $h = Press 115; if ([Win]::IsIconic($h)) { 'ok   the minimize button' } else { '
 Enter-Files @('PO 2.pdf', 'PO 4.pdf')                   # pdFU already open: one that is open, one that isn't
 node "$PSScriptRoot\drive.js" open; $bad += $LASTEXITCODE
 "processes: $((Get-Process pdFU).Count)"; if ((Get-Process pdFU).Count -ne 1) { $bad++; 'FAIL more than one pdFU' }
+Start-Sleep 2                                     # files within a moment of each other count as one lot
 Start-Process $Exe -ArgumentList ('"' + (Join-Path $desk 'On the Desktop.pdf') + '"')
 node "$PSScriptRoot\drive.js" desktop; $bad += $LASTEXITCODE
 Shot 'after'

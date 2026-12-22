@@ -8,7 +8,7 @@ const sl = (t) => new Promise((r) => setTimeout(r, t));
   if (!b) { console.log('FAIL pdFU could not be reached: ' + why.slice(0, 600)); process.exit(1); }
   let p; for (let i = 0; i < 40 && !p; i++) { p = b.contexts().flatMap((c) => c.pages()).find((q) => q.url().startsWith('http://127.0.0.1:8125')); if (!p) await sl(300); }
   await p.waitForFunction(() => window.QuickPDF && window.pdfuShell, null, { timeout: 30000 });
-  const tabs = () => p.evaluate(() => [...document.querySelectorAll('.tab')].map((t) => t.textContent.replace(/[×✓•]/g, '').trim()).sort().join(', '));
+  const tabs = () => p.evaluate(() => [...document.querySelectorAll('.tab')].map((t) => t.textContent.replace(/[×✓•]/g, '').trim()).join(', '));
   const has = async (n) => { await p.waitForFunction((k) => document.querySelectorAll('.tab').length >= k && !!QuickPDF.S.pdf, n, { timeout: 20000 }).catch(() => {}); await sl(800); return tabs(); };
   const draw = async () => {
     await p.evaluate(() => QuickPDF.setTool('rect')); const r = await p.locator('.page').first().boundingBox();
@@ -21,7 +21,7 @@ const sl = (t) => new Promise((r) => setTimeout(r, t));
     check(fs.statSync(file).size !== before && !asked, what, `${before} → ${fs.statSync(file).size} bytes ${asked}`);
   };
   if (step === 'closed') {
-    const t = await has(3); check(/PO 1.*PO 2.*PO 3/.test(t), 'pdFU closed, 3 files selected, Enter: 3 tabs', t);
+    const t = await has(3); check(/PO 1.*PO 2.*PO 3/.test(t), 'pdFU closed, 3 files selected, Enter: 3 tabs, in order', t);
     const name = await p.evaluate(() => QuickPDF.S.fileName); await saves(path.join(F, name), 'Ctrl+S saves to a Desktop folder with nothing asked');
     const u = await p.evaluate(() => ({ undo: !!document.querySelector('#titlebar #b-undo'), win: document.querySelector('#tb-win').offsetWidth, w: innerWidth, h: innerHeight, mail: !document.querySelector('#mm-email').hidden, share: !document.querySelector('#mm-share').hidden, region: getComputedStyle(document.querySelector('.w-max')).getPropertyValue('app-region') }));
     check(u.undo && u.win > 100 && u.mail, 'title bar and Email are there', JSON.stringify(u));

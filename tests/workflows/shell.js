@@ -8,6 +8,9 @@ let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' :
   p.on('pageerror', (e) => errs.push(e.message)); p.on('dialog', (d) => { errs.push(d.message()); d.accept(); });
   const pdf = fs.readFileSync(path.join(__dirname, 'fixtures', 'five.pdf')).toString('base64');
   await p.addInitScript((b64) => {                         // "Windows": answers what the bridge asks, with files kept in the page
+    // GitHub's small test browser dies when a file handle is kept in a database (recent files); here it is refused instead
+    const put = IDBObjectStore.prototype.put, holds = (v) => v instanceof FileSystemHandle || (v && typeof v === 'object' && !(v instanceof Blob) && !ArrayBuffer.isView(v) && Object.values(v).some(holds));
+    IDBObjectStore.prototype.put = function (v, ...k) { if (holds(v)) throw new DOMException('not in this test', 'DataCloneError'); return put.call(this, v, ...k); };
     const hear = [], file = async (n, empty) => {
       const d = await navigator.storage.getDirectory(), h = await d.getFileHandle(n, { create: true });
       if (!empty) { const w = await h.createWritable(); await w.write(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))); await w.close(); }

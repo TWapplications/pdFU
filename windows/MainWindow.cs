@@ -97,7 +97,8 @@ namespace PdFU {
         }
         void Hand() {
             if (!ready || waiting.Count == 0) return;
-            var h = waiting.Distinct(StringComparer.OrdinalIgnoreCase).Select((f) => Handle_(f, false)).ToList();
+            // they arrive in any order: the tabs go by name, as in the folder (2 before 10)
+            var h = waiting.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy((f) => f, Comparer<string>.Create(Native.StrCmpLogicalW)).Select((f) => Handle_(f, false)).ToList();
             waiting.Clear();
             Tell(new { @event = "files" }, h);
         }
