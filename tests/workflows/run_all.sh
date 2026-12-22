@@ -15,7 +15,7 @@ python3 -m http.server "$port" --bind 127.0.0.1 --directory "$root/site" >/dev/n
 server=$!; trap 'kill $server 2>/dev/null' EXIT
 for _ in $(seq 20); do curl -sf "$QP_URL/" >/dev/null && break; sleep 0.5; done
 one() {
-  local s=$SECONDS; timeout 600 node "$here/$1.js" > "$LOGS/$1.txt" 2>&1; local r=$?
+  local s=$SECONDS; timeout 600 node -r "$here/full-browser.cjs" "$here/$1.js" > "$LOGS/$1.txt" 2>&1; local r=$?
   echo "$([ $r = 0 ] && echo ok || echo FAILED) $1 ($((SECONDS - s)) s)"; return $r
 }
 export -f one
