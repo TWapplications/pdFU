@@ -1,0 +1,57 @@
+# Builds pdFU's Windows app and tries it on a real Windows machine. Nothing is published from here.
+name: Windows app
+
+on:
+  push:
+    paths: ["windows/**", ".github/workflows/windows.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      PYTHONUTF8: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build the app and the page
+        shell: bash
+        run: |
+          (cd windows && dotnet build -c Release)
+          ./get_libs.sh
+          python build.py
+          (cd windows/test && npm install --no-save --no-package-lock playwright-core@1.63.0 && sed -i "s/require('playwright')/require('playwright-core')/" drive.js)
+      - name: Test files
+        shell: bash
+        run: |
+          pip install pymupdf
+          python -c "
+          import fitz
+          d = fitz.open()
+          for i in range(5): d.new_page().insert_text((72, 100), f'PAGE {i + 1}', fontsize=40)
+          import os; os.makedirs('tests/workflows/fixtures', exist_ok=True); d.save('tests/workflows/fixtures/five.pdf')"
+      - name: Try it
+        shell: pwsh
+        run: ./windows/test/run.ps1 -Exe "$pwd\windows\bin\Release\net48\pdFU.exe" -Out "$pwd\windows\test\out"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-pictures
+          path: windows/test/out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pdFU-windows-test
+          path: windows/bin/Release/net48

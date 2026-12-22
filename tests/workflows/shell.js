@@ -1,0 +1,56 @@
+// pdFU inside its own Windows app: the real windows/bridge.js with a stand-in for Windows. Files arrive as tabs, Open
+// and Save use Windows' windows, email gets the PDF, and the X asks about unsaved work. (windows/test runs the real one.)
+const { chromium } = require('playwright'); const fs = require('fs'), path = require('path');
+const URL = (process.env.QP_URL || 'http://127.0.0.1:8125').replace(/\/$/, '') + '/';
+let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' : ' FAIL '} ${n}${ok || !d ? '' : '  → ' + d}`); if (!ok) fails++; };
+(async () => {
+  const b = await chromium.launch(), p = await (await b.newContext({ viewport: { width: 1400, height: 800 } })).newPage(), errs = [];
+  p.on('pageerror', (e) => errs.push(e.message)); p.on('dialog', (d) => { errs.push(d.message()); d.accept(); });
+  const pdf = fs.readFileSync(path.join(__dirname, 'fixtures', 'five.pdf')).toString('base64');
+  await p.addInitScript((b64) => {                         // "Windows": answers what the bridge asks, with files kept in the page
+    const hear = [], file = async (n, empty) => {
+      const d = await navigator.storage.getDirectory(), h = await d.getFileHandle(n, { create: true });
+      if (!empty) { const w = await h.createWritable(); await w.write(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))); await w.close(); }
+      return h;
+    };
+    const say = (data, additionalObjects = []) => hear.forEach((f) => f({ data, additionalObjects }));
+    const got = async (m, hs) => {
+      asked.push(m.what);
+      if (m.what === 'ready') return say({ event: 'files' }, [await file('A.pdf'), await file('B.pdf')]);
+      if (m.what === 'open') return next === 'cancel' ? say({ id: m.id, error: 'AbortError', message: 'cancelled' }) : say({ id: m.id }, [await file('C.pdf')]);
+      if (m.what === 'save' || m.what === 'mailfile') { lastName = m.name; return say({ id: m.id }, [await file('out.pdf', true)]); }
+      if (m.what === 'mail') { mailed = { subject: m.subject, size: (await hs[0].getFile()).size }; return say({ id: m.id, result: 0 }); }
+      if (m.what === 'colour') { colour = m; say({ id: m.id }); }
+    };
+    Object.assign(window, { asked: [], next: '', lastName: '', mailed: null, colour: null, sayTo: say });
+    window.chrome = window.chrome || {};
+    window.chrome.webview = { addEventListener: (n, f) => hear.push(f), postMessage: (m) => got(m, []), postMessageWithAdditionalObjects: (m, h) => got(m, [...h]) };
+  }, pdf);
+  await p.addInitScript({ path: path.join(__dirname, '..', '..', 'windows', 'bridge.js') });
+  await p.goto(URL); await p.waitForFunction(() => document.querySelectorAll('.tab').length === 2 && QuickPDF.S.pages.length); await p.waitForTimeout(500);
+  const tabs = () => p.evaluate(() => [...document.querySelectorAll('.tab')].map((t) => t.textContent.replace(/[^A-Z]/g, '')).join(' '));
+  check(/^A.*B/.test(await tabs()), 'files from Windows open as tabs', await tabs());
+  const bar = await p.evaluate(() => ({ undo: !!document.querySelector('#titlebar #b-undo'), win: [...document.querySelectorAll('#tb-win i')].map((i) => getComputedStyle(i).appRegion || getComputedStyle(i).getPropertyValue('-webkit-app-region')).join(), shown: document.querySelector('#tb-win').offsetWidth, h: document.querySelector('#tb-win i').offsetHeight, tip: getComputedStyle(document.querySelector('#tb-tip')).visibility }));
+  check(bar.undo && bar.shown === 138 && bar.h > 28 && bar.tip === 'hidden', 'Undo and Redo and the window buttons are in the title bar', JSON.stringify(bar));
+  check(await p.evaluate(() => /^#|^rgb/.test(colour?.bar)), 'the window frame gets the theme colour');
+  if (process.env.SHOTS) for (const t of ['light', 'dark']) { await p.evaluate((x) => document.querySelector(`#set-theme [data-theme=${x}]`).click(), t); await p.waitForTimeout(200); await p.screenshot({ path: `${process.env.SHOTS}/shell_${t}.png`, clip: { x: 0, y: 0, width: 1400, height: 180 } }); }
+  await p.evaluate(() => { next = 'cancel'; }); await p.click('#tab-add'); await p.waitForTimeout(400);
+  check(!/C/.test(await tabs()), 'Open, then Cancel: nothing happens');
+  await p.evaluate(() => { next = ''; }); await p.click('#tab-add'); await p.waitForFunction(() => document.querySelectorAll('.tab').length === 3, null, { timeout: 8000 }).catch(() => {}); await p.waitForTimeout(300);
+  check(/C/.test(await tabs()), "Open uses Windows' window", await tabs());
+  await p.click('#b-more'); await p.waitForTimeout(200);
+  check(await p.isVisible('#mm-email'), 'More has Email'); await p.click('#mm-email'); await p.waitForFunction(() => mailed, null, { timeout: 8000 }).catch(() => {});
+  const m = await p.evaluate(() => ({ mailed, lastName })); check(m.mailed?.subject === 'C' && m.mailed.size > 500 && m.lastName === 'C.pdf', 'Email hands over the whole PDF, with its name', JSON.stringify(m));
+  const count = (w) => p.evaluate((x) => asked.filter((a) => a === x).length, w);
+  const dirty = () => p.evaluate(() => QuickPDF.setTool('rect'));
+  await dirty(); const r = await p.locator('.page').first().boundingBox();
+  await p.mouse.move(r.x + 60, r.y + 60); await p.mouse.down(); await p.mouse.move(r.x + 200, r.y + 160, { steps: 3 }); await p.mouse.up(); await p.waitForTimeout(200);
+  await p.evaluate(() => sayTo({ event: 'closing' })); await p.waitForTimeout(400);
+  check(await p.isVisible('#dlg-msg') && await count('closing') === 1 && await count('close') === 0, 'the X with unsaved work: it asks');
+  await p.click('#dlg-msg button:has-text("Stay")'); await p.waitForTimeout(200); check(await count('stay') === 1 && await count('close') === 0, 'Stay stays');
+  await p.keyboard.press('Control+s'); await p.waitForTimeout(1200);
+  check(await p.evaluate(() => !QuickPDF.S.dirty) && await count('save') === 0 && !(await p.isVisible('#dlg-folders')), 'Ctrl+S saves straight to the file, nothing asked');
+  await p.evaluate(() => sayTo({ event: 'closing' })); await p.waitForTimeout(400); check(await count('close') === 1, 'all saved: the X just closes');
+  check(!errs.length, 'no page errors', errs.join('; '));
+  await b.close(); console.log(fails ? `${fails} FAILED` : 'ALL PASSED'); process.exit(fails ? 1 : 0);
+})();

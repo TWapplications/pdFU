@@ -156,6 +156,9 @@ const S = {
 };
 const $ = (s) => document.querySelector(s);
 const viewer = $('#viewer'), pagesEl = $('#pages');
+// pdFU's own Windows app (windows/ in the repository) shows this same page; there Windows does files, email and the window
+const SHELL = window.pdfuShell || null;
+if (SHELL) document.body.classList.add('shell');
 
 /* ============================== embedded resources ============================== */
 const resCache = new Map();
@@ -5077,6 +5080,7 @@ async function saveLocked() {
 // Teams, Nearby sharing… Nothing is uploaded by pdFU. Only shown where the browser can share files.
 const canShareFiles = () => { try { return !!navigator.canShare?.({ files: [new File(['%PDF'], 'x.pdf', { type: 'application/pdf' })] }); } catch (e) { return false; } };
 $('#mm-share').hidden = !canShareFiles();
+$('#mm-email').hidden = !SHELL;
 // Before sharing: is anything still there under a Redact or Whiteout box? 'redact', 'whiteout', 'both' or ''.
 // A Whiteout over empty paper hides nothing, so the page is looked at without pdFU's own marks: any ink there counts.
 async function coveredWords() {
@@ -5116,7 +5120,7 @@ function askShareCovered(what) {                // 'redacted', 'plain' or 'cance
 }
 // the pages a redacted copy turns into flat pictures
 const flatPages = () => [...new Set(S.items.filter((i) => i.kind === 'whiteout' || i.kind === 'redact' || i.cover).map((i) => i.page))].sort((a, b) => a - b);
-async function shareFile() {
+async function shareFile(mail = false) {       // mail: a new message in your email program (the Windows app only)
   if (!S.pdf) return;
   if (S.editor) commitEditor();
   if (FORM.on && !(await applyFormMode())) return;
@@ -5144,6 +5148,19 @@ async function shareFile() {
     busy(false);
   }
   const data = { files: [new File([bytes], name, { type: 'application/pdf' })], title: name };
+  if (mail) {
+    let how = 2;
+    try {
+      const h = (await SHELL.call('mailfile', { name })).handles[0];
+      await writeFile(h, bytes);
+      status('Opening a new message in your email program…', 6000);
+      how = (await SHELL.call('mail', { subject: name.replace(/\.pdf$/i, '') }, [h])).result;
+    } catch (e) { console.error(e); }
+    if (how > 1) alert('Your email program could not be opened with the PDF attached.\n\nSave the PDF and drag it into your email instead.');
+    else if (redacted) status('Attached a redacted copy: what was under the boxes is not in it. Your working file is unchanged.', 7000);
+    else if (S.dirty) status('Attached a copy with your changes. The file on your computer is not saved yet.', 7000);
+    return;
+  }
   const go = async () => { await navigator.share(data); return true; };
   try { await go(); }
   catch (e) {
@@ -7652,7 +7669,7 @@ function wireHeaderFooter() {
   $('#b-more').onclick = toggleMoreMenu;
   $('#toolmore-menu').onclick = (e) => { const b = e.target.closest('[data-t]'); if (!b) return; closeToolMore(); if (S.pdf) setTool(b.dataset.t); else status('Open a PDF first.', 3000); };
   $('#more-menu').addEventListener('click', (e) => { const b = e.target.closest('[data-fold]'); if (b && !b.disabled) { closeMoreMenu(); $('#' + b.dataset.fold).click(); } });
-  $('#more-menu').onclick = (e) => { const b = e.target.closest('[data-act]'); if (!b) return; closeMoreMenu(); ({ hf: openHeaderFooter, wm: openWatermark, shrink: openShrink, lock: saveLocked, share: shareFile, compare: openCompare, export: openExport })[b.dataset.act](); };
+  $('#more-menu').onclick = (e) => { const b = e.target.closest('[data-act]'); if (!b) return; closeMoreMenu(); ({ hf: openHeaderFooter, wm: openWatermark, shrink: openShrink, lock: saveLocked, share: () => shareFile(), email: () => shareFile(true), compare: openCompare, export: openExport })[b.dataset.act](); };
   wireCompare();
   $('#hf-form').addEventListener('input', hfRead);
   $('#hf-form').addEventListener('change', hfRead);
@@ -10962,6 +10979,30 @@ function buildToolbar() {
 }
 
 
+/* ============================== the Windows app's window ============================== */
+if (SHELL) {
+  const full = () => document.body.classList.toggle('win-full', outerWidth >= screen.availWidth && outerHeight >= screen.availHeight);
+  addEventListener('resize', full); full();
+  // the X (or Alt+F4): pdFU asks about unsaved work itself
+  let asking = false;
+  SHELL.on('closing', async () => {
+    SHELL.call('closing');                       // it was heard: no "isn't answering"
+    if (asking) return;
+    if (S.editor) commitEditor();
+    if (anyUnsaved()) {
+      asking = true;
+      const n = S.list.filter((e, i) => (i === S.listIdx ? S.dirty : e.stash)).length;
+      const go = await ask(`Close pdFU without saving?\n\n${n > 1 ? `${n} files have` : 'This file has'} changes that are not saved.`, { ok: 'Close without saving', cancel: 'Stay', danger: true });
+      asking = false;
+      if (!go) { SHELL.call('stay'); return; }
+      S.restarting = true;
+      if (!loadJson(KEEP_ON_LEAVE_KEY, false)) {
+        try { localStorage.setItem(LEFT_PREFIX + SESSION, '1'); await dropDraft(); for (const e of S.list) if (e.stash) await dropDraft(draftKey(e)); } catch (e) { console.warn(e); }
+      }
+    } else if (DRAFT.written || DRAFT.busy) await dropDraft();
+    SHELL.call('close');
+  });
+}
 /* ============================== the app window's size ============================== */
 // Edge sometimes opens the installed app at half size although it was closed filling the screen. pdFU remembers
 // whether its window filled the screen, and if it did, stretches it back on start. (A web app can't ask Windows to
@@ -11041,6 +11082,7 @@ function applyTheme() {
   const bar = getComputedStyle(document.documentElement).getPropertyValue('--bar').trim();
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', bar || '#23272e');   // the installed app's window frame
   document.querySelectorAll('#set-theme button').forEach((b) => b.classList.toggle('on', b.dataset.theme === t));
+  SHELL?.call('colour', { bar: bar || '#23272e', dark });
 }
 darkQuery.addEventListener('change', applyTheme);
 $('#set-theme').onclick = (e) => {
@@ -11556,7 +11598,7 @@ function hideSplash() { $('#empty').classList.remove('show'); }
   listenForLaunchFiles();
   // The start card shows straight away, while the PDF engine loads. In the installed app a file may be on its
   // way from Windows: give it a moment, so the card doesn't flash before that file.
-  const app = window.matchMedia?.('(display-mode: standalone)').matches;
+  const app = !!SHELL || window.matchMedia?.('(display-mode: standalone)').matches;
   if (app) setTimeout(showSplash, 150); else showSplash();
   try {
     await libsReady;

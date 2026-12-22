@@ -16,6 +16,7 @@ files with independent tools (qpdf through pikepdf, pypdf, pdftotext, pdffonts) 
 | `checklist.js` | Redact boxes and a normal save (asks first, once per set of boxes; Save redacted copy removes the words), Whiteout's warning, a watermark applied twice, a digitally signed file (signed.pdf), U / Q and the magnifier bar |
 | `chosen.js` | Whatever is chosen (tools, menus, bookmarks, Pages, Make form, Settings, Help) is blue with white words and a white icon, in light and dark |
 | `cutoff.js` | The browser stops reading pdFU's page part way (it can, when several files arrive from Windows at once): pdFU still starts and opens every file |
+| `shell.js` | pdFU inside its own Windows app, with a stand-in for Windows: files as tabs, Open and Save, email, title bar, unsaved work when closing |
 | `launch.js` | PDFs opened from Windows one launch at a time: ten become ten tabs in one window with the first showing, one already open shows its own tab, and nothing takes over while a window, Pages or Make form is open |
 | `radius.js` | Corner radius: a small live picture of the box (the picked box's own shape) while the number changes, gone after 2 seconds or a click elsewhere |
 | `stylebar.js` | The Style box with 14 files open, at six widths: there only with a tool or picked item that has a colour, never over the tabs, the page never moves, the current tab stays in view; arrows at each end when the tabs don't fit; round colours with a ring |
