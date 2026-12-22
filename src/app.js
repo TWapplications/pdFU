@@ -159,8 +159,23 @@ const viewer = $('#viewer'), pagesEl = $('#pages');
 
 /* ============================== embedded resources ============================== */
 const resCache = new Map();
-const pageRead = document.readyState === 'loading'          // the libraries sit below the app in the page
-  ? new Promise((ok) => document.addEventListener('DOMContentLoaded', ok, { once: true })) : Promise.resolve();
+// The libraries sit below the app in the page. Several files opened from Windows at once can make the browser stop
+// reading the page part way (it then says "complete", with no DOMContentLoaded): the rest is fetched again
+const pageRead = (async () => {
+  while (document.readyState === 'loading') await new Promise((ok) => { document.addEventListener('readystatechange', ok, { once: true }); setTimeout(ok, 250); });
+  if (document.getElementById('page-end')) return;
+  let text = '';
+  for (let i = 0; !/<\/html>\s*$/.test(text); i++) {          // the next file to arrive can cut this short as well
+    try { text = await (await fetch('./')).text(); }
+    catch (e) { if (i > 20) throw e; await new Promise((ok) => setTimeout(ok, 200)); }
+    if (i > 20) break;
+  }
+  const at = text.lastIndexOf('<!--page-rest-->');
+  if (at < 0) throw new Error('the page was not read to the end');
+  document.querySelectorAll('script[data-res], #third-party-licences').forEach((e) => e.remove());   // the last one may be cut short
+  document.body.insertAdjacentHTML('beforeend', text.slice(at, text.lastIndexOf('</body>')));
+})();
+pageRead.catch(() => {});
 async function resource(name) {
   if (resCache.has(name)) return resCache.get(name);
   await pageRead;
@@ -11238,11 +11253,13 @@ async function setupInstalledApp() {
 let libsReady = null;
 function listenForLaunchFiles() {
   if (!('launchQueue' in window)) return;
-  window.launchQueue.setConsumer((params) => {
+  const take = (params) => {
     const files = (params.files || []).filter((h) => h.kind === 'file');
     noteLaunch(files);
     if (files.length) { LAUNCH.wait.push(...files); countLaunch(files); takeLaunched(); }
-  });
+  };
+  window.launchQueue.setConsumer(take);
+  (window.__launched || []).splice(0).forEach(take);      // those that came before the app was read (top of the page)
 }
 // One window for every file (launch_handler in the manifest). Windows can hand over ten selected files as ten
 // launches a moment apart, so they queue: the first one shows, the ones right behind it become tabs next to it.
@@ -11268,7 +11285,7 @@ function countLaunch(files) {
       b.onclick = () => { clearTimeout(toastTimer); $('#toast').classList.remove('on'); addDialog(); };
       $('#toast').append(b);
     }
-    else if (all.length > 1) status(`${all.length} files from Windows, now in tabs`, 6000);
+    else if (all.length > 1 && S.pdf) status(`${all.length} files from Windows, now in tabs`, 6000);
   }, 1800);
 }
 async function takeLaunched() {
@@ -11276,7 +11293,8 @@ async function takeLaunched() {
   LAUNCH.busy = S.launching = true;
   hideSplash();
   try {
-    await libsReady;
+    if (!S.pdf) busy(true, 'Opening…');
+    try { await libsReady; } finally { if (!S.pdf) busy(false); }
     while (LAUNCH.wait.length) {
       const files = LAUNCH.wait.splice(0), burst = Date.now() - LAUNCH.last < 1500;
       try { await addEntries(files.map((h) => ({ handle: h, name: h.name })), false, burst || inTheMiddle()); }

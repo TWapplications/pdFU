@@ -6,6 +6,32 @@
 <!-- Privacy rule enforced by the browser: this page may only connect to its own web address (for updates).
      Documents and signatures can never be sent to any other site. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' blob: 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'unsafe-inline'; img-src 'self' data: blob:; font-src data: blob:; connect-src 'self'; manifest-src 'self'; frame-src blob:; form-action 'none'; base-uri 'none'; object-src 'none'">
+<script>/* files from Windows are caught from the first line. Several at once can make the browser stop reading this page
+   part way: if the app itself was cut off, the page is fetched again and put in place, keeping those files */
+(() => {
+  const kept = window.__launched = window.__launched || [];
+  if (!('launchQueue' in window)) return;
+  launchQueue.setConsumer((p) => { kept.push(p); });
+  if (window.__mending) return;
+  window.__mending = true;
+  const look = async () => {
+    if (window.QuickPDF) return;
+    if (document.readyState !== 'complete') return void setTimeout(look, 100);
+    for (let i = 0; i < 25; i++) {
+      try {
+        const text = await (await fetch('./')).text();
+        if (/<\/html>\s*$/.test(text)) {      // (a page cut off ignores document.write)
+          document.replaceChild(document.adoptNode(new DOMParser().parseFromString(text, 'text/html').documentElement), document.documentElement);
+          for (const old of document.querySelectorAll('script:not([type])')) { const s = document.createElement('script'); s.textContent = old.textContent; old.replaceWith(s); }
+          return;
+        }
+      } catch (e) { /* cut off again: another file arrived */ }
+      await new Promise((ok) => setTimeout(ok, 200));
+    }
+  };
+  setTimeout(look, 100);
+})();
+</script>
 <title>pdFU</title>
 <link rel="icon" href="data:image/png;base64,{{ICON_B64}}">
 <meta name="app-version" content="{{VERSION}}">
@@ -1657,6 +1683,8 @@ html.light #viewer, html.light #thumbs, html.light #bm-tree, html.light #notes-l
 {{APP_JS}}
 </script>
 <!-- the libraries come after the app, so the window and start card show while the browser is still reading them -->
+<!--page-rest-->
 {{RESOURCES}}
+<i id="page-end" hidden></i>
 </body>
 </html>
