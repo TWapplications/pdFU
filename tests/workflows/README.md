@@ -31,11 +31,12 @@ files with independent tools (qpdf through pikepdf, pypdf, pdftotext, pdffonts) 
 | `help.js` | The ? window: Shortcuts, How to and Features pages; search finds matches across all three; features open with a click; X, Esc and ? work |
 | `redactsharp.js` | Save redacted copy: the pages that become pictures are 400 dpi and lossless, so they stay sharp |
 | `ocrbars.js` | OCR beside a Redact box: the code in the next table cell is read (bars and table lines are painted out of what the reader sees), nothing under the bar comes back |
+| `letters.js` | Letters the PDF's own fonts lack (Ł Ω ≤ ✓ 日, Hebrew, emoji) are saved as they look on screen, never as "?": text boxes, bubbles, stamps, header, watermark; still editable after reopening |
 | `ocrseparators.js` | OCR keeps real separators (`LOT \| HEAT`, `+0.002 / -0.000`, `PASS / FAIL`, `12/21/2026`) but no dust or table borders, and never doubles a word the two readings split differently |
 | `extract.js` | Pages: Save as new PDF… saves the selected pages (order shown, markups, turning) as a PDF of their own, named after the file and pages; the open file is unchanged |
 | `locked.js` | More → Save a locked copy…: answers and markups become part of the page; no fields, annotations or editable markups left; comments left out; no "Sign here"; the working file unchanged |
 | `saveall.js` | Save all: the button shows with 2+ files changed; Ctrl+Alt+S saves each in turn, leaves unchanged files alone, and comes back to the tab you were on |
-| `share.js` | More ▾ → Share: the PDF with its changes goes to the browser's Share window (a stand-in in the test); hidden where files can't be shared; Redact boxes ask first; a slow build gets a one-click Share card; Help finds it |
+| `share.js` | More ▾ → Share: the PDF with its changes goes to the browser's Share window (a stand-in in the test); hidden where files can't be shared; anything still under a Redact or Whiteout box is asked about every time, and the redacted copy is clean; a slow build gets a one-click Share card; Help finds it |
 | `printsome.js` | More → Print some pages…: the page you're on filled in; 3 or 1-3, 5; a page that isn't there is explained and asked again; only those pages printed |
 | `themes.js` | Settings → Appearance: Automatic follows Windows and changes with it; Light / Dark stay put and are remembered; light toolbar, dark dialogs, the page stays white |
 | `heavy.js` | Six A1 drawing sheets with 40,000 lines each: open, page through, zoom, 300 markups, find, save (timings) |

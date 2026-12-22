@@ -271,7 +271,7 @@ function msgBox({ text, kind, ok = 'OK', cancel = null, input = null, check = nu
     $('#msg-cancel').onclick = () => finish(false);
     inp.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); finish(true); } };
     d.oncancel = (e) => { e.preventDefault(); finish(!cancel); };      // Esc: Cancel, or OK when there's only OK
-    d.onclose = () => finish(false);
+    d.onclose = () => { if (!d.open) finish(false); };     // (open: a late signal from the box before this one)
     d.showModal();
     (input !== null ? inp : cancel && kind === 'danger' ? $('#msg-cancel') : $('#msg-ok')).focus();
     if (input !== null) inp.select();
@@ -3521,6 +3521,112 @@ async function useFavourite() {
   status(`★ ${currentSig().name}: click to place it, or drag to set the size. Esc to cancel.`);
 }
 
+/* ---------- letters the PDF's own fonts don't have (Ł Ω ≤ ✓ 日 …) ---------- */
+// Helvetica, Times and Courier in a PDF only hold Western European letters. Beside those, Liberation Sans (the
+// same shapes and widths as Arial, built in) writes Polish, Greek, Cyrillic, ≤ ≥ → and more as real text. What it
+// lacks too, or what would look wrong beside Times or Courier, is drawn from the screen's font as a small sharp
+// picture, with the words kept behind it for copying. Nothing is ever saved as "?".
+const RTL_RE = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff]/;
+const PLAIN_CH = { '\t': ' ', '\u00a0': ' ', '\u2011': '-', '\r': '', '\u200b': '', '\ufeff': '', '\u00ad': '' };
+const plainChars = (t) => t.replace(/[\t\u00a0\u2011\r\u200b\ufeff\u00ad]/g, (ch) => PLAIN_CH[ch]).normalize('NFC');
+const hasAll = (set, t) => { for (const ch of t) if (!set.has(ch.codePointAt(0))) return false; return true; };
+function extraLetters(doc) {
+  const P = PDFLib, N = P.PDFName.of, libs = {}, pics = new Map(), g2 = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  const seg = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+  const styleKey = (o) => (o.b ? 'b' : '') + (o.i ? 'i' : '');
+  const css = (o, px) => `${o.i ? 'italic ' : ''}${o.b ? 'bold ' : ''}${px}px ${o.css}`;
+  const setup = (o, px) => { g2.font = css(o, px); g2.fontKerning = 'none'; g2.letterSpacing = `${(o.ls || 0) * px}px`; g2.textBaseline = 'alphabetic'; };
+  const cache = new Map();
+  // the text cut into pieces: m (the item's own font), l (Liberation Sans), p (picture)
+  const pieces = (o) => {
+    const key = [o.t, styleKey(o), o.sans, o.css, o.id].join('\n');
+    if (cache.has(key)) return cache.get(key);
+    const lib = libs[styleKey(o)], t = plainChars(o.t);
+    let out = [];
+    if (o.whole || RTL_RE.test(t)) out = [{ k: 'p', t }];         // right-to-left: the browser puts the letters in order
+    else {
+      for (const { segment: q } of seg.segment(t)) {
+        const k = hasAll(o.set, q) ? 'm' : o.sans && [...q].length === 1 && lib?.set.has(q.codePointAt(0)) ? 'l' : 'p';
+        const last = out[out.length - 1];
+        if (last?.k === k) last.t += q; else out.push({ k, t: q });
+      }
+      for (let i = out.length - 2; i > 0; i--)                     // 日本 日本: one picture, spaces too
+        if (out[i].k === 'm' && !out[i].t.trim() && out[i - 1].k === 'p' && out[i + 1].k === 'p') out.splice(i - 1, 3, { k: 'p', t: out[i - 1].t + out[i].t + out[i + 1].t });
+    }
+    cache.set(key, out);
+    return out;
+  };
+  const pieceW = (o, q) => {                                       // width at size 1
+    if (q.k !== 'p') return (q.k === 'm' ? o.font : libs[styleKey(o)].font).widthOfTextAtSize(q.t, 1000) / 1000;
+    setup(o, 200); return g2.measureText(q.t).width / 200;
+  };
+  const picture = (o, t, size) => {
+    const key = [t, css(o, 1), o.color, o.outline ? 1 : 0, o.ls || 0, Math.ceil(size / 12)].join('\n');
+    if (pics.has(key)) return pics.get(key);
+    let px = clamp(Math.ceil(size / 12) * 12 * 400 / 72, 60, 600);  // about 400 dpi
+    setup(o, px);
+    const wide = g2.measureText(t).width;
+    if (wide > 6000) { px *= 6000 / wide; setup(o, px); }
+    const m = g2.measureText(t), pad = Math.ceil(px * 0.04) + 2;
+    const left = Math.ceil(Math.max(0, m.actualBoundingBoxLeft)) + pad, asc = Math.ceil(m.actualBoundingBoxAscent) + pad;
+    const W = Math.max(1, left + Math.ceil(m.actualBoundingBoxRight) + pad), H = Math.max(1, asc + Math.ceil(m.actualBoundingBoxDescent) + pad);
+    g2.canvas.width = W; g2.canvas.height = H;
+    setup(o, px);
+    g2.fillStyle = g2.strokeStyle = o.color; g2.lineWidth = px * 0.035;
+    if (o.outline) g2.strokeText(t, left, asc); else g2.fillText(t, left, asc);
+    const d = g2.getImageData(0, 0, W, H).data, rgb = new Uint8Array(W * H * 3), al = new Uint8Array(W * H), c = hexRgb(o.color).map((v) => Math.round(v * 255));
+    for (let i = 0, j = 0, k = 0; k < al.length; i += 4, j += 3, k++) {
+      al[k] = d[i + 3];
+      if (d[i + 3]) { rgb[j] = d[i]; rgb[j + 1] = d[i + 1]; rgb[j + 2] = d[i + 2]; } else { rgb[j] = c[0]; rgb[j + 1] = c[1]; rgb[j + 2] = c[2]; }
+    }
+    const cx = doc.context, img = { Type: 'XObject', Subtype: 'Image', Width: W, Height: H, BitsPerComponent: 8 };
+    const mask = cx.register(cx.flateStream(al, { ...img, ColorSpace: 'DeviceGray' }));
+    const pic = { ref: cx.register(cx.flateStream(rgb, { ...img, ColorSpace: 'DeviceRGB', SMask: mask })), W, H, left, asc, px, w: m.width };
+    pics.set(key, pic);
+    return pic;
+  };
+  return {
+    // Liberation Sans in the styles these texts need: [{ t, b, i, set }]
+    async load(texts) {
+      for (const o of texts) {
+        const k = styleKey(o);
+        if (libs[k] || hasAll(o.set, plainChars(o.t))) continue;
+        await loadFontkit(); doc.registerFontkit(window.fontkit);
+        const font = await doc.embedFont(await resource(`fonts/LiberationSans-${o.b ? (o.i ? 'BoldItalic' : 'Bold') : o.i ? 'Italic' : 'Regular'}.ttf`), { subset: true });
+        libs[k] = { font, set: new Set(font.getCharacterSet()) };
+      }
+    },
+    width: (o, size) => pieces(o).reduce((w, q) => w + pieceW(o, q) * size, 0),
+    // operators for one piece of text whose baseline starts at x, y (our space: y points down). It brings its own
+    // text object, so call it outside BT … ET, with the fill colour already set. fit: the width to stretch it to
+    ops(o, x, y, size, pg, fit = 0) {
+      const ops = [], lib = libs[styleKey(o)], libName = () => (pg.names['X:' + styleKey(o)] ||= pg.node.newFontDictionary('QPX', lib.font.ref));
+      const sq = fit ? fit / (this.width(o, size) || 1) : 1;
+      for (const q of pieces(o)) {
+        const w = pieceW(o, q) * size * sq;
+        if (q.k !== 'p') {
+          const own = q.k === 'm';
+          ops.push(P.beginText(), P.setFontAndSize(own ? o.fname : libName(), size), P.setTextMatrix(sq, 0, own ? o.skew || 0 : 0, -1, x, y));
+          if (own && o.fauxBold) ops.push(P.setStrokingRgbColor(...hexRgb(o.color)), P.setLineWidth(size * 0.035), P.setTextRenderingMode(P.TextRenderingMode.FillAndStroke));
+          ops.push(P.showText((own ? o.font : lib.font).encodeText(q.t)), P.setTextRenderingMode(P.TextRenderingMode.Fill), P.endText());
+        } else if (q.t.trim()) {
+          const c = picture(o, q.t, size), u = size / c.px;
+          // the words behind the picture: real invisible text where a font has them, otherwise a note for copying
+          const real = lib && !RTL_RE.test(q.t) && hasAll(lib.set, q.t), lw = real && lib.font.widthOfTextAtSize(q.t, size);
+          if (real && lw) ops.push(P.beginText(), P.setFontAndSize(libName(), size), P.setTextRenderingMode(P.TextRenderingMode.Invisible),
+            P.setTextMatrix(w / lw, 0, 0, -1, x, y), P.showText(lib.font.encodeText(q.t)), P.setTextRenderingMode(P.TextRenderingMode.Fill), P.endText());
+          else ops.push(P.PDFOperator.of('BDC', [N('Span'), doc.context.obj({ ActualText: P.PDFHexString.fromText(q.t) })]));
+          const name = (pg.names['P:' + c.ref.toString()] ||= pg.node.newXObject('QPLet', c.ref));
+          ops.push(P.pushGraphicsState(), P.concatTransformationMatrix(c.W * u * sq, 0, 0, -c.H * u, x - c.left * u * sq, y - c.asc * u + c.H * u), P.drawObject(name), P.popGraphicsState());
+          if (!(real && lw)) ops.push(P.endMarkedContent());
+        }
+        x += w;
+      }
+      return ops;
+    },
+  };
+}
+
 /* ============================== building the output PDF ============================== */
 function invert([a, b, c, d, e, f]) {
   const det = a * d - b * c;
@@ -3587,8 +3693,9 @@ function itemOps(it, ctx) {
         const pad = bubblePad(it);
         ops.push(P.setFillingRgbColor(0, 0, 0), P.beginText(), P.setFontAndSize(ctx.fontName(), it.size));
         wrapText(it.text, it.size, Math.max(10, it.w - 2 * pad)).forEach((line, i) => {
-          const safe = [...line].map((ch) => (ctx.charset.has(ch.codePointAt(0)) ? ch : '?')).join('');
-          ops.push(P.setTextMatrix(1, 0, 0, -1, x + pad, y + pad + it.size * BASELINE + i * it.size * LINE_H), P.showText(ctx.font.encodeText(safe)));
+          const t = plainChars(line), ly = y + pad + it.size * BASELINE + i * it.size * LINE_H;
+          if (hasAll(ctx.charset, t)) { ops.push(P.setTextMatrix(1, 0, 0, -1, x + pad, ly), P.showText(ctx.font.encodeText(t))); return; }
+          ops.push(P.endText(), ...ctx.extra.ops({ t, font: ctx.font, set: ctx.charset, fname: ctx.fontName(), css: FONT_CSS, color: '#000000', sans: true }, x + pad, ly, it.size, ctx.pg), P.beginText(), P.setFontAndSize(ctx.fontName(), it.size));
         });
         ops.push(P.endText());
       }
@@ -3634,8 +3741,12 @@ function itemOps(it, ctx) {
         ops.push(P.moveTo(P_.rule.x1, P_.rule.y), P.lineTo(P_.rule.x2, P_.rule.y), P.stroke(), P.setDashPattern([], 0), P.setLineCap(P.LineCapStyle.Round));
       }
       for (const t of P_.texts) {
-        const label = [...t.t].filter((ch) => sSet.has(ch.codePointAt(0))).join('');
+        const label = plainChars(t.t);
         if (!label) continue;
+        if (!hasAll(sSet, label)) {                  // letters its font doesn't have: the whole line as the screen draws it
+          ops.push(...ctx.extra.ops({ t: label, b: true, set: sSet, whole: true, css: stampFontCss(it), color: t.color || it.color, ls: t.ls || 0, outline: t.outline }, t.x, t.y, t.f, ctx.pg, t.w));
+          continue;
+        }
         const tc = (t.ls || 0) * t.f, n = [...label].length;
         const squeeze = (t.w / (sFont.widthOfTextAtSize(label, 1) * t.f + tc * (n - 1))) * 100;     // stretch to the same width as on screen
         ops.push(P.setFillingRgbColor(...(t.color ? hexRgb(t.color) : [r, g, b])), P.beginText(), P.setFontAndSize(sfName, t.f), P.setCharacterSqueeze(squeeze), P.setCharacterSpacing(tc));
@@ -3675,8 +3786,8 @@ function itemOps(it, ctx) {
     case 'text': {
       if (it.cover) { ops.push(P.setFillingRgbColor(...hexRgb(it.cover.c))); rect(it.cover.x, it.cover.y, it.cover.w, it.cover.h); ops.push(P.fill()); }
       if (!it.text.trim()) break;
-      const safeOf = (fset, t) => [...t].map((ch) => (fset.has(ch.codePointAt(0)) ? ch : '?')).join('');
-      const L = textLayout(it, (sg) => { const [, fnt, fset] = ctx.fontFor(it, sg); return fnt.widthOfTextAtSize(safeOf(fset, sg.t), it.size); });
+      const more = (sg) => { const [fname, font, set, f] = ctx.fontFor(it, sg); return { t: sg.t, b: !!sg.b, i: !!sg.i, fname, font, set, color: it.color, css: it.font ? it.font.css : FONT_CSS, sans: !f || (!f.ps && (f.std || 'Helvetica') === 'Helvetica'), skew: f?.fauxItalic ? 0.2 : 0, fauxBold: !!f?.fauxBold, id: fname }; };
+      const L = textLayout(it, (sg) => { const [, fnt, fset] = ctx.fontFor(it, sg), t = plainChars(sg.t); return hasAll(fset, t) ? fnt.widthOfTextAtSize(t, it.size) : ctx.extra.width(more(sg), it.size); });
       ops.push(P.setFillingRgbColor(r, g, b));
       const bars = textDecoBars(it, L);
       for (const [bx, by, bw, bh] of bars) rect(bx, by, bw, bh);
@@ -3684,10 +3795,14 @@ function itemOps(it, ctx) {
       ops.push(P.beginText(), P.setStrokingRgbColor(r, g, b), P.setLineWidth(it.size * 0.035));
       let stroked = false;
       for (const line of L) for (const sg of line.segs) {
-        const [fname, fnt, fset, f] = ctx.fontFor(it, sg), fb = !!f?.fauxBold, skew = f?.fauxItalic ? 0.2 : 0;
+        const [fname, fnt, fset, f] = ctx.fontFor(it, sg), fb = !!f?.fauxBold, skew = f?.fauxItalic ? 0.2 : 0, t = plainChars(sg.t);
+        if (!hasAll(fset, t)) {                       // in its place among the others, so the words copy in order
+          if (stroked) { ops.push(P.setTextRenderingMode(P.TextRenderingMode.Fill)); stroked = false; }
+          ops.push(P.endText(), ...ctx.extra.ops(more(sg), sg.x, line.y, it.size, ctx.pg), P.beginText()); continue;
+        }
         if (fb !== stroked) { ops.push(P.setTextRenderingMode(fb ? P.TextRenderingMode.FillAndStroke : P.TextRenderingMode.Fill)); stroked = fb; }
         // y axis points down in our space, so flip the text back upright
-        ops.push(P.setFontAndSize(fname, it.size), P.setTextMatrix(1, 0, skew, -1, sg.x, line.y), P.showText(fnt.encodeText(safeOf(fset, sg.t))));
+        ops.push(P.setFontAndSize(fname, it.size), P.setTextMatrix(1, 0, skew, -1, sg.x, line.y), P.showText(fnt.encodeText(t)));
       }
       if (stroked) ops.push(P.setTextRenderingMode(P.TextRenderingMode.Fill));
       ops.push(P.endText());
@@ -3901,6 +4016,16 @@ async function buildPdf({ redacted = false, notes = true } = {}) {
     stampSets[face] = new Set(stampFonts[face].getCharacterSet());
   }
   const fontSets = Object.fromEntries(Object.entries(fonts).filter(([, v]) => v).map(([k, v]) => [k, new Set(v.getCharacterSet())]));
+  const extra = extraLetters(doc), extraTexts = [];
+  for (const it of S.items) {
+    if (redactPages.has(it.page)) continue;
+    if (it.kind === 'bubble' && it.text) extraTexts.push({ t: it.text.replace(/\n/g, ''), set: charset });
+    if (it.kind === 'text') for (const r of textRuns(it)) {
+      const k = fkOf.get(runFonts.get(it)?.[runKey(r)] || it);
+      extraTexts.push({ t: r.t.replace(/\n/g, ''), b: !!r.b, i: !!r.i, set: (k && fontSets[k]) || charset });
+    }
+  }
+  await extra.load(extraTexts);
   const byPage = new Map();
   for (const it of S.items) {
     if (it.kind === 'text' && !it.text.trim() && !it.cover) continue;
@@ -3919,7 +4044,8 @@ async function buildPdf({ redacted = false, notes = true } = {}) {
       const L = !redactPages.has(i) && hfLayout(hf, i, pages.length, S.pages[i].w, S.pages[i].h);
       if (L && (L.texts.length || L.pics.length)) hfPages.add(i);
     }
-    if (hfPages.size) { const f = HF_FONTS[hf.font] || HF_FONTS.sans; hfFont = await doc.embedFont(f[hf.bold ? 1 : 0]); hfSet = new Set(hfFont.getCharacterSet()); }
+    if (hfPages.size) { const f = HF_FONTS[hf.font] || HF_FONTS.sans; hfFont = await doc.embedFont(f[hf.bold ? 1 : 0]); hfSet = new Set(hfFont.getCharacterSet());
+      for (const i of hfPages) await extra.load(hfLayout(hf, i, pages.length, S.pages[i].w, S.pages[i].h).texts.map(([t]) => ({ t, b: !!hf.bold, set: hfSet }))); }
   }
   for (const i of hfPages) if (!byPage.has(i)) byPage.set(i, []);
   // the watermark: the pages it shows on, and its font
@@ -3955,7 +4081,7 @@ async function buildPdf({ redacted = false, notes = true } = {}) {
     let fontName = null, hl = null, boldName = null;
     const imgNames = {};
     const ctx = {
-      font, charset, bold, boldChars,
+      font, charset, bold, boldChars, extra, pg: { node: page.node, names: {} },
       boldName: () => (boldName ||= page.node.newFontDictionary('QPHelvB', bold.ref)),
       imageName: (key) => (imgNames[key] ||= page.node.newXObject('QPImg', embedded[key].ref)),
       fontName: () => (fontName ||= page.node.newFontDictionary('QPHelv', font.ref)),
@@ -3976,9 +4102,9 @@ async function buildPdf({ redacted = false, notes = true } = {}) {
     };
     const ops = [P.pushGraphicsState(), P.concatTransformationMatrix(...invert(S.pages[pi].transform)),
                  P.setLineCap(P.LineCapStyle.Round), P.setLineJoin(P.LineJoinStyle.Round)];
-    if (wmPages.has(pi)) ops.push(...wmOps(wm, pi, pages.length, S.pages[pi].w, S.pages[pi].h, { font: wmFont, set: wmSet, imageName: ctx.imageName, ink: ctx.inkState,
+    if (wmPages.has(pi)) ops.push(...wmOps(wm, pi, pages.length, S.pages[pi].w, S.pages[pi].h, { font: wmFont, set: wmSet, imageName: ctx.imageName, ink: ctx.inkState, extra, pg: ctx.pg,
                                                  name: () => (ctx.fnames.wm ||= page.node.newFontDictionary('QPWM', wmFont.ref)) }));
-    if (hfPages.has(pi)) ops.push(...hfOps(hf, pi, pages.length, S.pages[pi].w, S.pages[pi].h, hfFont, (ctx.fnames.hf ||= page.node.newFontDictionary('QPHF', hfFont.ref)), hfSet, ctx.imageName));
+    if (hfPages.has(pi)) ops.push(...hfOps(hf, pi, pages.length, S.pages[pi].w, S.pages[pi].h, hfFont, (ctx.fnames.hf ||= page.node.newFontDictionary('QPHF', hfFont.ref)), hfSet, ctx.imageName, extra, ctx.pg));
     for (const it of list) ops.push(...itemOps(it, ctx));
     ops.push(P.popGraphicsState());
     page.pushOperators(...ops);
@@ -4378,7 +4504,7 @@ async function redactGate() {                     // true: go on with the normal
     $('#redact-copy').onclick = () => done('copy');
     $('#redact-keep').onclick = () => done('keep');
     $('#redact-cancel').onclick = () => done('cancel');
-    d.onclose = () => ok('cancel');
+    d.onclose = () => { if (!d.open) ok('cancel'); };
     d.showModal();
     $('#redact-copy').focus();
   });
@@ -4913,20 +5039,69 @@ async function saveLocked() {
 // Teams, Nearby sharing… Nothing is uploaded by pdFU. Only shown where the browser can share files.
 const canShareFiles = () => { try { return !!navigator.canShare?.({ files: [new File(['%PDF'], 'x.pdf', { type: 'application/pdf' })] }); } catch (e) { return false; } };
 $('#mm-share').hidden = !canShareFiles();
+// Before sharing: is anything still there under a Redact or Whiteout box? 'redact', 'whiteout', 'both' or ''.
+// A Whiteout over empty paper hides nothing, so the page is looked at without pdFU's own marks: any ink there counts.
+async function coveredWords() {
+  const red = redactIds().length > 0;
+  let white = false;
+  for (let k = 0; k < S.items.length && !white; k++) {
+    const it = S.items[k];
+    if (it.kind !== 'whiteout') continue;
+    const r = bbox(it);
+    white = !!it.prot || S.items.slice(0, k).some((o) => { if (o.page !== it.page || o.kind === 'whiteout' || o.kind === 'redact') return false; const q = bbox(o); return q.x < r.x + r.w && q.x + q.w > r.x && q.y < r.y + r.h && q.y + q.h > r.y; })
+      || await inkUnder(it.page, r);
+  }
+  return red && white ? 'both' : red ? 'redact' : white ? 'whiteout' : '';
+}
+async function inkUnder(pi, r) {
+  const pg = S.pages[pi], scale = Math.min(2, 3000 / Math.max(r.w, r.h, 1)), c = document.createElement('canvas');
+  const w = c.width = Math.max(1, Math.round(r.w * scale)), h = c.height = Math.max(1, Math.round(r.h * scale)), g = c.getContext('2d', { willReadFrequently: true });
+  g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
+  try { await pg.proxy.render({ canvasContext: g, viewport: pg.proxy.getViewport({ scale, offsetX: -r.x * scale, offsetY: -r.y * scale }), annotationMode: AM() }).promise; }
+  catch (e) { console.warn(e); return true; }               // can't tell: ask
+  const d = g.getImageData(0, 0, w, h).data, lo = [255, 255, 255], hi = [0, 0, 0];
+  for (let i = 0; i < d.length; i += 4) for (let k = 0; k < 3; k++) { if (d[i + k] < lo[k]) lo[k] = d[i + k]; if (d[i + k] > hi[k]) hi[k] = d[i + k]; }
+  return lo.some((v, k) => hi[k] - v > 24);
+}
+function askShareCovered(what) {                // 'redacted', 'plain' or 'cancel'
+  const d = $('#dlg-sharecov');
+  $('#sharecov-what').textContent = what === 'both' ? 'Redact and Whiteout boxes' : what === 'redact' ? 'Redact boxes' : 'Whiteout boxes';
+  return new Promise((ok) => {
+    const done = (v) => { d.onclose = null; d.close(); ok(v); };
+    $('#sharecov-red').onclick = () => done('redacted');
+    $('#sharecov-plain').onclick = () => done('plain');
+    $('#sharecov-cancel').onclick = () => done('cancel');
+    d.onclose = () => { if (!d.open) ok('cancel'); };
+    d.showModal();
+    $('#sharecov-red').focus();
+  });
+}
+// the pages a redacted copy turns into flat pictures
+const flatPages = () => [...new Set(S.items.filter((i) => i.kind === 'whiteout' || i.kind === 'redact' || i.cover).map((i) => i.page))].sort((a, b) => a - b);
 async function shareFile() {
   if (!S.pdf) return;
   if (S.editor) commitEditor();
   if (FORM.on && !(await applyFormMode())) return;
-  if (!(await redactGate())) return;
+  const covered = await coveredWords();        // asked every time: what is fine to keep in your own file may not be fine to send
+  const how = covered ? await askShareCovered(covered) : 'plain';
+  if (how === 'cancel') return;
+  const redacted = how === 'redacted';
   if (!(await lockAllows('save'))) return;
-  const name = /\.pdf$/i.test(S.fileName || '') ? S.fileName : (S.fileName || 'document') + '.pdf';
+  const base = (S.fileName || 'document').replace(/\.pdf$/i, ''), name = base + (redacted ? ' (redacted).pdf' : '.pdf');
   let bytes = null;
-  if (!S.dirty && S.fileHandle) {             // unchanged: the file exactly as it is (a digital signature stays valid)
+  if (!redacted && !S.dirty && S.fileHandle) {             // unchanged: the file exactly as it is (a digital signature stays valid)
     try { bytes = new Uint8Array(await (await S.fileHandle.getFile()).arrayBuffer()); } catch (e) { bytes = null; }
   }
   if (!bytes) {
     busy(true, 'Getting it ready to share…');
-    try { bytes = await protect(await buildPdf()); }
+    try {
+      bytes = await buildPdf({ redacted });
+      if (redacted && loadJson(REDACT_OCR_KEY, true)) {
+        try { bytes = (await ocrRedacted(bytes, flatPages(), (k, pi) => busy(true, `Reading page ${pi + 1} for search…`))).bytes; }
+        catch (e) { console.error(e); ocrStop(); }        // still a proper redacted copy, only not searchable
+      }
+      bytes = await protect(bytes);
+    }
     catch (e) { console.error(e); busy(false); alert('Could not make the file to share: ' + (e.message || e)); return; }
     busy(false);
   }
@@ -4941,7 +5116,8 @@ async function shareFile() {
     if (!r.ok) return;
     try { await go(); } catch (e2) { if (e2.name !== 'AbortError') alert('Could not share the file:\n' + (e2.message || e2)); return; }
   }
-  if (S.dirty) status('Shared a copy with your changes. The file on your computer is not saved yet.', 7000);
+  if (redacted) status('Shared a redacted copy: what was under the boxes is not in it. Your working file is unchanged.', 7000);
+  else if (S.dirty) status('Shared a copy with your changes. The file on your computer is not saved yet.', 7000);
 }
 async function saveAs(redacted = false) {
   if (!S.pdf) return;
@@ -4949,7 +5125,7 @@ async function saveAs(redacted = false) {
   const suggested = redacted ? `${base} (redacted).pdf` : `${base}.pdf`;
   if (S.editor) commitEditor();
   if (!redacted && !(await redactGate())) return;
-  const flat = redacted ? [...new Set(S.items.filter((i) => i.kind === 'whiteout' || i.kind === 'redact' || i.cover).map((i) => i.page))].sort((a, b) => a - b) : [];
+  const flat = redacted ? flatPages() : [];
   let ocr = false, ocrOut = null, ocrErr = null;
   if (redacted) {
     const one = flat.length === 1, nums = flat.map((i) => i + 1), pages = one ? 'Page ' + nums[0] : 'Pages ' + nums.slice(0, -1).join(', ') + ' and ' + nums.at(-1);
@@ -7179,12 +7355,15 @@ function hfSvg(hf, i, n, W, H, inline) {
     `${hf.bold ? ' font-weight="bold"' : ''} fill="${esc(hf.color || '#000')}" xml:space="preserve">${esc(t)}</text>`).join('');
 }
 // PDF drawing operators for page i (inside the same flipped space the annotations use)
-function hfOps(hf, i, n, W, H, font, fname, charset, imageName) {
+function hfOps(hf, i, n, W, H, font, fname, charset, imageName, extra, pg) {
   const P = PDFLib, s = clamp(+hf.size || 9, 4, 72), [r, g, b] = hexRgb(hf.color || '#000000'), ops = [], L = hfLayout(hf, i, n, W, H);
   for (const p of L.pics) ops.push(P.pushGraphicsState(), P.concatTransformationMatrix(p.w, 0, 0, -p.h, p.x, p.y + p.h), P.drawObject(imageName(p.img)), P.popGraphicsState());
   for (const [t, x, y, a] of L.texts) {
-    const safe = [...t].map((ch) => (charset.has(ch.codePointAt(0)) ? ch : '?')).join(''), w = font.widthOfTextAtSize(safe, s);
+    const safe = plainChars(t), all = hasAll(charset, safe);
+    const o = all ? null : { t: safe, b: !!hf.bold, font, fname, set: charset, css: (HF_FONTS[hf.font] || HF_FONTS.sans)[2], color: hf.color || '#000000', sans: !HF_FONTS[hf.font] || hf.font === 'sans' };
+    const w = all ? font.widthOfTextAtSize(safe, s) : extra.width(o, s);
     const x0 = a === 'l' ? x : a === 'c' ? x - w / 2 : x - w;
+    if (!all) { ops.push(P.setFillingRgbColor(r, g, b), ...extra.ops(o, x0, y, s, pg)); continue; }
     ops.push(P.setFillingRgbColor(r, g, b), P.beginText(), P.setFontAndSize(fname, s), P.setTextMatrix(1, 0, 0, -1, x0, y), P.showText(font.encodeText(safe)), P.endText());
   }
   return ops;
@@ -7522,8 +7701,10 @@ function wmOps(wm, i, n, W, H, f) {
                P.concatTransformationMatrix(c, sn, -sn, c, cx - c * cx + sn * cy, cy - sn * cx - c * cy)];
   if (wm.kind === 'image') ops.push(P.concatTransformationMatrix(L.w, 0, 0, -L.h, cx - L.w / 2, cy + L.h / 2), P.drawObject(f.imageName(wm.img)));
   else {
-    const label = [...L.text].filter((ch) => f.set.has(ch.codePointAt(0))).join('');
-    if (label) {
+    const label = plainChars(L.text);
+    if (label && !hasAll(f.set, label)) {
+      ops.push(...f.extra.ops({ t: label, b: true, set: f.set, whole: true, css: stampFontCss(wm), color: wm.color || '#808080' }, cx - L.w / 2, cy + L.h / 2, L.fs, f.pg, L.w));
+    } else if (label) {
       const squeeze = (L.w / (f.font.widthOfTextAtSize(label, L.fs) || 1)) * 100;     // the same width as on screen
       ops.push(P.setFillingRgbColor(...hexRgb(wm.color || '#808080')), P.beginText(), P.setFontAndSize(f.name(), L.fs), P.setCharacterSqueeze(squeeze),
                P.setTextMatrix(1, 0, 0, -1, cx - L.w / 2, cy + L.h / 2), P.showText(f.font.encodeText(label)), P.endText());
@@ -11053,4 +11234,4 @@ function hideSplash() { $('#empty').classList.remove('show'); }
   }
 })();
 // exposed for automated tests
-window.QuickPDF = { SCRIPT, scanLines, pageLines, detectPageFields, tabOrderOf, tabMode, rebuildPages, addBookmark, readOutline, writeOutline, bmFind, bmMove, bmDelete, protect, unlockPdf, FORM, enterFormMode, applyFormMode, cancelFormMode, FIND, offerRecovery, writeDraft, leftDrafts, currentBytes, stampParts, stampLayout, S, APP_VERSION, openFile, buildPdf, changed, bbox, goToPage, setTool, setZoom, useFavourite, openFiles, nextFile, addLaunchedFiles, closeListFile, addFolder, loadFolders, save };
+window.QuickPDF = { SCRIPT, scanLines, pageLines, detectPageFields, tabOrderOf, tabMode, rebuildPages, addBookmark, readOutline, writeOutline, bmFind, bmMove, bmDelete, protect, unlockPdf, FORM, enterFormMode, applyFormMode, cancelFormMode, FIND, offerRecovery, writeDraft, leftDrafts, currentBytes, docParams, stampParts, stampLayout, S, APP_VERSION, openFile, buildPdf, changed, bbox, goToPage, setTool, setZoom, useFavourite, openFiles, nextFile, addLaunchedFiles, closeListFile, addFolder, loadFolders, save };

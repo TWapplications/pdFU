@@ -15,8 +15,9 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
   p.on('dialog', async (d) => { msgs.push(d.message()); if (d.type() === 'prompt') { msgs.default = await p.evaluate(() => document.getElementById('msg-input').value); d.accept(answers.shift()); } else d.accept(); });
   await require('./qpmsg')(p);
   await p.goto(BASE + '/'); await p.waitForFunction(() => window.QuickPDF);
+  // the stand-in print is on the frame itself: the PDF viewer's page would replace one set on its window
   await p.evaluate(() => new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) if (n.tagName === 'IFRAME')
-    { n.contentWindow.print = () => { window.__printed = window.__blobs[n.src].arrayBuffer().then((t) => Array.from(new Uint8Array(t))); }; n.dispatchEvent(new Event('load')); } }).observe(document.body, { childList: true }));
+    { Object.defineProperty(n, 'contentWindow', { value: { focus() {}, print() { window.__printed = window.__blobs[n.src].arrayBuffer().then((t) => Array.from(new Uint8Array(t))); } } }); n.dispatchEvent(new Event('load')); } }).observe(document.body, { childList: true }));
   await p.setInputFiles('#file-input', SP + 'five.pdf'); await p.waitForFunction(() => QuickPDF.S.pages.length === 5 && QuickPDF.S.pages[0].base); await p.waitForTimeout(500);
   await p.evaluate(() => QuickPDF.goToPage(3)); await p.waitForTimeout(500);
   const pagesOf = async () => { const arr = await p.evaluate(async () => (window.__printed ? await window.__printed : null)); if (!arr) return null;

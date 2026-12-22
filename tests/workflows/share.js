@@ -1,6 +1,6 @@
 // More ▾ → Share: the file with its changes goes to the browser's Share window (Windows: Outlook, Mail, Teams,
 // Nearby sharing). The test browser has no Share window, so navigator.share is a stand-in that keeps the file.
-// Hidden where files can't be shared; unapplied Redact boxes ask first; a slow build gets a one-click "Share".
+// Hidden where files can't be shared; words still under a Redact or Whiteout box are asked about every time; a slow build gets a one-click "Share".
 const { chromium } = require('playwright');
 const BASE = process.env.QP_URL || 'http://127.0.0.1:8125';
 const SP = process.env.QP_FIXTURES || __dirname + '/fixtures/';
@@ -28,7 +28,8 @@ const share = async (p) => { await p.click('#b-more'); await p.click('#mm-share'
       const m = window.__shareMode; window.__shareMode = 'ok';
       if (m === 'deny') throw new DOMException('needs a click', 'NotAllowedError');
       if (m === 'abort') throw new DOMException('closed', 'AbortError');
-      const f = d.files[0]; window.__shares.push({ name: f.name, type: f.type, title: d.title, text: new TextDecoder('latin1').decode(await f.arrayBuffer()) });
+      const f = d.files[0], u = new Uint8Array(await f.arrayBuffer()); let text = ''; for (let i = 0; i < u.length; i += 8192) text += String.fromCharCode(...u.subarray(i, i + 8192));   // byte for byte ('latin1' decoding is not)
+      window.__shares.push({ name: f.name, type: f.type, title: d.title, text });
     } });
   });
   const dialogs = []; p.on('dialog', (d) => { dialogs.push(d.message()); d.accept(); });
@@ -58,12 +59,30 @@ const share = async (p) => { await p.click('#b-more'); await p.click('#mm-share'
   await p.waitForFunction(() => window.__shares.length === 2, null, { timeout: 15000 });
   check(dialogs.slice(before).some((m) => /Ready to share/.test(m)), 'a slow build gets a one-click Share card', dialogs.slice(before).join(' | '));
 
-  // 5. unapplied Redact boxes ask first; Cancel shares nothing
-  await p.evaluate(() => { QuickPDF.S.items.push({ id: 'rx1', kind: 'redact', page: 0, x: 100, y: 200, w: 120, h: 14, color: '#000' }); QuickPDF.changed(); });
-  await share(p); await p.waitForSelector('#dlg-redact[open]');
-  check(true, 'Redact boxes ask before sharing');
-  await p.click('#redact-cancel'); await p.waitForTimeout(500);
-  check((await p.evaluate(() => window.__shares.length)) === 2, 'Cancel shares nothing');
+  // 5. something still there under a Redact or Whiteout box: asked every time, and the redacted copy is really clean
+  const words = (k) => p.evaluate(async (k) => { const b = Uint8Array.from(window.__shares[k].text, (c) => c.charCodeAt(0)), d = await QuickPDF.S.pdfjs.getDocument(QuickPDF.docParams(b)).promise; return (await (await d.getPage(1)).getTextContent()).items.map((i) => i.str).join(' '); }, k);
+  const count = () => p.evaluate(() => window.__shares.length);
+  const box = (kind, r) => p.evaluate(([kind, r]) => { QuickPDF.S.items = QuickPDF.S.items.filter((i) => i.id !== 'cov'); QuickPDF.S.items.push({ id: 'cov', kind, page: 0, ...r, color: kind === 'redact' ? '#000000' : '#ffffff' }); QuickPDF.changed(); }, [kind, r]);
+  const first = await p.evaluate(async () => { const S = QuickPDF.S, t = (await S.pages[0].proxy.getTextContent()).items.find((i) => i.str.trim().length > 4), h = Math.hypot(t.transform[2], t.transform[3]); return { str: t.str, r: { x: t.transform[4] - 2, y: S.pages[0].h - t.transform[5] - h, w: t.width + 4, h: h * 1.4 } }; });
+  for (const kind of ['redact', 'whiteout']) {
+    await box(kind, first.r);
+    let n = await count();
+    await share(p); await p.waitForSelector('#dlg-sharecov[open]', { timeout: 5000 });
+    check((await p.locator('#sharecov-what').textContent()).toLowerCase().startsWith(kind), `${kind} over words: asks before sharing`);
+    await p.click('#sharecov-cancel'); await p.waitForTimeout(300);
+    check((await count()) === n, `${kind}: Cancel shares nothing`);
+    await p.evaluate(() => { QuickPDF.S.redactOk = new Set(['cov']); });              // already chosen when saving: "Save with the words still in"
+    await share(p); await p.waitForSelector('#dlg-sharecov[open]', { timeout: 5000 }); await p.click('#sharecov-plain'); await p.waitForFunction((n) => window.__shares.length === n + 1, n);
+    check((await words(n)).includes(first.str), `${kind}: "with it still in" shares the file as it is`);
+    await share(p); await p.waitForSelector('#dlg-sharecov[open]', { timeout: 5000 });
+    check(true, `${kind}: asks again the next time, also after saving with the words in`);
+    await p.click('#sharecov-red'); await p.waitForFunction((n) => window.__shares.length === n + 2, n, { timeout: 60000 });
+    const w = await words(n + 1), sh = await p.evaluate((k) => window.__shares[k], n + 1);
+    check(/carrier/.test(w) && !w.includes(first.str) && !w.includes(first.str.trim().split(' ')[0]) && !sh.text.includes(first.str) && sh.name === 'v1 (redacted).pdf', `${kind}: the redacted copy still has the other words, not the covered ones`, `${sh.name}: ${w.slice(0, 60)}`);
+  }
+  // a whiteout over empty paper hides nothing: no question
+  await box('whiteout', { x: 5, y: 5, w: 30, h: 20 });
+  { const n = await count(); await share(p); await p.waitForFunction((n) => window.__shares.length === n + 1, n, { timeout: 8000 }).catch(() => {}); check((await count()) === n + 1, 'Whiteout over empty paper shares without a question'); }
 
   // 6. Help lists it
   await p.keyboard.press('Escape'); await p.click('#b-help'); await p.fill('#help-q', 'share');
