@@ -23,6 +23,7 @@ let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' :
   check(await tabs() === 'R1 R2 R3 R4 R5 R6 R7* R8 R9 R10', 'a file already open: its own tab, no second copy', await tabs());
   await p.evaluate(() => { for (let i = 0; i < 5; i++) sendLaunch([hs[10]]); }); await p.waitForTimeout(2500);
   check(await tabs() === 'R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11*', 'the same file sent five times: one tab, showing', await tabs());
+  check(/same file 5 times/.test(await p.textContent('#toast')), 'and it says the others never arrived', await p.textContent('#toast'));
   const during = async (what, open, close, i) => {
     await open(); await p.waitForTimeout(700); const before = (await tabs()).match(/R\d+\*/)[0];
     await p.evaluate((k) => sendLaunch([hs[k]]), i); await p.waitForTimeout(1500);
@@ -34,6 +35,9 @@ let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' :
   await during('Make form', () => p.click('#b-form'), () => p.click('#fb-cancel'), 13);
   await p.evaluate(() => sendLaunch([hs[14]])); await p.waitForTimeout(2000);
   check((await tabs()).endsWith('R15*'), 'afterwards files show straight away again', await tabs());
+  await p.evaluate(() => { window.showOpenFilePicker = async (o) => { window.asked = o.startIn?.name || ''; return [hs[15]]; }; });
+  await p.click('#tab-add'); await p.waitForTimeout(1500);
+  check(await p.evaluate(() => window.asked) === 'R15.pdf' && (await tabs()).endsWith('R16*'), '+ starts in the folder of the file showing', await p.evaluate(() => window.asked));
   check(!errs.length, 'no page errors', errs.join('; '));
   await b.close(); console.log(fails ? `${fails} FAILED` : 'ALL PASSED'); process.exit(fails ? 1 : 0);
 })();

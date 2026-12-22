@@ -2793,6 +2793,24 @@ S.radius = loadJson(RADIUS_KEY, 0);
 const HLW_KEY = 'quickpdf.hlPenWidth.v1';
 S.hlWidth = loadJson(HLW_KEY, 12);
 S.markSize = { ...STAMP_SIZE, ...loadJson(MARK_SIZE_KEY, {}) };
+// Corner radius: a small picture of the box as it will look, under the number while it changes and 2 seconds after.
+// The picked box's own shape when there is one, else a middling box (160 × 100 points)
+let radTimer = 0;
+function radiusPreview() {
+  const inp = $('#i-radius'), pop = $('#rad-pop'), box = styleTargets().find((i) => i.kind === 'rect' || i.kind === 'rrect');
+  const bw = Math.max(8, Math.abs(box?.w ?? 160)), bh = Math.max(8, Math.abs(box?.h ?? 100)), lw = box?.width ?? S.width, most = Math.min(bw, bh) / 2;
+  const want = clamp(+inp.value || 0, 0, 200), r = Math.min(want, most), W = 150, H = 96, k = Math.min((W - 22) / (bw + lw), (H - 22) / (bh + lw));
+  const dash = box ? box.dash : S.dash, sw = Math.max(1, lw * k);
+  pop.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><rect width="${W}" height="${H}" fill="#fff"/><rect class="rp" x="${(W - bw * k) / 2}" y="${(H - bh * k) / 2}" width="${bw * k}" height="${bh * k}" rx="${r * k}" fill="none" stroke="${esc(box?.color || S.colors.rect)}" stroke-width="${sw}"${dash ? ` stroke-dasharray="${dash === 'dot' ? `${sw} ${sw * 1.6}` : `${sw * 3.5} ${sw * 2}`}"` : ''}/></svg>${want >= most ? 'As round as it goes' : want ? `Radius ${+want.toFixed(1)}` : 'Square corners'}`;
+  const at = inp.getBoundingClientRect();
+  pop.style.left = clamp(at.left + at.width / 2 - 84, 6, innerWidth - 174) + 'px'; pop.style.top = at.bottom + 9 + 'px';
+  pop.classList.add('on');
+  clearTimeout(radTimer); radTimer = setTimeout(hideRadius, 2000);
+}
+function hideRadius() { clearTimeout(radTimer); $('#rad-pop').classList.remove('on'); }
+$('#i-radius').addEventListener('input', radiusPreview);
+$('#i-radius').addEventListener('focus', radiusPreview);
+document.addEventListener('pointerdown', (e) => { if (e.target !== $('#i-radius')) hideRadius(); }, true);
 $('#i-radius').onchange = (e) => {
   S.radius = clamp(+e.target.value || 0, 0, 200); e.target.value = S.radius; saveJson(RADIUS_KEY, S.radius);
   const sel = styleTargets().filter((i) => i.kind === 'rect' || i.kind === 'rrect');
@@ -5507,10 +5525,15 @@ async function pastePicture(file) {
 }
 
 /* ============================== opening UI ============================== */
+async function pickPdfs() {                   // the Open window, starting in the folder of the file showing
+  const o = { id: 'quickpdf-open', multiple: true, types: OPEN_TYPES };
+  if (S.fileHandle) try { return await window.showOpenFilePicker({ ...o, startIn: S.fileHandle }); } catch (e) { if (e.name === 'AbortError') throw e; }
+  return window.showOpenFilePicker(o);
+}
 async function addDialog() {                  // the + after the tabs: open more files, keep these
   if (!window.showOpenFilePicker) { addingFiles = true; $('#file-input').click(); return; }
   try {
-    const hs = await window.showOpenFilePicker({ id: 'quickpdf-open', multiple: true, types: OPEN_TYPES });
+    const hs = await pickPdfs();
     await addEntries(hs.map((h) => ({ handle: h, name: h.name })));
   } catch (e) { if (e.name !== 'AbortError') console.error(e); }
 }
@@ -5519,7 +5542,7 @@ async function openDialog() {
   addingFiles = false;
   if (window.showOpenFilePicker) {
     try {
-      const hs = await window.showOpenFilePicker({ id: 'quickpdf-open', multiple: true, types: OPEN_TYPES });
+      const hs = await pickPdfs();
       return openFiles(hs.map((h) => ({ handle: h, name: h.name })));
     } catch (e) { if (e.name === 'AbortError') return; }
   }
@@ -11216,12 +11239,22 @@ function listenForLaunchFiles() {
   if (!('launchQueue' in window)) return;
   window.launchQueue.setConsumer((params) => {
     const files = (params.files || []).filter((h) => h.kind === 'file');
-    if (files.length) { LAUNCH.wait.push(...files); takeLaunched(); }
+    if (files.length) { LAUNCH.wait.push(...files); countLaunch(files); takeLaunched(); }
   });
 }
 // One window for every file (launch_handler in the manifest). Windows can hand over ten selected files as ten
 // launches a moment apart, so they queue: the first one shows, the ones right behind it become tabs next to it.
-const LAUNCH = { wait: [], busy: false, last: 0 };
+const LAUNCH = { wait: [], busy: false, last: 0, names: [], timer: 0 };
+// Edge on Windows can hand over the same file once for every file selected. Nothing in pdFU can know the others, so say so
+function countLaunch(files) {
+  LAUNCH.names.push(...files.map((f) => f.name));
+  clearTimeout(LAUNCH.timer);
+  LAUNCH.timer = setTimeout(() => {
+    const all = LAUNCH.names, one = new Set(all).size === 1; LAUNCH.names = [];
+    if (all.length > 1 && one) toast(`${BR} sent the same file ${all.length} times`, 'to open the others: Ctrl+O (it starts in the same folder), select them all, Open', 9000, true);
+    else if (all.length > 1) status(`${all.length} files from Windows, now in tabs`, 6000);
+  }, 1800);
+}
 async function takeLaunched() {
   if (LAUNCH.busy) return;
   LAUNCH.busy = S.launching = true;
@@ -11330,23 +11363,47 @@ function updateFileSwitcher() {             // the file tabs
   $('#tabbar').classList.toggle('on', !!S.pdf);      // always there with a PDF open: Style lives at its right end
   fitStyle();
   if (!S.pdf || !n) { el.innerHTML = ''; return; }
-  el.innerHTML = '<div id="tablist">' + S.list.map((e, i) => {
+  const at = $('#tablist')?.scrollLeft || 0, arrow = (d, n, pts) => `<button class="tab-go" data-go="${d}" title="${n}" aria-label="${n}"><svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${pts}"/></svg></button>`;
+  el.innerHTML = arrow(-1, 'Earlier tabs', 'M7.5 2.5L4 6l3.5 3.5') + '<div id="tablist">' + S.list.map((e, i) => {
     const cur = i === S.listIdx, mark = (cur ? S.dirty : !!e.stash) ? '<span class="dot" title="Unsaved changes">●</span>' : e.saved ? '<span class="tk" title="Saved">✓</span>' : '';
     const base = e.name.replace(/\.pdf$/i, ''), cut = Math.max(0, base.length - 7);   // shorten in the middle: the end of a name tells files apart
     return `<div class="tab${cur ? ' cur' : ''}" data-i="${i}" role="tab" title="${esc(e.name)}">${mark}` +
            `<span class="nm"><span class="h">${esc(base.slice(0, cut))}</span><span class="t">${esc(base.slice(cut))}</span></span>` +
            `<button class="x" data-close="${i}" title="Close this file (middle-click a tab also closes it)">×</button></div>`;
-  }).join('') + '</div>' + `<button class="add" id="tab-add" title="Open more PDFs here, next to these (you can select several)" aria-label="Open more PDFs"><svg viewBox="0 0 12 12" width="12" height="12"><path d="M6 1.5v9M1.5 6h9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button>` +
+  }).join('') + '</div>' + arrow(1, 'More tabs', 'M4.5 2.5L8 6l-3.5 3.5') + `<button class="add" id="tab-add" title="Open more PDFs here, next to these (you can select several)" aria-label="Open more PDFs"><svg viewBox="0 0 12 12" width="12" height="12"><path d="M6 1.5v9M1.5 6h9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button>` +
     (unsavedTabs().length > 1 ? `<button class="saveall" id="tab-saveall" title="Save every file with unsaved changes, one after another (Ctrl+Alt+S)">Save all (${unsavedTabs().length})</button>` : '') +
     (n > 1 ? `<span class="count">${S.listIdx + 1} of ${n} · Ctrl+PgUp/PgDn</span>` : '');
+  const list = $('#tablist');
+  list.scrollLeft = at;
+  list.onscroll = tabArrows;
+  list.onwheel = (e) => { if (e.ctrlKey || list.scrollWidth <= list.clientWidth) return; e.preventDefault(); list.scrollLeft += e.deltaY || e.deltaX; };
+  el.querySelectorAll('.tab-go').forEach((b) => (b.onclick = () => list.scrollBy({ left: b.dataset.go * Math.max(112, list.clientWidth * 0.75), behavior: 'smooth' })));
   keepTab();
 }
-function keepTab() {                           // the current tab stays in view (without scrolling the page)
+// More tabs than fit: an arrow at each end, and the current tab in view with part of the next one showing. Only when
+// the tab or the room changed, so looking along the row with the arrows isn't undone by the next edit
+let tabsSeen = '';
+function keepTab() {
   const list = $('#tablist'), cur = list?.querySelector('.tab.cur');
   if (!cur) return;
-  const l = cur.offsetLeft - list.offsetLeft;
-  if (l < list.scrollLeft) list.scrollLeft = l - 20;
-  else if (l + cur.offsetWidth > list.scrollLeft + list.clientWidth) list.scrollLeft = l + cur.offsetWidth - list.clientWidth + 20;
+  const el = $('#tabs'), x = list.scrollLeft;
+  el.classList.remove('over');
+  el.classList.toggle('over', list.scrollWidth > list.clientWidth + 1);
+  list.scrollLeft = x;                          // measuring without the arrows can nudge it
+  const seen = [cur.dataset.i, list.children.length, list.clientWidth].join();
+  if (seen !== tabsSeen) {
+    tabsSeen = seen;
+    const l = cur.offsetLeft - list.firstElementChild.offsetLeft, peek = Math.max(0, Math.min(34, (list.clientWidth - cur.offsetWidth) / 2));
+    if (l - peek < list.scrollLeft) list.scrollLeft = l - peek;
+    else if (l + cur.offsetWidth + peek > list.scrollLeft + list.clientWidth) list.scrollLeft = l + cur.offsetWidth + peek - list.clientWidth;
+  }
+  tabArrows();
+}
+function tabArrows() {                          // which sides have more: that arrow works and that edge fades
+  const list = $('#tablist'), l = list.scrollLeft > 1, r = list.scrollLeft + list.clientWidth < list.scrollWidth - 1;
+  list.classList.toggle('more-l', l); list.classList.toggle('more-r', r);
+  const [a, b] = document.querySelectorAll('#tabs .tab-go');
+  a.disabled = !l; b.disabled = !r;
 }
 // the tabs with unsaved changes (the one showing, and others kept aside)
 const unsavedTabs = () => S.list.map((e, i) => i).filter((i) => (i === S.listIdx ? S.dirty : !!S.list[i].stash));

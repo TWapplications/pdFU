@@ -25,7 +25,7 @@ let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' :
       await p.evaluate((x) => QuickPDF.setTool(x), t); await p.waitForTimeout(80);
       const s = seen[t] = await look();
       if (!s.cur) bad.push(t + ': current tab out of view'); if (s.clash) bad.push(t + ': over the tabs'); if (s.out || s.side) bad.push(t + ': off the edge');
-      if (process.env.SHOTS && ['select', 'text', 'rect', 'bubble'].includes(t)) await p.screenshot({ path: `${process.env.SHOTS}/sb_${w}_${t}.png`, clip: { x: 0, y: 0, width: w, height: 170 } });
+      if (process.env.SHOTS && await p.mouse.move(700, 500) === undefined && ['select', 'text', 'rect', 'bubble'].includes(t)) await p.screenshot({ path: `${process.env.SHOTS}/sb_${w}_${t}.png`, clip: { x: 0, y: 0, width: w, height: 170 } });
     }
     check(!bad.length, `${w} wide, 14 tabs: tabs and Style never overlap, the current tab is in view`, bad.join('; '));
     const tops = [...new Set(Object.values(seen).map((s) => s.top))];
@@ -43,6 +43,16 @@ let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' :
       check(!off.on && picked.on && still.on && !gone.on && picked.top === off.top, `${w}: picking a box brings Style back, letting go hides it`, JSON.stringify([off.on, picked.on, still.on, gone.on]));
       check(/^#4[0-9a-f]a/i.test(col) || col === '#43a047', `${w}: and its colour can be changed`, col);
     }
+    await p.evaluate(() => QuickPDF.setTool('select')); await p.waitForTimeout(150);
+    const row = () => p.evaluate(() => { const l = document.querySelector('#tablist'), g = [...document.querySelectorAll('.tab-go')]; return { x: Math.round(l.scrollLeft), end: l.scrollLeft + l.clientWidth >= l.scrollWidth - 1, shown: g.every((b) => b.offsetWidth > 0), off: g.map((b) => b.disabled).join(), fade: l.className }; });
+    if ((await row()).shown) {
+      for (let i = 0; i < 12 && !(await row()).end; i++) { await p.click('.tab-go[data-go="1"]'); await p.waitForTimeout(400); }
+      const far = await row(); await p.keyboard.press('v'); await p.waitForTimeout(150); const stay = await row();
+      for (let i = 0; i < 12 && (await row()).x > 0; i++) { await p.click('.tab-go[data-go="-1"]'); await p.waitForTimeout(400); }
+      const near = await row();
+      check(far.end && far.off === 'false,true' && far.fade === 'more-l' && near.x === 0 && near.off === 'true,false' && near.fade === 'more-r', `${w}: the arrows go to both ends, and only the side with more fades`, JSON.stringify([far, near]));
+      check(stay.x === far.x, `${w}: looking along the tabs isn't undone`, `${far.x} ${stay.x}`);
+    } else check(w === 1920, `${w}: no arrows when every tab fits`);
     if (w === 1440) {
       await p.evaluate(() => QuickPDF.setTool('text'));
       check(await p.$eval('#swatches .swatch.on', (e) => { const s = getComputedStyle(e); return s.outlineStyle === 'solid' && s.borderRadius === '50%'; }), 'round colours with a ring on the chosen one');
