@@ -21,7 +21,8 @@ let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' :
   check(await tabs() === 'R1* R2 R3 R4 R5 R6 R7 R8 R9 R10', 'ten files, ten launches: ten tabs, the first showing', await tabs());
   await p.evaluate(() => sendLaunch([hs[6]])); await p.waitForTimeout(2000);
   check(await tabs() === 'R1 R2 R3 R4 R5 R6 R7* R8 R9 R10', 'a file already open: its own tab, no second copy', await tabs());
-  await p.evaluate(() => { for (let i = 0; i < 5; i++) sendLaunch([hs[10]]); }); await p.waitForTimeout(2500);
+  await p.waitForTimeout(6500);                     // a new lot, the repeats seconds apart
+  await p.evaluate(async () => { for (let i = 0; i < 4; i++) sendLaunch([hs[10]]); await new Promise((r) => setTimeout(r, 3000)); sendLaunch([hs[10]]); }); await p.waitForTimeout(2500);
   check(await tabs() === 'R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11*', 'the same file sent five times: one tab, showing', await tabs());
   check(/same file 5 times/.test(await p.textContent('#toast')), 'and it says the others never arrived', await p.textContent('#toast'));
   await p.evaluate(() => { window.showOpenFilePicker = async (o) => { window.asked = o.startIn?.name || ''; return [hs[10], hs[0], hs[1]]; }; });
@@ -42,6 +43,11 @@ let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' :
   await p.evaluate(() => { window.showOpenFilePicker = async (o) => { window.asked = o.startIn?.name || ''; return [hs[15]]; }; });
   await p.click('#tab-add'); await p.waitForTimeout(1500);
   check(await p.evaluate(() => window.asked) === 'R15.pdf' && (await tabs()).endsWith('R16*'), '+ starts in the folder of the file showing', await p.evaluate(() => window.asked));
+  await p.evaluate(() => sendLaunch([])); await p.click('#b-settings'); await p.click('#dlg-settings [data-pane="about"]'); await p.waitForTimeout(300);
+  const log = await p.locator('#dlg-settings .set-abt-win').innerText();
+  check(/^Opened from Windows, 21 times:/.test(log) && /R15\.pdf/.test(log) && /no file$/.test(log), 'About lists what the browser handed over', log);
+  if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + '/log.png' });
+  await p.keyboard.press('Escape');
   check(!errs.length, 'no page errors', errs.join('; '));
   await b.close(); console.log(fails ? `${fails} FAILED` : 'ALL PASSED'); process.exit(fails ? 1 : 0);
 })();

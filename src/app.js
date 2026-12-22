@@ -11240,18 +11240,28 @@ function listenForLaunchFiles() {
   if (!('launchQueue' in window)) return;
   window.launchQueue.setConsumer((params) => {
     const files = (params.files || []).filter((h) => h.kind === 'file');
+    noteLaunch(files);
     if (files.length) { LAUNCH.wait.push(...files); countLaunch(files); takeLaunched(); }
   });
 }
 // One window for every file (launch_handler in the manifest). Windows can hand over ten selected files as ten
 // launches a moment apart, so they queue: the first one shows, the ones right behind it become tabs next to it.
-const LAUNCH = { wait: [], busy: false, last: 0, names: [], timer: 0 };
+const LAUNCH = { wait: [], busy: false, last: 0, names: [], timer: 0, at: 0, log: [] };
+// What the browser really handed over, in About: the last few, with the time (kept only while this window is open)
+function noteLaunch(files) {
+  const d = new Date();
+  LAUNCH.log.push(`${d.toLocaleTimeString()}  ${files.length ? files.map((f) => f.name).join(', ') : 'no file'}`);
+  const text = `Opened from Windows, ${LAUNCH.log.length} ${LAUNCH.log.length === 1 ? 'time' : 'times'}:\n${LAUNCH.log.slice(-12).join('\n')}`;
+  document.querySelectorAll('.set-abt-win').forEach((e) => { e.hidden = false; e.textContent = text; });
+}
 // Edge on Windows can hand over the same file once for every file selected. Nothing in pdFU can know the others, so say so
 function countLaunch(files) {
+  if (Date.now() - LAUNCH.at > 8000) LAUNCH.names = [];      // a new lot (a slow computer can take seconds between two)
+  LAUNCH.at = Date.now();
   LAUNCH.names.push(...files.map((f) => f.name));
   clearTimeout(LAUNCH.timer);
   LAUNCH.timer = setTimeout(() => {
-    const all = LAUNCH.names, one = new Set(all).size === 1; LAUNCH.names = [];
+    const all = LAUNCH.names, one = new Set(all).size === 1;
     if (all.length > 1 && one) {
       toast(`${BR} sent the same file ${all.length} times`, `${br} leaves out the others you selected`, 20000, true);
       const b = document.createElement('button'); b.id = 'toast-rest'; b.textContent = 'Open the others…'; b.title = 'Opens the same folder: Ctrl+A picks every PDF, Ctrl+click picks some';
