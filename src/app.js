@@ -11214,19 +11214,31 @@ async function setupInstalledApp() {
 let libsReady = null;
 function listenForLaunchFiles() {
   if (!('launchQueue' in window)) return;
-  window.launchQueue.setConsumer(async (params) => {
+  window.launchQueue.setConsumer((params) => {
     const files = (params.files || []).filter((h) => h.kind === 'file');
-    if (!files.length) return;
-    // shows how Edge handed over the files (helps sort out multi-file opening)
-    S.launching = true;
-    hideSplash();
-    try {
-      await libsReady;
-      await addLaunchedFiles(files);
-    } catch (e) { console.error(e); alert('Could not open that file:\n' + e.message); }
-    finally { S.launching = false; if (!S.pdf) showSplash(); }
+    if (files.length) { LAUNCH.wait.push(...files); takeLaunched(); }
   });
 }
+// One window for every file (launch_handler in the manifest). Windows can hand over ten selected files as ten
+// launches a moment apart, so they queue: the first one shows, the ones right behind it become tabs next to it.
+const LAUNCH = { wait: [], busy: false, last: 0 };
+async function takeLaunched() {
+  if (LAUNCH.busy) return;
+  LAUNCH.busy = S.launching = true;
+  hideSplash();
+  try {
+    await libsReady;
+    while (LAUNCH.wait.length) {
+      const files = LAUNCH.wait.splice(0), burst = Date.now() - LAUNCH.last < 1500;
+      try { await addEntries(files.map((h) => ({ handle: h, name: h.name })), false, burst || inTheMiddle()); }
+      catch (e) { console.error(e); alert('Could not open that file:\n' + e.message); }
+      LAUNCH.last = Date.now();
+    }
+  } catch (e) { console.error(e); alert('Could not open that file:\n' + e.message); }
+  finally { LAUNCH.busy = S.launching = false; if (!S.pdf) showSplash(); }
+}
+// a window, the Pages view or Make form is open for this PDF: it must stay the one showing
+const inTheMiddle = () => !!S.pdf && (FORM.on || document.body.classList.contains('organizing') || !!document.querySelector('dialog[open]') || $('#busy').classList.contains('on'));
 /* ============================== several files in one window ============================== */
 // Opening several PDFs at once (Explorer, Open dialog, drag and drop) puts them in one list; the bottom
 // bar switches between them. Each switch re-reads the file, so a file saved earlier shows its signature.
@@ -11284,19 +11296,16 @@ async function openFiles(entries, made = false) {          // a new list replace
   S.list = entries.map((e) => ({ ...e, saved: false })); S.listIdx = -1;
   await openEntry(0);
 }
-async function addLaunchedFiles(handles) {    // files opened from Explorer
-  return addEntries(handles.map((h) => ({ handle: h, name: h.name })));
-}
-async function addEntries(entries, made = false) {          // add to this window's files (Explorer, the + tab)
+async function addEntries(entries, made = false, behind = false) {   // add to this window's files (Explorer, the + tab); behind: as tabs only
   if (S.editor) commitEditor();
   if (!made) entries = await picturesToPdfs(entries);
   if (!entries.length) return;
   if (!S.pdf) return openFiles(entries, true);
   // a file is already open: add the new files to this window's list (skipping ones already there)
-  const fresh = [];
+  const fresh = []; let there = -1;
   for (const e of entries) {
     let dup = false;
-    if (e.handle) for (const o of S.list) if (o.handle && (await o.handle.isSameEntry(e.handle).catch(() => false))) { dup = true; break; }
+    if (e.handle) for (const o of [...S.list, ...fresh]) if (o.handle && (await o.handle.isSameEntry(e.handle).catch(() => false))) { dup = true; there = S.list.indexOf(o); break; }
     if (!dup) fresh.push({ ...e, saved: false });
   }
   if (!S.list.length && S.pdf) {
@@ -11307,7 +11316,8 @@ async function addEntries(entries, made = false) {          // add to this windo
   const firstNew = S.list.length;
   S.list.push(...fresh);
   updateFileSwitcher();
-  if (!fresh.length) return;
+  if (behind) { if (fresh.length && inTheMiddle()) toast(`${fresh.length === 1 ? fresh[0].name + ' is' : fresh.length + ' files are'} in a new tab`, 'finish here first, then click it', 4000); return; }
+  if (!fresh.length) { if (there >= 0 && there !== S.listIdx) await openEntry(there); return; }   // already open: show its tab
   await openEntry(firstNew);                                  // straight to the new file (unsaved work stays in its tab)
 }
 function nextFile(dir = 1) {
@@ -11454,4 +11464,4 @@ function hideSplash() { $('#empty').classList.remove('show'); }
   }
 })();
 // exposed for automated tests
-window.QuickPDF = { SCRIPT, scanLines, pageLines, detectPageFields, tabOrderOf, tabMode, rebuildPages, addBookmark, readOutline, writeOutline, bmFind, bmMove, bmDelete, protect, unlockPdf, FORM, enterFormMode, applyFormMode, cancelFormMode, FIND, offerRecovery, writeDraft, leftDrafts, currentBytes, docParams, backupRead, menuItems, stampParts, stampLayout, S, APP_VERSION, openFile, buildPdf, changed, bbox, goToPage, setTool, setZoom, useFavourite, openFiles, nextFile, addLaunchedFiles, closeListFile, addFolder, loadFolders, save };
+window.QuickPDF = { SCRIPT, scanLines, pageLines, detectPageFields, tabOrderOf, tabMode, rebuildPages, addBookmark, readOutline, writeOutline, bmFind, bmMove, bmDelete, protect, unlockPdf, FORM, enterFormMode, applyFormMode, cancelFormMode, FIND, offerRecovery, writeDraft, leftDrafts, currentBytes, docParams, backupRead, menuItems, stampParts, stampLayout, S, APP_VERSION, openFile, buildPdf, changed, bbox, goToPage, setTool, setZoom, useFavourite, openFiles, nextFile, addLaunchedFiles: (hs) => addEntries(hs.map((h) => ({ handle: h, name: h.name }))), closeListFile, addFolder, loadFolders, save };
