@@ -36,7 +36,7 @@ files with independent tools (qpdf through pikepdf, pypdf, pdftotext, pdffonts) 
 | `letters.js` | Letters the PDF's own fonts lack (Ł Ω ≤ ✓ 日, Hebrew, emoji) are saved as they look on screen, never as "?": text boxes, bubbles, stamps, header, watermark; still editable after reopening |
 | `ocrseparators.js` | OCR keeps real separators (`LOT \| HEAT`, `+0.002 / -0.000`, `PASS / FAIL`, `12/21/2026`) but no dust or table borders, and never doubles a word the two readings split differently |
 | `extract.js` | Pages: Save as new PDF… saves the selected pages (order shown, markups, turning) as a PDF of their own, named after the file and pages; the open file is unchanged |
-| `locked.js` | More → Save a locked copy…: answers and markups become part of the page; no fields, annotations or editable markups left; comments left out; no "Sign here"; the working file unchanged |
+| `locked.js` | More → Save a non-editable copy…: answers and markups become part of the page; no fields, annotations or editable markups left; comments left out; no "Sign here"; the working file unchanged |
 | `saveall.js` | Save all: the button shows with 2+ files changed; Ctrl+Alt+S saves each in turn, leaves unchanged files alone, and comes back to the tab you were on |
 | `share.js` | More ▾ → Share: the PDF with its changes goes to the browser's Share window (a stand-in in the test); hidden where files can't be shared; anything still under a Redact or Whiteout box is asked about every time, and the redacted copy is clean; a slow build gets a one-click Share card; Help finds it |
 | `pagebar.js` | The page bar in the status bar: never over the page, at six widths and while making a form; page number, zoom menu, hover cards |
@@ -55,6 +55,15 @@ python3 build.py
 python3 -m http.server 8125 --bind 127.0.0.1 --directory site &
 node tests/workflows/chain.js
 ```
+
+To run them all, a few at a time (this also makes the test files and starts the server):
+
+```bash
+tests/workflows/run_all.sh
+```
+
+GitHub runs all of them on every change to main, split over four machines, and only publishes pdFU if they pass.
+A test that fails is run once more on its own first, because a busy machine can trip a timing.
 
 `QP_URL` sets the address (default `http://127.0.0.1:8125`), `QP_FIXTURES` the test files folder (default
 `fixtures/`) and `QP_OUT` where saved files go (default `out/`). Each test ends with `ALL PASSED` or a list of

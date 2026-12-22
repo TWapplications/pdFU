@@ -3,7 +3,7 @@ name: Publish pdFU
 
 on:
   push:
-    branches: [main]
+    branches: [main, try-tests]
   workflow_dispatch:
 
 permissions:
@@ -12,7 +12,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: pages
+  group: pages-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -47,8 +47,44 @@ jobs:
         with:
           path: site
 
+  # Every workflow test, split over four machines. pdFU is only published if all of them pass.
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Download libraries and build
+        run: |
+          ./get_libs.sh
+          python build.py
+      - name: Test tools
+        run: |
+          pip install pymupdf pillow numpy pikepdf pypdf reportlab
+          sudo apt-get update -q
+          sudo apt-get install -yq poppler-utils fonts-dejavu fonts-liberation fonts-wqy-zenhei fonts-freefont-ttf fonts-noto-color-emoji
+          (cd tests/workflows && npm install --no-save --no-package-lock playwright@1.63.0 && npx playwright install --with-deps chromium)
+      - name: Workflow tests, part ${{ matrix.part }} of 4
+        run: tests/workflows/run_all.sh ${{ matrix.part }}/4
+      - name: Keep the logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-logs-${{ matrix.part }}
+          path: tests/workflows/out/logs
+          if-no-files-found: ignore
+
   deploy:
-    needs: build
+    if: github.ref == 'refs/heads/main'
+    needs: [build, tests]
     runs-on: ubuntu-latest
     environment:
       name: github-pages

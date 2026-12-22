@@ -2,3 +2,4 @@ libs/
 dist/
 site/
 __pycache__/
+node_modules/

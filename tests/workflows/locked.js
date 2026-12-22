@@ -1,4 +1,4 @@
-// More → Save a locked copy…: form answers and markups become part of the page. The copy has no fill-in fields
+// More → Save a non-editable copy…: form answers and markups become part of the page. The copy has no fill-in fields
 // and no editable markups (pdFU doesn't lift them back), yet shows the answers and the markups; comments are left
 // out unless kept; the working file stays as it was.
 const { chromium } = require('playwright');
@@ -20,7 +20,7 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
                                                   { id: 991, page: 0, kind: 'note', x: 50, y: 50, text: 'internal remark', author: 'me' }); QuickPDF.changed(); });
   await p.click('#b-more'); await p.click('#more-menu [data-act="lock"]'); await p.waitForTimeout(3000);
   const name = await p.evaluate(() => window.__saved);
-  check(name === 'filled_report (locked).pdf', 'named "(locked)"', name);
+  check(name === 'filled_report (non-editable).pdf', 'named "(non-editable)"', name);
   check(await p.evaluate(() => QuickPDF.S.items.some((i) => i.id === 990) && QuickPDF.S.fields.size > 0), 'the working file is unchanged (markup and fields still there)');
   const bytes = await p.evaluate(async () => Array.from(new Uint8Array(await (await (await (await navigator.storage.getDirectory()).getFileHandle('locked.pdf')).getFile()).arrayBuffer())));
   const raw = await p.evaluate(async (arr) => { const d = await PDFLib.PDFDocument.load(new Uint8Array(arr)); let annots = 0; for (const pg of d.getPages()) annots += pg.node.Annots()?.size() || 0;
