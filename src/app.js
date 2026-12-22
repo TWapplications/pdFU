@@ -931,7 +931,6 @@ function setZoom(z, anchor = null) {
     viewer.scrollTop += r2.top + ref.py * z - ay;
   }
   $('#zoom-label').textContent = Math.round(z * 100) + '%';
-  wakeNav();
   if (S.selected.size) renderAllAnnots();      // resize handles depend on zoom
   scheduleRender(120);
 }
@@ -973,13 +972,6 @@ function openZoomMenu() {
 function closeZoomMenu() {
   $('#zoom-menu').classList.remove('open'); $('#zoom-label').classList.remove('open');
   if (document.activeElement?.closest?.('#pagenav')) $('#viewer').focus({ preventScroll: true });   // keys go back to the page
-}
-let navWakeTimer = null;
-function wakeNav() {                  // show the zoom box clearly for a moment after the zoom changes
-  const n = $('#pagenav');
-  n.classList.add('wake');
-  clearTimeout(navWakeTimer);
-  navWakeTimer = setTimeout(() => n.classList.remove('wake'), 1200);
 }
 function fitWidth(keep = true) {
   if (!S.pages.length) return;
@@ -4367,10 +4359,12 @@ function showLock() {
   const b = $('#lock-badge'), L = S.lock;
   b.classList.toggle('on', !!S.pdf);
   b.classList.toggle('locked', !!(L?.user || L?.perms));
-  b.textContent = L?.user ? '🔒 Password' : L?.perms ? '🔒 Limited' : '🔓';
+  const lock = (shut) => `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9.5" rx="2"/><path d="${shut ? 'M8 11V8a4 4 0 0 1 8 0v3' : 'M8 11V7a4 4 0 0 1 7.6-1.7'}"/></svg>`;
+  b.innerHTML = L?.user ? lock(true) + ' Password' : L?.perms ? lock(true) + ' Limited' : lock(false) + '<span class="w"> Add password</span>';
   b.title = L?.user ? 'Opens with a password. Click to change or remove it'
           : L?.perms ? 'The author has limited what can be done with this PDF. Click for details'
-          : 'No password. Click to add one';
+          : 'Ask for a password to open this PDF, or limit changes, printing and copying';
+  b.setAttribute('aria-label', b.title);
 }
 // the Password & permissions window (click the lock in the bottom bar)
 async function openProtect() {
@@ -10734,7 +10728,7 @@ document.addEventListener('pointerover', (e) => {
   if (el === tipBtn) return;
   hideTip();
   if (!el || e.pointerType === 'touch' || !el.title.trim()) return;
-  const now = el.closest('#titlebar, #bar1, #pagenav, #loupebar, #tabbar');
+  const now = el.closest('#titlebar, #bar1, #statusbar, #loupebar, #tabbar');
   tipTimer = setTimeout(() => { if (el.isConnected && el.matches(':hover')) showTip(el); }, now ? 60 : 350);
 });
 document.addEventListener('pointerdown', hideTip, true);         // clicking: the menu or the tool takes over
