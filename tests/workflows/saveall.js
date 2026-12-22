@@ -1,13 +1,12 @@
 // Save all: with unsaved changes in more than one tab, a "Save all (n)" button appears in the tab bar; it saves
 // each in turn (Ctrl+Alt+S too) and comes back to the tab you were on.
-const { chromium } = require('playwright');
 const fs = require('fs');
 const BASE = process.env.QP_URL || 'http://127.0.0.1:8125';
 const SP = process.env.QP_FIXTURES || __dirname + '/fixtures/';
 const fails = [];
 const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL ') + what + (detail ? '  [' + detail + ']' : '')); if (!ok) fails.push(what); };
 (async () => {
-  const b = await chromium.launch(), p = await b.newPage({ viewport: { width: 1280, height: 820 } }), errs = [];
+  const { b, p } = await require('./profile')({ viewport: { width: 1280, height: 820 } }), errs = [];
   p.on('pageerror', (e) => errs.push(e.message));
   await require('./qpmsg')(p);
   await p.goto(BASE + '/'); await p.waitForFunction(() => window.QuickPDF);

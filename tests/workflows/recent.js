@@ -1,14 +1,13 @@
 // Recent files on the start screen: files opened with a link to them (Open dialog, Explorer, drag) are listed,
 // newest first, without repeats; one click opens one again; × takes one off; Clear empties the list; a file that
 // has gone is taken off with a message. (The test's files live in the browser's private storage.)
-const { chromium } = require('playwright');
 const fs = require('fs');
 const BASE = process.env.QP_URL || 'http://127.0.0.1:8125';
 const SP = process.env.QP_FIXTURES || __dirname + '/fixtures/';
 const fails = [];
 const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL ') + what + (detail ? '  [' + detail + ']' : '')); if (!ok) fails.push(what); };
 (async () => {
-  const b = await chromium.launch(), p = await b.newPage({ viewport: { width: 1280, height: 860 } }), errs = [];
+  const { b, p } = await require('./profile')({ viewport: { width: 1280, height: 860 } }), errs = [];
   p.on('pageerror', (e) => errs.push(e.message)); p.on('dialog', (d) => { errs.dialog = d.message(); d.accept(); });
   await require('./qpmsg')(p); await p.goto(BASE + '/'); await p.waitForFunction(() => window.QuickPDF);
   const files = { 'Report A.pdf': 'five.pdf', 'Report B.pdf': 'v1.pdf', 'Gone.pdf': 'five.pdf' };
