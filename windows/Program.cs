@@ -36,7 +36,7 @@ namespace PdFU {
             return 0;
         }
 
-        static string Full(string f) { try { return Path.GetFullPath(f); } catch { return null; } }
+        static string Full(string f) { try { return Native.LongName(Path.GetFullPath(f)); } catch { return null; } }
 
         static bool Send(List<string> files) {
             for (int i = 0; i < 20; i++) {

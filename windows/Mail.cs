@@ -6,7 +6,7 @@ using System.Threading.Tasks;
 namespace PdFU {
     // A new message in the person's own email program with the PDF attached. Nothing is sent until they press Send there.
     static class Mail {
-        static readonly string Temp = Path.Combine(Path.GetTempPath(), "pdFU");
+        static readonly string Temp = Path.Combine(Native.LongName(Program.Data), "Mail");
         // a place for the copy that is attached; the email program needs it a while, so it goes a day later
         public static string NewFile(string name) {
             foreach (var c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '_');

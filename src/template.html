@@ -1083,11 +1083,13 @@ body.wco #bar1 { border-top: 1px solid #1b1e23; }
 #tb-title { position: absolute; left: 50%; transform: translateX(-50%); max-width: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-size: 12.5px; color: var(--bar-dim); pointer-events: none; }
 body.wco .grp.edit { display: none; }
-/* the window buttons, in pdFU's own Windows app only: Windows treats them as its own (snap layouts and all) */
+/* the window buttons, in pdFU's own Windows app only. Where Windows can treat them as its own (snap layouts and all) it does; otherwise a click asks it */
 #tb-win { display: none; }
 body.shell #tb-win { display: flex; position: absolute; top: 0; right: 0; height: 100%; }
-#tb-win i { width: 46px; display: grid; place-items: center; }
-#tb-win .w-min { app-region: minimize; } #tb-win .w-max { app-region: maximize; } #tb-win .w-close { app-region: close; }
+#tb-win i { width: 46px; display: grid; place-items: center; app-region: no-drag; -webkit-app-region: no-drag; }
+@supports (app-region: maximize) {
+  #tb-win .w-min { -webkit-app-region: minimize; app-region: minimize; } #tb-win .w-max { -webkit-app-region: maximize; app-region: maximize; } #tb-win .w-close { -webkit-app-region: close; app-region: close; }
+}
 #tb-win svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1; }
 #tb-win i:hover { background: #3a404a; } #tb-win .w-close:hover { background: #c42b1c; color: #fff; }
 #tb-win .down, body.win-full #tb-win .up { display: none; } body.win-full #tb-win .down { display: block; }

@@ -42,7 +42,9 @@ function Enter-Files($names) {                      # what Explorer does for Ent
 Add-Type @'
 using System.Runtime.InteropServices;
 public static class Mouse { [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, uint d, System.UIntPtr e);
-  public static void Click(double x, double y) { SetCursorPos((int)x, (int)y); System.Threading.Thread.Sleep(150); mouse_event(2, 0, 0, 0, System.UIntPtr.Zero); System.Threading.Thread.Sleep(60); mouse_event(4, 0, 0, 0, System.UIntPtr.Zero); } }
+  public static void Click(double x, double y) { SetCursorPos((int)x, (int)y); System.Threading.Thread.Sleep(150); mouse_event(2, 0, 0, 0, System.UIntPtr.Zero); System.Threading.Thread.Sleep(60); mouse_event(4, 0, 0, 0, System.UIntPtr.Zero); }
+  public static void Drag(double x, double y, int dx, int dy) { SetCursorPos((int)x, (int)y); System.Threading.Thread.Sleep(200); mouse_event(2, 0, 0, 0, System.UIntPtr.Zero);
+    for (int i = 1; i <= 10; i++) { System.Threading.Thread.Sleep(40); SetCursorPos((int)x + dx * i / 10, (int)y + dy * i / 10); } System.Threading.Thread.Sleep(100); mouse_event(4, 0, 0, 0, System.UIntPtr.Zero); } }
 '@
 function Light($x, $y) { $b = New-Object Drawing.Bitmap 1, 1; [Drawing.Graphics]::FromImage($b).CopyFromScreen($x, $y, 0, 0, $b.Size); $c = $b.GetPixel(0, 0); ($c.R + $c.G + $c.B) -gt 700 }
 Enter-Files @('PO 1.pdf')
@@ -65,6 +67,20 @@ Start-Sleep 3; "inside: $((Get-CimInstance Win32_Process -Filter "name='msedgewe
 "port: $((Get-NetTCPConnection -LocalPort 9333 -ErrorAction SilentlyContinue | Select-Object -First 1).State)"
 node "$PSScriptRoot\drive.js" closed; $bad = $LASTEXITCODE
 Shot 'window'
+Add-Type @'
+using System; using System.Runtime.InteropServices;
+public static class Win { [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Rr, B; } [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr w, out R r); [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr w); [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr w); }
+'@
+function Where-Is { $h = (Get-Process pdFU | Where-Object MainWindowHandle -ne 0).MainWindowHandle; $r = New-Object Win+R; [void][Win]::GetWindowRect($h, [ref]$r); $h, $r }
+function Press($fromRight) { $h, $r = Where-Is; $edge = if ([Win]::IsZoomed($h)) { 8 } else { 8 }; [Mouse]::Click($r.Rr - $edge - $fromRight, $r.T + 22); Start-Sleep 1; (Where-Is)[0] }
+$h = Press 69; if ([Win]::IsZoomed($h)) { 'ok   the maximize button' } else { 'FAIL the maximize button'; $bad++ }
+Shot 'maximized'
+$h = Press 69; if (-not [Win]::IsZoomed($h)) { 'ok   and back to a window' } else { 'FAIL back to a window'; $bad++ }
+$h, $a = Where-Is; [Mouse]::Drag(($a.L + $a.Rr) / 2 - 150, $a.T + 20, 60, 24); Start-Sleep 1; $h, $b = Where-Is
+if ($b.L - $a.L -ge 50 -and $b.T -gt $a.T) { 'ok   dragging the title bar moves the window' } else { "FAIL dragging the title bar moves the window $($a.L),$($a.T) $($b.L),$($b.T)"; $bad++ }
+[Mouse]::Drag(($b.L + $b.Rr) / 2, $b.T + 1, 0, 40); Start-Sleep 1; $h, $c = Where-Is
+if ($c.T - $b.T -ge 30 -and $c.B -eq $b.B) { 'ok   the top edge resizes it' } else { "FAIL the top edge resizes it $($b.T),$($b.B) $($c.T),$($c.B)"; $bad++ }
+$h = Press 115; if ([Win]::IsIconic($h)) { 'ok   the minimize button' } else { 'FAIL the minimize button'; $bad++ }
 Enter-Files @('PO 2.pdf', 'PO 4.pdf')                   # pdFU already open: one that is open, one that isn't
 node "$PSScriptRoot\drive.js" open; $bad += $LASTEXITCODE
 "processes: $((Get-Process pdFU).Count)"; if ((Get-Process pdFU).Count -ne 1) { $bad++; 'FAIL more than one pdFU' }
@@ -72,7 +88,7 @@ Start-Process $Exe -ArgumentList ('"' + (Join-Path $desk 'On the Desktop.pdf') +
 node "$PSScriptRoot\drive.js" desktop; $bad += $LASTEXITCODE
 Shot 'after'
 # close it as the X does; open again: the size is kept and a file from before opens without a question
-$p = Get-Process pdFU; [void]$p.CloseMainWindow(); if (-not $p.WaitForExit(8000)) { 'FAIL did not close'; $bad++; $p.Kill() } else { 'ok   closes with the X' }
+$p = Get-Process pdFU; [void](Press 23); if (-not $p.WaitForExit(8000)) { 'FAIL did not close'; $bad++; $p.Kill() } else { 'ok   closes with the X' }
 Start-Sleep 2; Start-Process $Exe
 node "$PSScriptRoot\drive.js" again; $bad += $LASTEXITCODE
 Shot 'again'

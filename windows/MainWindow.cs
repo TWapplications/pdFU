@@ -139,6 +139,9 @@ namespace PdFU {
                     case "colour": Colour(S("bar"), B("dark")); Tell(new { id }); break;
                     case "closing": noAnswer.Stop(); break;       // pdFU is asking about unsaved work
                     case "stay": noAnswer.Stop(); asked = false; break;
+                    case "minimize": WindowState = FormWindowState.Minimized; break;
+                    case "maximize": WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized; break;
+                    case "x": Close(); break;                     // as the X does: pdFU is asked first
                     case "close": mayClose = true; Close(); break;
                 }
             } catch (Exception x) when (id != null) {

@@ -19,6 +19,9 @@ namespace PdFU {
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern int SetCurrentProcessExplicitAppUserModelID(string id);
         [DllImport("kernel32.dll", SetLastError = true)] public static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out uint id);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern int GetCurrentPackageFullName(ref int length, IntPtr name);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern int GetLongPathName(string shorter, System.Text.StringBuilder longer, int size);
+        // C:\\Users\\RUNNER~1 → its real name (the browser part refuses the short ones)
+        public static string LongName(string path) { var b = new System.Text.StringBuilder(4096); int n = GetLongPathName(path, b, 4096); return n > 0 && n < 4096 ? b.ToString() : path; }
         public static bool FromStore() { int n = 0; try { return GetCurrentPackageFullName(ref n, IntPtr.Zero) != 15700; } catch (EntryPointNotFoundException) { return false; } }
     }
 

@@ -10983,6 +10983,7 @@ function buildToolbar() {
 if (SHELL) {
   const full = () => document.body.classList.toggle('win-full', outerWidth >= screen.availWidth && outerHeight >= screen.availHeight);
   addEventListener('resize', full); full();
+  for (const [k, what] of [['.w-min', 'minimize'], ['.w-max', 'maximize'], ['.w-close', 'x']]) $('#tb-win ' + k).onclick = () => SHELL.call(what);
   // the X (or Alt+F4): pdFU asks about unsaved work itself
   let asking = false;
   SHELL.on('closing', async () => {

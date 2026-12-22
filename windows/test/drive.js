@@ -26,8 +26,11 @@ const sl = (t) => new Promise((r) => setTimeout(r, t));
     const u = await p.evaluate(() => ({ undo: !!document.querySelector('#titlebar #b-undo'), win: document.querySelector('#tb-win').offsetWidth, w: innerWidth, h: innerHeight, mail: !document.querySelector('#mm-email').hidden, share: !document.querySelector('#mm-share').hidden, region: getComputedStyle(document.querySelector('.w-max')).getPropertyValue('app-region') }));
     check(u.undo && u.win > 100 && u.mail, 'title bar and Email are there', JSON.stringify(u));
     // email: the copy Windows would attach
-    const m = await p.evaluate(async () => { const h = (await pdfuShell.call('mailfile', { name: 'PO: 1?.pdf' })).handles[0]; const w = await h.createWritable(); await w.write('%PDF test'); await w.close(); return h.name + ' ' + (await h.getFile()).size; });
-    check(m === 'PO_ 1_.pdf 9', 'the copy for an email can be written', m);
+    const m = await p.evaluate(async () => { const h = (await pdfuShell.call('mailfile', { name: 'PO: 1?.pdf' })).handles[0]; const w = await h.createWritable(); await w.write('%PDF test'); await w.close(); return h.name; });
+    const mails = path.join(process.env.PDFU_TEST_DATA, 'Mail'), at = path.join(mails, fs.readdirSync(mails)[0], m);
+    check(m === 'PO_ 1_.pdf' && fs.readFileSync(at, 'utf8') === '%PDF test', 'the copy for an email can be written', m);
+    // the window buttons, pressed as a person does (run.ps1 looks at the window)
+    const g = await p.evaluate(() => { const r = document.querySelector('.w-max').getBoundingClientRect(); return { x: screenX + (outerWidth - innerWidth) / 2 + r.x + 23, y: screenY + r.y + 15, dpr: devicePixelRatio }; }); console.log('max button', JSON.stringify(g));
   } else if (step === 'open') {
     const t = await has(4); check(/PO 1.*PO 2.*PO 3.*PO 4/.test(t) && t.split(',').length === 4, 'pdFU open, 2 more (one of them already open): 4 tabs', t);
   } else if (step === 'desktop') {
