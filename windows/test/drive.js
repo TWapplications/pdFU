@@ -4,8 +4,8 @@ const { PDFU_FOLDER: F, PDFU_DESK: D, PDFU_OUT: O } = process.env, step = proces
 let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${n}${d ? '  [' + d + ']' : ''}`); if (!ok) fails++; };
 const sl = (t) => new Promise((r) => setTimeout(r, t));
 (async () => {
-  let b; for (let i = 0; i < 40 && !b; i++) { b = await chromium.connectOverCDP('http://127.0.0.1:9333').catch(() => null); if (!b) await sl(500); }
-  if (!b) { console.log('FAIL pdFU never started'); process.exit(1); }
+  let b, why = ''; for (let i = 0; i < 40 && !b; i++) { b = await chromium.connectOverCDP('http://127.0.0.1:9333').catch((e) => { why = e.message; return null; }); if (!b) await sl(500); }
+  if (!b) { console.log('FAIL pdFU could not be reached: ' + why.slice(0, 600)); process.exit(1); }
   let p; for (let i = 0; i < 40 && !p; i++) { p = b.contexts().flatMap((c) => c.pages()).find((q) => q.url().startsWith('http://127.0.0.1:8125')); if (!p) await sl(300); }
   await p.waitForFunction(() => window.QuickPDF && window.pdfuShell, null, { timeout: 30000 });
   const tabs = () => p.evaluate(() => [...document.querySelectorAll('.tab')].map((t) => t.textContent.replace(/[×✓•]/g, '').trim()).sort().join(', '));

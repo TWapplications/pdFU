@@ -39,6 +39,7 @@ namespace PdFU {
 
         async Task Begin() {
             var o = new CoreWebView2EnvironmentOptions { AreBrowserExtensionsEnabled = false };
+            if (page != Home) o.AdditionalBrowserArguments = "--remote-debugging-port=9333";      // the tests look inside
             var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Program.Data, "Web"), o);
             await web.EnsureCoreWebView2Async(env);
             var w = web.CoreWebView2; var s = w.Settings;

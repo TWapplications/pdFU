@@ -11,7 +11,6 @@ $folder = Join-Path $desk 'pdfu test'; New-Item -ItemType Directory -Force $fold
 Copy-Item "$root\tests\workflows\fixtures\five.pdf" (Join-Path $desk 'On the Desktop.pdf')
 $env:PDFU_TEST_PAGE = 'http://127.0.0.1:8125/'
 $env:PDFU_TEST_DATA = Join-Path $env:TEMP 'pdfu-data'
-$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9333'
 $site = Start-Process python -ArgumentList '-m http.server 8125 --bind 127.0.0.1 --directory site' -WorkingDirectory $root -PassThru -WindowStyle Hidden
 Start-Sleep 2
 & $Exe --register | Out-Null; Start-Sleep 1
@@ -62,6 +61,8 @@ Picture 'icon' $iconPic
 if ("$sb" -notmatch 'pdFU') { 'FAIL the pdFU icon is not on PDF files' }
 Enter-Files @('PO 1.pdf', 'PO 2.pdf', 'PO 3.pdf')      # pdFU closed
 $env:PDFU_FOLDER = $folder; $env:PDFU_DESK = $desk; $env:PDFU_DOCS = $docs; $env:PDFU_OUT = $Out
+Start-Sleep 3; "inside: $((Get-CimInstance Win32_Process -Filter "name='msedgewebview2.exe'" | Where-Object CommandLine -notmatch '--type=').CommandLine)"
+"port: $((Get-NetTCPConnection -LocalPort 9333 -ErrorAction SilentlyContinue | Select-Object -First 1).State)"
 node "$PSScriptRoot\drive.js" closed; $bad = $LASTEXITCODE
 Shot 'window'
 Enter-Files @('PO 2.pdf', 'PO 4.pdf')                   # pdFU already open: one that is open, one that isn't
