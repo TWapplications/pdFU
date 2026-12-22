@@ -6320,12 +6320,14 @@ async function pageLetters(pi) { return (await pageFindText(pi)).s.replace(/\s/g
 // Long straight lines and solid black bars confuse the reader: it takes a Redact box for a picture and drops the text
 // beside it, and text touching a cell border is often skipped. So they are painted out of the picture the reader sees
 // (never out of the page itself): anything dark running 0.45" or more across, and thin lines that long up and down.
+// The sides of a table's cells are often shorter than that, and are read as [ | or, worse, as a 1 ("148.00" → "1148.00").
+// They go too, when they run from one line across to another; a letter, a real [ or a | between words doesn't.
 function ocrUnline(g, w, h, dpi) {
   const d = g.getImageData(0, 0, w, h), px = d.data, n = w * h;
   const L = Math.round(dpi * 0.45), T = Math.max(4, Math.round(dpi * 0.025));   // a line: 0.45" or longer, 0.025" or thinner
   const dark = new Uint8Array(n);
   for (let j = 0, i = 0; j < n; j++, i += 4) dark[j] = px[i] * 0.3 + px[i + 1] * 0.59 + px[i + 2] * 0.11 < 235 ? 1 : 0;   // the faint edges of lines too
-  const thick = (x, y, dx, dy) => {             // how far the dark goes across the line at (x, y)
+  const thick = (x, y, dx, dy, T) => {          // how far the dark goes across the line at (x, y), up to just over T
     let k = 1;
     for (let s = 1; s <= T + 1; s++) { const xx = x + dx * s, yy = y + dy * s; if (xx < 0 || yy < 0 || xx >= w || yy >= h || !dark[yy * w + xx]) break; k++; }
     for (let s = 1; s <= T + 1; s++) { const xx = x - dx * s, yy = y - dy * s; if (xx < 0 || yy < 0 || xx >= w || yy >= h || !dark[yy * w + xx]) break; k++; }
@@ -6340,19 +6342,55 @@ function ocrUnline(g, w, h, dpi) {
       run = 0;
     }
   }
+  const side = Math.round(dpi * 0.1), near = Math.max(2, Math.round(dpi * 0.01));   // a cell's side: 0.1" or longer, its ends on a line across
+  const across = (x, y) => {                              // a line across at (x, y), or just above or below it
+    for (let k = Math.max(0, y - near); k <= Math.min(h - 1, y + near); k++) if (kill[k * w + x] === 1) return true;
+    return false;
+  };
   for (let x = 0; x < w; x++) {
     let run = 0;
     for (let y = 0; y <= h; y++) {
       if (y < h && dark[y * w + x]) { run++; continue; }
-      if (run >= L) {
-        const y0 = y - run, ok = [0.2, 0.5, 0.8].every((f) => thick(x, y0 + Math.floor(run * f), 1, 0) <= T);
-        if (ok) for (let k = y0; k < y; k++) kill[k * w + x] = 1;
+      const cell = run >= side && across(x, y - run) && across(x, y - 1);
+      if (run >= L || cell) {
+        // thin at most places along it; where a line across meets it says nothing (a grid's lines cross everywhere)
+        const y0 = y - run, max = cell ? Math.round(T * 2.2) : T;
+        let thin = 0, seen = 0;
+        for (let f = 0.1; f < 0.95; f += 0.1) {
+          const yy = y0 + Math.floor(run * f);
+          if (kill[yy * w + x] === 1) continue;
+          seen++; if (thick(x, yy, 1, 0, max) <= max) thin++;
+        }
+        if (seen && thin >= seen * 0.75) for (let k = y0; k < y; k++) kill[k * w + x] ||= 2;
       }
       run = 0;
     }
   }
+  // on a scan that isn't quite straight, slivers of the line's edges are left beside it: they go when they end within
+  // a few dots (anything longer is a letter touching the line)
+  const E = Math.max(2, Math.round(dpi * 0.012));
+  const edge = (j, step, room) => {            // from the painted-out dot j, outwards
+    let k = 1;
+    while (k <= room && k <= E && dark[j + step * k] && !kill[j + step * k]) k++;
+    if (k <= E) for (let m = 1; m < k; m++) kill[j + step * m] = 3;
+  };
+  for (let y = 0, j = 0; y < h; y++) for (let x = 0; x < w; x++, j++) {
+    if (kill[j] === 1) { edge(j, -w, y); edge(j, w, h - 1 - y); }
+    else if (kill[j] === 2) { edge(j, -1, x); edge(j, 1, w - 1 - x); }
+  }
+  // dust: specks smaller than any full stop, with nothing dark round them, get read into the words beside them
+  const D = Math.max(1, Math.floor(dpi * 0.007)), on = (x, y) => x >= 0 && y >= 0 && x < w && y < h && dark[y * w + x] && !kill[y * w + x];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    if (!on(x, y) || on(x - 1, y) || on(x, y - 1)) continue;          // a speck's top left dot
+    let alone = true;
+    for (let k = -1; k <= D && alone; k++) alone = !on(x + k, y - 1) && !on(x + k, y + D) && !on(x - 1, y + k) && !on(x + D, y + k);
+    if (alone) for (let v = 0; v < D; v++) for (let u = 0; u < D; u++) if (on(x + u, y + v)) kill[(y + v) * w + x + u] = 4;
+  }
+  // filled with the paper's own shade: white on a greyish scan leaves ghosts of the boxes
+  const tone = new Uint32Array(256); for (let i = 0; i < px.length; i += 4 * 7) tone[px[i + 1]]++;
+  let paper = 255; for (let v = 200; v < 256; v++) if (tone[v] > tone[paper]) paper = v;
   let hit = 0;
-  for (let j = 0, i = 0; j < n; j++, i += 4) if (kill[j]) { px[i] = px[i + 1] = px[i + 2] = 255; hit++; }
+  for (let j = 0, i = 0; j < n; j++, i += 4) if (kill[j]) { px[i] = px[i + 1] = px[i + 2] = paper; hit++; }
   if (hit) g.putImageData(d, 0, 0);
 }
 async function ocrPicture(pi, rot, dpi = 300) {       // pi: a page number here, or a page of another PDF
@@ -6467,7 +6505,9 @@ async function ocrPage(pi) {
     if (!best || score.good > best.score.good) best = { ...r, lines, score, rot };
     if (score.ok || (rot === 0 && score.all < 15)) break;      // fine, or next to nothing to read on this page
   }
-  if (best && !OCR.cancel && best.score.all >= 15 && best.score.mean < 90) {
+  // a second reading for a poor page, or one with a number the reader doubts (a digit lost there matters most)
+  const doubt = () => best.lines.some((l) => l.words.some((w) => /\d/.test(w.t) && w.conf < 50));
+  if (best && !OCR.cancel && best.score.all >= 15 && (best.score.mean < 90 || doubt())) {
     const again = await ocrRead(pi, best.rot, 400, (vp) => best.vp.scale / vp.scale);
     ocrMerge(best.raw, again.raw);
     best.lines = ocrKeep(best.raw);

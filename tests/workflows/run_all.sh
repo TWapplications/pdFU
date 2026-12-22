@@ -20,7 +20,7 @@ one() {
 }
 export -f one
 # the long ones first and dealt out in turn, so the shards take about the same time
-long="hostile autodetect chain ocrseparators interrupt heavy checklist redactsharp"
+long="hostile autodetect chain ocrseparators ocrtables interrupt heavy checklist redactsharp"
 all="$long $(cd "$here" && ls *.js | sed 's/\.js$//' | grep -vxF -e qpmsg -e profile $(printf -- '-e %s ' $long))"
 mine=$(echo $all | tr ' ' '\n' | awk -v k="$k" -v n="$n" '(NR - 1) % n == k - 1')
 echo "$mine" | xargs -P "$jobs" -I{} bash -c 'one {} || touch "$LOGS/{}.failed"'

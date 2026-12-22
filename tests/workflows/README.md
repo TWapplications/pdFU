@@ -35,6 +35,7 @@ files with independent tools (qpdf through pikepdf, pypdf, pdftotext, pdffonts) 
 | `menukeys.js` | Every drop-down menu by keyboard: Esc closes it and nothing else, arrows, Home / End, Tab, Enter and Space |
 | `letters.js` | Letters the PDF's own fonts lack (Ł Ω ≤ ✓ 日, Hebrew, emoji) are saved as they look on screen, never as "?": text boxes, bubbles, stamps, header, watermark; still editable after reopening |
 | `ocrseparators.js` | OCR keeps real separators (`LOT \| HEAT`, `+0.002 / -0.000`, `PASS / FAIL`, `12/21/2026`) but no dust or table borders, and never doubles a word the two readings split differently |
+| `ocrtables.js` | OCR in tables: the sides of short cells aren't read as `[`, `\|` or a 1 (`148.00` must not become `1148.00`), in separate rows, thick borders, tight cells and a tilted scan; letters that nearly fill a cell stay whole; real brackets and bars stay |
 | `extract.js` | Pages: Save as new PDF… saves the selected pages (order shown, markups, turning) as a PDF of their own, named after the file and pages; the open file is unchanged |
 | `locked.js` | More → Save a non-editable copy…: answers and markups become part of the page; no fields, annotations or editable markups left; comments left out; no "Sign here"; the working file unchanged |
 | `saveall.js` | Save all: the button shows with 2+ files changed; Ctrl+Alt+S saves each in turn, leaves unchanged files alone, and comes back to the tab you were on |
