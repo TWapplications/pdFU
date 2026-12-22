@@ -10,7 +10,7 @@ let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' :
   await p.addInitScript((b64) => {                         // "Windows": answers what the bridge asks, with files kept in the page
     // GitHub's small test browser dies when a file handle is kept in a database (recent files); here it is refused instead
     const put = IDBObjectStore.prototype.put, holds = (v) => v instanceof FileSystemHandle || (v && typeof v === 'object' && !(v instanceof Blob) && !ArrayBuffer.isView(v) && Object.values(v).some(holds));
-    IDBObjectStore.prototype.put = function (v, ...k) { if (holds(v)) throw new DOMException('not in this test', 'DataCloneError'); return put.call(this, v, ...k); };
+    IDBObjectStore.prototype.put = function (v, ...k) { if (holds(v)) { if (this.name === 'folders') return put.call(this, 0, ...k); throw new DOMException('not in this test', 'DataCloneError'); } return put.call(this, v, ...k); };
     const hear = [], file = async (n, empty) => {
       const d = await navigator.storage.getDirectory(), h = await d.getFileHandle(n, { create: true });
       if (!empty) { const w = await h.createWritable(); await w.write(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))); await w.close(); }
@@ -22,6 +22,7 @@ let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' :
       if (m.what === 'ready') return say({ event: 'files' }, [await file('A.pdf'), await file('B.pdf')]);
       if (m.what === 'open') return next === 'cancel' ? say({ id: m.id, error: 'AbortError', message: 'cancelled' }) : say({ id: m.id }, [await file('C.pdf')]);
       if (m.what === 'save' || m.what === 'mailfile') { lastName = m.name; return say({ id: m.id }, [await file('out.pdf', true)]); }
+      if (m.what === 'folder') return say({ id: m.id }, [await (await navigator.storage.getDirectory()).getDirectoryHandle('Documents', { create: true })]);
       if (m.what === 'mail') { mailed = { subject: m.subject, size: (await hs[0].getFile()).size }; return say({ id: m.id, result: 0 }); }
       if (m.what === 'colour') { colour = m; say({ id: m.id }); }
     };
@@ -44,6 +45,14 @@ let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' :
   await p.click('#b-more'); await p.waitForTimeout(200);
   check(await p.isVisible('#mm-email'), 'More has Email'); await p.click('#mm-email'); await p.waitForFunction(() => mailed, null, { timeout: 8000 }).catch(() => {});
   const m = await p.evaluate(() => ({ mailed, lastName })); check(m.mailed?.subject === 'C' && m.mailed.size > 500 && m.lastName === 'C.pdf', 'Email hands over the whole PDF, with its name', JSON.stringify(m));
+  await p.click('#b-settings'); await p.waitForTimeout(300); await p.click('#dlg-settings [data-tab=general], #dlg-settings button:has-text("General")').catch(() => {}); await p.click('#sf-add'); await p.waitForTimeout(400);
+  check(await p.evaluate(() => /Documents/.test(document.querySelector('#set-splash').textContent) && /Open from a folder.*Documents/.test(document.querySelector('#recent').textContent)), 'Folders on the start screen: Documents can be added');
+  if (process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/shell_set.png` });
+  await p.click('#set-splash [data-sfx]', { timeout: 3000 }); await p.waitForTimeout(300); check(await p.evaluate(() => !document.querySelector('.rc-folder')), 'and taken off'); await p.keyboard.press('Escape'); await p.waitForTimeout(200);
+  // nothing about quick saving folders, or a browser, anywhere in the Windows app
+  const text = await p.evaluate(() => { document.querySelector('#set-folders-sec').remove(); return [...document.querySelectorAll('#dlg-settings, #help, #dlg-backup, #recent')].map((d) => d.textContent).join(' ').replace(/\s+/g, ' '); });
+  const left = text.match(/.{0,50}(quick sav|(?<!Adobe.{0,18})\bEdge\b|browser|choose Leave).{0,50}/gi) || [];
+  check(text.length > 5000 && !left.length && /new message in your email program/.test(text), 'Settings and Help speak of the Windows app, not of a browser', text.length + ' ' + left.join(' | '));
   const count = (w) => p.evaluate((x) => asked.filter((a) => a === x).length, w);
   const dirty = () => p.evaluate(() => QuickPDF.setTool('rect'));
   await dirty(); const r = await p.locator('.page').first().boundingBox();

@@ -97,7 +97,7 @@ function cloudSegs(it) {
 // remembered Style settings: corner radius for new rounded boxes, size of new ticks / crosses / markers
 const RADIUS_KEY = 'quickpdf.boxRadius.v1', MARK_SIZE_KEY = 'quickpdf.markSize.v1', MARK_KINDS = new Set(['check', 'cross', 'marker']);
 // the browser pdFU runs in, by name in messages: BR starts a sentence ("Your browser"), br is mid-sentence ("your browser")
-const BR = /\bEdg\//.test(navigator.userAgent) ? 'Edge' : /\b(Chrome|Chromium)\//.test(navigator.userAgent) ? 'Chrome' : 'Your browser';
+const BR = window.pdfuShell ? 'pdFU' : /\bEdg\//.test(navigator.userAgent) ? 'Edge' : /\b(Chrome|Chromium)\//.test(navigator.userAgent) ? 'Chrome' : 'Your browser';
 const br = BR === 'Your browser' ? 'your browser' : BR;
 document.querySelectorAll('.bname').forEach((e) => (e.textContent = e.classList.contains('cap') ? BR : br));
 function loadJson(key, dflt) { try { const v = JSON.parse(localStorage.getItem(key)); return v ?? dflt; } catch (e) { return dflt; } }
@@ -159,6 +159,7 @@ const viewer = $('#viewer'), pagesEl = $('#pages');
 // pdFU's own Windows app (windows/ in the repository) shows this same page; there Windows does files, email and the window
 const SHELL = window.pdfuShell || null;
 if (SHELL) document.body.classList.add('shell');
+document.querySelectorAll(SHELL ? '.in-browser' : '.in-app').forEach((e) => e.remove());      // text that is only true in the other one
 
 /* ============================== embedded resources ============================== */
 const resCache = new Map();
@@ -4599,6 +4600,7 @@ async function addFolder(h) {
 }
 // A writable handle for `file` through one of the allowed folders, or null when no folder holds it.
 async function folderHandleFor(file) {
+  if (SHELL) return null;                       // the Windows app needs no allowing
   for (const dir of await loadFolders()) {
     let path = null;
     try { path = await dir.resolve(file); } catch (e) { path = null; }
@@ -4681,17 +4683,31 @@ const SPLASH_FOLDERS_KEY = 'quickpdf.splashFolders.v1';
 const splashPref = () => ({ on: false, off: [], ...loadJson(SPLASH_FOLDERS_KEY, {}) });
 async function splashFolders() {                   // [{ h, i }] to show, i = its place in the folders list
   const pref = splashPref();
-  if (!pref.on) return [];
-  return (await loadFolders()).map((h, i) => ({ h, i })).filter((f) => !pref.off.includes(f.h.name));
+  if (!pref.on && !SHELL) return [];
+  return (await loadFolders()).map((h, i) => ({ h, i })).filter((f) => SHELL || !pref.off.includes(f.h.name));
 }
 async function renderSplashSetting() {
   const pref = splashPref(), folders = await loadFolders().catch(() => []), box = $('#set-splash');
   if (!box) return;
+  if (SHELL) {                                     // the Windows app: any folders you like, just to open files from
+    box.innerHTML = '<div class="set-h">Folders on the start screen</div><div class="set-info">A button for each one, to open a file from it</div>' +
+      folders.map((h, i) => `<div class="sf-row"><span>${eico('folder')}${esc(h.name)}</span><button data-sfx="${i}">Remove</button></div>`).join('') +
+      '<div class="set-row"><button id="sf-add">Add folder…</button></div>';
+    return;
+  }
   if (!folders.length) { box.innerHTML = ''; return; }
   box.innerHTML = `<label class="set-check"><input type="checkbox" id="set-splash-on"${pref.on ? ' checked' : ''}> Show my quick saving folders, to open a file from one</label>` +
     `<div class="set-splash-list${pref.on ? '' : ' off'}">` + folders.map((h) =>
       `<label class="set-check"><input type="checkbox" data-splash="${esc(h.name)}"${pref.off.includes(h.name) ? '' : ' checked'}${pref.on ? '' : ' disabled'}> ${eico('folder')}${esc(h.name)}</label>`).join('') + '</div>';
 }
+$('#set-splash')?.addEventListener('click', async (e) => {
+  const b = e.target.closest('button');
+  if (!b || !SHELL) return;
+  if (b.id === 'sf-add') {
+    try { await addFolder(await window.showDirectoryPicker()); } catch (err) { if (err.name !== 'AbortError') alert('That folder could not be used:\n' + err.message); return; }
+  } else { const l = [...(await loadFolders())]; l.splice(+b.dataset.sfx, 1); await saveFolders(l); }
+  renderSplashSetting(); renderRecent();
+});
 $('#set-splash')?.addEventListener('change', (e) => {
   const pref = splashPref();
   if (e.target.id === 'set-splash-on') pref.on = e.target.checked;
@@ -4737,7 +4753,7 @@ async function renderRecent() {
   box.innerHTML = (list.length ? `<div class="rc-head"><span>Recent files</span><button class="rc-clear" title="Empty this list (the files stay where they are)">Clear</button></div>` +
     list.map((r, i) => `<div class="rc-row" data-rc="${i}" title="Open ${esc(r.name)}"><span class="rc-ico">${eico('page')}</span><span class="rc-name">${esc(r.name.replace(/\.pdf$/i, ''))}</span>` +
       `<span class="rc-when">${agoText(r.time)}</span><button class="rc-x" data-rcx="${i}" title="Take it off this list (the file stays where it is)">×</button></div>`).join('') : '') +
-    (folders.length ? `<div class="rc-head"><span>Open from a quick saving folder</span></div><div class="rc-folders">` +
+    (folders.length ? `<div class="rc-head"><span>${SHELL ? 'Open from a folder' : 'Open from a quick saving folder'}</span></div><div class="rc-folders">` +
       folders.map((f) => `<button class="rc-folder" data-rcf="${f.i}" title="Open a file from ${esc(f.h.name)}">${eico('folder')}${esc(f.h.name)}</button>`).join('') + '</div>' : '');
 }
 $('#recent')?.addEventListener('click', async (e) => {
@@ -4969,7 +4985,7 @@ async function openSettings() {
   $('#set-scripts').checked = scriptsWanted();
   const today = new Date(), ex = (f) => f.replace('yyyy', today.getFullYear()).replace('mmm', MONTH3[today.getMonth()][0].toUpperCase() + MONTH3[today.getMonth()].slice(1))
     .replace('mm', String(today.getMonth() + 1).padStart(2, '0')).replace(/dd|d/, (k) => (k === 'dd' ? String(today.getDate()).padStart(2, '0') : today.getDate()));
-  $('#set-datefmt').innerHTML = `<option value="">Automatic, from ${br}'s language: ${autoDateFmt()}</option>` +
+  $('#set-datefmt').innerHTML = `<option value="">Automatic, from ${SHELL ? 'Windows' : br}'s language: ${autoDateFmt()}</option>` +
     DATE_FORMATS.map((f) => `<option value="${f}">${f}  (today: ${ex(f)})</option>`).join('');
   $('#set-datefmt').value = DATE_FORMATS.includes(loadJson(DATE_FMT_KEY, '')) ? loadJson(DATE_FMT_KEY, '') : '';
   $('#set-keep-leave').checked = !!loadJson(KEEP_ON_LEAVE_KEY, false);
@@ -11222,7 +11238,7 @@ async function restoreBackup(file) {
   try { backupApply(got); }
   catch (e) { alert('Could not restore the backup:\n' + (e.name === 'QuotaExceededError' ? 'this browser\'s storage for pdFU is full. Delete signatures you no longer use, then try again. Nothing was changed.' : e.message || e)); return false; }
   if ($('#dlg-settings').open) { $('#dlg-settings').close(); await openSettings(); }
-  await msgBox({ kind: 'ok', text: `Restored\n\n${what[0].toUpperCase() + what.slice(1)} are back.\n\nQuick saving folders aren't in a backup: add them again in Settings → Saving.` });
+  await msgBox({ kind: 'ok', text: `Restored\n\n${what[0].toUpperCase() + what.slice(1)} are back.${SHELL ? '' : "\n\nQuick saving folders aren't in a backup: add them again in Settings → Saving."}` });
   return true;
 }
 // after a new or changed signature, stamp or preset: a small reminder in the corner, once each time pdFU is opened
