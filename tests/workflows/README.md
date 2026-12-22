@@ -47,7 +47,7 @@ files with independent tools (qpdf through pikepdf, pypdf, pdftotext, pdffonts) 
 ## Running
 
 ```bash
-pip install pikepdf pypdf reportlab pillow
+pip install pikepdf pypdf cryptography reportlab pillow
 python3 tests/workflows/make_fixtures.py
 python3 tests/workflows/make_hostile.py
 python3 tests/workflows/make_autodetect.py   # needs PyMuPDF for the scanned copies

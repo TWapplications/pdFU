@@ -68,7 +68,7 @@ jobs:
           python build.py
       - name: Test tools
         run: |
-          pip install pymupdf pillow numpy pikepdf pypdf reportlab
+          pip install pymupdf pillow numpy pikepdf pypdf cryptography reportlab
           sudo apt-get update -q
           sudo apt-get install -yq poppler-utils fonts-dejavu fonts-liberation fonts-wqy-zenhei fonts-freefont-ttf fonts-noto-color-emoji
           (cd tests/workflows && npm install --no-save --no-package-lock playwright@1.63.0 && npx playwright install --with-deps chromium)
