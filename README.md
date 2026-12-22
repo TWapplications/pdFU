@@ -10,7 +10,7 @@ Tools: text, highlight, box and circle outlines, line, underline, arrow, signatu
 
 Pictures (PNG, JPG, GIF, WebP, BMP) open as PDFs, one page each. OCR reads the words on scanned pages (English, using Tesseract inside the page) and adds them as hidden text, so you can find, select and copy them.
 
-More ▾ → Header & footer adds page numbers, dates or text to every page. More ▾ → Watermark puts DRAFT, COPY, CONFIDENTIAL, your own words or a logo across the pages as see-through ink, and stays editable when the file is reopened. More ▾ → Shrink makes a PDF smaller for email: big scans and photos are saved at less detail (four levels), and the file is packed tightly.
+More ▾ → Header & footer adds page numbers, dates or text to every page. More ▾ → Watermark puts DRAFT, COPY, CONFIDENTIAL, your own words or a logo across the pages as see-through ink, and stays editable when the file is reopened. More ▾ → Compress reduces the file size: big scans and photos are saved at less detail (four levels), and the file is packed tightly.
 
 Form → Find the fields for me turns a blank form into a fillable one: it adds a field at each empty box, table cell, write-on line, typed ____ and ☐ square, names each from the words beside it, and spots dates and signatures. A row of little letter boxes becomes one field with a letter in each. It works on scanned forms too (better after OCR). The fields are ordinary ones, to check and change.
 

@@ -39,7 +39,7 @@ files with independent tools (qpdf through pikepdf, pypdf, pdftotext, pdffonts) 
 | `locked.js` | More → Save a locked copy…: answers and markups become part of the page; no fields, annotations or editable markups left; comments left out; no "Sign here"; the working file unchanged |
 | `saveall.js` | Save all: the button shows with 2+ files changed; Ctrl+Alt+S saves each in turn, leaves unchanged files alone, and comes back to the tab you were on |
 | `share.js` | More ▾ → Share: the PDF with its changes goes to the browser's Share window (a stand-in in the test); hidden where files can't be shared; anything still under a Redact or Whiteout box is asked about every time, and the redacted copy is clean; a slow build gets a one-click Share card; Help finds it |
-| `printsome.js` | More → Print some pages…: the page you're on filled in; 3 or 1-3, 5; a page that isn't there is explained and asked again; only those pages printed |
+| `pagelists.js` | "Only these pages" (2-3, 5) in Header & footer, Watermark, Export and stamps; a page that isn't there; two messages one after another |
 | `themes.js` | Settings → Appearance: Automatic follows Windows and changes with it; Light / Dark stay put and are remembered; light toolbar, dark dialogs, the page stays white |
 | `heavy.js` | Six A1 drawing sheets with 40,000 lines each: open, page through, zoom, 300 markups, find, save (timings) |
 
