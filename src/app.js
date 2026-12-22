@@ -12,7 +12,7 @@
 
 /* ============================== constants ============================== */
 const TOOLS = [            // the toolbar; 'shapes' is the drop-down of SHAPES below
-  ['select', 'Select', 'V'], ['hand', 'Hand', 'H'], ['text', 'Text', 'T'], ['edittext', 'Edit text', 'D'], ['highlight', 'Highlight', ''],
+  ['select', 'Select', 'V'], ['hand', 'Hand', 'H'], ['text', 'Add text', 'T'], ['edittext', 'Edit text', 'D'], ['highlight', 'Highlight', ''],
   ['pen', 'Pen', 'P'], ['shapes', 'Shapes', ''], ['signature', 'Sign', 'S'], ['stamp', 'Stamp', 'C'], ['note', 'Comment', 'O'], ['hide', 'Hide', ''],
 ];
 const HIDES = [                       // the Hide ▾ drop-down: draw a box, or select the words to cover
@@ -32,7 +32,7 @@ const TOOL_TIPS = {
   field: 'Add a form field: click on the page, or drag a box. Click a field to pick it. Esc stops',
   select: 'Select: click an item, drag to move, drag a corner to resize, Del to delete, double-click text to edit',
   hand: 'Hand: drag to scroll the page (middle mouse button works in any tool)',
-  text: 'Text: click where you want to type. Esc or click elsewhere to finish',
+  text: 'Add text: click where you want to type. Esc or click elsewhere to finish',
   edittext: "Edit text: click a line of the PDF's own text to change it (same font and size when possible). Drag an edited line to move it",
   highlight: 'Highlight – Box: drag a see-through box over anything',
   highlightsel: 'Highlight – Select text: drag across words (double-click a word, triple-click a line) and they are highlighted line by line',

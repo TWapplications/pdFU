@@ -113,5 +113,5 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
   const errs = allErrs.filter((e) => !/willReadFrequently|Your name for comments/.test(e));
   check(errs.length === 0, 'no script errors or pop-ups', errs.join(' | ').slice(0, 300));
   console.log(fails.length ? `\n${fails.length} FAILED: ${fails.join('; ')}` : '\nALL PASSED');
-  await b.close();
+  await b.close(); process.exitCode = fails.length ? 1 : 0;
 })().catch((e) => { console.log('CRASH', e); process.exit(1); });

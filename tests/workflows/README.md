@@ -8,12 +8,13 @@ files with independent tools (qpdf through pikepdf, pypdf, pdftotext, pdffonts) 
 | `chain.js` | Password-protected file with a scan → OCR → text box → comment → form fields → insert and reorder pages → bookmark → header & footer → save → check → reopen → fill the fields → shrink → save → check again |
 | `chain_forms.js` | Build a form with calculated totals → fill → save → check → reopen and change a value → move the form page, add a bookmark and comment → save → check the maths still works in a third opening |
 | `chain_edit.js` | Edit existing words → redact a number → save (old words must be gone, not just covered) → save redacted copy → export and copy text (edits in, redacted words out, reading order kept) → export a picture; the redacted copy asks first and its OCR tick box makes the visible words searchable without the covered ones |
-| `hostile.js` | Twelve hostile or broken PDFs (endless loops, memory bomb, pop-up and print floods, attempts to send data out, damaged files). None may freeze pdFU, harm another window, reach the network or open windows |
+| `hostile.js`, `hostile2.js` | Twelve hostile or broken PDFs (endless loops, memory bomb, pop-up and print floods, attempts to send data out, damaged files). None may freeze pdFU, harm another window, reach the network or open windows |
 | `interrupt.js` | Disk full and locked file while saving, disk full while exporting, the window closing mid-save and mid-shrink. Nothing lost or half-written; plain messages |
 | `autodetect.js` | Find the fields for me on four kinds of form (typed ____ and ☐, drawn lines, boxed government-style, Word table), their scans and OCR'd scans: scored against the fields a person would expect. Also Ctrl+Z, no fields on documents that aren't forms, and a row of letter boxes becoming one comb field |
 | `dates.js` | Date fields refuse dates that don't exist (month 13, 30 February) with the form's scripts on and off: the box stays to fix it, the saved PDF keeps the last real date, Esc puts it back, 29 February in a leap year is fine |
 | `loupe.js` | The magnifier keeps up with forms: text typed and boxes ticked under the lens show in it straight away; the mouse wheel scrolls the page with the lens on, and + / − (keys or the pill at the top right) set its power |
 | `checklist.js` | Redact boxes and a normal save (asks first, once per set of boxes; Save redacted copy removes the words), Whiteout's warning, a watermark applied twice, a digitally signed file (signed.pdf), U / Q and the magnifier bar |
+| `chosen.js` | Whatever is chosen (tools, menus, bookmarks, Pages, Make form, Settings, Help) is blue with white words and a white icon, in light and dark |
 | `launch.js` | PDFs opened from Windows one launch at a time: ten become ten tabs in one window with the first showing, one already open shows its own tab, and nothing takes over while a window, Pages or Make form is open |
 | `radius.js` | Corner radius: a small live picture of the box (the picked box's own shape) while the number changes, gone after 2 seconds or a click elsewhere |
 | `stylebar.js` | The Style box with 14 files open, at six widths: there only with a tool or picked item that has a colour, never over the tabs, the page never moves, the current tab stays in view; arrows at each end when the tabs don't fit; round colours with a ring |
@@ -66,7 +67,7 @@ To run them all, a few at a time (this also makes the test files and starts the 
 tests/workflows/run_all.sh
 ```
 
-GitHub runs all of them on every change to main, split over four machines, and only publishes pdFU if they pass.
+GitHub runs all of them on every change to main, split over six machines, and only publishes pdFU if they pass. A change of wording or colours only, with `[wording]` in its commit message, is published after the short set (`quick` in publish.yml); the full set still runs.
 A test that fails is run once more on its own first, because a busy machine can trip a timing.
 
 `QP_URL` sets the address (default `http://127.0.0.1:8125`), `QP_FIXTURES` the test files folder (default

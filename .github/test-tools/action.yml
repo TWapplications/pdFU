@@ -1,0 +1,30 @@
+# What the tests need (fonts, Python packages, the test browser), kept between runs: Ubuntu's download servers are
+# sometimes very slow, and it is the same files every time. The kept copy is renewed each month.
+name: Test tools
+description: Fonts, Python packages and the test browser, from the kept copy when there is one
+runs:
+  using: composite
+  steps:
+    - id: month
+      shell: bash
+      run: echo "v=$(date +%Y-%m)" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@v4
+      with:
+        path: |
+          ~/kept/debs
+          ~/.cache/pip
+          ~/.cache/ms-playwright
+        key: test-tools-1-${{ runner.os }}-${{ steps.month.outputs.v }}
+        restore-keys: test-tools-1-${{ runner.os }}-
+    - shell: bash
+      run: |
+        mkdir -p ~/kept/debs/partial
+        echo "Dir::Cache::archives \"$HOME/kept/debs\";" | sudo tee /etc/apt/apt.conf.d/99kept
+        pip install pymupdf pillow numpy pikepdf pypdf cryptography reportlab
+        sudo apt-get update -q
+        sudo apt-get install -yq poppler-utils fonts-dejavu fonts-liberation fonts-wqy-zenhei fonts-freefont-ttf fonts-noto-color-emoji
+        mkdir -p ~/pw && cd ~/pw && npm install --no-save --no-package-lock playwright@1.63.0
+        npx playwright install-deps chromium
+        timeout 150 npx playwright install chromium || timeout 300 npx playwright install chromium
+        echo "NODE_PATH=$HOME/pw/node_modules" >> "$GITHUB_ENV"
+        sudo rm -rf ~/kept/debs/partial ~/kept/debs/lock; sudo chown -R "$USER" ~/kept

@@ -159,5 +159,5 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
   check(errs.length === 0, 'no script errors', errs.join(' | ').slice(0, 300));
   console.log('dialogs:', JSON.stringify(p.dialogs));
   console.log(fails.length ? `\n${fails.length} FAILED: ${fails.join('; ')}` : '\nALL PASSED');
-  await b.close();
+  await b.close(); process.exitCode = fails.length ? 1 : 0;
 })().catch((e) => { console.log('CRASH', e); process.exit(1); });

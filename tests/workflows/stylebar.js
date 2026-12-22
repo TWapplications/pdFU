@@ -45,10 +45,11 @@ let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' :
     }
     await p.evaluate(() => QuickPDF.setTool('select')); await p.waitForTimeout(150);
     const row = () => p.evaluate(() => { const l = document.querySelector('#tablist'), g = [...document.querySelectorAll('.tab-go')]; return { x: Math.round(l.scrollLeft), end: l.scrollLeft + l.clientWidth >= l.scrollWidth - 1, shown: g.every((b) => b.offsetWidth > 0), off: g.map((b) => b.disabled).join(), fade: l.className }; });
+    const slid = async () => { for (let x = -1, same = 0, i = 0; same < 3 && i < 40; i++) { await p.waitForTimeout(80); const n = await p.$eval('#tablist', (e) => e.scrollLeft); same = n === x ? same + 1 : 0; x = n; } };   // the slide has finished
     if ((await row()).shown) {
-      for (let i = 0; i < 12 && !(await row()).end; i++) { await p.click('.tab-go[data-go="1"]'); await p.waitForTimeout(400); }
+      for (let i = 0; i < 12 && !(await row()).end; i++) { await p.click('.tab-go[data-go="1"]'); await slid(); }
       const far = await row(); await p.keyboard.press('v'); await p.waitForTimeout(150); const stay = await row();
-      for (let i = 0; i < 12 && (await row()).x > 0; i++) { await p.click('.tab-go[data-go="-1"]'); await p.waitForTimeout(400); }
+      for (let i = 0; i < 12 && (await row()).x > 0; i++) { await p.click('.tab-go[data-go="-1"]'); await slid(); }
       const near = await row();
       check(far.end && far.off === 'false,true' && far.fade === 'more-l' && near.x === 0 && near.off === 'true,false' && near.fade === 'more-r', `${w}: the arrows go to both ends, and only the side with more fades`, JSON.stringify([far, near]));
       check(stay.x === far.x, `${w}: looking along the tabs isn't undone`, `${far.x} ${stay.x}`);

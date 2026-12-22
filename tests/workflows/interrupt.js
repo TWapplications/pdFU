@@ -104,5 +104,5 @@ const fakePicker = () => {
     console.log('   offered:', JSON.stringify(names));
   }
   console.log(fails.length ? `\n${fails.length} FAILED: ${fails.join('; ')}` : '\nALL PASSED');
-  await b.close();
+  await b.close(); process.exitCode = fails.length ? 1 : 0;
 })().catch((e) => { console.log('CRASH', e); process.exit(1); });

@@ -99,5 +99,5 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
   const bad = errs.filter((e) => !/Redacted copy saved|dialog: Save redacted copy/.test(e));
   check(bad.length === 0, 'no script errors or unexpected pop-ups', bad.join(' | ').slice(0, 300));
   console.log(fails.length ? `\n${fails.length} FAILED: ${fails.join('; ')}` : '\nALL PASSED');
-  await b.close();
+  await b.close(); process.exitCode = fails.length ? 1 : 0;
 })().catch((e) => { console.log('CRASH', e); process.exit(1); });

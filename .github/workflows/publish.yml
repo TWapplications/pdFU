@@ -18,7 +18,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -31,31 +31,14 @@ jobs:
         run: ./get_libs.sh
       - name: Build
         run: QUICKPDF_VERSION="$(cat VERSION).${{ github.run_number }}" python build.py
-      - name: Saved-output check (saved files match the screen)
-        run: |
-          pip install pymupdf pillow numpy
-          (cd tests/saved-output && npm install --no-save --no-package-lock playwright@1.63.0 && npx playwright install-deps chromium && { timeout 150 npx playwright install chromium || timeout 300 npx playwright install chromium; })
-          NODE_PATH="$PWD/tests/saved-output/node_modules" tests/saved-output/run_all.sh "$PWD/tests/saved-output/out"
-      - name: Keep the check's report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: saved-output-report
-          path: tests/saved-output/out
-          if-no-files-found: ignore
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
 
-  # Every workflow test, split over four machines. pdFU is only published if all of them pass.
-  tests:
+  saved-output:
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -68,14 +51,40 @@ jobs:
         run: |
           ./get_libs.sh
           python build.py
-      - name: Test tools
+      - uses: ./.github/test-tools
+      - name: Saved-output check (saved files match the screen)
+        run: tests/saved-output/run_all.sh "$PWD/tests/saved-output/out"
+      - name: Keep the check's report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: saved-output-report
+          path: tests/saved-output/out
+          if-no-files-found: ignore
+
+  # Every workflow test, split over six machines. pdFU is only published if all of them pass.
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Download libraries and build
         run: |
-          pip install pymupdf pillow numpy pikepdf pypdf cryptography reportlab
-          sudo apt-get update -q
-          sudo apt-get install -yq poppler-utils fonts-dejavu fonts-liberation fonts-wqy-zenhei fonts-freefont-ttf fonts-noto-color-emoji
-          (cd tests/workflows && npm install --no-save --no-package-lock playwright@1.63.0 && npx playwright install-deps chromium && { timeout 150 npx playwright install chromium || timeout 300 npx playwright install chromium; })
-      - name: Workflow tests, part ${{ matrix.part }} of 4
-        run: tests/workflows/run_all.sh ${{ matrix.part }}/4
+          ./get_libs.sh
+          python build.py
+      - uses: ./.github/test-tools
+      - name: Workflow tests, part ${{ matrix.part }} of 6
+        run: tests/workflows/run_all.sh ${{ matrix.part }}/6
       - name: Keep the logs
         if: failure()
         uses: actions/upload-artifact@v4
@@ -84,9 +93,42 @@ jobs:
           path: tests/workflows/out/logs
           if-no-files-found: ignore
 
+  # The short route, for a commit that only changes wording or colours and says [wording]: these few tests, then
+  # publish. The full set above still runs, and a failure there still shows.
+  quick:
+    if: contains(github.event.head_commit.message, '[wording]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Download libraries and build
+        run: |
+          ./get_libs.sh
+          python build.py
+      - uses: ./.github/test-tools
+      - name: Short set of tests
+        run: ONLY="chosen help tabs themes pagebar saveall" tests/workflows/run_all.sh
+
   deploy:
-    if: github.ref == 'refs/heads/main'
-    needs: [build, tests]
+    if: github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[wording]')
+    needs: [build, saved-output, tests]
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+
+  deploy-wording:
+    if: github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[wording]')
+    needs: [build, quick]
     runs-on: ubuntu-latest
     environment:
       name: github-pages

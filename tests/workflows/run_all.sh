@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs every workflow test on the built pdFU (site/), a few at a time. A test that fails is run once more on its
 # own, because a busy machine can trip a timing; failing twice is a failure. Exit code 0 = all good.
-# Usage: tests/workflows/run_all.sh [SHARD/SHARDS]    e.g. 2/4 runs the second quarter (used on GitHub)
+# Usage: tests/workflows/run_all.sh [SHARD/SHARDS]    e.g. 2/6 runs the second sixth (used on GitHub)
+#        ONLY="help tabs" tests/workflows/run_all.sh  runs just those
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; root="$(cd "$here/../.." && pwd)"
 shard="${1:-1/1}"; k="${shard%/*}"; n="${shard#*/}"
@@ -20,8 +21,9 @@ one() {
 }
 export -f one
 # the long ones first and dealt out in turn, so the shards take about the same time
-long="hostile autodetect chain ocrseparators ocrtables interrupt heavy checklist redactsharp"
+long="hostile hostile2 stylebar autodetect interrupt chain checklist ocrseparators ocrtables chain_forms tabs heavy redactsharp"
 all="$long $(cd "$here" && ls *.js | sed 's/\.js$//' | grep -vxF -e qpmsg -e profile $(printf -- '-e %s ' $long))"
+[ -z "${ONLY:-}" ] || all="$ONLY"
 mine=$(echo $all | tr ' ' '\n' | awk -v k="$k" -v n="$n" '(NR - 1) % n == k - 1')
 echo "$mine" | xargs -P "$jobs" -I{} bash -c 'one {} || touch "$LOGS/{}.failed"'
 bad=0

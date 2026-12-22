@@ -24,7 +24,8 @@ const withTimeout = (pr, ms) => Promise.race([pr, new Promise((ok) => setTimeout
 
 (async () => {
   const b = await chromium.launch();
-  for (const [file, what] of FILES) {
+  // in two halves that can run side by side: this one, and hostile2.js
+  for (const [file, what] of FILES.filter((f, i) => only || i % 2 === +(process.env.HALF || 0))) {
     console.log(`== ${file}: ${what}`);
     const ctx = await b.newContext({ viewport: { width: 1366, height: 900 } });
     const net = [], popups = [];
@@ -87,5 +88,5 @@ const withTimeout = (pr, ms) => Promise.race([pr, new Promise((ok) => setTimeout
   }
   console.log(fails.length ? `\n${fails.length} FAILED: ${fails.join('; ')}` : '\nALL PASSED');
   await withTimeout(b.close(), 5000);
-  process.exit(0);
+  process.exit(fails.length ? 1 : 0);
 })().catch((e) => { console.log('CRASH', e); process.exit(1); });
