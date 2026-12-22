@@ -1,7 +1,7 @@
 // OCR in tables: the sides of short cells are not read as [ | or 1 ("148.00" must not come out as "1148.00"), letters
 // that nearly fill their cell are not painted out with them, and real [ ] and | in the text stay.
 // The fixture's pages: separate boxed rows, thick borders, big text and small text filling the cells, a tilted scan,
-// and a page with real brackets and bars.
+// a page with real brackets and bars, and one with weights: lb looks like Ib to the reader.
 const { chromium } = require('playwright');
 const BASE = process.env.QP_URL || 'http://127.0.0.1:8125';
 const SP = process.env.QP_FIXTURES || __dirname + '/fixtures/';
@@ -12,7 +12,7 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
   p.on('pageerror', (e) => errs.push(e.message));
   await require('./qpmsg')(p);
   await p.goto(BASE + '/'); await p.waitForFunction(() => window.QuickPDF);
-  await p.setInputFiles('#file-input', SP + 'ocr_tables.pdf'); await p.waitForFunction(() => QuickPDF.S.pages.length === 6 && QuickPDF.S.pages[0]?.base); await p.waitForTimeout(800);
+  await p.setInputFiles('#file-input', SP + 'ocr_tables.pdf'); await p.waitForFunction(() => QuickPDF.S.pages.length === 7 && QuickPDF.S.pages[0]?.base); await p.waitForTimeout(800);
   await p.click('#b-ocr'); await p.waitForTimeout(500); await p.check('#dlg-ocr input[value="all"]'); await p.click('#ocr-ok');
   await p.waitForFunction(() => !document.querySelector('#dlg-ocr').open, null, { timeout: 240000 }); await p.waitForTimeout(1200);
   const pages = await p.evaluate(async () => Promise.all(QuickPDF.S.pages.map(async (g) => (await g.proxy.getTextContent()).items.map((i) => i.str + (i.hasEOL ? '\n' : ' ')).join(''))));
@@ -28,6 +28,9 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
   const real = pages[5];
   check(/\[4\]/.test(real) && /\[see drawing A-12\]/.test(real) && /\[0, 10\]/.test(real), 'real brackets in the text stay');
   check(/LOT \| HEAT \| GRADE/.test(real), 'real | between words stay');
+  const lb = pages[6];
+  check(/40 lb and motor 12\.5 lbs/.test(lb) && /1,250 lb/.test(lb) && /90 lb\/ft/.test(lb) && /35 ft-lb/.test(lb) && /18 in-lb/.test(lb), 'weights and torques read lb, not Ib', lb.split('\n').slice(0, 3).join(' / '));
+  check(/Section 1b and note 1b/.test(lb) && /Ibsen/.test(lb), '"Section 1b" and "Ibsen" are left alone');
   check(!errs.length, 'no page errors', errs.join(' | '));
   await b.close();
   console.log(fails.length ? 'FAILED: ' + fails.join('; ') : 'ALL PASSED');

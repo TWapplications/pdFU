@@ -6441,13 +6441,24 @@ function ocrSeparator(w, l) {
   const gl = w.x - L.x - L.w, gr = R.x - w.x - w.w;
   return h >= med * 0.5 && h <= med * 1.6 && gl >= 0 && gr >= 0 && gl <= med && gr <= med;
 }
+// "lb" and "Ib" look the same in most fonts, and the reader nearly always picks Ib (or 1b). It's pounds where a
+// weight would be: just after a number ("40 lb", "12.5 lbs", "40lb", "90 lb/ft") or in ft-lb and in-lb.
+function ocrPounds(l) {
+  const number = (v) => /^[~<>±$(]*\d[\d,./-]*$/.test(v.t);
+  l.words.forEach((w, k) => {
+    const p = l.words[k - 1];
+    if (p && number(p) && w.x - p.x - p.w < Math.max(p.h, w.h)) w.t = w.t.replace(/^[I1|]b(?=s?(?:$|[.,;:)/-]))/, 'lb');
+    w.t = w.t.replace(/(\d)Ib(?=s?(?:$|[.,;:)/-]))/, '$1lb').replace(/\b(ft|in)([-.\u00b7])[I1|]b(?=s?(?:$|[.,;:)/-]))/i, '$1$2lb');
+  });
+  return l;
+}
 function ocrKeep(lines) {                   // without dust, and without short bits the reader doubts
   return lines.map((l) => ({ ...l, words: l.words.filter((w) => {
     const { t, conf } = w;
     const specks = (!/[\p{L}\p{N}&]/u.test(t) && !ocrSeparator(w, l)) || (t.length === 1 && /\p{L}/u.test(t) && !/[aAI]/.test(t) && conf < 50);   // dust and lines read as | : i
     const unsure = conf < 20 && [...t.matchAll(/[\p{L}\p{N}]/gu)].length < 3;     // a doubtful real word still helps Find: keep it
     return !specks && !unsure;
-  }) })).filter((l) => l.words.length);
+  }) })).filter((l) => l.words.length).map(ocrPounds);
 }
 function ocrScore(lines) {                  // letters read with confidence: how well a way up worked
   let good = 0, all = 0, sum = 0;
