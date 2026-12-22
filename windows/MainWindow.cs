@@ -1,0 +1,234 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+namespace PdFU {
+    // pdFU's window: the same pdFU as on the web, filling all of it (title bar included), with Windows doing files and email.
+    class MainWindow : Form {
+        const string Home = "https://twapplications.github.io/pdFU/";
+        readonly string page;                                 // pdFU's address; the tests use a copy on this computer
+        readonly WebView2 web = new WebView2 { Dock = DockStyle.Fill };
+        readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+        readonly List<string> waiting = new List<string>();   // files for pdFU, until it is ready for them
+        readonly Timer together = new Timer { Interval = 200 };
+        readonly Timer noAnswer = new Timer { Interval = 4000 };
+        bool ready, mayClose, asked;
+
+        public MainWindow(List<string> files) {
+            var test = Environment.GetEnvironmentVariable("PDFU_TEST_PAGE");
+            page = test != null && test.StartsWith("http://127.0.0.1:") ? test : Home;
+            Text = "pdFU"; Icon = Icon.ExtractAssociatedIcon(Setup.Exe);
+            MinimumSize = new Size(480, 360); StartPosition = FormStartPosition.Manual;
+            waiting.AddRange(files);
+            Recall();
+            Controls.Add(web);
+            together.Tick += (s, e) => { together.Stop(); Hand(); };
+            noAnswer.Tick += (s, e) => { noAnswer.Stop(); if (asked) Unanswered(); };
+            Shown += async (s, e) => { try { await Begin(); } catch (Exception x) { Trouble(x); } };
+        }
+
+        async Task Begin() {
+            var o = new CoreWebView2EnvironmentOptions { AreBrowserExtensionsEnabled = false };
+            if (page != Home) o.AdditionalBrowserArguments = "--remote-debugging-port=9333";      // the tests look inside
+            var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Program.Data, "Web"), o);
+            await web.EnsureCoreWebView2Async(env);
+            var w = web.CoreWebView2; var s = w.Settings;
+            s.IsNonClientRegionSupportEnabled = true;          // the page's title bar drags the window; its buttons are real ones
+            s.IsStatusBarEnabled = false; s.IsSwipeNavigationEnabled = false;
+            s.IsGeneralAutofillEnabled = false; s.IsPasswordAutosaveEnabled = false;
+            s.AreDevToolsEnabled = page != Home; s.AreHostObjectsAllowed = false;
+            w.WebMessageReceived += Asked;
+            w.PermissionRequested += (x, e) => {
+                bool ours = Ours(e.Uri) && (e.PermissionKind == CoreWebView2PermissionKind.FileReadWrite || e.PermissionKind == CoreWebView2PermissionKind.ClipboardRead);
+                e.State = ours ? CoreWebView2PermissionState.Allow : CoreWebView2PermissionState.Deny; e.Handled = true;
+            };
+            w.NewWindowRequested += (x, e) => { e.Handled = true; Outside(e.Uri); };
+            w.NavigationStarting += (x, e) => { if (!Ours(e.Uri)) { e.Cancel = true; Outside(e.Uri); } else ready = false; };
+            w.WindowCloseRequested += (x, e) => { mayClose = true; Close(); };
+            w.ProcessFailed += (x, e) => { if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited) w.Reload(); };   // pdFU then offers the unsaved work back
+            w.DocumentTitleChanged += (x, e) => Text = string.IsNullOrEmpty(w.DocumentTitle) ? "pdFU" : w.DocumentTitle;
+            using (var r = new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("bridge.js")))
+                await w.AddScriptToExecuteOnDocumentCreatedAsync(r.ReadToEnd());
+            w.Navigate(page);
+            web.Focus();
+            if (!Native.FromStore() && Environment.GetEnvironmentVariable("PDFU_TEST_PAGE") == null) FirstTime();
+        }
+
+        bool Ours(string uri) => uri != null && uri.StartsWith(page, StringComparison.Ordinal);
+        static void Outside(string uri) {                      // a link in a document: in the person's own browser
+            if (Uri.TryCreate(uri, UriKind.Absolute, out Uri u) && (u.Scheme == "https" || u.Scheme == "http" || u.Scheme == "mailto"))
+                try { Process.Start(new ProcessStartInfo(u.AbsoluteUri) { UseShellExecute = true }); } catch (Exception) { }
+        }
+
+        void Trouble(Exception x) {
+            if (x is WebView2RuntimeNotFoundException) {
+                if (MessageBox.Show(this, "pdFU needs Microsoft Edge WebView2, a free part of Windows that is missing on this computer.\n\nOpen Microsoft's download page?", "pdFU", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
+                    Outside("https://go.microsoft.com/fwlink/p/?LinkId=2124703");
+            } else MessageBox.Show(this, "pdFU could not start:\n" + x.Message, "pdFU", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            mayClose = true; Close();
+        }
+
+        void FirstTime() {                                      // the test copy only
+            if (Setup.Registered) return;
+            if (MessageBox.Show(this, "This is a test copy of pdFU.\n\nLet it open your PDFs? Windows' settings will open next: choose pdFU for .pdf there.\n\n(Keep this folder where it is: Windows looks for pdFU here.)",
+                "pdFU", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes) { Setup.Register(); Setup.ChooseDefault(); }
+        }
+
+        /* ---------- files from Windows ---------- */
+        public void Arrived(List<string> files) {               // from another start of pdFU (any thread)
+            try {
+                BeginInvoke((Action)(() => {
+                    waiting.AddRange(files);
+                    if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+                    Activate(); Native.SetForegroundWindow(Handle);
+                    together.Stop(); together.Start();           // the files selected together arrive moments apart
+                }));
+            } catch (InvalidOperationException) { lock (waiting) waiting.AddRange(files); }     // the window isn't there yet
+        }
+        void Hand() {
+            if (!ready || waiting.Count == 0) return;
+            var h = waiting.Distinct(StringComparer.OrdinalIgnoreCase).Select((f) => Handle_(f, false)).ToList();
+            waiting.Clear();
+            Tell(new { @event = "files" }, h);
+        }
+        object Handle_(string path, bool folder) {
+            var env = web.CoreWebView2.Environment; var rw = CoreWebView2FileSystemHandlePermission.ReadWrite;
+            return folder ? env.CreateWebFileSystemDirectoryHandle(path, rw) : env.CreateWebFileSystemFileHandle(path, rw);
+        }
+        void Tell(object what, List<object> handles = null) {
+            if (handles == null || handles.Count == 0) web.CoreWebView2.PostWebMessageAsJson(json.Serialize(what));
+            else web.CoreWebView2.PostWebMessageAsJson(json.Serialize(what), handles);
+        }
+
+        /* ---------- what pdFU asks for ---------- */
+        async void Asked(object sender, CoreWebView2WebMessageReceivedEventArgs e) {
+            if (!Ours(e.Source)) return;
+            var m = json.Deserialize<Dictionary<string, object>>(e.WebMessageAsJson);
+            string S(string k) => m.TryGetValue(k, out object v) ? v as string : null;
+            bool B(string k) => m.TryGetValue(k, out object v) && v is bool b && b;
+            object id = m.TryGetValue("id", out object n) ? n : null;
+            var paths = e.AdditionalObjects?.OfType<CoreWebView2FileSystemHandle>().Select((h) => h.Path).ToList() ?? new List<string>();
+            var at = paths.FirstOrDefault();
+            await Task.Yield();                                  // a window opened from inside the message would hold pdFU up
+            try {
+                switch (S("what")) {
+                    case "ready": ready = true; asked = false; Hand(); break;
+                    case "open": Answer(id, Pick.Open(Handle, B("multiple"), Kinds(m), at)); break;
+                    case "folder": { var f = Pick.Folder(Handle, at); Answer(id, f == null ? null : new List<string> { f }, true); break; }
+                    case "save": {
+                        var f = Pick.Save(Handle, S("name"), Kinds(m), at);
+                        if (f != null && !File.Exists(f)) File.WriteAllBytes(f, new byte[0]);     // as a browser does: the file is there, then filled
+                        Answer(id, f == null ? null : new List<string> { f }); break;
+                    }
+                    case "grant": Tell(new { id }, paths.Select((p) => Handle_(p, Directory.Exists(p))).ToList()); break;
+                    case "mailfile": Answer(id, new List<string> { Mail.NewFile(S("name") ?? "document.pdf") }); break;
+                    case "mail": {
+                        if (at == null || !Mail.Ours(at)) throw new InvalidOperationException("no file");
+                        int r = await Mail.Send(Handle, at, S("subject") ?? ""); Tell(new { id, result = r }); break;
+                    }
+                    case "colour": Colour(S("bar"), B("dark")); Tell(new { id }); break;
+                    case "closing": noAnswer.Stop(); break;       // pdFU is asking about unsaved work
+                    case "stay": noAnswer.Stop(); asked = false; break;
+                    case "minimize": WindowState = FormWindowState.Minimized; break;
+                    case "maximize": WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized; break;
+                    case "x": Close(); break;                     // as the X does: pdFU is asked first
+                    case "close": mayClose = true; Close(); break;
+                }
+            } catch (Exception x) when (id != null) {
+                Tell(new { id, error = x is UnauthorizedAccessException ? "NoModificationAllowedError" : "UnknownError", message = x.Message });
+            }
+        }
+        void Answer(object id, List<string> paths, bool folder = false) {
+            if (paths == null || paths.Count == 0) Tell(new { id, error = "AbortError", message = "cancelled" });
+            else Tell(new { id }, paths.Select((p) => Handle_(p, folder)).ToList());
+        }
+        static List<Pick.Kind> Kinds(Dictionary<string, object> m) => (m.TryGetValue("types", out object t) ? t as IEnumerable : null)?.OfType<Dictionary<string, object>>()
+            .Select((k) => new Pick.Kind { Name = k["name"] as string, Ext = ((IEnumerable)k["ext"]).OfType<string>().Where((x) => x.StartsWith(".") && x.Skip(1).All(char.IsLetterOrDigit)).ToArray() })
+            .Where((k) => k.Ext.Length > 0).ToList() ?? new List<Pick.Kind>();
+
+        /* ---------- closing ---------- */
+        protected override void OnFormClosing(FormClosingEventArgs e) {
+            // pdFU asks about unsaved work itself. When Windows is shutting down there is no time: the work is kept and offered back
+            if (!mayClose && ready && e.CloseReason == CloseReason.UserClosing) {
+                e.Cancel = true;
+                if (!asked) { asked = true; noAnswer.Start(); Tell(new { @event = "closing" }); }
+                return;
+            }
+            Remember();
+            base.OnFormClosing(e);
+        }
+        void Unanswered() {
+            asked = false;
+            if (MessageBox.Show(this, "pdFU isn't answering. Close it anyway?\n\nUnsaved work is offered back next time.", "pdFU", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes) { mayClose = true; Close(); }
+        }
+
+        /* ---------- the window: no strip of its own, pdFU draws the title bar ---------- */
+        int Strip => Math.Max(3, 4 * DeviceDpi / 96);
+        protected override void OnHandleCreated(EventArgs e) {
+            base.OnHandleCreated(e);
+            var m = new Native.MARGINS { Top = 1 }; Native.DwmExtendFrameIntoClientArea(Handle, ref m);      // keeps the shadow and round corners
+            Native.SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0, 0x1 | 0x2 | 0x4 | 0x20);
+            Edge();
+        }
+        void Edge() => Padding = new Padding(0, WindowState == FormWindowState.Maximized ? 0 : Strip, 0, 0);       // a thin edge at the top to resize by
+        protected override void OnResize(EventArgs e) { Edge(); base.OnResize(e); }
+        protected override void WndProc(ref Message m) {
+            if (m.Msg == Native.WM_NCCALCSIZE && m.WParam != IntPtr.Zero) {
+                var had = (Native.RECT)System.Runtime.InteropServices.Marshal.PtrToStructure(m.LParam, typeof(Native.RECT));
+                base.WndProc(ref m);
+                var r = (Native.RECT)System.Runtime.InteropServices.Marshal.PtrToStructure(m.LParam, typeof(Native.RECT));
+                uint dpi = (uint)DeviceDpi;
+                r.Top = had.Top + (Zoomed ? Native.GetSystemMetricsForDpi(33, dpi) + Native.GetSystemMetricsForDpi(92, dpi) : 0);
+                System.Runtime.InteropServices.Marshal.StructureToPtr(r, m.LParam, false);
+                m.Result = IntPtr.Zero;
+                return;
+            }
+            if (m.Msg == Native.WM_NCHITTEST) {
+                base.WndProc(ref m);
+                if ((int)m.Result == 1 && !Zoomed) {              // HTCLIENT: only the thin edge at the top is ours
+                    long l = m.LParam.ToInt64(); var p = PointToClient(new Point((short)(l & 0xffff), (short)((l >> 16) & 0xffff)));
+                    if (p.Y < Strip) m.Result = (IntPtr)(p.X < Strip * 3 ? Native.HTTOPLEFT : p.X > ClientSize.Width - Strip * 3 ? Native.HTTOPRIGHT : Native.HTTOP);
+                }
+                return;
+            }
+            base.WndProc(ref m);
+        }
+        bool Zoomed => IsHandleCreated && IsZoomed(Handle);
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool IsZoomed(IntPtr w);
+
+        /* ---------- size, place and colour, as you left them ---------- */
+        static string Note => Path.Combine(Program.Data, "window.json");
+        void Colour(string bar, bool dark) {
+            try { BackColor = ColorTranslator.FromHtml(bar); } catch (Exception) { return; }
+            web.DefaultBackgroundColor = BackColor;
+            int on = dark ? 1 : 0; Native.DwmSetWindowAttribute(Handle, 20, ref on, 4);
+        }
+        void Recall() {
+            var area = Screen.PrimaryScreen.WorkingArea;
+            Bounds = new Rectangle(area.X + area.Width / 12, area.Y + area.Height / 16, area.Width * 5 / 6, area.Height * 7 / 8);
+            BackColor = ColorTranslator.FromHtml("#23272e");
+            try {
+                var d = json.Deserialize<Dictionary<string, object>>(File.ReadAllText(Note));
+                var b = new Rectangle((int)d["x"], (int)d["y"], (int)d["w"], (int)d["h"]);
+                if (b.Width > 200 && b.Height > 150 && Screen.AllScreens.Any((s) => { var i = Rectangle.Intersect(s.WorkingArea, b); return i.Width > 100 && i.Height > 50; })) Bounds = b;
+                BackColor = ColorTranslator.FromHtml((string)d["colour"]);
+                if ((bool)d["max"]) WindowState = FormWindowState.Maximized;
+            } catch (Exception) { /* the first time */ }
+            web.DefaultBackgroundColor = BackColor;
+        }
+        void Remember() {
+            var b = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+            try { Directory.CreateDirectory(Program.Data); File.WriteAllText(Note, json.Serialize(new { x = b.X, y = b.Y, w = b.Width, h = b.Height, max = WindowState == FormWindowState.Maximized, colour = ColorTranslator.ToHtml(BackColor) })); } catch (Exception) { }
+        }
+    }
+}

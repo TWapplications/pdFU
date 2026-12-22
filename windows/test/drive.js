@@ -1,0 +1,67 @@
+// Looks inside the running pdFU.exe (see run.ps1)
+const { chromium } = require('playwright'); const fs = require('fs'), path = require('path');
+const { PDFU_FOLDER: F, PDFU_DESK: D, PDFU_OUT: O } = process.env, step = process.argv[2];
+let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${n}${d ? '  [' + d + ']' : ''}`); if (!ok) fails++; };
+const sl = (t) => new Promise((r) => setTimeout(r, t));
+(async () => {
+  let b, why = ''; for (let i = 0; i < 40 && !b; i++) { b = await chromium.connectOverCDP('http://127.0.0.1:9333').catch((e) => { why = e.message; return null; }); if (!b) await sl(500); }
+  if (!b) { console.log('FAIL pdFU could not be reached: ' + why.slice(0, 600)); process.exit(1); }
+  let p; for (let i = 0; i < 40 && !p; i++) { p = b.contexts().flatMap((c) => c.pages()).find((q) => q.url().startsWith('http://127.0.0.1:8125')); if (!p) await sl(300); }
+  await p.waitForFunction(() => window.QuickPDF && window.pdfuShell, null, { timeout: 30000 });
+  const tabs = () => p.evaluate(() => [...document.querySelectorAll('.tab')].map((t) => t.textContent.replace(/[×✓•]/g, '').trim()).sort().join(', '));
+  const has = async (n) => { await p.waitForFunction((k) => document.querySelectorAll('.tab').length >= k && !!QuickPDF.S.pdf, n, { timeout: 20000 }).catch(() => {}); await sl(800); return tabs(); };
+  const draw = async () => {
+    await p.evaluate(() => QuickPDF.setTool('rect')); const r = await p.locator('.page').first().boundingBox();
+    await p.mouse.move(r.x + 80, r.y + 90); await p.mouse.down(); await p.mouse.move(r.x + 220, r.y + 200, { steps: 4 }); await p.mouse.up(); await sl(300);
+  };
+  const saves = async (file, what) => {
+    const before = fs.statSync(file).size; await draw(); await p.keyboard.press('Control+s');
+    await p.waitForFunction(() => !QuickPDF.S.dirty, null, { timeout: 8000 }).catch(() => {}); await sl(300);
+    const asked = await p.evaluate(() => document.querySelector('dialog[open]')?.id || '');
+    check(fs.statSync(file).size !== before && !asked, what, `${before} → ${fs.statSync(file).size} bytes ${asked}`);
+  };
+  if (step === 'closed') {
+    const t = await has(3); check(/PO 1.*PO 2.*PO 3/.test(t), 'pdFU closed, 3 files selected, Enter: 3 tabs', t);
+    const name = await p.evaluate(() => QuickPDF.S.fileName); await saves(path.join(F, name), 'Ctrl+S saves to a Desktop folder with nothing asked');
+    const u = await p.evaluate(() => ({ undo: !!document.querySelector('#titlebar #b-undo'), win: document.querySelector('#tb-win').offsetWidth, w: innerWidth, h: innerHeight, mail: !document.querySelector('#mm-email').hidden, share: !document.querySelector('#mm-share').hidden, region: getComputedStyle(document.querySelector('.w-max')).getPropertyValue('app-region') }));
+    check(u.undo && u.win > 100 && u.mail, 'title bar and Email are there', JSON.stringify(u));
+    // email: the copy Windows would attach
+    const m = await p.evaluate(async () => { const h = (await pdfuShell.call('mailfile', { name: 'PO: 1?.pdf' })).handles[0]; const w = await h.createWritable(); await w.write('%PDF test'); await w.close(); return h.name; });
+    const mails = path.join(process.env.PDFU_TEST_DATA, 'Mail'), at = path.join(mails, fs.readdirSync(mails)[0], m);
+    check(m === 'PO_ 1_.pdf' && fs.readFileSync(at, 'utf8') === '%PDF test', 'the copy for an email can be written', m);
+    // the window buttons, pressed as a person does (run.ps1 looks at the window)
+    const g = await p.evaluate(() => { const r = document.querySelector('.w-max').getBoundingClientRect(); return { x: screenX + (outerWidth - innerWidth) / 2 + r.x + 23, y: screenY + r.y + 15, dpr: devicePixelRatio }; }); console.log('max button', JSON.stringify(g));
+  } else if (step === 'open') {
+    const t = await has(4); check(/PO 1.*PO 2.*PO 3.*PO 4/.test(t) && t.split(',').length === 4, 'pdFU open, 2 more (one of them already open): 4 tabs', t);
+  } else if (step === 'desktop') {
+    const t = await has(5); check(/On the Desktop/.test(t), 'a file right on the Desktop opens', t);
+    await p.waitForFunction(() => /On the Desktop/.test(QuickPDF.S.fileName), null, { timeout: 8000 }).catch(() => {});
+    await saves(path.join(D, 'On the Desktop.pdf'), 'and saves with nothing asked');
+  } else if (step === 'windows') {                     // Windows' own Save and Open windows, in Documents
+    const docs = process.env.PDFU_DOCS, as = path.join(docs, 'Saved as.pdf'), other = path.join(docs, 'In Documents.pdf');
+    const type = (t) => { const r = require('child_process').spawnSync('powershell', ['-NoProfile', '-Command', `Start-Sleep 2; Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.SendKeys]::SendWait('${t}{ENTER}')`]); if (r.status) console.log(String(r.stderr)); };
+    fs.copyFileSync(path.join(F, 'PO 3.pdf'), other);
+    await p.click('#b-saveas'); await sl(1500);
+    const d = await p.evaluate(() => document.querySelector('dialog[open]')?.id || ''); if (d) console.log('dialog', d);
+    type(as); await sl(2500);
+    check(fs.existsSync(as) && fs.statSync(as).size > 1000, 'Save as, in Documents', fs.existsSync(as) ? `${fs.statSync(as).size} bytes` : 'not there');
+    const n = await p.evaluate(() => document.querySelectorAll('.tab').length);
+    p.click('#tab-add').catch(() => {}); await sl(1000); type(other); const t = await has(n + 1); check(/In Documents/.test(t), 'Open, from Documents', t);
+    await p.waitForFunction(() => /In Documents/.test(QuickPDF.S.fileName), null, { timeout: 8000 }).catch(() => {});
+    await saves(other, 'and saves in Documents with nothing asked');
+    await draw();                                       // unsaved, for the X
+  } else if (step === 'unsaved') {
+    const q = await p.evaluate(() => (document.querySelector('#dlg-msg[open]')?.innerText || '').replace(/\s+/g, ' '));
+    check(/not saved/.test(q), 'the X with unsaved work: it asks', q);
+    await p.click('#dlg-msg button:has-text("Stay")').catch(() => {}); await sl(4500);        // past "isn't answering"
+    await p.keyboard.press('Control+s'); await sl(1500); check(!(await p.evaluate(() => QuickPDF.S.dirty)), 'Stay stays, and it can be saved');
+  } else {
+    await sl(1500); await p.waitForSelector('.rc-row', { timeout: 10000 }).catch(() => {});
+    const n = await p.evaluate(() => document.querySelectorAll('.rc-row').length); check(n >= 1, 'recent files are remembered', String(n));
+    await p.click('.rc-row >> nth=0').catch(() => {}); const t = await has(1); check(!!t, 'a recent file opens with nothing asked', t);
+    const name = await p.evaluate(() => QuickPDF.S.fileName).catch(() => ''); const f = [path.join(D, name || '-'), path.join(F, name || '-'), path.join(process.env.PDFU_DOCS, name || '-')].find((x) => fs.existsSync(x));
+    if (f) await saves(f, 'and saves with nothing asked'); else check(false, 'found the recent file', name);
+  }
+  await p.screenshot({ path: path.join(O, step + '-page.png') }).catch(() => {});
+  process.exit(fails ? 1 : 0);
+})().catch((e) => { console.log('FAIL', e.message); process.exit(1); });

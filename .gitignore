@@ -3,3 +3,8 @@ dist/
 site/
 __pycache__/
 node_modules/
+
+# the Windows shell
+windows/bin/
+windows/obj/
+windows/test/out/
