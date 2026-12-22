@@ -4465,7 +4465,7 @@ $('#folder-list').onclick = async (e) => {
   list.splice(+b.dataset.i, 1);
   await saveFolders(list); renderFolderList();
 };
-// the browser's own name in the Quick saving dialog (the Desktop rule is the same in Edge and Chrome)
+// the browser's own name in the Quick saving dialog (the rule on Windows' own folders is the same in Edge and Chrome)
 let foldersResolve = null;
 const FOLDERS_NEVER_KEY = 'quickpdf-folders-never';      // "Don't offer quick saving when I save"
 function openFoldersDialog(fromSave = false) {
