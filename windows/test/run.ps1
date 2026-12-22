@@ -40,25 +40,14 @@ function Enter-Files($names) {                      # what Explorer does for Ent
   $items.InvokeVerbEx('open')
 }
 # choose pdFU for PDFs the way a person does: open one, click pdFU, click Always
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 Add-Type @'
 using System.Runtime.InteropServices;
 public static class Mouse { [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, uint d, System.UIntPtr e);
   public static void Click(double x, double y) { SetCursorPos((int)x, (int)y); System.Threading.Thread.Sleep(150); mouse_event(2, 0, 0, 0, System.UIntPtr.Zero); System.Threading.Thread.Sleep(60); mouse_event(4, 0, 0, 0, System.UIntPtr.Zero); } }
 '@
-function Click-Name($name) {
-  $c = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty), $name
-  for ($t = 0; $t -lt 20; $t++) {
-    foreach ($w in [Windows.Automation.AutomationElement]::RootElement.FindAll('Children', [Windows.Automation.Condition]::TrueCondition)) {
-      if ($w.Current.ClassName -match 'Console|Progman|Shell_TrayWnd|CASCADIA') { continue }
-      $f = $w.FindFirst('Descendants', $c); if ($f) { $r = $f.Current.BoundingRectangle; if ($r.Width -gt 0) { [Mouse]::Click($r.X + $r.Width / 2, $r.Y + $r.Height / 2); "clicked $name"; return } }
-    }
-    Start-Sleep -Milliseconds 500
-  }
-  "FAIL no $name to click"
-}
 Enter-Files @('PO 1.pdf'); Start-Sleep 3
-Click-Name 'pdFU'; Start-Sleep 1; Click-Name 'Always'; Start-Sleep 6
+# Windows' own window for this, on this machine's 1024x768 screen (it keeps its button names from scripts)
+[Mouse]::Click(400, 297); Start-Sleep 1; Shot 'choosing'; [Mouse]::Click(411, 666); Start-Sleep 6
 Shot 'chosen'
 Get-Process pdFU -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
 $sb = New-Object Text.StringBuilder 600; [uint32]$n = 600
