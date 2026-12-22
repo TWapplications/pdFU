@@ -4718,11 +4718,15 @@ $('#recent')?.addEventListener('click', async (e) => {
   if (!row) return;
   const list = await recentList(), r = list[+row.dataset.rc];
   if (!r) return;
+  let h = r.handle;
   try {
-    let ok = (await r.handle.queryPermission?.({ mode: 'read' })) ?? 'granted';
-    if (ok !== 'granted') ok = await r.handle.requestPermission({ mode: 'read' });
+    let ok = (await h.queryPermission?.({ mode: 'read' })) ?? 'granted';
+    if (ok !== 'granted') {                                  // in a quick saving folder: ask for the folder, once for all its files (saving there too)
+      const viaFolder = await folderHandleFor(h);
+      if (viaFolder) { h = viaFolder; ok = 'granted'; } else ok = await h.requestPermission({ mode: 'read' });
+    }
     if (ok !== 'granted') return;
-    await r.handle.getFile();                               // still there?
+    await h.getFile();                                       // still there?
   } catch (err) {
     if (err.name === 'NotFoundError') {
       list.splice(+row.dataset.rc, 1); await recentSave(list); renderRecent();
@@ -4730,7 +4734,7 @@ $('#recent')?.addEventListener('click', async (e) => {
     } else console.warn(err);
     return;
   }
-  openFiles([{ handle: r.handle, name: r.handle.name }]);
+  openFiles([{ handle: h, name: h.name }]);
 });
 
 /* ---------- Recovery: unsaved work survives Edge closing, a crash or a restart ---------- */

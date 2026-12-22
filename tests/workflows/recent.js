@@ -45,6 +45,29 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
   check(await rows() === 'Report A', '× takes one off', await rows());
   await p.click('#recent .rc-clear'); await p.waitForTimeout(300);
   check(await rows() === '', 'Clear empties the list');
+  // Edge forgets it may read a file once the app closes. Files in a quick saving folder: asked for the folder, once; others: per file
+  await p.evaluate(async (data) => {
+    const root = await navigator.storage.getDirectory(), put = async (d, n) => { const h = await d.getFileHandle(n, { create: true }), w = await h.createWritable(); await w.write(new Uint8Array(data)); await w.close(); return h; };
+    const jobs = await root.getDirectoryHandle('Jobs', { create: true }), sub = await jobs.getDirectoryHandle('May', { create: true });
+    for (const h of [await put(root, 'Loose.pdf'), await put(sub, 'Two.pdf'), await put(jobs, 'One.pdf')]) await QuickPDF.openFiles([{ handle: h, name: h.name }]);
+    await QuickPDF.addFolder(jobs);
+  }, [...fs.readFileSync(SP + 'five.pdf')]);
+  await p.waitForTimeout(600); await close(); await p.reload(); await p.waitForFunction(() => window.QuickPDF); await p.waitForTimeout(800);
+  await p.evaluate(() => { window.__asked = []; window.__deny = new Set(); const ok = new Set();
+    for (const C of [FileSystemFileHandle, FileSystemDirectoryHandle]) {
+      const viaFolder = (h) => h.kind === 'file' && h.name !== 'Loose.pdf' && ok.has('Jobs');
+      C.prototype.queryPermission = async function () { return ok.has(this.name) || viaFolder(this) ? 'granted' : 'prompt'; };
+      C.prototype.requestPermission = async function () { window.__asked.push(this.name); if (window.__deny.has(this.name)) return 'denied'; ok.add(this.name); return 'granted'; }; } });
+  const again = async (n) => { await p.click(`#recent .rc-row:has-text("${n}")`); await p.waitForTimeout(1000); const r = await p.evaluate(() => [QuickPDF.S.fileName, window.__asked.splice(0).join()]); await close(); await p.waitForTimeout(400); return r.join(' < '); };
+  await p.evaluate(() => { window.__deny.add('Jobs'); window.__deny.add('One.pdf'); });
+  let g = await again('One'); check(g === ' < Jobs,One.pdf', 'folder and file both refused: nothing opens', g);
+  await p.evaluate(() => window.__deny.delete('One.pdf'));
+  g = await again('One'); check(g === 'One.pdf < Jobs,One.pdf', 'folder refused: the file alone can still be allowed', g);
+  await p.evaluate(() => window.__deny.clear());
+  g = await again('Two'); check(g === 'Two.pdf < Jobs', 'a file in a quick saving folder (or inside one): asks for the folder', g);
+  g = await again('Two') + ' ' + await again('One'); check(g === 'Two.pdf <  One.pdf < ', 'then no more questions for that folder', g);
+  g = await again('Loose'); check(g === 'Loose.pdf < Loose.pdf', 'a file elsewhere is asked for by itself', g);
+  check(await rows() === 'Loose | One | Two', 'and nothing is listed twice', await rows());
   check(!errs.length, 'no page errors', errs.join(' | '));
   await b.close();
   console.log(fails.length ? 'FAILED: ' + fails.join('; ') : 'ALL PASSED');
