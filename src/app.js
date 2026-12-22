@@ -3222,7 +3222,7 @@ $('#stamp-new-form').addEventListener('submit', (e) => {
   if (!creating.main) { e.preventDefault(); $('#sn-err').textContent = 'Type the stamp wording, e.g. RECEIVED'; $('#sn-main').focus(); return; }
   const i = S.stamps.findIndex((d) => d.id === creating.id);
   if (i >= 0) S.stamps[i] = creating; else S.stamps.push(creating);
-  saveStamps(); setCurStamp(creating.id);
+  saveStamps(); setCurStamp(creating.id); backupNudge('stamp');
   if (S.pdf) { setTool('stamp'); viewer.focus(); status('Click where the stamp goes. Stamp ▾ ✎ changes it later.', 5000); }
 });
 function openSigManager() { renderSigList(S.sigs.fav); $('#dlg-sigs').showModal(); }
@@ -3460,6 +3460,7 @@ $('#sig-ok').onclick = () => {
   const res = sigDialogResolve; sigDialogResolve = null;
   $('#dlg-sig').close();
   if (res) res(sig);
+  backupNudge('new signature');
   renderSigList(sig.id);
   if (S.pdf && !$('#dlg-sigs').open) setTool('signature');
 };
@@ -4934,7 +4935,7 @@ async function openSettings() {
   $('#set-keep-leave').checked = !!loadJson(KEEP_ON_LEAVE_KEY, false);
   const n = (await loadFolders().catch(() => [])).length;
   $('#set-folders-info').textContent = n ? `${n} folder${n === 1 ? '' : 's'} save without asking` : `No folders yet: ${BR} asks before each save`;
-  renderRecentSetting(); await renderSplashSetting();
+  renderRecentSetting(); renderBackupSetting(); await renderSplashSetting();
   $('#dlg-settings').showModal();
 }
 $('#b-settings').onclick = openSettings;
@@ -5747,7 +5748,6 @@ document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#hide-m
 window.addEventListener('blur', closeHideMenu);
 function closeShapesMenu() { $('#shapes-menu').classList.remove('open'); $('#b-shapes')?.classList.remove('menu-open'); }
 document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#shapes-menu, #b-shapes')) closeShapesMenu(); }, true);
-window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#shapes-menu').classList.contains('open')) { closeShapesMenu(); e.stopImmediatePropagation(); } }, true);
 window.addEventListener('blur', closeShapesMenu);
 
 /* ============================== Pages: sort, add and remove pages ============================== */
@@ -6134,7 +6134,6 @@ $('#org-ins-menu').onclick = (e) => {
 document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#org-ins-menu, .org-ins')) closeOrgIns(); }, true);
 function organizerKey(e) {                     // keys while the Pages view is open
   const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
-  if ($('#org-ins-menu').classList.contains('open') && e.key === 'Escape') { e.preventDefault(); closeOrgIns(); return; }
   if (document.querySelector('dialog[open]') || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) && e.target.id !== 'org-size') return;
   if (mod && k === 'z') { e.preventDefault(); orgUndo(e.shiftKey); return; }
   if (mod && k === 'y') { e.preventDefault(); orgUndo(true); return; }
@@ -7468,7 +7467,7 @@ async function hfPresetSave() {
   const { date, ...keep } = hfEdit;                  // the date is today's when the preset is used, unless it is fixed
   all[name] = hfPack(keep.dateMode === 'fixed' ? hfEdit : keep);
   if (!hfStore(HF_PRESETS_KEY, all)) { alert('Could not save the preset: this browser\'s storage for pdFU is full. Try a smaller picture, or delete an old preset.'); return; }
-  hfPresetList(name);
+  hfPresetList(name); backupNudge('preset');
   status(`Preset "${name}" saved. Choose it from Preset in any document.`, 5000);
 }
 function hfPresetUse(name) {
@@ -10915,6 +10914,58 @@ if (appWindow()) {
   let winTimer;
   addEventListener('resize', () => { clearTimeout(winTimer); winTimer = setTimeout(() => localStorage.setItem(WIN_KEY, fillsScreen() ? '1' : '0'), 600); });
 }
+/* ============================== keys in the drop-down menus ============================== */
+// Esc closes the open menu (and does nothing else), the arrow keys move through it, Enter or Space picks.
+// Arrows go by where things are on screen, so menus with columns or a row of sizes work too.
+const MENU_KEYS = [['#more-menu', '#b-more', () => closeMoreMenu()], ['#shapes-menu', '#b-shapes', () => closeShapesMenu()], ['#hl-menu', '#b-hl', () => closeHlMenu()],
+  ['#hide-menu', '#b-hide', () => closeHideMenu()], ['#sig-menu', '#b-sign', () => closeSigMenu()], ['#stamp-menu', '#b-stamp', () => closeStampMenu()],
+  ['#toolmore-menu', '#b-toolmore', () => closeToolMore()], ['#zoom-menu', '#zoom-label', () => closeZoomMenu()], ['#ctx-menu', '', () => closeCtx()], ['#org-ins-menu', '.org-ins.open', () => closeOrgIns()]];
+const openMenu = () => MENU_KEYS.find(([m]) => $(m).classList.contains('open'));
+const menuItems = (m) => [...$(m).querySelectorAll('button, input')].filter((b) => !b.disabled && b.offsetParent !== null);
+function menuStep(list, cur, key) {              // the item the arrow leads to
+  if (key === 'Home') return list[0];
+  if (key === 'End') return list[list.length - 1];
+  if (!cur) return key === 'ArrowUp' ? list[list.length - 1] : list[0];
+  const mid = (b) => { const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, l: r.left, r: r.right, h: r.height }; };
+  const c = mid(cur), all = list.filter((b) => b !== cur).map((b) => ({ b, ...mid(b) })), row = (o, y, h) => Math.abs(o.y - y) < Math.min(o.h, h) / 2;
+  if (key === 'ArrowLeft' || key === 'ArrowRight') {
+    const s = key === 'ArrowRight' ? 1 : -1, side = all.filter((o) => row(o, c.y, c.h) && (o.x - c.x) * s > 0).sort((a, b) => (a.x - b.x) * s);
+    return side[0]?.b || cur;
+  }
+  const s = key === 'ArrowDown' ? 1 : -1, others = all.filter((o) => !row(o, c.y, c.h));
+  if (!others.length) return cur;
+  let next = others.filter((o) => (o.y - c.y) * s > 0);
+  if (!next.length) next = others;                                      // past the end: around to the other end
+  const first = next.reduce((a, b) => ((b.y - a.y) * s < 0 ? b : a));
+  const off = (o) => Math.max(o.l - c.x, c.x - o.r, 0) * 1000 + Math.abs(o.x - c.x);
+  return next.filter((o) => row(o, first.y, first.h)).reduce((a, b) => (off(b) < off(a) ? b : a)).b;
+}
+window.addEventListener('keydown', (e) => {
+  const open = openMenu();
+  if (!open || e.isComposing) return;
+  const [m, btn, close] = open, menu = $(m), cur = menu.contains(document.activeElement) ? document.activeElement : null;
+  if (e.key === 'Escape') {
+    e.preventDefault(); e.stopImmediatePropagation(); hideTip(); close();
+    (S.pdf && !document.body.classList.contains('organizing') ? viewer : btn && document.querySelector(btn))?.focus({ preventScroll: true });
+    return;
+  }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  // in a box: its own keys (arrows change a date), except Tab, and up and down out of a text box
+  if (cur?.tagName === 'INPUT' && e.key !== 'Tab' && (cur.type === 'date' || !['ArrowUp', 'ArrowDown'].includes(e.key))) { if (cur.type === 'date') e.stopPropagation(); return; }
+  if (['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key) || (e.key === 'Tab' && cur)) {
+    e.preventDefault(); e.stopImmediatePropagation(); hideTip();
+    const list = menuItems(m); if (!list.length) return;
+    const to = e.key === 'Tab' ? list[(list.indexOf(cur) + (e.shiftKey ? -1 : 1) + list.length) % list.length] : menuStep(list.filter((b) => b.type !== 'date'), cur, e.key);      // (the date only by Tab or a click: an arrow would change it)
+    to.focus({ focusVisible: true }); to.scrollIntoView({ block: 'nearest' });
+  } else if (cur?.tagName === 'BUTTON' && (e.key === 'Enter' || e.key === ' ')) {
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (e.repeat) return;
+    const at = menuItems(m).indexOf(cur);
+    cur.click();
+    if (menu.classList.contains('open') && !menu.contains(document.activeElement)) menuItems(m)[at]?.focus({ focusVisible: true });   // a stamp size: the menu was drawn again
+  }
+}, true);
+
 /* ============================== light and dark ============================== */
 // Settings → Appearance: Automatic follows Windows (and changes with it), or always Light, or always Dark.
 // The page's <head> already set the class before anything was drawn; this keeps it up to date.
@@ -10937,6 +10988,150 @@ $('#set-theme').onclick = (e) => {
   applyTheme();
 };
 applyTheme();
+
+/* ============================== backup ============================== */
+// Signatures, stamps, presets and settings live only in this browser's storage. A backup is one file (.pdfu, JSON) the
+// user keeps; with a password its contents are AES-256 encrypted. Not in it: what belongs to this browser alone
+// (recent files, quick saving folders, drafts, window layout).
+const BACKUP_KEY = 'quickpdf.backup.v1', BACKUP_REMIND_KEY = 'quickpdf.backupRemind.v1', BACKUP_APP = 'pdFU backup', BACKUP_ROUNDS = 600000;
+const BACKUP_KEYS = [SIG_KEY, STAMPS_KEY, STAMP_CUR_KEY, STAMP_SIZE_KEY, STAMP_SCOPE_KEY, HF_KEY, HF_PRESETS_KEY, WM_KEY, TEXT_STYLE_KEY, RADIUS_KEY, MARK_SIZE_KEY, HLW_KEY,
+  THEME_KEY, RECENT_PREF_KEY, KEEP_ON_LEAVE_KEY, FOLDERS_NEVER_KEY, REDACT_OCR_KEY, SCRIPTS_KEY, DATE_FMT_KEY, AUTHOR_KEY, AUTHOR_ASKED_KEY, PRINT_NOTES_KEY, BACKUP_REMIND_KEY];
+const BACKUP_PLAIN = new Set([STAMP_CUR_KEY, STAMP_SIZE_KEY, THEME_KEY]);       // kept as plain text, the rest as JSON
+const b64 = (u) => { let s = ''; for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode(...u.subarray(i, i + 8192)); return btoa(s); };
+const unb64 = (t) => Uint8Array.from(atob(t), (c) => c.charCodeAt(0));
+// what a backup is really for, as one short number: tells whether anything was added or changed since the last one
+function backupPrint() {
+  const t = JSON.stringify([S.sigs.items.map((s) => [s.id, s.name, s.img || s.strokes]), S.stamps.map(({ h, w, ...d }) => d), hfPresets()]);
+  let n = 0x811c9dc5; for (let i = 0; i < t.length; i++) n = Math.imul(n ^ t.charCodeAt(i), 0x01000193);
+  return (n >>> 0).toString(36) + t.length;
+}
+async function backupKey(pw, salt, rounds) {
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw.normalize('NFC')), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: rounds, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+async function makeBackup(pw = '') {
+  const data = {};
+  for (const k of BACKUP_KEYS) { const v = localStorage.getItem(k); if (v !== null) data[k] = v; }
+  data[SIG_KEY] = JSON.stringify(S.sigs); data[STAMPS_KEY] = JSON.stringify(S.stamps);
+  const out = { app: BACKUP_APP, v: 1, made: new Date().toISOString() };
+  if (!pw) return JSON.stringify({ ...out, data });
+  const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+  const sealed = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await backupKey(pw, salt, BACKUP_ROUNDS), new TextEncoder().encode(JSON.stringify(data)));
+  return JSON.stringify({ ...out, locked: { salt: b64(salt), iv: b64(iv), rounds: BACKUP_ROUNDS, data: b64(new Uint8Array(sealed)) } });
+}
+// a backup file could come from anyone: only what pdFU itself stores is read, colours must be colours and pictures pictures
+function backupClean(v, k = '', depth = 0) {
+  if (typeof v === 'string') return /colou?r$/i.test(k) ? (/^#[0-9a-f]{3,8}$/i.test(v) ? v : undefined) : /^(img|picData)$/.test(k) && !/^(data:image\/(png|jpeg|webp|gif);base64,[a-z0-9+/=]*|[\w-]{1,60})$/i.test(v) ? undefined : v;
+  if (v === null || typeof v === 'number' || typeof v === 'boolean') return v;
+  if (depth > 12) return undefined;
+  if (Array.isArray(v)) return v.map((x) => backupClean(x, k, depth + 1)).filter((x) => x !== undefined);
+  return Object.fromEntries(Object.entries(v).filter(([n]) => n !== '__proto__').map(([n, x]) => [n, backupClean(x, k === 'picData' ? 'img' : n, depth + 1)]).filter(([, x]) => x !== undefined));
+}
+function backupRead(data) {                      // { key: value } with only good values
+  const out = {};
+  for (const k of BACKUP_KEYS) {
+    if (typeof data?.[k] !== 'string') continue;
+    if (BACKUP_PLAIN.has(k)) { if (data[k].length < 80) out[k] = data[k]; continue; }
+    try { out[k] = backupClean(JSON.parse(data[k])); } catch (e) { /* not readable: left out */ }
+  }
+  const sig = out[SIG_KEY], good = (l) => (Array.isArray(l) ? l.filter((x) => x && typeof x === 'object' && x.id) : []);
+  if (SIG_KEY in out) out[SIG_KEY] = { fav: sig?.fav ?? null, items: good(sig?.items).filter((s) => +s.aspect > 0 && ((s.img?.startsWith('data:') && s.imgKey) || Array.isArray(s.strokes))) };
+  if (STAMPS_KEY in out) { out[STAMPS_KEY] = good(out[STAMPS_KEY]).filter((s) => typeof s.main === 'string'); if (!out[STAMPS_KEY].length) delete out[STAMPS_KEY]; }
+  if (HF_PRESETS_KEY in out && (!out[HF_PRESETS_KEY] || Array.isArray(out[HF_PRESETS_KEY]) || typeof out[HF_PRESETS_KEY] !== 'object')) delete out[HF_PRESETS_KEY];
+  return out;
+}
+// Restore: signatures, stamps and presets are added to what's here (one that's in both takes the backup's version); settings are replaced
+function backupApply(got) {
+  const add = (bak, here) => { const ids = new Set(bak.map((x) => x.id)); return [...bak, ...here.filter((x) => !ids.has(x.id))]; };
+  const next = { ...got };
+  if (got[SIG_KEY]) { const items = add(got[SIG_KEY].items, S.sigs.items), fav = [got[SIG_KEY].fav, S.sigs.fav].find((f) => items.some((s) => s.id === f)); next[SIG_KEY] = { fav: fav ?? items[0]?.id ?? null, items }; }
+  if (got[STAMPS_KEY]) next[STAMPS_KEY] = add(got[STAMPS_KEY], localStorage.getItem(STAMPS_KEY) === null ? [] : S.stamps);      // (the ready-made stamps, never touched here: only the backup's)
+  if (got[HF_PRESETS_KEY]) next[HF_PRESETS_KEY] = { ...hfPresets(), ...got[HF_PRESETS_KEY] };
+  const before = Object.keys(next).map((k) => [k, localStorage.getItem(k)]);
+  try { for (const [k, v] of Object.entries(next)) localStorage.setItem(k, BACKUP_PLAIN.has(k) ? v : JSON.stringify(v)); }
+  catch (e) {                                    // full: everything back as it was
+    for (const [k] of before) localStorage.removeItem(k);
+    for (const [k, v] of before) if (v !== null) localStorage.setItem(k, v);
+    throw e;
+  }
+  S.stamps = loadStamps(); loadSigs(); updateStampButton();
+  S.textStyle = loadTextStyle(); S.radius = loadJson(RADIUS_KEY, 0); S.hlWidth = loadJson(HLW_KEY, 12); S.markSize = { ...STAMP_SIZE, ...loadJson(MARK_SIZE_KEY, {}) };
+  applyTheme(); updateStyleBar(); renderRecent();
+}
+const backupDay = (iso) => { const d = new Date(iso); return isNaN(d) ? 'an unknown day' : d.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }); };
+function renderBackupSetting() {
+  const b = loadJson(BACKUP_KEY, null), el = $('#set-backup-when');
+  el.innerHTML = !b?.at ? '<b>Not backed up yet.</b>' : `Last backup: <b>${esc(backupDay(b.at))}</b>. ${b.print === backupPrint() ? 'Nothing added or changed since.' : '<b>You have added or changed something since.</b>'}`;
+  $('#set-backup-remind').checked = loadJson(BACKUP_REMIND_KEY, true) !== false;
+}
+$('#set-backup-remind').onchange = (e) => saveJson(BACKUP_REMIND_KEY, e.target.checked);
+function openBackup() {
+  $('#nudge').classList.remove('on');
+  $('#bk-on').checked = false; $('#bk-pw').value = $('#bk-pw2').value = ''; backupLockShown();
+  $('#dlg-backup').showModal(); $('#bk-ok').focus();
+}
+function backupLockShown() {
+  const on = $('#bk-on').checked;
+  $('#bk-fields').hidden = !on; $('#bk-err').textContent = '';
+  $('#bk-note').innerHTML = on ? 'If you forget this password, the backup <b>can\'t be opened</b>. Nobody can reset it.' : S.sigs.items.length ? 'Without a password, anyone who gets this file could use your signatures.' : '';
+}
+$('#bk-on').onchange = () => { backupLockShown(); if ($('#bk-on').checked) $('#bk-pw').focus(); };
+$('#set-backup').onclick = openBackup;
+$('#bk-cancel').onclick = () => $('#dlg-backup').close();
+for (const id of ['#bk-pw', '#bk-pw2']) $(id).onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#bk-ok').click(); } };
+$('#bk-ok').onclick = async () => {
+  const lock = $('#bk-on').checked, pw = lock ? $('#bk-pw').value : '';
+  if (lock && !pw) { $('#bk-err').textContent = 'Type a password, or untick the box.'; $('#bk-pw').focus(); return; }
+  if (lock && pw !== $('#bk-pw2').value) { $('#bk-err').textContent = 'The two passwords are not the same.'; $('#bk-pw2').select(); return; }
+  $('#bk-ok').disabled = true;
+  try {
+    const print = backupPrint(), text = await makeBackup(pw);
+    const name = await saveBlob(new Blob([text], { type: 'application/octet-stream' }), `pdFU backup ${todayISO()}.pdfu`, 'pdFU backup', 'application/octet-stream', '.pdfu');
+    if (!name) return;
+    saveJson(BACKUP_KEY, { at: new Date().toISOString(), print });
+    $('#dlg-backup').close(); renderBackupSetting();
+    status(`Backed up: ${name}`, 6000); toast('Backed up', name, 3500);
+  } catch (e) { alert('Could not make the backup:\n' + (e.message || e)); }
+  finally { $('#bk-ok').disabled = false; }
+};
+$('#set-restore').onclick = () => $('#restore-input').click();
+$('#restore-input').onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) await restoreBackup(f); };
+async function restoreBackup(file) {
+  let b = null;
+  try { b = JSON.parse(await file.text()); } catch (e) { /* said below */ }
+  if (b?.app !== BACKUP_APP || (!b.data && !b.locked)) { alert(`That file isn't a pdFU backup\n\nPick the file that Back up… saved. Its name ends in .pdfu.`); return false; }
+  if (b.v !== 1) { alert('This backup is from a newer pdFU\n\nUpdate pdFU (close it and open it again), then try once more.'); return false; }
+  let data = b.data;
+  for (let err = ''; !data;) {
+    const pw = await askPassword({ title: '🔒 Locked backup', ok: 'Open', err, text: 'Type the password you gave this backup.' });
+    if (pw === null) return false;
+    try {
+      const L = b.locked, rounds = clamp(+L.rounds || 0, 1, 5000000);
+      data = JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(L.iv) }, await backupKey(pw, unb64(L.salt), rounds), unb64(L.data))));
+    } catch (e) { err = 'That password didn\'t open it. If you are sure of the password, the file may be damaged.'; }
+  }
+  const got = backupRead(data), n = (k, one) => `${k} ${one}${k === 1 ? '' : 's'}`;
+  if (!Object.keys(got).length) { alert('There is nothing to restore in this backup.'); return false; }
+  const what = `${n(got[SIG_KEY]?.items.length || 0, 'signature')}, ${n(got[STAMPS_KEY]?.length || 0, 'stamp')}, ${n(Object.keys(got[HF_PRESETS_KEY] || {}).length, 'header preset')} and settings`;
+  if (!(await ask(`Restore this backup?\n\nFrom ${backupDay(b.made)}: ${what}.\n\nSignatures, stamps and presets that are only on this computer stay. If one is in both, the backup's version is used. Your settings are replaced by the ones in the backup.`, { ok: 'Restore' }))) return false;
+  try { backupApply(got); }
+  catch (e) { alert('Could not restore the backup:\n' + (e.name === 'QuotaExceededError' ? 'this browser\'s storage for pdFU is full. Delete signatures you no longer use, then try again. Nothing was changed.' : e.message || e)); return false; }
+  if ($('#dlg-settings').open) { $('#dlg-settings').close(); await openSettings(); }
+  await msgBox({ kind: 'ok', text: `Restored\n\n${what[0].toUpperCase() + what.slice(1)} are back.\n\nQuick saving folders aren't in a backup: add them again in Settings → Saving.` });
+  return true;
+}
+// after a new or changed signature, stamp or preset: a small reminder in the corner, once each time pdFU is opened
+let nudgeTimer = null;
+function backupNudge(what) {
+  if (S.nudged || loadJson(BACKUP_REMIND_KEY, true) === false || $('#update').classList.contains('on') || loadJson(BACKUP_KEY, null)?.print === backupPrint()) return;
+  S.nudged = true;
+  $('#nudge-text').textContent = `Your ${what} is only in this browser. Keep a backup?`;
+  $('#nudge').classList.add('on');
+  clearTimeout(nudgeTimer); nudgeTimer = setTimeout(() => $('#nudge').classList.remove('on'), 30000);
+}
+$('#nudge-go').onclick = openBackup;
+$('#nudge-later').onclick = () => $('#nudge').classList.remove('on');
+$('#nudge-never').onclick = () => { saveJson(BACKUP_REMIND_KEY, false); $('#nudge').classList.remove('on'); status('No more backup reminders. Settings → Backup turns them on again.', 6000); };
 
 /* ============================== the installed app's title bar ============================== */
 // In the installed app Edge can hand over its title bar (Window Controls Overlay): Undo / Redo move up there,
@@ -11234,4 +11429,4 @@ function hideSplash() { $('#empty').classList.remove('show'); }
   }
 })();
 // exposed for automated tests
-window.QuickPDF = { SCRIPT, scanLines, pageLines, detectPageFields, tabOrderOf, tabMode, rebuildPages, addBookmark, readOutline, writeOutline, bmFind, bmMove, bmDelete, protect, unlockPdf, FORM, enterFormMode, applyFormMode, cancelFormMode, FIND, offerRecovery, writeDraft, leftDrafts, currentBytes, docParams, stampParts, stampLayout, S, APP_VERSION, openFile, buildPdf, changed, bbox, goToPage, setTool, setZoom, useFavourite, openFiles, nextFile, addLaunchedFiles, closeListFile, addFolder, loadFolders, save };
+window.QuickPDF = { SCRIPT, scanLines, pageLines, detectPageFields, tabOrderOf, tabMode, rebuildPages, addBookmark, readOutline, writeOutline, bmFind, bmMove, bmDelete, protect, unlockPdf, FORM, enterFormMode, applyFormMode, cancelFormMode, FIND, offerRecovery, writeDraft, leftDrafts, currentBytes, docParams, backupRead, menuItems, stampParts, stampLayout, S, APP_VERSION, openFile, buildPdf, changed, bbox, goToPage, setTool, setZoom, useFavourite, openFiles, nextFile, addLaunchedFiles, closeListFile, addFolder, loadFolders, save };

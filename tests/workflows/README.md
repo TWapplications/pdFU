@@ -31,6 +31,8 @@ files with independent tools (qpdf through pikepdf, pypdf, pdftotext, pdffonts) 
 | `help.js` | The ? window: Shortcuts, How to and Features pages; search finds matches across all three; features open with a click; X, Esc and ? work |
 | `redactsharp.js` | Save redacted copy: the pages that become pictures are 400 dpi and lossless, so they stay sharp |
 | `ocrbars.js` | OCR beside a Redact box: the code in the next table cell is read (bars and table lines are painted out of what the reader sees), nothing under the bar comes back |
+| `backup.js` | Settings → Backup: saved to one file and restored, with and without a password, on a new computer or beside what's there; wrong password, wrong file, tampered file, storage full; the reminder |
+| `menukeys.js` | Every drop-down menu by keyboard: Esc closes it and nothing else, arrows, Home / End, Tab, Enter and Space |
 | `letters.js` | Letters the PDF's own fonts lack (Ł Ω ≤ ✓ 日, Hebrew, emoji) are saved as they look on screen, never as "?": text boxes, bubbles, stamps, header, watermark; still editable after reopening |
 | `ocrseparators.js` | OCR keeps real separators (`LOT \| HEAT`, `+0.002 / -0.000`, `PASS / FAIL`, `12/21/2026`) but no dust or table borders, and never doubles a word the two readings split differently |
 | `extract.js` | Pages: Save as new PDF… saves the selected pages (order shown, markups, turning) as a PDF of their own, named after the file and pages; the open file is unchanged |
