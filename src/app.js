@@ -36,7 +36,7 @@ const TOOL_TIPS = {
   edittext: "Edit text: click a line of the PDF's own text to change it (same font and size when possible). Drag an edited line to move it",
   highlight: 'Highlight – Box: drag a see-through box over anything',
   highlightsel: 'Highlight – Select text: drag across words (double-click a word, triple-click a line) and they are highlighted line by line',
-  rect: 'Box: drag an outline (hold Shift for a square). Corners in Style rounds them', ellipse: 'Circle: drag an outline (hold Shift for a circle)',
+  rect: 'Box: drag an outline (hold Shift for a square). Corner radius in Style rounds them', ellipse: 'Circle: drag an outline (hold Shift for a circle)',
   line: 'Line: drag (hold Shift to snap to 45°)', underline: 'Underline: drag along the text',
   strike: 'Strikethrough: drag along the middle of the text',
   arrow: 'Arrow: drag from tail to point (hold Shift to snap to 45°)',
