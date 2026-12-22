@@ -16,7 +16,16 @@ $site = Start-Process python -ArgumentList '-m http.server 8125 --bind 127.0.0.1
 Start-Sleep 2
 & $Exe --register | Out-Null; Start-Sleep 1
 # the default for .pdf on this machine (a person does this in Settings)
-New-Item -Force 'HKCU:\Software\Classes\.pdf' -Value 'pdFU.Document' | Out-Null
+(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.pdf\UserChoice' -ErrorAction SilentlyContinue).ProgId | ForEach-Object { "chosen before: $_" }
+foreach ($k in 'UserChoice', 'UserChoiceLatest') {      # this machine's own choice (Edge) goes first; it is thrown away afterwards
+  $path = "Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.pdf\$k"
+  try { $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($path, 'ReadWriteSubTree', 'ChangePermissions')
+    if ($key) { $acl = $key.GetAccessControl(); $acl.Access | Where-Object AccessControlType -eq 'Deny' | ForEach-Object { [void]$acl.RemoveAccessRule($_) }; $key.SetAccessControl($acl); $key.Close() }
+    [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($path, $false) } catch { "could not clear ${k}: $_" }
+}
+foreach ($hive in 'HKCU:\Software\Classes\.pdf', 'HKLM:\Software\Classes\.pdf') { New-Item -Force $hive -Value 'pdFU.Document' | Out-Null }
+Set-ItemProperty 'HKCU:\Software\Classes\.pdf' '(default)' 'pdFU.Document'
+& $Exe --register | Out-Null; Start-Sleep 1
 Add-Type @'
 using System; using System.Runtime.InteropServices; using System.Text;
 public static class Sh {
@@ -30,12 +39,19 @@ $sb = New-Object Text.StringBuilder 600; [uint32]$n = 600
 $n = 600; [void]$sb.Clear(); [void][Sh]::AssocQueryString(0, 15, '.pdf', $null, $sb, [ref]$n); "icon: $sb"
 $i = New-Object Sh+Info; [void][Sh]::SHGetFileInfo((Join-Path $folder 'PO 1.pdf'), 0, [ref]$i, [Runtime.InteropServices.Marshal]::SizeOf($i), 0x100)
 Add-Type -AssemblyName System.Drawing
-([Drawing.Icon]::FromHandle($i.hIcon)).ToBitmap().Save("$Out\file-icon.png")
+$iconPic = ([Drawing.Icon]::FromHandle($i.hIcon)).ToBitmap(); $iconPic.Save("$Out\file-icon.png")
+function Picture($name, $bmp) {                      # into the log too, small
+  $m = New-Object IO.MemoryStream; $bmp.Save($m, [Drawing.Imaging.ImageFormat]::Jpeg); $t = [Convert]::ToBase64String($m.ToArray())
+  "PIC $name begin"; for ($i = 0; $i -lt $t.Length; $i += 4000) { 'PIC ' + $t.Substring($i, [Math]::Min(4000, $t.Length - $i)) }; "PIC $name end"
+}
 function Shot($name) {
   Add-Type -AssemblyName System.Windows.Forms
   $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp = New-Object Drawing.Bitmap $b.Width, $b.Height
   [Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size); $bmp.Save("$Out\$name.png")
+  Picture $name $bmp
 }
+Picture 'icon' $iconPic
+if ("$sb" -notmatch 'pdFU') { 'FAIL the pdFU icon is not on PDF files' }
 $shell = New-Object -ComObject Shell.Application
 function Enter-Files($names) {                      # what Explorer does for Enter on a selection
   $f = $shell.NameSpace($folder); $items = $f.Items(); $items.Filter(0x40, ($names -join ';')); "selected: $($items.Count)"
