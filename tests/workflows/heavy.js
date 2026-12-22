@@ -29,5 +29,6 @@ const SP = process.env.QP_FIXTURES || __dirname + '/fixtures/', C = process.env.
   console.log('save:', Date.now() - t, 'ms');
   console.log(execFileSync('python3', [__dirname + '/verify.py', C + 'heavy_out.pdf', '']).toString().slice(0, 60));
   console.log('errors:', errs);
+  if (errs.length) process.exitCode = 1;
   await b.close();
 })();

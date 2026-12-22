@@ -4966,7 +4966,7 @@ $('#set-sig-manage').onclick = () => { $('#dlg-settings').close(); openSigManage
 $('#set-sig-new').onclick = () => { $('#dlg-settings').close(); newSignature(); };
 $('#set-folders').onclick = () => { $('#dlg-settings').close(); openFoldersDialog(false); };
 $('#set-stamp').onclick = (e) => { const b = e.target.closest('[data-h]'); if (b) { setStampDefaultH(+b.dataset.h); renderSettingsStamp(); } };
-// A locked copy, for sending: form answers and markups become part of the page, so they can't be changed (or
+// A non-editable copy, for sending: form answers and markups become part of the page, so they can't be changed (or
 // lifted back into editable markups by pdFU). Every annotation's own picture is pressed into the page, then the
 // annotations and the form go. Links stay; comments (sticky notes) only if asked.
 async function lockPdf(bytes, keepNotes) {
@@ -5018,21 +5018,21 @@ async function saveLocked() {
   if (FORM.on && !(await applyFormMode())) return;
   if (!(await redactGate())) return;
   const notes = S.items.some((i) => i.kind === 'note');
-  const r = await msgBox({ kind: 'info', ok: 'Save locked copy', cancel: 'Cancel',
-    text: `Save a locked copy\n\nA separate copy for sending: form answers, markups, stamps and signatures become part of the page, so they can't be changed or moved. Your working file stays as it is, still editable.\n\n• Fill-in fields become plain text (they can't be typed in any more)\n• Links keep working`,
+  const r = await msgBox({ kind: 'info', ok: 'Save copy', cancel: 'Cancel',
+    text: `Save a non-editable copy\n\nA separate copy for sending: form answers, markups, stamps and signatures become part of the page, so they can't be changed or moved. Your working file stays as it is, still editable.\n\n• Fill-in fields become plain text (they can't be typed in any more)\n• Links keep working`,
     check: notes ? { on: false, label: '<b>Keep the comments (sticky notes)</b><span>Off: they are left out of the copy</span>' } : null });
   if (!r.ok) return;
   if (!(await lockAllows('save'))) return;
   const base = (S.fileName || 'document.pdf').replace(/\.pdf$/i, '');
   let bytes;
-  busy(true, 'Making the locked copy…');
+  busy(true, 'Making the copy…');
   try { bytes = await protect(await lockPdf(await buildPdf(), !!r.checked)); }
-  catch (e) { console.error(e); busy(false); alert('Could not make the locked copy: ' + (e.message || e)); return; }
+  catch (e) { console.error(e); busy(false); alert('Could not make the copy: ' + (e.message || e)); return; }
   busy(false);
-  const where = await saveBlob(new Blob([bytes], { type: 'application/pdf' }), `${base} (locked).pdf`, 'PDF', 'application/pdf', '.pdf');
+  const where = await saveBlob(new Blob([bytes], { type: 'application/pdf' }), `${base} (non-editable).pdf`, 'PDF', 'application/pdf', '.pdf');
   if (!where) return;
-  status(`Saved a locked copy as ${where}. Your working file is unchanged.`, 8000);
-  toast('✓ Locked copy saved', where);
+  status(`Saved a non-editable copy as ${where}. Your working file is unchanged.`, 8000);
+  toast('✓ Non-editable copy saved', where);
 }
 // Share: the file as it is now (with your changes) goes to Windows' own Share window, which offers Outlook, Mail,
 // Teams, Nearby sharing… Nothing is uploaded by pdFU. Only shown where the browser can share files.
