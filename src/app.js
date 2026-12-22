@@ -8609,7 +8609,7 @@ async function currentBytes() {
   return new Uint8Array(await S.pdf.saveDocument());
 }
 
-/* ============================== Form builder (Prepare form) ============================== */
+/* ============================== Form builder (Make form) ============================== */
 // A mode like the Pages view: the PDF's fields become boxes you can add, move, resize, rename and set up.
 // While it's on, the page pictures leave the fields out (we draw the boxes), and the other markups are locked.
 // Done writes real form fields into the clean copy of the PDF (untouched fields from other programs stay
@@ -9776,7 +9776,7 @@ function renderFormPanel(force = false) {
   FORM.panelKey = key;
   const all = S.items.filter(isField);
   if (!sel.length) {
-    el.innerHTML = `<h3>Prepare form</h3>
+    el.innerHTML = `<h3>Make form</h3>
       <button type="button" id="fp-auto" class="fp-auto" title="Adds a field at each empty box, write-on line, ____ and ☐ on every page. On a filled-in report, also over each value (table values, underlined values, Label: value), keeping it, so next time you only change what's new. You can check and change them afterwards">✨ Find the fields for me</button>
       <p class="fp-hint fp-autohint">Adds a field at each empty box, write-on line, ____ and ☐ on every page, and over the values of a filled-in report (keeping them). Or place them yourself:</p>
       <p>1. Pick a kind of field in the bar above.<br>2. Click on the page where it goes, or drag a box.<br>3. Set it up here: click a field to see its settings.</p>
@@ -10035,6 +10035,7 @@ $('#form-bar').addEventListener('click', (e) => {
   if (e.target.closest('#fb-cancel')) cancelFormMode();
   if (e.target.closest('#fb-done')) applyFormMode();
 });
+$('#hint-help').onclick = () => $('#b-help').click();
 $('#b-form').onclick = () => (FORM.on ? applyFormMode() : enterFormMode());
 // keys while preparing a form (true = handled)
 function formKey(e, typing) {
