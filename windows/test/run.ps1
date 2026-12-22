@@ -45,7 +45,10 @@ using System.Runtime.InteropServices;
 public static class Mouse { [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, uint d, System.UIntPtr e);
   public static void Click(double x, double y) { SetCursorPos((int)x, (int)y); System.Threading.Thread.Sleep(150); mouse_event(2, 0, 0, 0, System.UIntPtr.Zero); System.Threading.Thread.Sleep(60); mouse_event(4, 0, 0, 0, System.UIntPtr.Zero); } }
 '@
-Enter-Files @('PO 1.pdf'); Start-Sleep 3
+function Light($x, $y) { $b = New-Object Drawing.Bitmap 1, 1; [Drawing.Graphics]::FromImage($b).CopyFromScreen($x, $y, 0, 0, $b.Size); $c = $b.GetPixel(0, 0); ($c.R + $c.G + $c.B) -gt 700 }
+Enter-Files @('PO 1.pdf')
+for ($t = 0; $t -lt 60 -and -not ((Light 700 110) -and (Light 330 690)); $t++) { Start-Sleep -Milliseconds 500 }
+"picker after $($t / 2) s"; Start-Sleep 2; Shot 'picker'
 # Windows' own window for this, on this machine's 1024x768 screen (it keeps its button names from scripts)
 [Mouse]::Click(400, 297); Start-Sleep 1; Shot 'choosing'; [Mouse]::Click(411, 666); Start-Sleep 6
 Shot 'chosen'
