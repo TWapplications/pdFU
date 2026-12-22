@@ -4909,6 +4909,40 @@ async function saveLocked() {
   status(`Saved a locked copy as ${where}. Your working file is unchanged.`, 8000);
   toast('✓ Locked copy saved', where);
 }
+// Share: the file as it is now (with your changes) goes to Windows' own Share window, which offers Outlook, Mail,
+// Teams, Nearby sharing… Nothing is uploaded by pdFU. Only shown where the browser can share files.
+const canShareFiles = () => { try { return !!navigator.canShare?.({ files: [new File(['%PDF'], 'x.pdf', { type: 'application/pdf' })] }); } catch (e) { return false; } };
+$('#mm-share').hidden = !canShareFiles();
+async function shareFile() {
+  if (!S.pdf) return;
+  if (S.editor) commitEditor();
+  if (FORM.on && !(await applyFormMode())) return;
+  if (!(await redactGate())) return;
+  if (!(await lockAllows('save'))) return;
+  const name = /\.pdf$/i.test(S.fileName || '') ? S.fileName : (S.fileName || 'document') + '.pdf';
+  let bytes = null;
+  if (!S.dirty && S.fileHandle) {             // unchanged: the file exactly as it is (a digital signature stays valid)
+    try { bytes = new Uint8Array(await (await S.fileHandle.getFile()).arrayBuffer()); } catch (e) { bytes = null; }
+  }
+  if (!bytes) {
+    busy(true, 'Getting it ready to share…');
+    try { bytes = await protect(await buildPdf()); }
+    catch (e) { console.error(e); busy(false); alert('Could not make the file to share: ' + (e.message || e)); return; }
+    busy(false);
+  }
+  const data = { files: [new File([bytes], name, { type: 'application/pdf' })], title: name };
+  const go = async () => { await navigator.share(data); return true; };
+  try { await go(); }
+  catch (e) {
+    if (e.name === 'AbortError') return;      // closed the Share window
+    if (e.name !== 'NotAllowedError') { alert('Could not share the file:\n' + (e.message || e)); return; }
+    // getting it ready took a moment, and the browser only opens Share straight after a click: one more click
+    const r = await msgBox({ kind: 'info', ok: 'Share', cancel: 'Cancel', text: `Ready to share\n\n"${name}" is ready.` });
+    if (!r.ok) return;
+    try { await go(); } catch (e2) { if (e2.name !== 'AbortError') alert('Could not share the file:\n' + (e2.message || e2)); return; }
+  }
+  if (S.dirty) status('Shared a copy with your changes. The file on your computer is not saved yet.', 7000);
+}
 async function saveAs(redacted = false) {
   if (!S.pdf) return;
   const base = (S.fileName || 'document.pdf').replace(/\.pdf$/i, '');
@@ -7379,7 +7413,7 @@ function wireHeaderFooter() {
   $('#b-more').onclick = toggleMoreMenu;
   $('#toolmore-menu').onclick = (e) => { const b = e.target.closest('[data-t]'); if (!b) return; closeToolMore(); if (S.pdf) setTool(b.dataset.t); else status('Open a PDF first.', 3000); };
   $('#more-menu').addEventListener('click', (e) => { const b = e.target.closest('[data-fold]'); if (b && !b.disabled) { closeMoreMenu(); $('#' + b.dataset.fold).click(); } });
-  $('#more-menu').onclick = (e) => { const b = e.target.closest('[data-act]'); if (!b) return; closeMoreMenu(); ({ hf: openHeaderFooter, wm: openWatermark, shrink: openShrink, lock: saveLocked, printsome: printSome, compare: openCompare, export: openExport })[b.dataset.act](); };
+  $('#more-menu').onclick = (e) => { const b = e.target.closest('[data-act]'); if (!b) return; closeMoreMenu(); ({ hf: openHeaderFooter, wm: openWatermark, shrink: openShrink, lock: saveLocked, share: shareFile, printsome: printSome, compare: openCompare, export: openExport })[b.dataset.act](); };
   wireCompare();
   $('#hf-form').addEventListener('input', hfRead);
   $('#hf-form').addEventListener('change', hfRead);
