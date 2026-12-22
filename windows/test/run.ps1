@@ -15,17 +15,6 @@ $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9333'
 $site = Start-Process python -ArgumentList '-m http.server 8125 --bind 127.0.0.1 --directory site' -WorkingDirectory $root -PassThru -WindowStyle Hidden
 Start-Sleep 2
 & $Exe --register | Out-Null; Start-Sleep 1
-# the default for .pdf on this machine (a person does this in Settings)
-(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.pdf\UserChoice' -ErrorAction SilentlyContinue).ProgId | ForEach-Object { "chosen before: $_" }
-foreach ($k in 'UserChoice', 'UserChoiceLatest') {      # this machine's own choice (Edge) goes first; it is thrown away afterwards
-  $path = "Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.pdf\$k"
-  try { $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($path, 'ReadWriteSubTree', 'ChangePermissions')
-    if ($key) { $acl = $key.GetAccessControl(); $acl.Access | Where-Object AccessControlType -eq 'Deny' | ForEach-Object { [void]$acl.RemoveAccessRule($_) }; $key.SetAccessControl($acl); $key.Close() }
-    [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($path, $false) } catch { "could not clear ${k}: $_" }
-}
-foreach ($hive in 'HKCU:\Software\Classes\.pdf', 'HKLM:\Software\Classes\.pdf') { New-Item -Force $hive -Value 'pdFU.Document' | Out-Null }
-Set-ItemProperty 'HKCU:\Software\Classes\.pdf' '(default)' 'pdFU.Document'
-& $Exe --register | Out-Null; Start-Sleep 1
 Add-Type @'
 using System; using System.Runtime.InteropServices; using System.Text;
 public static class Sh {
@@ -34,12 +23,7 @@ public static class Sh {
   [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)] public static extern int AssocQueryString(uint f, uint s, string a, string e, StringBuilder o, ref uint n);
 }
 '@
-$sb = New-Object Text.StringBuilder 600; [uint32]$n = 600
-[void][Sh]::AssocQueryString(0, 2, '.pdf', 'open', $sb, [ref]$n); "opens with: $sb"
-$n = 600; [void]$sb.Clear(); [void][Sh]::AssocQueryString(0, 15, '.pdf', $null, $sb, [ref]$n); "icon: $sb"
-$i = New-Object Sh+Info; [void][Sh]::SHGetFileInfo((Join-Path $folder 'PO 1.pdf'), 0, [ref]$i, [Runtime.InteropServices.Marshal]::SizeOf($i), 0x100)
 Add-Type -AssemblyName System.Drawing
-$iconPic = ([Drawing.Icon]::FromHandle($i.hIcon)).ToBitmap(); $iconPic.Save("$Out\file-icon.png")
 function Picture($name, $bmp) {                      # into the log too, small
   $m = New-Object IO.MemoryStream; $bmp.Save($m, [Drawing.Imaging.ImageFormat]::Jpeg); $t = [Convert]::ToBase64String($m.ToArray())
   "PIC $name begin"; for ($i = 0; $i -lt $t.Length; $i += 4000) { 'PIC ' + $t.Substring($i, [Math]::Min(4000, $t.Length - $i)) }; "PIC $name end"
@@ -50,13 +34,40 @@ function Shot($name) {
   [Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size); $bmp.Save("$Out\$name.png")
   Picture $name $bmp
 }
-Picture 'icon' $iconPic
-if ("$sb" -notmatch 'pdFU') { 'FAIL the pdFU icon is not on PDF files' }
 $shell = New-Object -ComObject Shell.Application
 function Enter-Files($names) {                      # what Explorer does for Enter on a selection
   $f = $shell.NameSpace($folder); $items = $f.Items(); $items.Filter(0x40, ($names -join ';')); "selected: $($items.Count)"
   $items.InvokeVerbEx('open')
 }
+# choose pdFU for PDFs the way a person does: open one, click pdFU, click Always
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+Add-Type @'
+using System.Runtime.InteropServices;
+public static class Mouse { [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, uint d, System.UIntPtr e);
+  public static void Click(double x, double y) { SetCursorPos((int)x, (int)y); System.Threading.Thread.Sleep(150); mouse_event(2, 0, 0, 0, System.UIntPtr.Zero); System.Threading.Thread.Sleep(60); mouse_event(4, 0, 0, 0, System.UIntPtr.Zero); } }
+'@
+function Click-Name($name) {
+  $c = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty), $name
+  for ($t = 0; $t -lt 20; $t++) {
+    foreach ($w in [Windows.Automation.AutomationElement]::RootElement.FindAll('Children', [Windows.Automation.Condition]::TrueCondition)) {
+      if ($w.Current.ClassName -match 'Console|Progman|Shell_TrayWnd|CASCADIA') { continue }
+      $f = $w.FindFirst('Descendants', $c); if ($f) { $r = $f.Current.BoundingRectangle; if ($r.Width -gt 0) { [Mouse]::Click($r.X + $r.Width / 2, $r.Y + $r.Height / 2); "clicked $name"; return } }
+    }
+    Start-Sleep -Milliseconds 500
+  }
+  "FAIL no $name to click"
+}
+Enter-Files @('PO 1.pdf'); Start-Sleep 3
+Click-Name 'pdFU'; Start-Sleep 1; Click-Name 'Always'; Start-Sleep 6
+Shot 'chosen'
+Get-Process pdFU -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
+$sb = New-Object Text.StringBuilder 600; [uint32]$n = 600
+[void][Sh]::AssocQueryString(0, 2, '.pdf', 'open', $sb, [ref]$n); "opens with: $sb"
+$n = 600; [void]$sb.Clear(); [void][Sh]::AssocQueryString(0, 15, '.pdf', $null, $sb, [ref]$n); "icon: $sb"
+$i = New-Object Sh+Info; [void][Sh]::SHGetFileInfo((Join-Path $folder 'PO 1.pdf'), 0, [ref]$i, [Runtime.InteropServices.Marshal]::SizeOf($i), 0x100)
+$iconPic = ([Drawing.Icon]::FromHandle($i.hIcon)).ToBitmap(); $iconPic.Save("$Out\file-icon.png")
+Picture 'icon' $iconPic
+if ("$sb" -notmatch 'pdFU') { 'FAIL the pdFU icon is not on PDF files' }
 Enter-Files @('PO 1.pdf', 'PO 2.pdf', 'PO 3.pdf')      # pdFU closed
 $env:PDFU_FOLDER = $folder; $env:PDFU_DESK = $desk; $env:PDFU_DOCS = $docs; $env:PDFU_OUT = $Out
 node "$PSScriptRoot\drive.js" closed; $bad = $LASTEXITCODE
