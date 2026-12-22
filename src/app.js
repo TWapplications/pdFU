@@ -6245,14 +6245,38 @@ function ocrScore(lines) {                  // letters read with confidence: how
 // reading at another size, word by word, keeps whichever the reader is surer of.
 function ocrMerge(a, b) {
   const bw = b.flatMap((l) => l.words);
-  for (const l of a) for (const w of l.words) {
-    let best = null, bo = 0;
-    for (const v of bw) {
-      const ix = Math.max(0, Math.min(w.x + w.w, v.x + v.w) - Math.max(w.x, v.x)), iy = Math.max(0, Math.min(w.y + w.h, v.y + v.h) - Math.max(w.y, v.y));
-      const i = ix * iy, o = i / (w.w * w.h + v.w * v.h - i);
-      if (o > bo) { bo = o; best = v; }
+  const iou = (w, v) => {
+    const ix = Math.max(0, Math.min(w.x + w.w, v.x + v.w) - Math.max(w.x, v.x)), iy = Math.max(0, Math.min(w.y + w.h, v.y + v.h) - Math.max(w.y, v.y));
+    const i = ix * iy; return i / (w.w * w.h + v.w * v.h - i);
+  };
+  const closest = (w) => { let best = null, bo = 0; for (const v of bw) { const o = iou(w, v); if (o > bo) { bo = o; best = v; } } return [best, bo]; };
+  const same = (w, v) => v.w < w.w * 1.25 && w.w < v.w * 1.25;
+  const apart = (w) => {                     // two neighbouring words of the other reading that together fill w's box
+    for (const l of b) for (let i = 0; i + 1 < l.words.length; i++) {
+      const v = l.words[i], n = l.words[i + 1], y = Math.min(v.y, n.y);
+      const u = { x: v.x, y, w: n.x + n.w - v.x, h: Math.max(v.y + v.h, n.y + n.h) - y };
+      if (iou(w, u) > 0.6 && same(w, u) && Math.min(v.conf, n.conf) > w.conf + 5) return [{ ...v }, { ...n }];
     }
-    if (best && bo > 0.5 && best.conf > w.conf + 5) { w.t = best.t; w.conf = best.conf; }
+    return null;
+  };
+  for (const l of a) {
+    for (let k = 0; k < l.words.length; k++) {
+      const w = l.words[k];
+      const [best, bo] = closest(w);
+      // the same word, not one the other reading ran together with its neighbour ("Cr0.98" must not replace "0.98": "Cr Cr0.98")
+      if (best && bo > 0.6 && same(w, best)) { if (best.conf > w.conf + 5) { w.t = best.t; w.conf = best.conf; } continue; }
+      // this one is two words run together, which the other reading has apart and is surer of ("forvist:" → "for visit:")
+      const two = w.conf < 50 && apart(w);
+      if (two) { l.words.splice(k, 1, ...two); k++; continue; }
+      // the other reading has this word and the one before as one, and both here are doubtful ("Si" 0 + "0.24" 0, read as "Si0.24" 91)
+      const p = l.words[k - 1];
+      if (!p) continue;
+      const u = { x: Math.min(p.x, w.x), y: Math.min(p.y, w.y) }; u.w = Math.max(p.x + p.w, w.x + w.w) - u.x; u.h = Math.max(p.y + p.h, w.y + w.h) - u.y;
+      const [ub, uo] = closest(u);
+      if (ub && uo > 0.6 && same(u, ub) && p.conf < 30 && w.conf < 30 && ub.conf > Math.max(p.conf, w.conf) + 5) {
+        l.words.splice(k - 1, 2, { ...u, t: ub.t, conf: ub.conf }); k--;
+      }
+    }
   }
 }
 async function ocrRead(pi, rot, dpi, k) {
