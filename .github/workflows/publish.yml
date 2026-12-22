@@ -18,7 +18,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -34,7 +34,7 @@ jobs:
       - name: Saved-output check (saved files match the screen)
         run: |
           pip install pymupdf pillow numpy
-          (cd tests/saved-output && npm install --no-save --no-package-lock playwright@1.63.0 && { timeout 150 npx playwright install --with-deps chromium || timeout 300 npx playwright install --with-deps chromium; })
+          (cd tests/saved-output && npm install --no-save --no-package-lock playwright@1.63.0 && npx playwright install-deps chromium && { timeout 150 npx playwright install chromium || timeout 300 npx playwright install chromium; })
           NODE_PATH="$PWD/tests/saved-output/node_modules" tests/saved-output/run_all.sh "$PWD/tests/saved-output/out"
       - name: Keep the check's report
         if: always()
@@ -51,7 +51,7 @@ jobs:
   # Every workflow test, split over four machines. pdFU is only published if all of them pass.
   tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -73,7 +73,7 @@ jobs:
           pip install pymupdf pillow numpy pikepdf pypdf cryptography reportlab
           sudo apt-get update -q
           sudo apt-get install -yq poppler-utils fonts-dejavu fonts-liberation fonts-wqy-zenhei fonts-freefont-ttf fonts-noto-color-emoji
-          (cd tests/workflows && npm install --no-save --no-package-lock playwright@1.63.0 && { timeout 150 npx playwright install --with-deps chromium || timeout 300 npx playwright install --with-deps chromium; })
+          (cd tests/workflows && npm install --no-save --no-package-lock playwright@1.63.0 && npx playwright install-deps chromium && { timeout 150 npx playwright install chromium || timeout 300 npx playwright install chromium; })
       - name: Workflow tests, part ${{ matrix.part }} of 4
         run: tests/workflows/run_all.sh ${{ matrix.part }}/4
       - name: Keep the logs
