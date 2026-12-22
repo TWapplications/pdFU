@@ -12,7 +12,7 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
   check(await p.evaluate(() => document.querySelector('#statusbar').offsetHeight) === h0, 'opening a file does not move the bar');
   await p.evaluate(() => { QuickPDF.S.items.push({ id: 'r', kind: 'rect', page: 0, x: 60, y: 60, w: 50, h: 40, color: '#d32f2f', width: 2 }); QuickPDF.changed(); });
   const look = () => p.evaluate(() => { const r = (q) => document.querySelector(q).getBoundingClientRect(), v = r('#viewer'), n = r('#pagenav');
-    const parts = [...document.querySelectorAll('#status, #lock-badge, #file-name, #unsaved, #pagenav')].map((e) => e.getBoundingClientRect()).filter((x) => x.width), hit = parts.some((a, i) => parts.some((c, j) => j > i && a.left < c.right - 1 && c.left < a.right - 1));
+    const parts = [...document.querySelectorAll('#status, #lock-badge, #unsaved, #pagenav')].map((e) => e.getBoundingClientRect()).filter((x) => x.width), hit = parts.some((a, i) => parts.some((c, j) => j > i && a.left < c.right - 1 && c.left < a.right - 1));
     return { clear: n.top >= v.bottom - 0.5, inside: n.left >= 0 && n.right <= innerWidth, hit, solid: getComputedStyle(document.querySelector('#pagenav')).opacity === '1' }; });
   for (const w of [1920, 1366, 1000, 700, 560, 420]) { await p.setViewportSize({ width: w, height: 700 }); await p.waitForTimeout(150); const g = await look(); check(g.clear && g.inside && !g.hit && g.solid, `${w} wide: off the page, fits, touches nothing`, JSON.stringify(g)); }
   await p.setViewportSize({ width: 1366, height: 768 });

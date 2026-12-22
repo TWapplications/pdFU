@@ -298,10 +298,14 @@ function status(msg, ms = 0) {
   if (ms) statusTimer = setTimeout(() => ($('#status').textContent = TOOL_TIPS[S.tool] || ''), ms);
 }
 let toastTimer = null;
+// a small drawn icon from the sprite in template.html. A leading emoji in a message's title is swapped for its drawing
+const eico = (n) => `<svg class="ei" aria-hidden="true"><use href="#eq-${n}"/></svg>`;
+const TITLE_ICONS = { '🔒': 'lock', '🔓': 'unlock', '🔏': 'signed', '🔎': 'find', '📄': 'page', '📋': 'copy' };
+const icoTitle = (t) => esc(t).replace(/^(🔒|🔓|🔏|🔎|📄|📋) /u, (m, e) => eico(TITLE_ICONS[e]));
 function toast(msg, sub = '', ms = 2200, warn = false) {   // short banner that fades away by itself
   const el = $('#toast');
   el.classList.toggle('warn', warn);
-  el.innerHTML = esc(msg) + (sub ? `<span class="sub">${esc(sub)}</span>` : '');
+  el.innerHTML = icoTitle(msg) + (sub ? `<span class="sub">${esc(sub)}</span>` : '');
   el.style.top = $('#main').getBoundingClientRect().top + 14 + 'px';   // just under the toolbar (and file tabs)
   el.classList.add('on');
   clearTimeout(toastTimer);
@@ -771,7 +775,7 @@ async function openFile(file, handle = null) {
     viewer.scrollTop = 0;
     renderAllAnnots();
     updateTitle();
-    status(`Opened ${file.name}: ${pdf.numPages} page${pdf.numPages === 1 ? '' : 's'}` +
+    status(`${pdf.numPages} page${pdf.numPages === 1 ? '' : 's'}` +
            ((n) => (n ? `, ${n} editable annotation${n === 1 ? '' : 's'}` : ''))(items.filter((it) => it.kind !== 'note').length) +
            (noteCount() ? `, ${noteCount()} comment${noteCount() === 1 ? '' : 's'} (see the Comments tab at the right)` : '') +
            '', 5000);
@@ -1580,8 +1584,6 @@ function updateButtons() {
 function updateTitle() {
   document.title = (S.dirty ? '• ' : '') + (S.fileName || 'pdFU') + (S.fileName ? ' - pdFU' : '');
   $('#tb-title').textContent = document.title;
-  $('#file-name').textContent = S.fileName || '';
-  $('#file-name').title = S.fileName || '';
   $('#unsaved').classList.toggle('on', !!(S.dirty && S.fileName));
   $('#b-save').classList.toggle('dirty', !!S.dirty);
   if (S.list?.length) updateFileSwitcher();
@@ -2653,7 +2655,9 @@ function updateStyleBar() {
   const ln = targets.find((i) => LINE_STYLE_KINDS.has(i.kind));
   $('#i-width').value = ln ? ln.width : t === 'hlpen' ? S.hlWidth : S.width;
   $('#i-dash').value = ln ? ln.dash || '' : S.dash || '';
-  fitStyle();
+  const on = textOn || lineOn || cornerOn || MARK_KINDS.has(t) || !!S.colors[HIDE_SEL[t] || t] || targets.some((i) => i.color);
+  $('#g-style').classList.toggle('off', !on);          // nothing to colour: the tabs get the whole row
+  fitStyle(); keepTab();
 }
 // change the text style: the text being typed, the selected text, and the style for new text
 async function setTextStyle(change) {
@@ -2884,7 +2888,8 @@ function fitStyle() {
   if (!g || !$('#tabbar').classList.contains('on')) return;
   g.classList.remove('swfold'); closeSwatches();
   const tops = [...g.querySelectorAll(':scope > :not(.cap), #sw-wrap > *')].filter((e) => e.offsetParent !== null && e.getBoundingClientRect().width > 0).map((e) => e.getBoundingClientRect().top);
-  if (tops.length && Math.max(...tops) - Math.min(...tops) > 8) g.classList.add('swfold');
+  const alone = innerWidth > 880 && g.offsetParent && g.getBoundingClientRect().bottom < $('#tabs').getBoundingClientRect().top + 8;   // pushed above the tabs: that would move the page
+  if (alone || (tops.length && Math.max(...tops) - Math.min(...tops) > 8)) g.classList.add('swfold');
 }
 function closeSwatches() { $('#sw-wrap')?.classList.remove('open'); }
 $('#sw-cur').addEventListener('pointerdown', (e) => e.preventDefault());     // keep typing in the text box
@@ -4290,7 +4295,7 @@ async function unlockPdf(bytes, name) {
 }
 function askPassword({ title, text, ok = 'OK', err = '' }) {       // the typed password, or null
   const d = $('#dlg-pass'), inp = $('#pass-input');
-  $('#pass-title').textContent = title; $('#pass-text').innerHTML = text; $('#pass-ok').textContent = ok;
+  $('#pass-title').innerHTML = icoTitle(title); $('#pass-text').innerHTML = text; $('#pass-ok').textContent = ok;
   $('#pass-err').textContent = err; inp.value = ''; inp.type = 'password'; $('#pass-show').checked = false;
   return new Promise((res) => {
     const done = (v) => { d.onclose = null; d.close(); res(v); };
@@ -4575,7 +4580,7 @@ async function renderFolderList() {
   ul.innerHTML = list.length ? '' : '<li class="empty">No folders yet.</li>';
   list.forEach((h, i) => {
     const li = document.createElement('li');
-    li.innerHTML = `<span>📁 ${esc(h.name)}</span><button data-i="${i}">Remove</button>`;
+    li.innerHTML = `<span>${eico('folder')}${esc(h.name)}</span><button data-i="${i}">Remove</button>`;
     ul.appendChild(li);
   });
 }
@@ -4648,7 +4653,7 @@ async function renderSplashSetting() {
   if (!folders.length) { box.innerHTML = ''; return; }
   box.innerHTML = `<label class="set-check"><input type="checkbox" id="set-splash-on"${pref.on ? ' checked' : ''}> Show my quick saving folders, to open a file from one</label>` +
     `<div class="set-splash-list${pref.on ? '' : ' off'}">` + folders.map((h) =>
-      `<label class="set-check"><input type="checkbox" data-splash="${esc(h.name)}"${pref.off.includes(h.name) ? '' : ' checked'}${pref.on ? '' : ' disabled'}> 📁 ${esc(h.name)}</label>`).join('') + '</div>';
+      `<label class="set-check"><input type="checkbox" data-splash="${esc(h.name)}"${pref.off.includes(h.name) ? '' : ' checked'}${pref.on ? '' : ' disabled'}> ${eico('folder')}${esc(h.name)}</label>`).join('') + '</div>';
 }
 $('#set-splash')?.addEventListener('change', (e) => {
   const pref = splashPref();
@@ -4693,10 +4698,10 @@ async function renderRecent() {
   const rp = recentPref(), list = rp.on ? (await recentList()).slice(0, rp.n) : [], folders = await splashFolders();
   if (!list.length && !folders.length) { box.innerHTML = ''; return; }
   box.innerHTML = (list.length ? `<div class="rc-head"><span>Recent files</span><button class="rc-clear" title="Empty this list (the files stay where they are)">Clear</button></div>` +
-    list.map((r, i) => `<div class="rc-row" data-rc="${i}" title="Open ${esc(r.name)}"><span class="rc-ico">📄</span><span class="rc-name">${esc(r.name.replace(/\.pdf$/i, ''))}</span>` +
+    list.map((r, i) => `<div class="rc-row" data-rc="${i}" title="Open ${esc(r.name)}"><span class="rc-ico">${eico('page')}</span><span class="rc-name">${esc(r.name.replace(/\.pdf$/i, ''))}</span>` +
       `<span class="rc-when">${agoText(r.time)}</span><button class="rc-x" data-rcx="${i}" title="Take it off this list (the file stays where it is)">×</button></div>`).join('') : '') +
     (folders.length ? `<div class="rc-head"><span>Open from a quick saving folder</span></div><div class="rc-folders">` +
-      folders.map((f) => `<button class="rc-folder" data-rcf="${f.i}" title="Open a file from ${esc(f.h.name)}">📁 ${esc(f.h.name)}</button>`).join('') + '</div>' : '');
+      folders.map((f) => `<button class="rc-folder" data-rcf="${f.i}" title="Open a file from ${esc(f.h.name)}">${eico('folder')}${esc(f.h.name)}</button>`).join('') + '</div>' : '');
 }
 $('#recent')?.addEventListener('click', async (e) => {
   const x = e.target.closest('[data-rcx]'), row = e.target.closest('[data-rc]'), fo = e.target.closest('[data-rcf]');
@@ -5794,7 +5799,7 @@ function renderOrg() {
     return `<div class="org-card${ORG.sel.has(e.id) ? ' sel' : ''}" data-id="${e.id}" title="${esc(orgTitle(e))}">` + ins(n) + (n === ORG.list.length - 1 ? ins(n + 1, ' end') : '') +
       `<div class="org-pv" style="width:${z}px;height:${h}px">${tag}</div>` +
       `<div class="org-foot"><button class="org-b" data-a="rl" title="Turn left ([)">↺</button><span class="org-n">${n + 1}</span>` +
-      `<button class="org-b" data-a="rr" title="Turn right (])">↻</button><button class="org-b" data-a="dup" title="Duplicate this page (Ctrl+D)">⧉</button><button class="org-b del" data-a="del" title="Remove this page (Del)">🗑</button></div></div>`;
+      `<button class="org-b" data-a="rr" title="Turn right (])">↻</button><button class="org-b" data-a="dup" title="Duplicate this page (Ctrl+D)">⧉</button><button class="org-b del" data-a="del" title="Remove this page (Del)">${eico('bin')}</button></div></div>`;
   }).join('');
   ORG.obs = new IntersectionObserver((ents) => {
     for (const en of ents) if (en.isIntersecting) { ORG.queue.push(en.target); ORG.obs.unobserve(en.target); }
@@ -7107,7 +7112,7 @@ function openCompare() {
   const others = (S.list || []).map((e, i) => [e, i]).filter(([, i]) => i !== S.listIdx);
   if (!others.length) { cmpPickFile(); return; }
   const d = $('#dlg-cmp');
-  $('#cmp-files').innerHTML = others.map(([e, i]) => `<button data-i="${i}">📄 ${esc(e.name)}</button>`).join('');
+  $('#cmp-files').innerHTML = others.map(([e, i]) => `<button data-i="${i}">${eico('page')}${esc(e.name)}</button>`).join('');
   $('#cmp-files').onclick = async (ev) => {
     const b = ev.target.closest('[data-i]');
     if (!b) return;
@@ -7532,7 +7537,7 @@ async function hfPreview() {
   const note = !info ? 'No header or footer on this page' : HF_SLOTS.some((k) => /\{page\}/i.test(hfEdit[k] || '')) && info.num !== hfPrevPage + 1 ? `Numbered as page ${info.num}` : '';
   $('#hf-pv-label').innerHTML = `Document page ${hfPrevPage + 1} of ${n}<small>${esc(note)}</small>`;
   $('#hf-pv-prev').disabled = hfPrevPage <= 0; $('#hf-pv-next').disabled = hfPrevPage >= n - 1;
-  $('#hf-pv-big').textContent = big ? '← Back to the settings' : '🔍 Enlarge preview';
+  $('#hf-pv-big').innerHTML = big ? '← Back to the settings' : eico('find') + 'Enlarge preview';
   box.title = big ? 'Click to go back to the settings' : 'Click to enlarge';
   const overlay = (y0, y1) => S.items.filter((it) => it.page === hfPrevPage).map((it) => itemSvg(it, 1, true)).join('') +
     `<g stroke="#1e88e5" stroke-dasharray="3 3" stroke-width="${big ? 0.5 : 0.8}" opacity=".55">` +
@@ -9828,7 +9833,7 @@ function renderFormPanel(force = false) {
   const all = S.items.filter(isField);
   if (!sel.length) {
     el.innerHTML = `<h3>Make form</h3>
-      <button type="button" id="fp-auto" class="fp-auto" title="Adds a field at each empty box, write-on line, ____ and ☐ on every page. On a filled-in report, also over each value (table values, underlined values, Label: value), keeping it, so next time you only change what's new. You can check and change them afterwards">✨ Find the fields for me</button>
+      <button type="button" id="fp-auto" class="fp-auto" title="Adds a field at each empty box, write-on line, ____ and ☐ on every page. On a filled-in report, also over each value (table values, underlined values, Label: value), keeping it, so next time you only change what's new. You can check and change them afterwards">${eico('spark')}Find the fields for me</button>
       <p class="fp-hint fp-autohint">Adds a field at each empty box, write-on line, ____ and ☐ on every page, and over the values of a filled-in report (keeping them). Or place them yourself:</p>
       <p>1. Pick a kind of field in the bar above.<br>2. Click on the page where it goes, or drag a box.<br>3. Set it up here: click a field to see its settings.</p>
       <p class="fp-hint">Names come from the words next to each field. Fields with the same name share one answer (handy for a job number on every page).
@@ -11324,12 +11329,14 @@ function updateFileSwitcher() {             // the file tabs
   }).join('') + '</div>' + `<button class="add" id="tab-add" title="Open more PDFs here, next to these (you can select several)" aria-label="Open more PDFs"><svg viewBox="0 0 12 12" width="12" height="12"><path d="M6 1.5v9M1.5 6h9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button>` +
     (unsavedTabs().length > 1 ? `<button class="saveall" id="tab-saveall" title="Save every file with unsaved changes, one after another (Ctrl+Alt+S)">Save all (${unsavedTabs().length})</button>` : '') +
     (n > 1 ? `<span class="count">${S.listIdx + 1} of ${n} · Ctrl+PgUp/PgDn</span>` : '');
-  const cur = el.querySelector('.tab.cur'), list = $('#tablist');
-  if (cur) {                                   // keep the current tab in view (without scrolling the page)
-    const l = cur.offsetLeft - list.offsetLeft;
-    if (l < list.scrollLeft) list.scrollLeft = l - 20;
-    else if (l + cur.offsetWidth > list.scrollLeft + list.clientWidth) list.scrollLeft = l + cur.offsetWidth - list.clientWidth + 20;
-  }
+  keepTab();
+}
+function keepTab() {                           // the current tab stays in view (without scrolling the page)
+  const list = $('#tablist'), cur = list?.querySelector('.tab.cur');
+  if (!cur) return;
+  const l = cur.offsetLeft - list.offsetLeft;
+  if (l < list.scrollLeft) list.scrollLeft = l - 20;
+  else if (l + cur.offsetWidth > list.scrollLeft + list.clientWidth) list.scrollLeft = l + cur.offsetWidth - list.clientWidth + 20;
 }
 // the tabs with unsaved changes (the one showing, and others kept aside)
 const unsavedTabs = () => S.list.map((e, i) => i).filter((i) => (i === S.listIdx ? S.dirty : !!S.list[i].stash));
