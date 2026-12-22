@@ -11206,8 +11206,23 @@ function titleBarMode() {
   $('#tb-title').textContent = document.title;
   if (typeof fitStyle === 'function') fitStyle();
 }
-navigator.windowControlsOverlay?.addEventListener('geometrychange', titleBarMode);
+navigator.windowControlsOverlay?.addEventListener('geometrychange', () => { titleBarMode(); if (navigator.windowControlsOverlay.visible) $('#tb-tip').classList.remove('on'); });
 titleBarMode();
+// Installed, with the browser's own title bar still showing (only the person can hide it): say once what its ^ does
+const TBTIP_KEY = 'quickpdf.titleBarTip.v1';
+(function titleBarTip() {
+  const wco = navigator.windowControlsOverlay, tip = $('#tb-tip');
+  if (!wco || wco.visible || !matchMedia('(display-mode: standalone)').matches || loadJson(TBTIP_KEY, false)) return;
+  const look = () => {
+    if (wco.visible) return;
+    if (S.launching || document.hidden || document.querySelector('dialog[open]') || $('#busy').classList.contains('on')) return void setTimeout(look, 1500);
+    saveJson(TBTIP_KEY, true);
+    tip.classList.add('on');
+    const off = () => tip.classList.remove('on');
+    $('#tb-tip button').onclick = off; setTimeout(off, 20000);
+  };
+  setTimeout(look, 2500);
+})();
 
 /* ============================== installed app (web address only) ============================== */
 // Only runs when pdFU is served from its web address; the single-file version skips all of this.

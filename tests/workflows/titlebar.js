@@ -28,6 +28,27 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
     check(await p.evaluate(() => QuickPDF.S.items.length) === 1, 'Redo brings it back');
     await ctx.close();
   }
+  console.log('== the tip about the title bar');
+  for (const theme of ['light', 'dark']) {
+    const ctx = await b.newContext({ viewport: { width: 1366, height: 700 }, deviceScaleFactor: process.env.SHOTS ? 2 : 1 });
+    await ctx.addInitScript((t) => {
+      localStorage.setItem('quickpdf-theme', t);
+      const mm = window.matchMedia.bind(window); window.matchMedia = (q) => (/display-mode: standalone/.test(q) && !window.name ? { matches: true, addEventListener() {} } : mm(q));
+      const w = { visible: false, addEventListener(n, f) { window.barMoved = f; }, getTitlebarAreaRect: () => new DOMRect(0, 0, innerWidth - 140, 33) };
+      Object.defineProperty(navigator, 'windowControlsOverlay', { value: w });
+    }, theme);
+    const p = await ctx.newPage(); p.on('pageerror', (e) => errs.push(e.message)); await require('./qpmsg')(p);
+    const on = () => p.evaluate(() => getComputedStyle(document.querySelector('#tb-tip')).visibility === 'visible');
+    await p.goto(BASE + '/'); await p.waitForFunction(() => window.QuickPDF); await p.setInputFiles('#file-input', SP + 'five.pdf'); await p.waitForTimeout(3600);
+    check(await on(), `${theme}: installed with the browser's title bar: the tip shows`);
+    if (process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/tip_${theme}.png`, clip: { x: 566, y: 0, width: 800, height: 170 } });
+    if (theme === 'light') await p.click('#tb-tip button'); else await p.evaluate(() => { navigator.windowControlsOverlay.visible = true; barMoved(); });
+    await p.waitForTimeout(400); check(!(await on()), theme === 'light' ? 'Got it puts it away' : 'so does clicking the arrow');
+    await p.reload(); await p.waitForFunction(() => window.QuickPDF); await p.waitForTimeout(3300); check(!(await on()), 'and it never comes back');
+    await ctx.close();
+  }
+  { const ctx = await b.newContext(), p = await ctx.newPage(); await p.goto(BASE + '/'); await p.waitForFunction(() => window.QuickPDF); await p.waitForTimeout(3300);
+    check(await p.evaluate(() => getComputedStyle(document.querySelector('#tb-tip')).visibility) === 'hidden', 'no tip in a browser tab'); await ctx.close(); }
   check(!errs.length, 'no page errors', errs.join(' | '));
   await b.close();
   console.log(fails.length ? 'FAILED: ' + fails.join('; ') : 'ALL PASSED');
