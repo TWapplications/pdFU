@@ -2020,7 +2020,7 @@ viewer.addEventListener('pointerup', (e) => {
     const it = { id: S.nextId++, page: pg.index, kind: 'signature', x, y, w, h,
                  color: S.colors.signature, width: Math.max(1, w / 110) };
     if (sig.img) { S.images[sig.imgKey] = sig.img; it.img = sig.imgKey; } else it.strokes = sig.strokes;
-    S.items.push(it);
+    S.items.push(it); sigUsed(sig.id);
     setTool('select');
     S.selected = new Set([it.id]);
     changed();
@@ -3056,6 +3056,15 @@ function saveSigs() {
   refreshSigSelect();
 }
 const sigById = (id) => S.sigs.items.find((s) => s.id === id);
+// S brings back the signature used last, also after a restart: placed, picked in the menu or just made
+const SIG_LAST_KEY = 'quickpdf.lastSig.v1';
+const sigUsed = (id) => { if (sigById(id)) saveJson(SIG_LAST_KEY, id); };
+function useLastSig() {
+  S.activeSig = sigById(loadJson(SIG_LAST_KEY, null))?.id || S.sigs.fav;
+  refreshSigSelect(); setTool('signature');
+  const s = currentSig();
+  if (s) status(`${s.name}: click to place it, or drag to set the size. Esc to cancel.`);
+}
 const currentSig = () => sigById(S.activeSig) || sigById(S.sigs.fav) || null;
 function refreshSigSelect() {                 // the Sign button's menu (and the Settings summary)
   const cur = currentSig();
@@ -3086,7 +3095,7 @@ $('#sig-menu').onclick = async (e) => {
   closeSigMenu();
   if (b.dataset.act === 'new') { await newSignature(); return; }
   if (b.dataset.act === 'manage') { openSigManager(); return; }
-  S.activeSig = b.dataset.sig;
+  S.activeSig = b.dataset.sig; sigUsed(S.activeSig);
   if (S.pdf) { setTool('signature'); viewer.focus(); status(`${currentSig().name}: click to place it, or drag to set the size. Esc to cancel.`); }
   else status('Open a PDF first.', 3000);
 };
@@ -3576,7 +3585,7 @@ $('#sig-ok').onclick = () => {
   S.sigs.items.push(sig);
   if (!S.sigs.fav) S.sigs.fav = sig.id;
   S.activeSig = sig.id;
-  saveSigs();
+  saveSigs(); sigUsed(sig.id);
   const res = sigDialogResolve; sigDialogResolve = null;
   $('#dlg-sig').close();
   if (res) res(sig);
@@ -5804,7 +5813,11 @@ window.addEventListener('keydown', (e) => {
     if (k === 'a') { e.preventDefault(); setTool('select'); S.selected = new Set(S.items.map((i) => i.id)); renderAllAnnots(); return; }
     return;
   }
-  if (typing || e.altKey) return;
+  // a number box, colour or tick box keeps the keyboard after it is used, but has no use for letters: they stay shortcuts
+  const noLetters = tag === 'INPUT' && ['number', 'color', 'checkbox', 'radio', 'range'].includes(e.target.type) && !S.editor && !e.altKey &&
+    !e.target.closest('.qp-field') && !document.querySelector('dialog[open]') && /^[a-z?]$/.test(k);
+  if (noLetters) viewer.focus({ preventScroll: true });
+  else if (typing || e.altKey) return;
   if (e.key === 'Escape' && LOUPE.on && !S.drag) { setLoupe(false); return; }
   if (k === 'q' && S.pdf) { e.preventDefault(); setLoupe(!LOUPE.on); return; }
   if (LOUPE.on && ['+', '=', '-', '_'].includes(e.key)) { e.preventDefault(); loupePower(e.key === '+' || e.key === '=' ? 0.5 : -0.5); return; }
@@ -5838,7 +5851,7 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'PageUp') { e.preventDefault(); goToPage(currentPage() - 1); return; }
   if (e.key === '?') { $('#help').showModal(); return; }
   const tool = KEYED_TOOLS.find((t) => t[2].toLowerCase() === k);
-  if (tool && S.pdf) { e.preventDefault(); closeShapesMenu(); setTool(tool[0]); }
+  if (tool && S.pdf) { e.preventDefault(); closeShapesMenu(); if (tool[0] === 'signature') useLastSig(); else setTool(tool[0]); }
 });
 
 /* ============================== Shapes drop-down ============================== */

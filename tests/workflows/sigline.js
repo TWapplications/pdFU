@@ -51,12 +51,26 @@ let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' :
     const kept = await p.evaluate(() => JSON.parse(localStorage.getItem('quickpdf.signatures.v1')).items.at(-1).line); check(kept > s.line + 0.05 && !tt.sigDy && tt.sigDx === 0.1, `${theme}: and moved on the line; kept`, `${s.line} → ${kept}`);
     await shot('manage'); await p.click('#sigs-close');
     // typed: on the letters' baseline by itself; drawn: where it was drawn on the pad's line
+    await p.click('#b-more'); check(await p.isHidden('#mm-email') && await p.isVisible('#more-menu [data-act=shrink]'), `${theme}: Email is only in the Windows app's menu`); await p.click('#b-more');
     await open(); await p.click('#sig-tabs [data-mode=type]'); await p.fill('#sig-text', 'Gary Page'); await p.waitForSelector('#sig-fit image'); await p.waitForTimeout(400); await shot('typed');
+    check(await p.$$eval('#sig-fonts button', (l) => l.length === 4 && l.every((b) => getComputedStyle(b).backgroundColor === 'rgb(255, 255, 255)')), `${theme}: the handwriting choices are on white paper`);
     await p.click('#sig-ok'); await p.waitForTimeout(150); s = await last(); check(s.line > 0.4 && s.line < 0.85, `${theme}: a typed name sits on its baseline`, String(s.line));
     await open(); let q = await box('#sig-pad'); await p.mouse.move(q.x + 100, q.y + 90); await p.mouse.down(); await p.mouse.move(q.x + 200, q.y + 150, { steps: 4 }); await p.mouse.move(q.x + 300, q.y + 170, { steps: 4 }); await p.mouse.up(); await p.waitForTimeout(100); await shot('drawn');
     check(await p.isVisible('#sig-pad') && await p.locator('#sig-fit path[stroke-linecap]').count() === 1, `${theme}: a drawn one shows below as you draw`);
     const d2 = await box('#dlg-sig'); check(d2.y >= 0 && d2.y + d2.height <= 760, `${theme}: that window fits too`, JSON.stringify(d2));
     await p.click('#sig-ok'); await p.waitForTimeout(150); s = await last(); check(Math.abs(s.line - 0.75) < 0.06 && s.w === 130, `${theme}: and keeps the pad's line`, JSON.stringify(s));
+    // S: the signature used last, also after Space (the favourite) without placing it, and after a restart
+    const active = () => p.evaluate(() => { const S = QuickPDF.S; return [S.tool, S.sigs.items.findIndex((i) => i.id === currentSig()?.id), S.sigs.items.length, S.sigs.items.findIndex((i) => i.id === S.sigs.fav)].join(); });
+    await p.keyboard.press('Escape'); await p.keyboard.press('s'); check(await active() === 'signature,2,3,0', `${theme}: S: the last one`, await active());
+    await p.click('#b-sign'); await p.click('#sig-menu [data-sig] >> nth=1'); await p.mouse.click(g.x + 250, g.y + 200); await p.keyboard.press('Escape'); await p.keyboard.press('Space'); const fav = await active(); await p.keyboard.press('Escape'); await p.keyboard.press('s');
+    check(fav === 'signature,0,3,0' && await active() === 'signature,1,3,0', `${theme}: Space is the favourite, S still the last one placed`, fav + ' ' + await active());
+    await p.evaluate(() => { QuickPDF.S.dirty = false; }); await p.reload(); await p.waitForFunction(() => window.QuickPDF); await p.waitForTimeout(900); if (await p.isVisible('#rec-later')) await p.click('#rec-later'); await p.setInputFiles('#file-input', path.join(__dirname, 'fixtures', 'five.pdf')); await p.waitForSelector('.tab'); await p.waitForTimeout(600); await p.keyboard.press('s');
+    check(await active() === 'signature,1,3,0', `${theme}: and after a restart`, await active());
+    // S also right after using a number box, a colour or a tick box, which keep the keyboard
+    for (const [n, sel, k] of [['thickness', '#i-width', 'r'], ['any colour', '#cur-color', 'p'], ['a tick box', '#ed-mark', 'v']]) {
+      await p.keyboard.press('Escape'); await p.keyboard.press(k); await p.evaluate((q) => { if (q === '#ed-mark') { setThumbsShown(true); setSideTab('edits'); } }, sel); await p.focus(sel); if (sel === '#i-width') { await p.keyboard.press('Control+a'); await p.keyboard.type('3'); }
+      await p.keyboard.press('s'); check((await active()).startsWith('signature'), `${theme}: S works right after ${n}`, await active());
+    }
     await c.close();
   }
   check(!errs.length, 'no page errors', errs.join('; '));

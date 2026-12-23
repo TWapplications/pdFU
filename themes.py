@@ -11,7 +11,7 @@ import re
 
 KEEP = re.compile(r"\.page\b|\.textLayer|\.qp-field|\.editor\b|\.thumb \.pv|\.org-pv|#loupe\b|#loupe |#ttip|#note-pop|#np-|\.np-|"
                   r"\.cmp-page|#sig-pad|preview|\.fp-sample|\.pick\b|canvas|#toast|#busy|::selection|\.swatch|#sn-colors|#sn-dcolors|"
-                  r"#wm-colors|#sig-inks|#tb-logo|\.cmp-m\b|\.cmp-t\b|html\.(light|dark)")
+                  r"#wm-colors|#sig-inks|#sig-fonts button|#tb-logo|\.cmp-m\b|\.cmp-t\b|html\.(light|dark)")
 HEX = re.compile(r"#([0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{4}|[0-9a-fA-F]{3})\b")
 
 
