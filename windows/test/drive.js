@@ -46,15 +46,15 @@ const sl = (t) => new Promise((r) => setTimeout(r, t));
     console.log('sent after', Date.now() - t0, 'ms', await p.evaluate(() => document.querySelector('#dlg-msg[open]')?.innerText || ''));
     let size = 0; for (let i = 0; i < 40; i++) { const s = fs.existsSync(paper) ? fs.statSync(paper).size : 0; if (s && s === size) break; size = s; await sl(1000); }
     const ink = (b64) => p.evaluate(async (b) => {
-      const d = await QuickPDF.S.pdfjs.getDocument(QuickPDF.docParams(b ? Uint8Array.from(atob(b), (c) => c.charCodeAt(0)) : await QuickPDF.currentBytes())).promise, out = [];
+      const d = await QuickPDF.S.pdfjs.getDocument(QuickPDF.docParams(b ? Uint8Array.from(atob(b), (c) => c.charCodeAt(0)) : (await QuickPDF.currentBytes()).slice())).promise, out = [];
       for (let n = 1; n <= d.numPages; n++) {
         const g = await d.getPage(n), v = g.getViewport({ scale: 1 }), c = document.createElement('canvas'); c.width = v.width; c.height = v.height; const x = c.getContext('2d'); await g.render({ canvasContext: x, viewport: v }).promise;
         const a = x.getImageData(0, 0, c.width, c.height).data; let l = 1e9, t = 1e9, r = 0, m = 0; for (let i = 0; i < a.length; i += 4) if (a[i + 1] < 128) { const q = i / 4, X = q % c.width, Y = q / c.width | 0; l = Math.min(l, X); r = Math.max(r, X); t = Math.min(t, Y); m = Math.max(m, Y); }
         out.push([Math.round(v.width), Math.round(v.height), l, t, r, m]);
       } return out; }, b64);
     const is = size ? await ink(fs.readFileSync(paper).toString('base64')) : [], was = await ink('');
-    // the sheet can be another size than the page (then it is centred, or made to fit)
-    const same = is.length === was.length && is.every((a, i) => { const o = was[i], k = Math.min(1, a[0] / o[0], a[1] / o[1]), dx = (a[0] - o[0] * k) / 2, dy = (a[1] - o[1] * k) / 2; return [2, 3, 4, 5].every((n) => Math.abs(a[n] - (o[n] * k + (n % 2 ? dy : dx))) < 9); });
+    // the sheet can be another size than the page (then it is centred, or made to fit); page 1 has a box drawn on it
+    const same = is.length === was.length && is.slice(1).every((a, j) => { const i = j + 1, o = was[i], k = Math.min(1, a[0] / o[0], a[1] / o[1]), dx = (a[0] - o[0] * k) / 2, dy = (a[1] - o[1] * k) / 2; return [2, 3, 4, 5].every((n) => Math.abs(a[n] - (o[n] * k + (n % 2 ? dy : dx))) < 9); });
     check(is.length === 5 && same, 'quick print: every page on paper, in place and at its size', `${size} bytes, page then paper: ${JSON.stringify([was[0], is[0], was[4], is[4]])}`);
     check(!fs.existsSync(path.join(process.env.PDFU_TEST_DATA, 'Print')) || !fs.readdirSync(path.join(process.env.PDFU_TEST_DATA, 'Print')).length, 'nothing is left behind');
   } else if (step === 'windows') {                     // Windows' own Save and Open windows, in Documents

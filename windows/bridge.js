@@ -3,17 +3,18 @@
 (() => {
   const host = window.chrome && window.chrome.webview;
   if (!host || window !== window.top || window.pdfuShell) return;
-  const waiting = new Map(), hears = {};
+  const waiting = new Map(), hears = {}, keys = new WeakMap();      // keys: which of Windows' files a handle is
   let next = 1;
   // ask Windows for something; files and folders travel beside the message, as handles
   const call = (what, args = {}, handles = []) => new Promise((ok, fail) => {
     const id = next++;
     waiting.set(id, { ok, fail });
-    const m = { id, what, ...args };
+    const m = { id, what, ...args, keys: handles.map((h) => keys.get(h) || '') };
     if (handles.length) host.postMessageWithAdditionalObjects(m, handles); else host.postMessage(m);
   });
   host.addEventListener('message', (e) => {
     const m = e.data || {}, handles = [...(e.additionalObjects || [])];
+    handles.forEach((h, i) => { if (h && m.keys?.[i]) keys.set(h, m.keys[i]); });
     if (m.id) {
       const w = waiting.get(m.id);
       waiting.delete(m.id);

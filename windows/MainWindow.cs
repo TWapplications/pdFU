@@ -98,7 +98,7 @@ namespace PdFU {
         void Hand() {
             if (!ready || waiting.Count == 0) return;
             // they arrive in any order: the tabs go by name, as in the folder (2 before 10)
-            var h = waiting.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy((f) => f, Comparer<string>.Create(Native.StrCmpLogicalW)).Select((f) => Handle_(f, false)).ToList();
+            var h = waiting.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy((f) => f, Comparer<string>.Create(Native.StrCmpLogicalW)).ToList();
             waiting.Clear();
             Tell(new { @event = "files" }, h);
         }
@@ -106,9 +106,14 @@ namespace PdFU {
             var env = web.CoreWebView2.Environment; var rw = CoreWebView2FileSystemHandlePermission.ReadWrite;
             return folder ? env.CreateWebFileSystemDirectoryHandle(path, rw) : env.CreateWebFileSystemFileHandle(path, rw);
         }
-        void Tell(object what, List<object> handles = null) {
-            if (handles == null || handles.Count == 0) web.CoreWebView2.PostWebMessageAsJson(json.Serialize(what));
-            else web.CoreWebView2.PostWebMessageAsJson(json.Serialize(what), handles);
+        // Each file given to pdFU gets a key, and pdFU sends the key back with it: Windows' web part does not say reliably
+        // which file on disk a handle from the page is
+        readonly Dictionary<string, string> given = new Dictionary<string, string>();
+        void Tell(object what, List<string> files = null, bool folder = false) {
+            var m = json.Serialize(what);
+            if (files == null || files.Count == 0) { web.CoreWebView2.PostWebMessageAsJson(m); return; }
+            var keys = files.Select((f) => { var k = "f" + given.Count; given[k] = f; return k; }).ToList();
+            web.CoreWebView2.PostWebMessageAsJson(m.Substring(0, m.Length - 1) + ",\"keys\":" + json.Serialize(keys) + "}", files.Select((f) => Handle_(f, folder || Directory.Exists(f))).ToList());
         }
 
         /* ---------- what pdFU asks for ---------- */
@@ -118,8 +123,8 @@ namespace PdFU {
             string S(string k) => m.TryGetValue(k, out object v) ? v as string : null;
             bool B(string k) => m.TryGetValue(k, out object v) && v is bool b && b;
             object id = m.TryGetValue("id", out object n) ? n : null;
-            var paths = e.AdditionalObjects?.OfType<CoreWebView2FileSystemHandle>().Select((h) => h.Path).ToList() ?? new List<string>();
-            var at = paths.FirstOrDefault(); int count = e.AdditionalObjects?.Count ?? 0;
+            var paths = (m.TryGetValue("keys", out object ks) ? ks as IEnumerable : null)?.OfType<string>().Where(given.ContainsKey).Select((k) => given[k]).ToList() ?? new List<string>();
+            var at = paths.FirstOrDefault();
             await Task.Yield();                                  // a window opened from inside the message would hold pdFU up
             try {
                 switch (S("what")) {
@@ -131,7 +136,7 @@ namespace PdFU {
                         if (f != null && !File.Exists(f)) File.WriteAllBytes(f, new byte[0]);     // as a browser does: the file is there, then filled
                         Answer(id, f == null ? null : new List<string> { f }); break;
                     }
-                    case "grant": Tell(new { id }, paths.Select((p) => Handle_(p, Directory.Exists(p))).ToList()); break;
+                    case "grant": Tell(new { id }, paths); break;
                     case "mailfile": Answer(id, new List<string> { Mail.NewFile(S("name") ?? "document.pdf") }); break;
                     case "mail": {
                         if (at == null || !Mail.Ours(at)) throw new InvalidOperationException("no file");
@@ -140,7 +145,7 @@ namespace PdFU {
                     case "printers": Tell(new { id, usual = Paper.Usual(), names = Paper.Names() }); break;
                     case "printpage": Answer(id, new List<string> { Paper.NewFile() }); break;
                     case "print": {
-                        if (paths.Count == 0 || paths.Any((f) => !Paper.Ours(f))) throw new InvalidOperationException($"no pages ({paths.Count} of {count})" + (page == Home ? "" : " " + at + " " + Paper.NewFile()));
+                        if (paths.Count == 0 || paths.Any((f) => !Paper.Ours(f))) throw new InvalidOperationException("no pages");
                         var sizes = ((IEnumerable)m["sizes"]).OfType<IEnumerable>().Select((z) => z.Cast<object>().Select(Convert.ToDouble).ToArray()).ToList();
                         try {
                             var to = await Paper.Print(paths.Select((f, i) => new Paper.Page { File = f, W = sizes[i][0], H = sizes[i][1] }).ToList(), S("printer"), S("name") ?? "pdFU");
@@ -162,7 +167,7 @@ namespace PdFU {
         }
         void Answer(object id, List<string> paths, bool folder = false) {
             if (paths == null || paths.Count == 0) Tell(new { id, error = "AbortError", message = "cancelled" });
-            else Tell(new { id }, paths.Select((p) => Handle_(p, folder)).ToList());
+            else Tell(new { id }, paths, folder);
         }
         static List<Pick.Kind> Kinds(Dictionary<string, object> m) => (m.TryGetValue("types", out object t) ? t as IEnumerable : null)?.OfType<Dictionary<string, object>>()
             .Select((k) => new Pick.Kind { Name = k["name"] as string, Ext = ((IEnumerable)k["ext"]).OfType<string>().Where((x) => x.StartsWith(".") && x.Skip(1).All(char.IsLetterOrDigit)).ToArray() })
