@@ -4,7 +4,7 @@
   "short_name": "pdFU",
   "description": "PDF editing. Fast. Free. For U.",
   "start_url": "./",
-  "scope": "./",
+  "scope": "../",
   "display": "standalone",
   "display_override": ["window-controls-overlay"],
   "background_color": "#23272e",

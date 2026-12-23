@@ -48,6 +48,10 @@ let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' :
   check(/^Opened from Windows, 21 times:/.test(log) && /R15\.pdf/.test(log) && /no file$/.test(log), 'About lists what the browser handed over', log);
   if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + '/log.png' });
   await p.keyboard.press('Escape');
+  // Chrome and Edge keep an installed app's allowed files and folders for good, but only if the address's own front page
+  // is inside the app (they look the app up by it). pdFU lives at /pdFU/, so its scope is one level up
+  const m = await p.evaluate(() => fetch('manifest.webmanifest').then((r) => r.json()));
+  check(new globalThis.URL(m.scope, 'https://x.io/pdFU/').pathname === '/' && new globalThis.URL(m.start_url, 'https://x.io/pdFU/').pathname === '/pdFU/', 'allowed folders stay allowed after a restart (scope)', m.scope);
   check(!errs.length, 'no page errors', errs.join('; '));
   await b.close(); console.log(fails ? `${fails} FAILED` : 'ALL PASSED'); process.exit(fails ? 1 : 0);
 })();
