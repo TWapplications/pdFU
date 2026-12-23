@@ -3059,13 +3059,15 @@ const sigById = (id) => S.sigs.items.find((s) => s.id === id);
 // S brings back the signature used last, also after a restart: placed, picked in the menu or just made
 const SIG_LAST_KEY = 'quickpdf.lastSig.v1';
 const sigUsed = (id) => { if (sigById(id)) saveJson(SIG_LAST_KEY, id); };
-function useLastSig() {
-  S.activeSig = sigById(loadJson(SIG_LAST_KEY, null))?.id || S.sigs.fav;
+async function useLastSig() {
+  if (!S.pdf) return;
+  if (!S.sigs.items.length) { await newSignature(); return; }
+  S.activeSig = (sigById(loadJson(SIG_LAST_KEY, null)) || sigById(S.sigs.fav) || S.sigs.items[0]).id;      // never nothing: the favourite, else the first
   refreshSigSelect(); setTool('signature');
   const s = currentSig();
   if (s) status(`${s.name}: click to place it, or drag to set the size. Esc to cancel.`);
 }
-const currentSig = () => sigById(S.activeSig) || sigById(S.sigs.fav) || null;
+const currentSig = () => sigById(S.activeSig) || sigById(S.sigs.fav) || S.sigs.items[0] || null;
 function refreshSigSelect() {                 // the Sign button's menu (and the Settings summary)
   const cur = currentSig();
   $('#sig-menu').innerHTML = (S.sigs.items.length ? S.sigs.items.map((s) =>
@@ -3712,7 +3714,7 @@ $('#sigs-fav').onclick = () => { if (sigById(sigListSel)) { S.sigs.fav = sigList
 async function useFavourite() {
   if (!S.pdf) return;
   if (!S.sigs.items.length) { await newSignature(); return; }
-  S.activeSig = S.sigs.fav || S.sigs.items[0].id;
+  S.activeSig = (sigById(S.sigs.fav) || S.sigs.items[0]).id;
   refreshSigSelect();
   setTool('signature');
   status(`★ ${currentSig().name}: click to place it, or drag to set the size. Esc to cancel.`);
@@ -5814,8 +5816,7 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   // a number box, colour or tick box keeps the keyboard after it is used, but has no use for letters: they stay shortcuts
-  const noLetters = tag === 'INPUT' && ['number', 'color', 'checkbox', 'radio', 'range'].includes(e.target.type) && !S.editor && !e.altKey &&
-    !e.target.closest('.qp-field') && !document.querySelector('dialog[open]') && /^[a-z?]$/.test(k);
+  const noLetters = tag === 'INPUT' && ['number', 'color', 'checkbox', 'radio', 'range'].includes(e.target.type) && !S.editor && !e.altKey && !document.querySelector('dialog[open]') && /^[a-z?]$/.test(k);
   if (noLetters) viewer.focus({ preventScroll: true });
   else if (typing || e.altKey) return;
   if (e.key === 'Escape' && LOUPE.on && !S.drag) { setLoupe(false); return; }

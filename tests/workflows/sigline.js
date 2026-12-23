@@ -66,6 +66,14 @@ let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' :
     check(fav === 'signature,0,3,0' && await active() === 'signature,1,3,0', `${theme}: Space is the favourite, S still the last one placed`, fav + ' ' + await active());
     await p.evaluate(() => { QuickPDF.S.dirty = false; }); await p.reload(); await p.waitForFunction(() => window.QuickPDF); await p.waitForTimeout(900); if (await p.isVisible('#rec-later')) await p.click('#rec-later'); await p.setInputFiles('#file-input', path.join(__dirname, 'fixtures', 'five.pdf')); await p.waitForSelector('.tab'); await p.waitForTimeout(600); await p.keyboard.press('s');
     check(await active() === 'signature,1,3,0', `${theme}: and after a restart`, await active());
+    // S never comes up empty: no last one and no favourite on record (or ones that are gone) gives the first signature, like Space
+    for (const [n, fav] of [['no favourite', null], ['a favourite that is gone', 'gone']]) for (const [kn, key] of [['S', 's'], ['Space', ' ']]) {
+      await p.keyboard.press('Escape'); await p.evaluate((f) => { localStorage.removeItem('quickpdf.lastSig.v1'); const S = QuickPDF.S; S.keepFav ??= S.sigs.fav; S.sigs.fav = f; S.activeSig = f; }, fav);
+      await p.mouse.move(600, 400); await p.keyboard.press(key); await p.waitForTimeout(150);
+      const got = await p.evaluate(() => [QuickPDF.S.tool, QuickPDF.S.activeSig === QuickPDF.S.sigs.items[0].id, QuickPDF.S.pages.some((q) => q.ghost)].join());
+      check(got === 'signature,true,true', `${theme}: ${kn} with ${n} brings up the first signature`, got);
+    }
+    await p.evaluate(() => { QuickPDF.S.sigs.fav = QuickPDF.S.keepFav; });
     // S also right after using a number box, a colour or a tick box, which keep the keyboard
     for (const [n, sel, k] of [['thickness', '#i-width', 'r'], ['any colour', '#cur-color', 'p'], ['a tick box', '#ed-mark', 'v']]) {
       await p.keyboard.press('Escape'); await p.keyboard.press(k); await p.evaluate((q) => { if (q === '#ed-mark') { setThumbsShown(true); setSideTab('edits'); } }, sel); await p.focus(sel); if (sel === '#i-width') { await p.keyboard.press('Control+a'); await p.keyboard.type('3'); }
