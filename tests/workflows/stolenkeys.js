@@ -21,6 +21,9 @@ const ext = (where, early) => `(() => { let over = false; const on = () => { doc
     await p.evaluate(() => { const S = QuickPDF.S; S.items.push({ id: S.nextId++, page: 0, kind: 'rect', x: 50, y: 50, w: 60, h: 40, color: '#ff0000', width: 2 }); QuickPDF.changed(); S.selected = new Set([S.items[0].id]); });
     let runs = await p.evaluate(() => { const S = QuickPDF.S; window.__n = 0; const m = S.selected.clear.bind(S.selected); S.selected.clear = () => { window.__n++; m(); }; return 0; });
     await key('Escape'); runs = await p.evaluate(() => window.__n); check(runs === 1, `extension ${name}: a key acts once`, runs);
+    // two keys in a hurry, on a computer too busy to look back at the first before the second comes
+    if (!init) { const q = await p.evaluate(async () => { const S = QuickPDF.S, real = window.setTimeout; QuickPDF.setTool('select'); document.activeElement.blur(); window.__late = []; window.setTimeout = (f, t, ...a) => (t === 0 ? window.__late.push(f) : real(f, t, ...a)); window.__real = real; return S.tool; });
+      await p.keyboard.press('Escape'); await p.keyboard.press('s'); const n = await p.evaluate(() => { window.setTimeout = window.__real; const n = window.__late.length; window.__tools = window.__late.map((f) => { f(); return QuickPDF.S.tool; }); return n; }); check(n >= 2 && (await p.evaluate(() => window.__tools)).every((t) => t === 'signature'), 'two keys right after each other each act once', [q, n, await tool()]); await key('Escape'); }
     // typing an s in a text box stays typing (an extension leaves boxes alone, or takes the letter: never a tool)
     await key('t'); await p.mouse.click(600, 420); await p.waitForSelector('.editor'); await p.keyboard.type('vs'); await p.waitForTimeout(100);
     check(await p.isVisible('.editor') && await tool() === 'text', `extension ${name}: letters while typing don't switch tools`, await tool());

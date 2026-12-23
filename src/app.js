@@ -5918,12 +5918,12 @@ window.addEventListener('beforeunload', (e) => { if (anyUnsaved() && !S.restarti
 // over a picture, and a PDF page is one to them. A plain key pressed on the page itself that never got to mainKey
 // is acted on anyway: seen at its start (KEYS.down) but stopped on the way, or only seen when let go.
 // Never while typing, in a menu or in a window: there pdFU itself may have used the key up.
-const KEYS = { got: null, down: new Set(), since: 0 };
+const KEYS = { got: new WeakSet(), down: new Set(), since: 0 };
 const plainKey = (e) => e.isTrusted && !e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing && (/^[a-z?]$/i.test(e.key) || e.key === 'Escape');
 const onPage = () => { const a = document.activeElement; return S.pdf && (!a || a === document.body || a === viewer) && !S.editor && !NOTE && !selOpen && !openMenu() && !$('#ctx-menu').classList.contains('open') && !document.querySelector('dialog[open]'); };
 window.addEventListener('keydown', (e) => {
   KEYS.down.add(e.code);
-  if (plainKey(e) && onPage()) setTimeout(() => { if (KEYS.got !== e && onPage()) mainKey(e); }, 0);
+  if (plainKey(e) && onPage()) setTimeout(() => { if (!KEYS.got.has(e) && onPage()) mainKey(e); }, 0);
 }, true);
 window.addEventListener('keyup', (e) => {
   if (KEYS.down.delete(e.code) || !plainKey(e) || !onPage() || performance.now() - KEYS.since < 600) return;      // (just back from another window: its key, not ours)
@@ -5933,7 +5933,7 @@ window.addEventListener('focus', () => { KEYS.since = performance.now(); KEYS.do
 window.addEventListener('blur', () => { KEYS.since = Infinity; });
 window.addEventListener('keydown', mainKey);
 function mainKey(e) {
-  KEYS.got = e;
+  KEYS.got.add(e);           // (each by itself: the next key can come before the look back at this one)
   if (CMP.on) { if (!document.querySelector('dialog[open]')) compareKey(e); return; }
   if (ORG.on) { organizerKey(e); return; }
   if (e.key === 'F3' && S.pdf && !document.querySelector('dialog[open]')) { e.preventDefault(); findStep(e.shiftKey ? -1 : 1); return; }
