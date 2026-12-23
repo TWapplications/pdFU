@@ -1300,6 +1300,7 @@ const thumbsShown = () => document.body.classList.contains('thumbs-on');
 function setThumbsShown(on) {
   document.body.classList.toggle('thumbs-on', on);
   $('#nav-thumbs').classList.toggle('on', on);
+  if (sideTab() === 'edits') renderAllAnnots();
   if (on) { navCur = -1; updatePageLabel(); pumpThumbs(); }
   scheduleRender(30);
 }
@@ -1550,6 +1551,7 @@ function renderAnnots(pi) {
   for (const it of S.items) {
     if (it.page !== pi) continue;
     if (it.kind === 'highlight' || it.hl) hl += itemSvg(it, S.zoom); else ann += itemSvg(it, S.zoom);
+    if (editsShown() && isEdit(it)) sel += editMark(it, S.zoom);
     if (S.selected.has(it.id)) sel += selectionSvg(it, S.zoom);
   }
   const ed = S.editor?.item;
@@ -1557,6 +1559,7 @@ function renderAnnots(pi) {
   pg.hl.innerHTML = wmSvg(S.wm, pi, S.pages.length, pg.w, pg.h) + hl;
   pg.ann.innerHTML = hfSvg(S.hf, pi, S.pages.length, pg.w, pg.h) + ann + sel + (pg.ghost || '') + (pg.preview || '');
   if (LOUPE.on && LOUPE.pg === pg) { LOUPE.dirty = true; drawLoupe(); }
+  dotsSoon();
 }
 function renderAllAnnots() { S.pages.forEach((pg) => renderAnnots(pg.index)); updateButtons(); updateStyleBar(); notesChanged(); if (FORM.on) renderFormPanel(); }
 
@@ -1568,7 +1571,7 @@ function snapshot() {
 }
 function changed() { S.dirty = true; renderAllAnnots(); updateTitle(); }
 let notesListTimer = 0;
-function notesChanged() { cancelAnimationFrame(notesListTimer); notesListTimer = requestAnimationFrame(renderNotesList); }
+function notesChanged() { cancelAnimationFrame(notesListTimer); notesListTimer = requestAnimationFrame(() => { renderNotesList(); renderEdits(); }); }
 function undo() {
   if (S.editor) commitEditor();
   if (FORM.on && S.undo.length <= FORM.undoLen) { status('That is where the form changes started. Cancel (top right) throws them all away.', 5000); return; }
@@ -2051,11 +2054,24 @@ async function editItem(it) {
 }
 
 /* ---- right-click menu on anything you've added ---- */
+// anywhere inside the outline of something already selected counts, also the empty middle of a box
+function inSelected(pi, x, y) {
+  const t = 6 / S.zoom;
+  return S.items.find((it) => { if (it.page !== pi || !S.selected.has(it.id)) return false; const b = outerBox(it); return x >= b.x - t && x <= b.x + b.w + t && y >= b.y - t && y <= b.y + b.h + t; });
+}
+// the box around an item as it looks on the page, turned or not
+function outerBox(it) {
+  const b = bbox(it);
+  if (!(it.rot && ROT_KINDS.has(it.kind))) return b;
+  const c = [[it.x, it.y], [it.x + it.w, it.y], [it.x + it.w, it.y + it.h], [it.x, it.y + it.h]].map(([x, y]) => rotPt(it, x, y));
+  const xs = c.map((p) => p[0]), ys = c.map((p) => p[1]), x = Math.min(...xs), y = Math.min(...ys);
+  return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
+}
 viewer.addEventListener('contextmenu', (e) => {
   if (!S.pdf) return;
   const pg = pageAt(e.clientX, e.clientY);
   if (!pg) return;
-  const [x, y] = toPage(pg, e), it = hitItem(pg.index, x, y);
+  const [x, y] = toPage(pg, e), it = hitItem(pg.index, x, y) || inSelected(pg.index, x, y);
   const sel = window.getSelection();
   if (!it && sel && !sel.isCollapsed && e.target.closest('.textLayer')) {     // selected words: copy, or hide them
     e.preventDefault();
@@ -2071,6 +2087,9 @@ viewer.addEventListener('contextmenu', (e) => {
   }
   if (!it) return;                                   // the page itself: the browser's menu (copy text etc.)
   e.preventDefault();
+  itemMenu(it, e.clientX, e.clientY);
+});
+function itemMenu(it, cx, cy) {
   if (S.editor) commitEditor();
   if (S.tool !== 'select') setTool('select');         // so the resize / turn handles show
   if (!S.selected.has(it.id)) S.selected = new Set([it.id]);
@@ -2083,15 +2102,64 @@ viewer.addEventListener('contextmenu', (e) => {
     (rot ? '<div class="sep"></div><button data-a="rl">↺ Turn 5° left</button><button data-a="rr">↻ Turn 5° right</button>' +
            (it.rot ? '<button data-a="r0">Straighten</button>' : '') : '') +
     '<div class="sep"></div><button data-a="dup">Duplicate<span class="k">Ctrl+D</span></button><button data-a="front">Bring to front</button><button data-a="back">Send to back</button>' +
-    '<div class="sep"></div><button data-a="del" class="danger">Delete<span class="k">Del</span></button>';
+    `<div class="sep"></div><button data-a="del" class="danger">${one && it.cover ? 'Put the original text back' : 'Delete'}<span class="k">Del</span></button>`;
   m.classList.add('open');
   const r = m.getBoundingClientRect();
-  m.style.left = Math.min(e.clientX, window.innerWidth - r.width - 6) + 'px';
-  m.style.top = Math.min(e.clientY, window.innerHeight - r.height - 6) + 'px';
+  m.style.left = Math.min(cx, window.innerWidth - r.width - 6) + 'px';
+  m.style.top = Math.min(cy, window.innerHeight - r.height - 6) + 'px';
   ctxItem = it;
-});
+}
 let ctxItem = null;
-const closeCtx = () => $('#ctx-menu').classList.remove('open');
+const closeCtx = () => { if ($('#ctx-menu').classList.contains('open')) ctxClosed = performance.now(); $('#ctx-menu').classList.remove('open'); };
+let ctxClosed = 0;
+/* ---- the ⋯ button beside an item: the same menu without right-clicking. It shows by the item under the mouse, else by
+   the selected one, and by the blue grip while typing ---- */
+const DOTS = { el: document.createElement('button'), it: null, over: null, timer: 0, raf: 0, last: 0 };
+DOTS.el.className = 'item-dots'; DOTS.el.type = 'button'; DOTS.el.title = 'Options (or right-click)'; DOTS.el.setAttribute('aria-label', 'Options');
+DOTS.el.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true"><circle cx="3" cy="8" r="1.6"/><circle cx="8" cy="8" r="1.6"/><circle cx="13" cy="8" r="1.6"/></svg>';
+const dotsSoon = () => { cancelAnimationFrame(DOTS.raf); DOTS.raf = requestAnimationFrame(placeDots); };
+function placeDots() {
+  const el = DOTS.el, z = S.zoom, ed = S.editor;
+  let it = null, left, top;
+  if (S.pdf && !FORM.on && !(S.drag && S.drag.type !== 'pan')) {
+    if (ed) {
+      const typed = ed.rich ? ed.ta.textContent : ed.ta.value;
+      if (ed.item.kind === 'text' && (S.items.includes(ed.item) || (typed.trim() && typed !== ed.item.orig))) { it = ed.item; left = it.x * z - 22; top = it.y * z - 1 + Math.max(0, (ed.ta.offsetHeight - 20) / 2) + 23; }
+    } else if (['select', 'edittext', 'text'].includes(S.tool)) {
+      it = S.items.includes(DOTS.over) ? DOTS.over : S.items.findLast((i) => S.selected.has(i.id));
+      if (it && (it.kind === 'note' || isField(it) || !S.pages[it.page])) it = null;
+      if (it) {
+        const b = outerBox(it), W = S.pages[it.page].w * z;
+        left = (b.x + b.w) * z + 10; top = b.y * z - 3;
+        if (left + 22 > W) { left = b.x * z - 32; if (left < 2) { left = W - 24; top = b.y * z - 32; if (top < 2) top = (b.y + b.h) * z + 10; } }   // no room beside it
+      }
+    }
+  }
+  DOTS.it = it;
+  if (!it) { el.remove(); return; }
+  const host = S.pages[it.page].el;
+  if (el.parentNode !== host) host.appendChild(el);
+  el.style.left = left + 'px'; el.style.top = Math.max(2, top) + 'px';
+}
+viewer.addEventListener('pointermove', (e) => {
+  if (S.drag || S.editor || !S.pdf || e.timeStamp - DOTS.last < 40 || DOTS.el.contains(e.target)) { if (DOTS.el.contains(e.target)) clearTimeout(DOTS.timer); return; }
+  DOTS.last = e.timeStamp;
+  let hit = null;
+  if (['select', 'edittext', 'text'].includes(S.tool)) { const pg = pageAt(e.clientX, e.clientY); if (pg) hit = hitItem(pg.index, ...toPage(pg, e)); }
+  if (hit) { clearTimeout(DOTS.timer); DOTS.timer = 0; if (hit !== DOTS.over) { DOTS.over = hit; dotsSoon(); } }
+  else if (DOTS.over && !DOTS.timer) DOTS.timer = setTimeout(() => { DOTS.timer = 0; DOTS.over = null; dotsSoon(); }, 600);   // time to reach the button
+}, { passive: true });
+for (const t of ['pointerup', 'pointercancel']) viewer.addEventListener(t, dotsSoon);
+DOTS.el.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); clearTimeout(DOTS.timer); DOTS.timer = 0; });      // keeps a text box open until the click
+DOTS.el.addEventListener('dblclick', (e) => e.stopPropagation());
+DOTS.el.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); DOTS.el.click(); });
+DOTS.el.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const it = DOTS.it, r = DOTS.el.getBoundingClientRect();
+  if (!it || performance.now() - ctxClosed < 400) return;       // a second click closes the menu
+  if (S.editor) commitEditor();
+  if (S.items.includes(it)) itemMenu(it, r.left, r.bottom + 4);
+});
 document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#ctx-menu')) closeCtx(); }, true);
 window.addEventListener('blur', closeCtx);
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeCtx(); }, true);
@@ -2340,6 +2408,7 @@ function styleEditor() {
   Object.assign(ta.style, { left: item.x * z - 1 + 'px', top: item.y * z - 1 + 'px', fontSize: item.size * z + 'px', color: item.color,
                             minWidth: Math.max(30, item.size * z) + 'px', minHeight: item.size * LINE_H * z + 'px', paddingRight: item.size * z + 'px' });
   const h = ta.offsetHeight;
+  dotsSoon();
   if (S.editor.grip) Object.assign(S.editor.grip.style, { left: item.x * z - 22 + 'px', top: item.y * z - 1 + Math.max(0, (h - 20) / 2) + 'px' });
 }
 function commitEditor() {
@@ -10503,13 +10572,16 @@ viewer.addEventListener('scroll', () => placeNotePop(), { passive: true });
 window.addEventListener('resize', () => placeNotePop());
 
 // ---- the Comments panel (beside the page previews) ----
-function sideTab() { return document.body.classList.contains('side-notes') ? 'notes' : document.body.classList.contains('side-bm') ? 'bm' : 'pages'; }
+function sideTab() { return document.body.classList.contains('side-notes') ? 'notes' : document.body.classList.contains('side-bm') ? 'bm' : document.body.classList.contains('side-edits') ? 'edits' : 'pages'; }
 function setSideTab(t) {
   document.body.classList.toggle('side-notes', t === 'notes');
   document.body.classList.toggle('side-bm', t === 'bm');
+  const was = document.body.classList.contains('side-edits');
+  document.body.classList.toggle('side-edits', t === 'edits');
   document.querySelectorAll('#side-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.side === t));
-  saveJson(SIDE_KEY, t);
-  if (t === 'notes') renderNotesList(); else if (t === 'bm') { bmCur = null; renderBookmarks(); bmMarkCurrent(); } else { navCur = -1; updatePageLabel(); pumpThumbs(); }
+  if (t !== 'edits') saveJson(SIDE_KEY, t);        // (the edits list is for a look: a file opens without it)
+  if (was !== (t === 'edits')) renderAllAnnots();
+  if (t === 'edits') renderEdits(); else if (t === 'notes') renderNotesList(); else if (t === 'bm') { bmCur = null; renderBookmarks(); bmMarkCurrent(); } else { navCur = -1; updatePageLabel(); pumpThumbs(); }
   scheduleRender(30);
   placeNotePop();
 }
@@ -10562,6 +10634,72 @@ $('#notes-list').addEventListener('click', (e) => {
   }
 });
 $('#side-tabs').onclick = (e) => { const b = e.target.closest('[data-side]'); if (b) setSideTab(b.dataset.side); };
+
+/* ============================== Edits: everything added to the PDF, in a list, and marked on the pages ============================== */
+const EDIT_MARK_KEY = 'quickpdf.editMarks.v1';
+const EDITS = { mark: loadJson(EDIT_MARK_KEY, true) !== false, html: '', back: null, sel: '' };
+const isEdit = (it) => !isField(it);
+const editsOpen = () => sideTab() === 'edits' && thumbsShown() && !FORM.on;
+const editsShown = () => EDITS.mark && editsOpen();
+function editMark(it, z) {
+  const b = outerBox(it), p = 4 / z;
+  return `<rect class="edit-mark" x="${b.x - p}" y="${b.y - p}" width="${b.w + 2 * p}" height="${b.h + 2 * p}" rx="${3 / z}" fill="#ff8a00" fill-opacity=".16" stroke="#f57c00" stroke-width="2" vector-effect="non-scaling-stroke" pointer-events="none"/>`;
+}
+const EDIT_NAMES = { text: 'Text', highlight: 'Highlight', whiteout: 'Whiteout', redact: 'Redaction', pen: 'Pen', rrect: 'Box', signature: 'Signature', stamp: 'Stamp', note: 'Comment', image: 'Picture' };
+function editName(it) {
+  if (it.kind === 'text' && it.cover) return it.text.trim() ? 'Edited text' : 'Removed text';
+  return EDIT_NAMES[it.kind] || SHAPES.find((s) => s?.[0] === it.kind)?.[1] || 'Markup';
+}
+const editWords = (it) => (it.kind === 'marker' ? `No. ${it.n}` : it.kind === 'stamp' ? it.main || '' : it.text || '') || '';
+function renderEdits() {
+  const list = S.pdf ? S.items.filter(isEdit) : [], n = list.length + (S.hf ? 1 : 0) + (S.wm ? 1 : 0), b = $('#b-edits');
+  b.hidden = !n && !editsOpen(); b.classList.toggle('on', editsOpen());
+  b.querySelector('.n').textContent = n; b.querySelector('.w').textContent = n === 1 ? ' edit' : ' edits';
+  if (sideTab() !== 'edits') { EDITS.html = ''; return; }
+  $('#ed-mark').checked = EDITS.mark;
+  const sorted = list.map((it) => [it, outerBox(it)]).sort((p, q) => p[0].page - q[0].page || p[1].y - q[1].y || p[1].x - q[1].x);
+  let html = '', last = -1, i = 0;
+  if (S.hf || S.wm) html += '<div class="nl-page">Every page</div>' + (S.hf ? '<button class="nl-item ed-item" data-doc="hf"><span class="ed-pic">☰</span><b>Header &amp; footer</b></button>' : '') + (S.wm ? '<button class="nl-item ed-item" data-doc="wm"><span class="ed-pic">W</span><b>Watermark</b></button>' : '');
+  for (const [it, b] of sorted) {
+    if (it.page !== last) { html += `<div class="nl-page">Page ${it.page + 1}</div>`; last = it.page; }
+    const p = Math.max(1.5, (it.width || 0)), pw = it.kind === 'text' ? Math.min(b.w, (it.size || 12) * 4) : b.w, ph = it.kind === 'text' ? Math.min(b.h, (it.size || 12) * 2.6) : b.h, words = editWords(it), was = it.cover && it.orig && it.orig.trim() !== it.text.trim() ? it.orig : '';
+    html += `<button class="nl-item ed-item" data-id="${it.id}"><span class="ed-pic${it.kind === 'whiteout' || it.color === '#ffffff' ? ' g' : ''}">${i++ < 400 ? `<svg viewBox="${b.x - p} ${b.y - p} ${pw + 2 * p} ${ph + 2 * p}" aria-hidden="true">${itemSvg(it, 1)}</svg>` : ''}</span>` +
+      `<span class="ed-t"><b>${editName(it)}</b>${words.trim() ? `<span class="ed-w">${esc(words.slice(0, 160))}</span>` : ''}${was ? `<span class="ed-was">was: ${esc(was.slice(0, 160))}</span>` : ''}</span></button>`;
+  }
+  html ||= '<div class="nl-empty">Nothing added yet.<br><br>Text, highlights, signatures, stamps and edits you make show here, page by page.</div>';
+  if (html !== EDITS.html) { EDITS.html = html; $('#ed-list').innerHTML = html; }
+  let on = null;
+  for (const r of $('#ed-list').querySelectorAll('[data-id]')) { const s = S.selected.has(+r.dataset.id); r.classList.toggle('on', s); if (s) on ||= r; }
+  const key = [...S.selected].join();
+  if (key !== EDITS.sel) { EDITS.sel = key; on?.scrollIntoView({ block: 'nearest' }); }
+}
+$('#ed-list').addEventListener('click', (e) => {
+  const r = e.target.closest('.ed-item');
+  if (!r) return;
+  if (r.dataset.doc) { r.dataset.doc === 'hf' ? openHeaderFooter() : openWatermark(); return; }
+  const it = S.items.find((i) => i.id === +r.dataset.id);
+  if (!it) return;
+  if (S.editor) commitEditor();
+  if (!S.items.includes(it)) return;
+  if (S.tool !== 'select') setTool('select');
+  if (e.ctrlKey || e.metaKey || e.shiftKey) { S.selected.has(it.id) ? S.selected.delete(it.id) : S.selected.add(it.id); }
+  else S.selected = new Set([it.id]);
+  const b = outerBox(it), a = S.pages[it.page].el.getBoundingClientRect(), v = viewer.getBoundingClientRect(), z = S.zoom;
+  const seen = a.top + b.y * z > v.top + 10 && a.top + Math.min(b.y + b.h, b.y + v.height / z / 2) * z < v.bottom - 10 && a.left + b.x * z > v.left && a.left + b.x * z < v.right - 40;
+  if (!seen) scrollToSpot(it.page, b.x, b.y);
+  DOTS.over = null;
+  renderAllAnnots();
+  if (e.detail) viewer.focus({ preventScroll: true });          // (a mouse click: Del and the arrow keys now work on it)
+});
+$('#ed-list').addEventListener('dblclick', (e) => { const it = S.items.find((i) => i.id === +e.target.closest('[data-id]')?.dataset.id); if (it) editItem(it); });
+$('#ed-mark').onchange = (e) => { EDITS.mark = e.target.checked; saveJson(EDIT_MARK_KEY, EDITS.mark); renderAllAnnots(); };
+// the button in the bottom bar: the list and the marks on; again: back to how it was
+$('#b-edits').onclick = () => {
+  if (S.editor) commitEditor();
+  if (editsOpen()) { const b = EDITS.back || { t: 'pages', on: thumbsWanted() }; EDITS.back = null; setSideTab(b.t); setThumbsShown(b.on); return; }
+  EDITS.back = { t: sideTab() === 'edits' ? 'pages' : sideTab(), on: thumbsShown() };
+  setThumbsShown(true); setSideTab('edits');
+};
 
 /* ============================== Bookmarks (the PDF's outline) ============================== */
 // S.bm: [{ id, title, page, x, y, open, bold, italic, url, kids }], page 0-based, x/y in PDF units (y: the top

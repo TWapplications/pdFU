@@ -17,6 +17,7 @@ files with independent tools (qpdf through pikepdf, pypdf, pdftotext, pdffonts) 
 | `chosen.js` | Whatever is chosen (tools, menus, bookmarks, Pages, Make form, Settings, Help) is blue with white words and a white icon, in light and dark |
 | `cutoff.js` | The browser stops reading pdFU's page part way (it can, when several files arrive from Windows at once): pdFU still starts and opens every file |
 | `sigline.js` | New signature on a sample line: size by the corners, up and down onto the line; the page, stamps and My signatures use it |
+| `editslist.js` | The Edits list and its marks on the pages (never saved), the ⋯ button beside an item and beside the box being typed in |
 | `shell.js` | pdFU inside its own Windows app, with a stand-in for Windows: files as tabs, Open and Save, email, title bar, unsaved work when closing |
 | `launch.js` | PDFs opened from Windows one launch at a time: ten become ten tabs in one window with the first showing, one already open shows its own tab, and nothing takes over while a window, Pages or Make form is open |
 | `radius.js` | Corner radius: a small live picture of the box (the picked box's own shape) while the number changes, gone after 2 seconds or a click elsewhere |

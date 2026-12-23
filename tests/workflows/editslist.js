@@ -1,0 +1,60 @@
+// The Edits list (bottom bar "N edits"): everything added, marked on the pages, click to go to it; the marks are never saved.
+// The ⋯ button: beside the item under the mouse or the selected one, and beside a text box while typing in it.
+const path = require('path'), { chromium } = require('playwright');
+const URL = (process.env.QP_URL || 'http://127.0.0.1:8125').replace(/\/$/, '') + '/';
+let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' : ' FAIL '} ${n}${ok || !d ? '' : '  → ' + d}`); if (!ok) fails++; };
+(async () => {
+  const b = await chromium.launch(), errs = [];
+  for (const theme of ['light', 'dark']) {
+    const c = await b.newContext({ viewport: { width: 1300, height: 800 }, deviceScaleFactor: process.env.SHOTS ? 2 : 1 });
+    await c.addInitScript((t) => localStorage.setItem('quickpdf-theme', t), theme);
+    const p = await c.newPage(); p.on('pageerror', (e) => errs.push(e.message));
+    const shot = async (n) => { if (process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/el_${theme}_${n}.png` }); };
+    await p.goto(URL); await p.waitForFunction(() => window.QuickPDF);
+    await p.setInputFiles('#file-input', path.join(__dirname, 'fixtures', 'edittest.pdf')); await p.waitForSelector('.textLayer span'); await p.waitForTimeout(700);
+    check(await p.isHidden('#b-edits'), `${theme}: no edits, no button`);
+    const g = await p.locator('.page').first().boundingBox(), pages = await p.evaluate(() => QuickPDF.S.pages.length);
+    const dots = p.locator('.item-dots'), menu = p.locator('#ctx-menu.open');
+    // edit the PDF's own text: the ⋯ button by the grip as soon as there is something to act on
+    await p.keyboard.press('d'); const sp = await p.locator('.textLayer span').first().boundingBox();
+    await p.mouse.click(sp.x + sp.width / 2, sp.y + sp.height / 2); await p.waitForSelector('.editor'); await p.waitForTimeout(150);
+    const none = await dots.count(); await p.keyboard.type(' changed'); await p.waitForTimeout(100); await shot('typing');
+    check(!none && await dots.count() === 1, `${theme}: typing: the ⋯ button comes with the first change`);
+    await dots.click(); await p.waitForTimeout(100);
+    check(await menu.count() === 1 && !(await p.locator('.editor').count()) && /Edit text[\s\S]*Put the original text back/.test(await menu.innerText()), `${theme}: it opens the menu, and the words are kept`);
+    check(await p.evaluate(() => QuickPDF.S.items.length === 1 && / changed$/.test(QuickPDF.S.items[0].text)), `${theme}: the edit is there`);
+    await dots.click(); check(!(await menu.count()), `${theme}: a second click closes the menu`);
+    // a box: hollow, but its middle counts once selected
+    await p.evaluate((last) => { const S = QuickPDF.S, add = (o) => S.items.push({ id: S.nextId++, page: 0, color: '#d00000', width: 2, ...o });
+      add({ kind: 'rect', x: 200, y: 300, w: 160, h: 90 }); add({ kind: 'whiteout', color: '#ffffff', x: 60, y: 420, w: 90, h: 30 }); add({ kind: 'text', x: 300, y: 500, text: 'Approved by GP', size: 14 });
+      add({ kind: 'note', x: 420, y: 200, w: 20, h: 20, color: '#ffd200', text: 'Check this', nm: 'qp-test' }); add({ kind: 'arrow', x1: 80, y1: 520, x2: 180, y2: 580 }); add({ kind: 'highlight', page: last, x: 80, y: 600, w: 140, h: 20, color: '#ffe14d' }); S.selected.clear(); changed(); }, pages - 1);
+    await p.keyboard.press('v'); const z = await p.evaluate(() => QuickPDF.S.zoom), at = (x, y) => [g.x + x * z, g.y + y * z];
+    await p.mouse.move(...at(280, 345)); await p.waitForTimeout(900); check(!(await dots.count()), `${theme}: nothing under the mouse: no button`);
+    await p.mouse.move(...at(200, 340)); await p.waitForTimeout(150); let d = await dots.boundingBox();
+    check(d && Math.abs(d.x - g.x - 360 * z - 10) < 3 && Math.abs(d.y - g.y - 300 * z) < 5, `${theme}: pointing at a box: the button beside it`, JSON.stringify(d));
+    await p.mouse.move(d.x - 6, d.y + 10, { steps: 6 }); await p.mouse.move(d.x + 10, d.y + 10); await p.waitForTimeout(800); check(await dots.count() === 1, `${theme}: it waits while the mouse goes to it`);
+    await dots.click(); await p.waitForSelector('#ctx-menu.open'); await shot('dots'); await p.click('#ctx-menu [data-a=dup]');
+    check(await p.evaluate(() => QuickPDF.S.items.filter((i) => i.kind === 'rect').length) === 2, `${theme}: Duplicate from it`); await p.keyboard.press('Control+z');
+    await p.mouse.click(...at(200, 340)); await p.mouse.click(...at(280, 345), { button: 'right' }); await p.waitForTimeout(100); check(await menu.count() === 1, `${theme}: right-click in the empty middle of a selected box`); await p.keyboard.press('Escape');
+    // the list
+    check((await p.locator('#b-edits').innerText()).trim().replace(/\s+/g, ' ') === '7 edits', `${theme}: the bottom bar counts them`, await p.locator('#b-edits').innerText());
+    await p.evaluate(() => { QuickPDF.S.selected.clear(); renderAllAnnots(); }); await p.click('#b-edits'); await p.waitForSelector('#ed-list .ed-item'); await p.waitForTimeout(400); await shot('list');
+    const names = await p.locator('#ed-list [data-id] b').allInnerTexts(), marks = () => p.locator('.edit-mark').count();
+    check(names.join() === 'Edited text,Comment,Box,Whiteout,Text,Arrow,Highlight' && await marks() === 7, `${theme}: all listed in page order, all marked`, names.join() + ' ' + await marks());
+    check(/was: /.test(await p.locator('#ed-list').innerText()), `${theme}: an edited line shows what it was`);
+    await p.locator('#ed-list [data-id]').last().click(); await p.waitForTimeout(400);
+    const r = await p.evaluate(() => { const S = QuickPDF.S, it = S.items.at(-1), a = S.pages[it.page].el.getBoundingClientRect(), v = document.querySelector('#viewer').getBoundingClientRect(), y = a.top + it.y * S.zoom; return { sel: [...S.selected].join() === String(it.id), y: y > v.top && y < v.bottom }; });
+    check(r.sel && r.y && await p.locator('#ed-list .on').count() === 1, `${theme}: a click goes to it and selects it`, JSON.stringify(r));
+    await p.keyboard.press('Delete'); await p.waitForTimeout(100); check(await p.locator('#ed-list [data-id]').count() === 6, `${theme}: Del removes it, from the list too`); await p.keyboard.press('Control+z'); await p.waitForTimeout(100);
+    await p.uncheck('#ed-mark'); check(await marks() === 0, `${theme}: the marks can be off`); await p.check('#ed-mark');
+    const same = await p.evaluate(async () => { const S = QuickPDF.S, pix = async () => new TextDecoder('latin1').decode(await buildPdf({})).replace(/D:\d{14}[^)]*|\/ID\s*\[[^\]]*\]/g, '');
+      const on = await pix(); document.querySelector('#b-edits').click(); const off = await pix(); const i = [...on].findIndex((ch, k) => ch !== off[k]); return on === off ? '' : `${on.length} ${off.length} ${on.slice(i - 80, i + 60)} | ${off.slice(i - 20, i + 60)}`; });
+    check(!same && await marks() === 0 && await p.evaluate(() => sideTab() === 'pages'), `${theme}: the saved PDF has no marks; the button puts it all back`, same);
+    if (!(await p.isVisible('#side'))) await p.click('#nav-thumbs');
+    await p.click('#side-tabs [data-side=edits]'); check(await marks() === 7, `${theme}: also from the side panel`);
+    for (const w of [1000, 640]) { await p.setViewportSize({ width: w, height: 700 }); await p.waitForTimeout(150); check(await p.evaluate(() => { const s = document.querySelector('#statusbar'); return s.scrollWidth <= s.clientWidth + 1; }), `${theme}: the bottom bar fits at ${w}`); }
+    await shot('narrow'); await c.close();
+  }
+  check(!errs.length, 'no page errors', errs.join('; '));
+  await b.close(); console.log(fails ? `${fails} FAILED` : 'ALL PASSED'); process.exit(fails ? 1 : 0);
+})();
