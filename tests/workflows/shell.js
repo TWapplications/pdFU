@@ -24,9 +24,13 @@ let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' :
       if (m.what === 'save' || m.what === 'mailfile') { lastName = m.name; return say({ id: m.id }, [await file('out.pdf', true)]); }
       if (m.what === 'folder') return say({ id: m.id }, [await (await navigator.storage.getDirectory()).getDirectoryHandle('Documents', { create: true })]);
       if (m.what === 'mail') { mailed = { subject: m.subject, size: (await hs[0].getFile()).size }; return say({ id: m.id, result: 0 }); }
+      if (m.what === 'printers') return say({ id: m.id, usual: printers[0] || null, names: printers });
+      if (m.what === 'printpage') return say({ id: m.id }, [await file(`page${++sheets}.png`, true)]);
+      if (m.what === 'print') { const got = []; for (const h of hs) { const f = await h.getFile(), i = await createImageBitmap(f); got.push([h.name, i.width, i.height]); } jobs.push({ ...m, got });
+        return next === 'cancel' ? say({ id: m.id, error: 'AbortError', message: 'cancelled' }) : say({ id: m.id, printer: m.printer }); }
       if (m.what === 'colour') { colour = m; say({ id: m.id }); }
     };
-    Object.assign(window, { asked: [], next: '', lastName: '', mailed: null, colour: null, sayTo: say });
+    Object.assign(window, { asked: [], next: '', lastName: '', mailed: null, colour: null, sayTo: say, printers: ['Office <1>', 'Shop printer'], jobs: [], sheets: 0 });
     window.chrome = window.chrome || {};
     window.chrome.webview = { addEventListener: (n, f) => hear.push(f), postMessage: (m) => got(m, []), postMessageWithAdditionalObjects: (m, h) => got(m, [...h]) };
   }, pdf);
@@ -45,6 +49,23 @@ let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' :
   await p.click('#b-more'); await p.waitForTimeout(200);
   check(await p.isVisible('#mm-email'), 'More has Email'); await p.click('#mm-email'); await p.waitForFunction(() => mailed, null, { timeout: 8000 }).catch(() => {});
   const m = await p.evaluate(() => ({ mailed, lastName })); check(m.mailed?.subject === 'C' && m.mailed.size > 500 && m.lastName === 'C.pdf', 'Email hands over the whole PDF, with its name', JSON.stringify(m));
+  // quick print: one click, straight to the printer
+  const qp = await p.evaluate(() => { const b = document.querySelector('#b-quickprint'), r = b.getBoundingClientRect(), u = document.querySelector('#b-redo').getBoundingClientRect(); return { next: Math.round(r.x - u.right), y: Math.round(r.y - u.y), w: r.width, tip: b.title || b.dataset.tip }; });
+  check(qp.next >= 0 && qp.next < 8 && qp.y === 0 && qp.w > 20 && await p.evaluate(() => document.querySelector('#b-quickprint').parentNode.id === 'tb-edit'), 'the printer icon is beside Redo', JSON.stringify(qp));
+  const printed = async (n) => { await p.waitForFunction((k) => jobs.length >= k && !document.querySelector('#busy.on, #busy[open]'), n, { timeout: 20000 }).catch(() => {}); await p.waitForTimeout(300); return p.evaluate(() => jobs); };
+  await p.evaluate(() => { const b = document.querySelector('#b-quickprint'); b.click(); b.click(); });
+  let j = await printed(1);
+  check(j.length === 1 && j[0].printer === 'Office <1>' && j[0].got.length === 5 && j[0].sizes.length === 5 && j[0].got.every((g, i) => g[0] === `page${i + 1}.png` && Math.abs(g[1] / j[0].sizes[i][0] - 400 / 72) < .05), 'a double click prints once: 5 sharp pages, in order, to the usual printer', JSON.stringify(j.map((x) => [x.printer, x.sizes, x.got])));
+  check(await p.evaluate(() => /Sent to Office <1>/.test(document.body.innerText)), 'and says where it went');
+  await p.click('#b-settings'); await p.waitForTimeout(300); await p.click('#dlg-settings .set-tab[data-pane=general]'); await p.selectOption('#set-qp-printer', 'Shop printer');
+  if (process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/shell_qp.png` });
+  await p.keyboard.press('Escape'); await p.click('#b-quickprint'); j = await printed(2); check(j[1]?.printer === 'Shop printer', 'another printer can be chosen in Settings');
+  await p.evaluate(() => { printers = ['Office <1>']; next = 'cancel'; }); await p.click('#b-quickprint'); j = await printed(3);
+  check(j[2]?.printer === 'Office <1>', 'a printer that is gone: the usual one is used'); await p.evaluate(() => { printers = []; next = ''; });
+  const seen = errs.length; await p.click('#b-quickprint'); await p.waitForTimeout(600);
+  check(await p.evaluate(() => jobs.length === 3 && /No printer is set up/.test(document.querySelector('#dlg-msg')?.textContent)) || /No printer is set up/.test(errs.splice(seen).join()), 'no printer: it says so');
+  await p.evaluate(() => { document.querySelector('#dlg-msg')?.close(); printers = ['Office <1>']; });
+  await p.click('#b-settings'); await p.waitForTimeout(200); await p.click('#dlg-settings .set-tab[data-pane=general]'); await p.click('#set-qp-on'); check(!(await p.isVisible('#b-quickprint')) && !(await p.isVisible('#set-qp-row')), 'the button can be turned off'); await p.click('#set-qp-on'); check(await p.isVisible('#b-quickprint'), 'and on again'); await p.keyboard.press('Escape'); await p.waitForTimeout(200);
   await p.click('#b-settings'); await p.waitForTimeout(300); await p.click('#dlg-settings [data-tab=general], #dlg-settings button:has-text("General")').catch(() => {}); await p.click('#sf-add'); await p.waitForTimeout(400);
   check(await p.evaluate(() => /Documents/.test(document.querySelector('#set-splash').textContent) && /Open from a folder.*Documents/.test(document.querySelector('#recent').textContent)), 'Folders on the start screen: Documents can be added');
   if (process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/shell_set.png` });

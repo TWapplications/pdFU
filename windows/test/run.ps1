@@ -90,6 +90,12 @@ Start-Sleep 2                                     # files within a moment of eac
 Start-Process $Exe -ArgumentList ('"' + (Join-Path $desk 'On the Desktop.pdf') + '"')
 node "$PSScriptRoot\drive.js" desktop; $bad += $LASTEXITCODE
 Shot 'after'
+# quick print, on a printer that writes a PDF to a file without asking for a name
+$paper = Join-Path $Out 'printed.pdf'
+Add-PrinterPort -Name $paper; Add-Printer -Name 'pdFU test printer' -DriverName 'Microsoft Print To PDF' -PortName $paper
+$env:PDFU_PAPER = $paper
+node "$PSScriptRoot\drive.js" print; $bad += $LASTEXITCODE
+Shot 'printed'
 # close it as the X does; open again: the size is kept and a file from before opens without a question
 function PressX { $h, $r = Where-Is; [Mouse]::Click($r.Rr - 31, $r.T + 22) }
 node "$PSScriptRoot\drive.js" windows; $bad += $LASTEXITCODE

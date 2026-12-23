@@ -21,7 +21,7 @@
       if (m.error) w.fail(new DOMException(m.message || m.error, m.error)); else w.ok({ ...m, handles });
     } else (hears[m.event] || []).forEach((f) => f({ ...m, handles }));
   });
-  window.pdfuShell = Object.freeze({ version: 1, call, on: (event, f) => { (hears[event] = hears[event] || []).push(f); } });
+  window.pdfuShell = Object.freeze({ version: 2, call, on: (event, f) => { (hears[event] = hears[event] || []).push(f); } });
 
   // Open, Save and folder windows: Windows' own, with no folder off limits and nothing to allow afterwards
   const kinds = (types) => (types || []).map((t) => ({ name: t.description || '', ext: Object.values(t.accept || {}).flat() }));

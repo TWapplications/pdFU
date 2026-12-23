@@ -137,6 +137,17 @@ namespace PdFU {
                         if (at == null || !Mail.Ours(at)) throw new InvalidOperationException("no file");
                         int r = await Mail.Send(Handle, at, S("subject") ?? ""); Tell(new { id, result = r }); break;
                     }
+                    case "printers": Tell(new { id, usual = Paper.Usual(), names = Paper.Names() }); break;
+                    case "printpage": Answer(id, new List<string> { Paper.NewFile() }); break;
+                    case "print": {
+                        if (paths.Count == 0 || paths.Any((f) => !Paper.Ours(f))) throw new InvalidOperationException("no pages");
+                        var sizes = ((IEnumerable)m["sizes"]).OfType<IEnumerable>().Select((z) => z.Cast<object>().Select(Convert.ToDouble).ToArray()).ToList();
+                        try {
+                            var to = await Paper.Print(paths.Select((f, i) => new Paper.Page { File = f, W = sizes[i][0], H = sizes[i][1] }).ToList(), S("printer"), S("name") ?? "pdFU");
+                            if (to == null) Answer(id, null); else Tell(new { id, printer = to });
+                        } finally { foreach (var f in paths) try { File.Delete(f); } catch (Exception) { /* goes at the next start */ } }
+                        break;
+                    }
                     case "colour": Colour(S("bar"), B("dark")); Tell(new { id }); break;
                     case "closing": noAnswer.Stop(); break;       // pdFU is asking about unsaved work
                     case "stay": noAnswer.Stop(); asked = false; break;

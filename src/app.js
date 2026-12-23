@@ -1612,7 +1612,7 @@ for (const id of ['#b-save', '#b-saveas', '#b-print']) {
 function updateButtons() {
   $('#b-undo').disabled = !S.undo.length; $('#b-redo').disabled = !S.redo.length;
   const has = !!S.pdf;
-  ['#b-save', '#b-saveas', '#b-print', '#b-redacted', '#b-pages', '#b-form', '#b-ocr', '#b-more', '#b-loupe'].forEach((s) => ($(s).disabled = !has));
+  ['#b-save', '#b-saveas', '#b-print', '#b-quickprint', '#b-redacted', '#b-pages', '#b-form', '#b-ocr', '#b-more', '#b-loupe'].forEach((s) => ($(s).disabled = !has));
   document.body.classList.toggle('nofile', !has);     // the tools and style bar look switched off (still hover cards, and a click says to open a PDF)
 }
 function updateTitle() {
@@ -5631,6 +5631,60 @@ async function printWithViewer(bytes) {
     throw e;
   }
   // the copy stays until the next print (the print window may still be reading it)
+}
+/* ---------- Quick print (the Windows app): one click, straight to the printer ---------- */
+// A browser always shows its print window first; Windows doesn't have to. The pages go over as sharp pictures, one at a time
+const QP = { KEY: 'quickpdf.quickPrint.v1', busy: false, usual: null, names: [], can: SHELL?.version >= 2 };
+const qpPref = () => ({ on: true, printer: '', ...loadJson(QP.KEY, {}) });
+const qpTo = () => { const p = qpPref().printer; return p && QP.names.includes(p) ? p : QP.usual; };      // one that is gone: Windows' usual one
+async function qpPrinters() {
+  if (!QP.can) return;
+  try { const r = await SHELL.call('printers'); QP.usual = r.usual || null; QP.names = r.names || []; } catch (e) { console.warn('printers', e); }
+  qpShow();
+}
+function qpShow() {
+  const b = $('#b-quickprint'), pref = qpPref(), to = qpTo();
+  b.hidden = !QP.can || !pref.on;
+  b.title = to ? `Quick print: every page, straight to ${to}` : 'Quick print: no printer is set up in Windows';
+  if (!$('#set-qp-sec')) return;
+  $('#set-qp-sec').hidden = !QP.can;
+  $('#set-qp-on').checked = pref.on; $('#set-qp-row').style.display = pref.on ? '' : 'none';
+  $('#set-qp-printer').innerHTML = `<option value="">Windows' default printer${QP.usual ? `: ${esc(QP.usual)}` : ''}</option>` + QP.names.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+  $('#set-qp-printer').value = QP.names.includes(pref.printer) ? pref.printer : '';
+}
+async function quickPrint() {
+  if (!S.pdf || !QP.can || QP.busy) return;                 // (a double click prints once)
+  QP.busy = true;
+  let pdf = null;
+  try {
+    if (S.editor) commitEditor();
+    if (!(await lockAllows('print'))) return;
+    await qpPrinters();                                     // as Windows has it now
+    const to = qpTo(), n = S.pages.length, name = S.fileName || 'pdFU';
+    if (!to) { alert('No printer is set up in Windows.\n\nAdd one in Windows\' settings, under Printers & scanners.'); return; }
+    if (n > 20 && !(await ask(`Print all ${n} pages on ${to}?`, { ok: `Print ${n} pages` }))) return;
+    busy(true, 'Preparing to print…');
+    pdf = await S.pdfjs.getDocument(docParams(await buildPdf({ notes: !!loadJson(PRINT_NOTES_KEY, false) }))).promise;
+    const files = [], sizes = [];
+    for (let i = 1; i <= pdf.numPages; i++) {
+      busy(true, pdf.numPages > 1 ? `Preparing page ${i} of ${pdf.numPages}…` : 'Preparing to print…');
+      const page = await pdf.getPage(i), base = page.getViewport({ scale: 1 });
+      const vp = page.getViewport({ scale: Math.min(400 / 72, Math.sqrt(40e6 / (base.width * base.height))) }), c = document.createElement('canvas');      // 400 dots per inch
+      c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
+      await page.render({ canvasContext: c.getContext('2d'), viewport: vp, intent: 'print', annotationMode: S.pdfjs.AnnotationMode.ENABLE }).promise;
+      const blob = await new Promise((ok) => c.toBlob(ok, 'image/png'));
+      c.width = c.height = 0; page.cleanup();
+      const h = (await SHELL.call('printpage')).handles[0], w = await h.createWritable();
+      await w.write(blob); await w.close();
+      files.push(h); sizes.push([base.width, base.height]);
+    }
+    busy(true, `Sending to ${to}…`);
+    const r = await SHELL.call('print', { printer: to, name, sizes }, files);
+    toast(`Sent to ${r.printer || to}`, `${n} page${n === 1 ? '' : 's'} of ${name}`, 5000);
+  } catch (e) {
+    if (e.name === 'AbortError') status('Not printed.', 4000);
+    else { console.warn(e); busy(false); alert(`Could not print:\n${e.message}\n\nPrint (Ctrl+P) shows Windows' print window instead.`); }
+  } finally { busy(false); if (pdf) closeDoc(pdf); QP.busy = false; }
 }
 async function printAsPictures(bytes) {
   busy(true, 'Preparing for print…');
@@ -11458,7 +11512,7 @@ function fitToolbar() {
 // pdFU's own hover card, in place of the browser's slow plain tooltip: the name (with the button's icon) on top,
 // what it does underneath, and its shortcut as little keys in the corner. Toolbar buttons show it at once,
 // everything else after a short pause. Inside an open dialog the card goes into the dialog, so it shows on top.
-const TIP_NAMES = { 'b-toolmore': 'More tools', 'b-undo': 'Undo', 'b-redo': 'Redo', 'b-loupe': 'Magnifier', 'b-settings': 'Settings', 'b-help': 'Help',
+const TIP_NAMES = { 'b-toolmore': 'More tools', 'b-undo': 'Undo', 'b-redo': 'Redo', 'b-quickprint': 'Quick print', 'b-loupe': 'Magnifier', 'b-settings': 'Settings', 'b-help': 'Help',
   'nav-find': 'Find', 'b-zout': 'Zoom out', 'b-zin': 'Zoom in', 'zoom-label': 'Zoom', 'nav-rl': 'Turn left', 'nav-rr': 'Turn right', 'nav-prev': 'Previous page',
   'nav-next': 'Next page', 'nav-thumbs': 'Side panel', 'lb-out': 'Weaker', 'lb-in': 'Stronger', 'lb-close': 'Close the magnifier', 'sw-cur': 'Colour', 'tab-add': 'Open more files' };
 const ttip = document.createElement('div');
@@ -11622,7 +11676,7 @@ function buildToolbar() {
   $('#b-open').onclick = $('#b-open2').onclick = openDialog;
   $('#b-save').onclick = save;
   $('#b-saveas').onclick = () => saveAs();
-  $('#b-print').onclick = printDoc;
+  $('#b-print').onclick = printDoc; $('#b-quickprint').onclick = quickPrint;
   $('#b-redacted').onclick = () => {
     if (!S.items.some((i) => i.kind === 'whiteout' || i.kind === 'redact' || i.cover)) { alert('There are no Whiteout, Redact or Edit text changes in this document.'); return; }
     saveAs(true);
@@ -11654,6 +11708,10 @@ function buildToolbar() {
 
 /* ============================== the Windows app's window ============================== */
 if (SHELL) {
+  qpShow(); qpPrinters();
+  const qpSet = (c) => { saveJson(QP.KEY, { ...qpPref(), ...c }); qpShow(); };
+  $('#set-qp-on').onchange = (e) => qpSet({ on: e.target.checked }); $('#set-qp-printer').onchange = (e) => qpSet({ printer: e.target.value });
+  $('#b-settings').addEventListener('click', qpPrinters);
   const full = () => document.body.classList.toggle('win-full', outerWidth >= screen.availWidth && outerHeight >= screen.availHeight);
   addEventListener('resize', full); full();
   for (const [k, what] of [['.w-min', 'minimize'], ['.w-max', 'maximize'], ['.w-close', 'x']]) $('#tb-win ' + k).onclick = () => SHELL.call(what);
@@ -11918,7 +11976,7 @@ function titleBarMode() {
   const wco = navigator.windowControlsOverlay, on = !!(wco && wco.visible);
   document.body.classList.toggle('wco', on);
   const home = $('.grp.edit'), dest = on ? $('#tb-edit') : home;
-  for (const id of ['b-undo', 'b-redo']) if ($('#' + id).parentNode !== dest) dest.appendChild($('#' + id));
+  for (const id of ['b-undo', 'b-redo', 'b-quickprint']) if ($('#' + id).parentNode !== dest) dest.appendChild($('#' + id));
   $('#tb-title').textContent = document.title;
   if (typeof fitStyle === 'function') fitStyle();
 }
