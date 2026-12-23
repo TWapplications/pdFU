@@ -67,7 +67,7 @@ const textOf = (f) => execFileSync('python3', ['-c', 'import sys,pypdf;r=pypdf.P
   await p.evaluate(() => QuickPDF.setTool('redact')); await drag(0, w.x - 4, w.y - 4, w.x + w.w + 4, w.y + w.h + 4);
   // Save as (not over the file) asks too
   await p.keyboard.press('Escape');
-  await p.click('#b-saveas'); await p.waitForTimeout(500);
+  await p.click('#b-file'); await p.click('#b-saveas'); await p.waitForTimeout(500);
   check(await dlgOpen('dlg-redact'), 'Save as… with Redact boxes asks too');
   dl = p.waitForEvent('download', { timeout: 60000 });
   await p.click('#redact-keep'); d = await dl; const kept = OUT + 'checklist_kept.pdf'; await d.saveAs(kept);
@@ -90,11 +90,11 @@ const textOf = (f) => execFileSync('python3', ['-c', 'import sys,pypdf;r=pypdf.P
   await open(SP + 'five.pdf');
   const wm = async (text) => { await p.click('#b-more'); await p.click('#more-menu [data-act="wm"]'); await p.waitForSelector('#dlg-wm[open]'); await p.fill('#wm-text', text); await p.waitForTimeout(200); await p.click('#wm-ok'); await p.waitForTimeout(800); };
   await wm('DRAFT');
-  dl = p.waitForEvent('download', { timeout: 60000 }); await p.click('#b-saveas'); d = await dl; const wm1 = OUT + 'checklist_wm1.pdf'; await d.saveAs(wm1);
+  dl = p.waitForEvent('download', { timeout: 60000 }); await p.click('#b-file'); await p.click('#b-saveas'); d = await dl; const wm1 = OUT + 'checklist_wm1.pdf'; await d.saveAs(wm1);
   await open(wm1);
   check(await p.evaluate(() => QuickPDF.S.wm?.text) === 'DRAFT', 'reopened: the watermark is still editable', await p.evaluate(() => QuickPDF.S.wm?.text));
   await wm('COPY');
-  dl = p.waitForEvent('download', { timeout: 60000 }); await p.click('#b-saveas'); d = await dl; const wm2 = OUT + 'checklist_wm2.pdf'; await d.saveAs(wm2);
+  dl = p.waitForEvent('download', { timeout: 60000 }); await p.click('#b-file'); await p.click('#b-saveas'); d = await dl; const wm2 = OUT + 'checklist_wm2.pdf'; await d.saveAs(wm2);
   const t2 = textOf(wm2);
   const nCopy = (t2.match(/COPY/g) || []).length, nDraft = (t2.match(/DRAFT/g) || []).length;
   check(nCopy === 5 && nDraft === 0, 'changing it replaces it: one COPY per page, no DRAFT left', `COPY ×${nCopy}, DRAFT ×${nDraft}`);

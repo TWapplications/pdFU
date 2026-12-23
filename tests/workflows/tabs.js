@@ -49,7 +49,7 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
   await addText('GAMMA');
   await go(0); await go(2);
   check(!!(await p.evaluate(() => QuickPDF.S.lock)) && JSON.stringify(await texts()) === '["GAMMA"]', 'back on it: still protected, its markup there');
-  const dl = p.waitForEvent('download', { timeout: 60000 }); await p.click('#b-saveas'); const d = await dl; const f = OUT + 'tabs_locked.pdf'; await d.saveAs(f); await settle();
+  const dl = p.waitForEvent('download', { timeout: 60000 }); await p.click('#b-file'); await p.click('#b-saveas'); const d = await dl; const f = OUT + 'tabs_locked.pdf'; await d.saveAs(f); await settle();
   const enc = execFileSync('python3', ['-c', 'import sys,pypdf;print(pypdf.PdfReader(sys.argv[1]).is_encrypted)', f]).toString().trim();
   check(enc === 'True', 'saved from its tab, it is still password-protected');
 

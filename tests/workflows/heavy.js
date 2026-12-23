@@ -25,7 +25,7 @@ const SP = process.env.QP_FIXTURES || __dirname + '/fixtures/', C = process.env.
   console.log('300 markups added:', Date.now() - t, 'ms; lag after', Math.round(await lag()), 'ms');
   t = Date.now(); await p.keyboard.press('Control+f'); await p.fill('#find-input', 'REV C'); await p.waitForFunction(() => /of 6/.test(document.querySelector('#find-count').textContent), null, { timeout: 30000 }).catch(() => {});
   console.log('find "REV C" on all sheets:', Date.now() - t, 'ms', await p.textContent('#find-count')); await p.keyboard.press('Escape');
-  t = Date.now(); const d = p.waitForEvent('download', { timeout: 120000 }); await p.click('#b-saveas'); await (await d).saveAs(C + 'heavy_out.pdf');
+  t = Date.now(); const d = p.waitForEvent('download', { timeout: 120000 }); await p.click('#b-file'); await p.click('#b-saveas'); await (await d).saveAs(C + 'heavy_out.pdf');
   console.log('save:', Date.now() - t, 'ms');
   console.log(execFileSync('python3', [__dirname + '/verify.py', C + 'heavy_out.pdf', '']).toString().slice(0, 60));
   console.log('errors:', errs);

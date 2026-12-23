@@ -41,7 +41,7 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
 
   console.log('== normal save');
   const out = await dl(async () => {                 // a Redact box is there, so a normal save asks first
-    await p.click('#b-saveas'); await p.waitForSelector('#dlg-redact[open]', { timeout: 5000 });
+    await p.click('#b-file'); await p.click('#b-saveas'); await p.waitForSelector('#dlg-redact[open]', { timeout: 5000 });
     check(true, 'the normal save warns about the Redact box'); await p.click('#redact-keep');
   }, C + 'edit_out.pdf');
   let t = text(out);

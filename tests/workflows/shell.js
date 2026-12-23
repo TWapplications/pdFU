@@ -50,8 +50,8 @@ let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' :
   check(await p.isVisible('#mm-email'), 'More has Email'); await p.click('#mm-email'); await p.waitForFunction(() => mailed, null, { timeout: 8000 }).catch(() => {});
   const m = await p.evaluate(() => ({ mailed, lastName })); check(m.mailed?.subject === 'C' && m.mailed.size > 500 && m.lastName === 'C.pdf', 'Email hands over the whole PDF, with its name', JSON.stringify(m));
   // quick print: one click, straight to the printer
-  const qp = await p.evaluate(() => { const b = document.querySelector('#b-quickprint'), r = b.getBoundingClientRect(), u = document.querySelector('#b-redo').getBoundingClientRect(); return { next: Math.round(r.x - u.right), y: Math.round(r.y - u.y), w: r.width, tip: b.title || b.dataset.tip }; });
-  check(qp.next >= 0 && qp.next < 8 && qp.y === 0 && qp.w > 20 && await p.evaluate(() => document.querySelector('#b-quickprint').parentNode.id === 'tb-edit'), 'the printer icon is beside Redo', JSON.stringify(qp));
+  const qp = await p.evaluate(() => { const b = document.querySelector('#b-quickprint'), r = b.getBoundingClientRect(), u = document.querySelector('#b-save').getBoundingClientRect(); return { next: Math.round(r.x - u.right), y: Math.round(r.y - u.y), w: r.width, tip: b.title || b.dataset.tip }; });
+  check(qp.next >= 0 && qp.next < 8 && qp.y === 0 && qp.w > 20 && await p.evaluate(() => document.querySelector('#b-quickprint').parentNode.id === 'tb-edit'), 'the printer icon is beside Save', JSON.stringify(qp));
   const printed = async (n) => { await p.waitForFunction((k) => jobs.length >= k && !document.querySelector('#busy.on, #busy[open]'), n, { timeout: 20000 }).catch(() => {}); await p.waitForTimeout(300); return p.evaluate(() => jobs); };
   await p.evaluate(() => { const b = document.querySelector('#b-quickprint'); b.click(); b.click(); });
   let j = await printed(1);

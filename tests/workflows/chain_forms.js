@@ -22,7 +22,7 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
     await p.evaluate(() => QuickPDF.setZoom(1)); await p.waitForTimeout(300);
     return p;
   };
-  const saveDownload = async (p, to) => { const dl = p.waitForEvent('download', { timeout: 60000 }); await p.click('#b-saveas'); await (await dl).saveAs(to); await p.waitForTimeout(800); };
+  const saveDownload = async (p, to) => { const dl = p.waitForEvent('download', { timeout: 60000 }); await p.click('#b-file'); await p.click('#b-saveas'); await (await dl).saveAs(to); await p.waitForTimeout(800); };
   const fieldEl = (p, name) => p.locator(`.qp-field[title="${name}"], .qp-field[data-name="${name}"]`).first();
   const shown = (p, name) => p.evaluate((n) => { const S = QuickPDF.S, w = S.allFields?.get(n)?.[0]; if (!w) return null;
     const st = S.pdf.annotationStorage.getRawValue ? S.pdf.annotationStorage.getRawValue(w.id) : null;

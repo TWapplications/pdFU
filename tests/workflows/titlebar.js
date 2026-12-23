@@ -1,5 +1,5 @@
-// The installed app's title bar (Window Controls Overlay): Undo / Redo move up beside the window buttons, with the
-// file's name; the Edit group leaves the toolbar. In a browser tab (no overlay) they stay in the toolbar.
+// The strip at the top: Undo, Redo, Open, Save, Print and the file tabs. In the installed app (Window Controls Overlay)
+// it is the window's title bar, with an empty stretch to drag the window by; in a browser tab it is just the top row.
 const { chromium } = require('playwright');
 const BASE = process.env.QP_URL || 'http://127.0.0.1:8125';
 const SP = process.env.QP_FIXTURES || __dirname + '/fixtures/';
@@ -14,14 +14,20 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
     const p = await ctx.newPage(); p.on('pageerror', (e) => errs.push(e.message));
     await require('./qpmsg')(p); await p.goto(BASE + '/'); await p.waitForFunction(() => window.QuickPDF);
     await p.setInputFiles('#file-input', SP + 'five.pdf'); await p.waitForFunction(() => QuickPDF.S.pages.length && QuickPDF.S.pages[0].base); await p.waitForTimeout(600);
-    const where = await p.evaluate(() => [document.querySelector('#b-undo').closest('#titlebar, .grp.edit').id || 'edit', document.querySelector('#b-redo').closest('#titlebar, .grp.edit').id || 'edit',
-      getComputedStyle(document.querySelector('#titlebar')).display, getComputedStyle(document.querySelector('.grp.edit')).display]);
-    if (wco) check(where[0] === 'titlebar' && where[1] === 'titlebar' && where[2] === 'flex' && where[3] === 'none', 'Undo / Redo are in the title bar and the Edit group is gone', where.join());
-    else check(where[0] === 'edit' && where[1] === 'edit' && where[2] === 'none' && where[3] !== 'none', 'Undo / Redo stay in the toolbar; no title bar strip', where.join());
+    const w = await p.evaluate(() => { const r = (s) => document.querySelector(s).getBoundingClientRect(), t = r('#titlebar'), ids = ['#b-undo', '#b-redo', '#b-open', '#b-save', '#b-print', '#tabs'];
+      return { top: t.top, order: ids.every((s, i) => !i || r(s).left >= r(ids[i - 1]).right), inside: ids.every((s) => r(s).top >= t.top && r(s).bottom <= t.bottom + 1 && r(s).width > 0), bar: r('#bar1').top >= t.bottom - 1,
+        drag: getComputedStyle(document.querySelector('#titlebar')).webkitAppRegion, btn: getComputedStyle(document.querySelector('#b-save')).webkitAppRegion, tabs: getComputedStyle(document.querySelector('#tabs')).webkitAppRegion, free: t.right - r('#tabs').right, logo: r('#tb-logo').width > 0 }; });
+    check(w.top === 0 && w.order && w.inside && w.bar, 'Undo, Redo, Open, Save, Print and the tabs are in the strip at the top', JSON.stringify(w));
+    if (wco) check(w.drag === 'drag' && w.btn === 'no-drag' && w.tabs === 'no-drag' && w.free >= 40 && w.logo, 'it moves the window, its buttons and tabs still click', JSON.stringify(w));
+    else check(w.drag !== 'drag' && !w.logo, 'a plain row in a browser tab');
+    await p.click('#b-file');
+    const items = await p.evaluate(() => [...document.querySelectorAll('#file-menu button')].map((b) => b.querySelector('.name').textContent + (b.disabled ? '!' : '')).join());
+    check(items === 'Open…,New blank PDF,Save,Save as…,Print…', 'File ▾ has all five', items);
+    await p.keyboard.press('Escape'); check(!(await p.isVisible('#file-menu')), 'Esc closes it');
     await p.evaluate(() => QuickPDF.setTool('rect'));
     const r = await p.locator('.page').first().boundingBox();
     await p.mouse.move(r.x + 50, r.y + 50); await p.mouse.down(); await p.mouse.move(r.x + 150, r.y + 120); await p.mouse.up(); await p.waitForTimeout(200);
-    if (wco) check(/^• five\.pdf/.test(await p.textContent('#tb-title')), 'the title bar shows the file name, with • when unsaved');
+    check(await p.evaluate(() => document.querySelector('#b-save').classList.contains('dirty') && !!document.querySelector('.tab.cur .dot')), 'Save and the tab show a dot when unsaved');
     await p.click('#b-undo'); await p.waitForTimeout(200);
     check(await p.evaluate(() => QuickPDF.S.items.length) === 0, 'Undo takes the box away');
     await p.click('#b-redo'); await p.waitForTimeout(200);

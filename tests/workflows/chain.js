@@ -30,7 +30,7 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
   };
   const saveDownload = async (p, to) => {
     const dl = p.waitForEvent('download', { timeout: 60000 });
-    await p.click('#b-saveas');
+    await p.click('#b-file'); await p.click('#b-saveas');
     const d = await dl; await d.saveAs(to); await p.waitForTimeout(800);
   };
   const pageBox = (p, i) => p.locator(`.page[data-index="${i}"]`).boundingBox();

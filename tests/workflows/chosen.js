@@ -19,7 +19,7 @@ let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' :
           if (!e.getClientRects().length || getComputedStyle(e).visibility === 'hidden' || e.closest('.swatch, .page, #toast')) continue;
           let q = e, bg = null;
           while (q && !bg) { const c = getComputedStyle(q).backgroundColor, v = rgb(c); if ((v[3] ?? 1) > 0.9) bg = v.slice(0, 3).join(); q = q.parentElement; }
-          if (bg !== '79,140,255' || (e.tagName !== 'svg' && ![...e.childNodes].some((x) => x.nodeType === 3 && x.textContent.trim()))) continue;
+          if (!['79,140,255', '37,99,235'].includes(bg) || (e.tagName !== 'svg' && ![...e.childNodes].some((x) => x.nodeType === 3 && x.textContent.trim()))) continue;
           seen++; if (Math.min(...rgb(getComputedStyle(e).color).slice(0, 3)) < 190) bad.add((e.closest('[id]')?.id || '') + ' ' + (e.getAttribute('class') || e.tagName) + ' ' + getComputedStyle(e).color);
         }
         return { seen, bad: [...bad] };

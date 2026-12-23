@@ -61,7 +61,7 @@ const sl = (t) => new Promise((r) => setTimeout(r, t));
     const docs = process.env.PDFU_DOCS, as = path.join(docs, 'Saved as.pdf'), other = path.join(docs, 'In Documents.pdf');
     const type = (t) => { const r = require('child_process').spawnSync('powershell', ['-NoProfile', '-Command', `Start-Sleep 2; Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.SendKeys]::SendWait('${t}{ENTER}')`]); if (r.status) console.log(String(r.stderr)); };
     fs.copyFileSync(path.join(F, 'PO 3.pdf'), other);
-    await p.click('#b-saveas'); await sl(1500);
+    await p.click('#b-file'); await p.click('#b-saveas'); await sl(1500);
     const d = await p.evaluate(() => document.querySelector('dialog[open]')?.id || ''); if (d) console.log('dialog', d);
     type(as); await sl(2500);
     check(fs.existsSync(as) && fs.statSync(as).size > 1000, 'Save as, in Documents', fs.existsSync(as) ? `${fs.statSync(as).size} bytes` : 'not there');

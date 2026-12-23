@@ -38,7 +38,7 @@ const TOOL_TIPS = {
   edittext: "Edit text: click a line of the PDF's own text to change it (same font and size when possible). Drag an edited line to move it",
   highlight: 'Highlight – Box: drag a see-through box over anything',
   highlightsel: 'Highlight – Select text: drag across words (double-click a word, triple-click a line) and they are highlighted line by line',
-  rect: 'Box: drag an outline (hold Shift for a square). Corner radius in Style rounds them', ellipse: 'Circle: drag an outline (hold Shift for a circle)',
+  rect: 'Box: drag an outline (hold Shift for a square). Corner radius in the style bar rounds them', ellipse: 'Circle: drag an outline (hold Shift for a circle)',
   line: 'Line: drag (hold Shift to snap to 45°)', underline: 'Underline: drag along the text',
   strike: 'Strikethrough: drag along the middle of the text',
   arrow: 'Arrow: drag from tail to point (hold Shift to snap to 45°)',
@@ -337,7 +337,8 @@ function toast(msg, sub = '', ms = 2200, warn = false) {   // short banner that 
   if (!warn && $('#toast-rest') && el.classList.contains('on')) return;   // that one has a button to click: a passing hint doesn't replace it
   el.classList.toggle('warn', warn);
   el.innerHTML = icoTitle(msg) + (sub ? `<span class="sub">${esc(sub)}</span>` : '');
-  el.style.top = $('#main').getBoundingClientRect().top + 14 + 'px';   // just under the toolbar (and file tabs)
+  const bar = $('#g-style').getBoundingClientRect();
+  el.style.top = (bar.height ? bar.bottom + 10 : $('#main').getBoundingClientRect().top + 14) + 'px';   // just under the toolbar, or the style bar
   el.classList.add('on');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.remove('on'), ms);
@@ -1627,7 +1628,6 @@ function updateButtons() {
 }
 function updateTitle() {
   document.title = (S.dirty ? '• ' : '') + (S.fileName || 'pdFU') + (S.fileName ? ' - pdFU' : '');
-  $('#tb-title').textContent = document.title;
   $('#unsaved').classList.toggle('on', !!(S.dirty && S.fileName));
   $('#b-save').classList.toggle('dirty', !!S.dirty);
   if (S.list?.length) updateFileSwitcher();
@@ -2766,9 +2766,9 @@ function updateStyleBar() {
   const ln = targets.find((i) => LINE_STYLE_KINDS.has(i.kind));
   $('#i-width').value = ln ? ln.width : t === 'hlpen' ? S.hlWidth : S.width;
   $('#i-dash').value = ln ? ln.dash || '' : S.dash || '';
-  const on = textOn || lineOn || cornerOn || MARK_KINDS.has(t) || !!S.colors[HIDE_SEL[t] || t] || targets.some((i) => i.color);
-  $('#g-style').classList.toggle('off', !on);          // nothing to colour: the tabs get the whole row
-  fitStyle(); keepTab();
+  const on = textOn || lineOn || cornerOn || MARK_KINDS.has(t) || !!S.colors[HIDE_SEL[t] || t] || targets.some((i) => i.color && !i.pic);
+  $('#g-style').classList.toggle('off', !on);          // nothing to colour: it goes away
+  fitStyle();
 }
 // change the text style: the text being typed, the selected text, and the style for new text
 async function setTextStyle(change) {
@@ -3011,15 +3011,42 @@ function markSwatch(c) {             // ring around the colour the current tool 
   document.querySelectorAll('#swatches .swatch').forEach((b) => b.classList.toggle('on', b.dataset.c.toLowerCase() === c));
   const chip = $('#sw-cur i'); if (chip) chip.style.background = c || $('#cur-color').value;   // the colour button of a narrow window
 }
-// a narrow window: when the Style box would need a second line, its swatches fold into one colour button
+// The style bar floats over the top of the page, centred over it and clear of the search box and the
+// magnifier's pill. Too narrow for one line: its swatches fold into one colour button
 function fitStyle() {
-  const g = $('#g-style');
-  if (!g || !$('#tabbar').classList.contains('on')) return;
+  const g = $('#g-style'), shown = () => g.offsetWidth > 0;
   g.classList.remove('swfold'); closeSwatches();
-  const tops = [...g.querySelectorAll(':scope > :not(.cap), #sw-wrap > *')].filter((e) => e.offsetParent !== null && e.getBoundingClientRect().width > 0).map((e) => e.getBoundingClientRect().top);
-  const alone = innerWidth > 880 && g.offsetParent && g.getBoundingClientRect().bottom < $('#tabs').getBoundingClientRect().top + 8;   // pushed above the tabs: that would move the page
-  if (alone || (tops.length && Math.max(...tops) - Math.min(...tops) > 8)) g.classList.add('swfold');
+  styleRoom(shown());
+  if (!shown()) return;
+  const room = viewer.clientWidth - 16;
+  g.style.setProperty('--room', room + 'px');
+  if (g.scrollWidth > g.clientWidth + 1) g.classList.add('swfold');
+  const v = viewer.getBoundingClientRect(), w = g.offsetWidth;
+  let right = 8 + room, top = 8;
+  for (const o of [$('#find'), $('#loupebar')]) {
+    if (!o.offsetWidth) continue;
+    const r = o.getBoundingClientRect(), l = r.left - v.left - 8;
+    if (l - w >= 8) right = Math.min(right, l); else top = Math.max(top, r.bottom - v.top + 6);
+  }
+  g.style.left = Math.round(clamp((viewer.clientWidth - w) / 2, 8, Math.max(8, right - w))) + 'px';
+  g.style.top = Math.round(top) + 'px';
 }
+// While it shows, the pages can be scrolled down that much further, so it never keeps the top of page 1 covered.
+// The page itself stays where it is when the bar comes and goes
+const STYLE_ROOM = 48;
+function styleRoom(on) {
+  const had = !!styleRoom.on;
+  if (on) pagesEl.style.minHeight = viewer.clientHeight + STYLE_ROOM + 'px';
+  if (on === had) return;
+  styleRoom.on = on;
+  const top = viewer.scrollTop;
+  pagesEl.style.paddingTop = on ? 16 + STYLE_ROOM + 'px' : '';
+  if (!on) pagesEl.style.minHeight = '';
+  viewer.scrollTop = Math.max(0, top + (on ? STYLE_ROOM : -STYLE_ROOM));
+}
+{ let queued = false;                               // the search box, the magnifier, the side panel or the window changed
+  const ro = new ResizeObserver(() => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; if (!$('#sw-wrap').classList.contains('open')) fitStyle(); }); } });
+  for (const id of ['#find', '#loupebar', '#viewer']) ro.observe($(id)); }
 function closeSwatches() { $('#sw-wrap')?.classList.remove('open'); }
 $('#sw-cur').addEventListener('pointerdown', (e) => e.preventDefault());     // keep typing in the text box
 $('#sw-cur').onclick = () => {
@@ -5842,6 +5869,17 @@ async function imagesToPdf(files, title) {
   doc.setTitle(title); doc.setProducer('pdFU'); doc.setCreator('pdFU');
   return doc.save({ useObjectStreams: false });
 }
+// File ▾ → New blank PDF: one empty page, to paste pictures on and arrange. Named and saved when you say so
+async function newBlank() {
+  await libsReady;
+  const doc = await PDFLib.PDFDocument.create();
+  doc.addPage(paperSize()); doc.setProducer('pdFU'); doc.setCreator('pdFU');
+  let name = 'New document.pdf';
+  for (let n = 2; S.list.some((e) => e.name === name); n++) name = `New document ${n}.pdf`;
+  await addEntries([{ file: new File([await doc.save({ useObjectStreams: false })], name, { type: 'application/pdf' }), name, blank: true }], true);
+  if (S.fileName === name) status('A blank page: Ctrl+V pastes a picture you copied (or several). Drag to arrange them. Pages adds more pages.', 15000);
+}
+$('#b-blank').onclick = newBlank;
 const picName = (name) => name.replace(IMG_RE, '') + '.pdf';
 // files about to be opened: pictures are turned into PDFs first (several at once: one PDF, or one each)
 async function picturesToPdfs(entries) {
@@ -5901,9 +5939,14 @@ document.addEventListener('paste', (e) => {
   if (ORG.on) { orgInsertFiles([...pdfs, ...pics.map(named)]); return; }
   if (!S.pdf || !pics.length) { addEntries([...pdfs, ...pics.map(named)].map((f) => ({ file: f, name: f.name }))); return; }
   if (pdfs.length) addEntries(pdfs.map((f) => ({ file: f, name: f.name })));
-  pastePicture(pics[0]);
+  (async () => {                                 // several at once (copied in Explorer): each a little lower, all picked
+    const ids = [];
+    if (pics.length > 1) snapshot();
+    for (const f of pics) { const id = await pastePicture(f, ids.length, pics.length); if (id) ids.push(id); }
+    if (ids.length > 1) { S.selected = new Set(ids); changed(); status(`${ids.length} pictures pasted, all picked: click an empty spot, then drag them one by one.`, 8000); }
+  })();
 });
-async function pastePicture(file) {
+async function pastePicture(file, nth = 0, of = 1) {
   let bmp;
   try { bmp = await createImageBitmap(file); } catch (e) { alert('That picture could not be read.'); return; }
   const { width: w, height: h } = bmp, s0 = Math.min(1, 3000 / Math.max(w, h));     // very big pictures are scaled down a little
@@ -5917,17 +5960,19 @@ async function pastePicture(file) {
   const pi = currentPage(), pg = S.pages[pi];
   let pw = w * 0.75, ph = h * 0.75;                     // the size it has on screen, but at most 60% of the page
   const fit = Math.min(1, pg.w * 0.6 / pw, pg.h * 0.6 / ph); pw *= fit; ph *= fit;
+  const step = nth * 24;
   const r = pg.el.getBoundingClientRect(), v = viewer.getBoundingClientRect(), sc = r.width / pg.w;
   const cx = ((Math.max(r.left, v.left) + Math.min(r.right, v.right)) / 2 - r.left) / sc;     // the middle of what you can see of the page
   const cy = ((Math.max(r.top, v.top) + Math.min(r.bottom, v.bottom)) / 2 - r.top) / sc;
-  snapshot();
-  const it = { id: S.nextId++, page: pi, kind: 'signature', pic: true, img: key, x: clamp(cx - pw / 2, 0, Math.max(0, pg.w - pw)), y: clamp(cy - ph / 2, 0, Math.max(0, pg.h - ph)),
+  if (of === 1) snapshot();
+  const it = { id: S.nextId++, page: pi, kind: 'signature', pic: true, img: key, x: clamp(cx - pw / 2 + step, 0, Math.max(0, pg.w - pw)), y: clamp(cy - ph / 2 + step, 0, Math.max(0, pg.h - ph)),
                w: pw, h: ph, color: S.colors.signature, width: Math.max(1, pw / 110) };
   S.items.push(it);
   setTool('select');
   S.selected = new Set([it.id]);
   changed();
   status('Picture pasted. Drag it to move it, drag a corner to resize it, Del removes it.', 6000);
+  return it.id;
 }
 
 /* ============================== opening UI ============================== */
@@ -7119,6 +7164,7 @@ async function ocrHint(token) {              // just opened a scan: say there's 
   for (let pi = 0; pi < n; pi++) if (await pageLetters(pi) >= OCR_MIN_CHARS) return;
   if (token !== S.docToken) return;
   if (S.fromPictures) toast(`📄 Made a PDF from ${S.fromPictures === 1 ? 'the picture' : S.fromPictures + ' pictures'}`, 'OCR (top bar) reads the words · Save keeps it as a PDF', 6500);
+  else if (S.list[S.listIdx]?.blank) return;            // New blank PDF: nothing on it to read
   else toast('This PDF looks like a scan', 'OCR (top bar) reads its words so you can find and copy them', 6000);
 }
 
@@ -7739,6 +7785,21 @@ function wireCompare() {
     $(id).addEventListener('click', (e) => { const m = e.target.closest('.cmp-m'); if (m) cmpSelect(+m.dataset.n); });
   }
 }
+/* ---------- the File menu ---------- */
+function toggleFileMenu() {
+  const m = $('#file-menu');
+  if (m.classList.contains('open')) { closeFileMenu(); return; }
+  closeMoreMenu();
+  const r = $('#b-file').getBoundingClientRect();
+  m.style.left = Math.max(6, r.left - 3) + 'px'; m.style.top = r.bottom + 6 + 'px';
+  for (const b of m.querySelectorAll('[data-go]')) b.disabled = $('#' + b.dataset.go).disabled;
+  m.classList.add('open'); $('#b-file').classList.add('menu-open');
+}
+function closeFileMenu() { $('#file-menu').classList.remove('open'); $('#b-file').classList.remove('menu-open'); }
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#file-menu, #b-file')) closeFileMenu(); }, true);
+window.addEventListener('blur', closeFileMenu);
+$('#b-file').onclick = toggleFileMenu;
+$('#file-menu').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b || b.disabled) return; closeFileMenu(); if (b.dataset.go) $('#' + b.dataset.go).click(); }, true);
 /* ---------- the More menu ---------- */
 function toggleMoreMenu() {
   const m = $('#more-menu');
@@ -11498,15 +11559,15 @@ function fitToolbar() {
   const bar = $('.bar1');
   if (!bar || !$('#b-settings')) return;
   bar.classList.remove('snug', 'words', 'compact', 'tiny', 'fold1', 'fold2', 'tfold1', 'tfold2');
-  const wrapped = () => $('#b-settings').getBoundingClientRect().top > $('#b-open').getBoundingClientRect().top + 8;
+  const wrapped = () => $('#b-settings').getBoundingClientRect().top > $('#b-file').getBoundingClientRect().top + 8;
   // step down only as far as needed: tighter, then names without icons, then icons without names
   if (wrapped()) bar.classList.add('snug');
   if (wrapped()) bar.classList.add('words');
   if (wrapped()) { bar.classList.remove('words'); bar.classList.add('compact'); }
   if (wrapped()) bar.classList.add('tiny');
   if (!wrapped()) return;
-  // still more than one row: buttons move into menus a step at a time, File's into More ▾ (Save as and Print,
-  // then Pages, Form and OCR), then the less-used tools into the Tools ▾ at the end of Tools (Hand and Comment,
+  // still more than one row: buttons move into menus a step at a time, File's into More ▾ (Form and OCR,
+  // then Pages), then the less-used tools into the Tools ▾ at the end of Tools (Hand and Comment,
   // then Pen and Edit text). The fewest steps that give the fewest rows win: nothing is hidden for no gain.
   const rows = () => [...bar.querySelectorAll(':scope > .grp, :scope > #corner')].map((g) => g.getBoundingClientRect().top)
     .sort((a, b) => a - b).filter((t, i, a) => i === 0 || t - a[i - 1] > 8).length;   // a pixel or two apart is the same row
@@ -11523,7 +11584,7 @@ function fitToolbar() {
 // pdFU's own hover card, in place of the browser's slow plain tooltip: the name (with the button's icon) on top,
 // what it does underneath, and its shortcut as little keys in the corner. Toolbar buttons show it at once,
 // everything else after a short pause. Inside an open dialog the card goes into the dialog, so it shows on top.
-const TIP_NAMES = { 'b-toolmore': 'More tools', 'b-undo': 'Undo', 'b-redo': 'Redo', 'b-quickprint': 'Quick print', 'b-loupe': 'Magnifier', 'b-settings': 'Settings', 'b-help': 'Help',
+const TIP_NAMES = { 'b-toolmore': 'More tools', 'b-undo': 'Undo', 'b-redo': 'Redo', 'b-quickprint': 'Quick print', 'b-open': 'Open', 'b-save': 'Save', 'b-print': 'Print', 'b-loupe': 'Magnifier', 'b-settings': 'Settings', 'b-help': 'Help',
   'nav-find': 'Find', 'b-zout': 'Zoom out', 'b-zin': 'Zoom in', 'zoom-label': 'Zoom', 'nav-rl': 'Turn left', 'nav-rr': 'Turn right', 'nav-prev': 'Previous page',
   'nav-next': 'Next page', 'nav-thumbs': 'Side panel', 'lb-out': 'Weaker', 'lb-in': 'Stronger', 'lb-close': 'Close the magnifier', 'sw-cur': 'Colour', 'tab-add': 'Open more files' };
 const ttip = document.createElement('div');
@@ -11579,7 +11640,7 @@ document.addEventListener('pointerover', (e) => {
   if (el === tipBtn) return;
   hideTip();
   if (!el || e.pointerType === 'touch' || !el.title.trim()) return;
-  const now = el.closest('#titlebar, #bar1, #statusbar, #loupebar, #tabbar');
+  const now = el.closest('#titlebar, #bar1, #statusbar, #loupebar, #g-style');
   tipTimer = setTimeout(() => { if (el.isConnected && el.matches(':hover')) showTip(el); }, now ? 60 : 350);
 });
 document.addEventListener('pointerdown', hideTip, true);         // clicking: the menu or the tool takes over
@@ -11764,7 +11825,7 @@ if (appWindow()) {
 /* ============================== keys in the drop-down menus ============================== */
 // Esc closes the open menu (and does nothing else), the arrow keys move through it, Enter or Space picks.
 // Arrows go by where things are on screen, so menus with columns or a row of sizes work too.
-const MENU_KEYS = [['#more-menu', '#b-more', () => closeMoreMenu()], ['#shapes-menu', '#b-shapes', () => closeShapesMenu()], ['#hl-menu', '#b-hl', () => closeHlMenu()],
+const MENU_KEYS = [['#file-menu', '#b-file', () => closeFileMenu()], ['#more-menu', '#b-more', () => closeMoreMenu()], ['#shapes-menu', '#b-shapes', () => closeShapesMenu()], ['#hl-menu', '#b-hl', () => closeHlMenu()],
   ['#hide-menu', '#b-hide', () => closeHideMenu()], ['#sig-menu', '#b-sign', () => closeSigMenu()], ['#stamp-menu', '#b-stamp', () => closeStampMenu()],
   ['#toolmore-menu', '#b-toolmore', () => closeToolMore()], ['#zoom-menu', '#zoom-label', () => closeZoomMenu()], ['#ctx-menu', '', () => closeCtx()], ['#org-ins-menu', '.org-ins.open', () => closeOrgIns()]];
 const openMenu = () => MENU_KEYS.find(([m]) => $(m).classList.contains('open'));
@@ -11823,7 +11884,7 @@ function applyTheme() {
   const dark = t === 'dark' || (t === 'auto' && darkQuery.matches);
   document.documentElement.classList.toggle('dark', dark);
   document.documentElement.classList.toggle('light', !dark);
-  const bar = getComputedStyle(document.documentElement).getPropertyValue('--bar').trim();
+  const bar = getComputedStyle(document.documentElement).getPropertyValue('--tstrip').trim();
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', bar || '#23272e');   // the installed app's window frame
   document.querySelectorAll('#set-theme button').forEach((b) => b.classList.toggle('on', b.dataset.theme === t));
   SHELL?.call('colour', { bar: bar || '#23272e', dark });
@@ -11982,15 +12043,11 @@ $('#nudge-later').onclick = () => $('#nudge').classList.remove('on');
 $('#nudge-never').onclick = () => { saveJson(BACKUP_REMIND_KEY, false); $('#nudge').classList.remove('on'); status('No more backup reminders. Settings → Backup turns them on again.', 6000); };
 
 /* ============================== the installed app's title bar ============================== */
-// In the installed app Edge can hand over its title bar (Window Controls Overlay): Undo / Redo move up there,
-// next to the window's own buttons, and the Edit group leaves the toolbar. In a browser tab nothing changes.
+// In the installed app the browser can hand over its title bar (Window Controls Overlay): the strip with the everyday
+// buttons and the tabs then is the title bar, next to the window's own buttons. In a browser tab it is just the top row.
 function titleBarMode() {
-  const wco = navigator.windowControlsOverlay, on = !!(wco && wco.visible);
-  document.body.classList.toggle('wco', on);
-  const home = $('.grp.edit'), dest = on ? $('#tb-edit') : home;
-  for (const id of ['b-undo', 'b-redo', 'b-quickprint']) if ($('#' + id).parentNode !== dest) dest.appendChild($('#' + id));
-  $('#tb-title').textContent = document.title;
-  if (typeof fitStyle === 'function') fitStyle();
+  const wco = navigator.windowControlsOverlay;
+  document.body.classList.toggle('wco', !!(wco && wco.visible));
 }
 navigator.windowControlsOverlay?.addEventListener('geometrychange', () => { titleBarMode(); if (navigator.windowControlsOverlay.visible) $('#tb-tip').classList.remove('on'); });
 titleBarMode();
@@ -12200,8 +12257,6 @@ function nextFile(dir = 1) {
 }
 function updateFileSwitcher() {             // the file tabs
   const n = S.list.length, el = $('#tabs');
-  $('#tabbar').classList.toggle('on', !!S.pdf);      // always there with a PDF open: Style lives at its right end
-  fitStyle();
   if (!S.pdf || !n) { el.innerHTML = ''; return; }
   const at = $('#tablist')?.scrollLeft || 0, arrow = (d, n, pts) => `<button class="tab-go" data-go="${d}" title="${n}" aria-label="${n}"><svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${pts}"/></svg></button>`;
   el.innerHTML = arrow(-1, 'Earlier tabs', 'M7.5 2.5L4 6l3.5 3.5') + '<div id="tablist">' + S.list.map((e, i) => {
@@ -12209,10 +12264,9 @@ function updateFileSwitcher() {             // the file tabs
     const base = e.name.replace(/\.pdf$/i, ''), cut = Math.max(0, base.length - 7);   // shorten in the middle: the end of a name tells files apart
     return `<div class="tab${cur ? ' cur' : ''}" data-i="${i}" role="tab" title="${esc(e.name)}">${mark}` +
            `<span class="nm"><span class="h">${esc(base.slice(0, cut))}</span><span class="t">${esc(base.slice(cut))}</span></span>` +
-           `<button class="x" data-close="${i}" title="Close this file (middle-click a tab also closes it)">×</button></div>`;
+           `<button class="x" data-close="${i}" title="Close this file (middle-click a tab also closes it)"><svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1 1l8 8M9 1L1 9"/></svg></button></div>`;
   }).join('') + '</div>' + arrow(1, 'More tabs', 'M4.5 2.5L8 6l-3.5 3.5') + `<button class="add" id="tab-add" title="Open more PDFs here, next to these (you can select several)" aria-label="Open more PDFs"><svg viewBox="0 0 12 12" width="12" height="12"><path d="M6 1.5v9M1.5 6h9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button>` +
-    (unsavedTabs().length > 1 ? `<button class="saveall" id="tab-saveall" title="Save every file with unsaved changes, one after another (Ctrl+Alt+S)">Save all (${unsavedTabs().length})</button>` : '') +
-    (n > 1 ? `<span class="count">${S.listIdx + 1} of ${n} · Ctrl+PgUp/PgDn</span>` : '');
+    (unsavedTabs().length > 1 ? `<button class="saveall" id="tab-saveall" title="Save every file with unsaved changes, one after another (Ctrl+Alt+S)">Save all (${unsavedTabs().length})</button>` : '');
   const list = $('#tablist');
   list.scrollLeft = at;
   list.onscroll = tabArrows;
