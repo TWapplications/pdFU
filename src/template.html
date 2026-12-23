@@ -55,16 +55,16 @@ button, select, input { font: inherit; }
        flex-wrap: wrap; user-select: none; }
 .bar .sep { width: 1px; align-self: stretch; background: var(--line); margin: 2px 6px; }
 .bar .label { color: var(--bar-dim); margin: 0 2px 0 4px; }
-.bar1 { min-height: 59px; box-sizing: border-box; gap: 14px 8px; padding: 10px 8px 5px; align-items: stretch; border-bottom: 1px solid #1b1e23; }
+.bar1 { min-height: 59px; box-sizing: border-box; gap: 14px 8px; padding: 12px 8px 5px; align-items: stretch; border-bottom: 1px solid #1b1e23; }
 .bar1 > .btn { align-self: center; }
 #corner { margin-left: auto; display: flex; align-items: center; gap: 2px; }   /* settings and help, far right */
 .grp { position: relative; display: flex; align-items: center; gap: 3px; background: #1f2329; border: 1px solid #454c58; border-radius: 9px; padding: 5px 6px 3px; }
 .grp .cap { position: absolute; top: -6px; left: 9px; padding: 0 4px; line-height: 11px; height: 11px; pointer-events: none;   /* in the middle of the outline, as in Windows' own group boxes; only the line is painted over */
-            font-size: 9.5px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: #9aa4b2; background: linear-gradient(var(--bar) 6px, transparent 6px); }
+            font-size: 9.5px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: #9aa4b2; background: linear-gradient(var(--bar) 7px, transparent 7px); }
 .grp .label { margin-left: 6px; }
 #tools { display: inline-flex; gap: 2px; }
-#swatches { display: inline-flex; gap: 10px; padding: 0 6px; }
-#g-style:not(.swfold) #swatches .swatch { width: 16px; height: 16px; } #g-style:not(.swfold) #swatches .swatch.on { outline-offset: 1px; }      /* clear of the word Style above them */
+#swatches { display: inline-flex; gap: 12px; padding: 0 7px; }
+#g-style:not(.swfold) #swatches .swatch { width: 14px; height: 14px; }      /* room for a clear gap inside the ring, and between the ring and the word Style */
 #sw-wrap { display: contents; } #sw-cur, #sw-any { display: none; }   /* a narrow window: the swatches fold into one colour button (fitStyle) */
 #g-style.swfold #sw-cur { display: inline-flex; align-items: center; gap: 3px; height: 22px; box-sizing: border-box; padding: 0 5px 0 3px; background: #2a2f37; border: 1px solid #4a515d; border-radius: 5px; color: var(--bar-fg); cursor: pointer; }
 #g-style.swfold #sw-cur i { width: 18px; height: 14px; border-radius: 3px; border: 1px solid #0008; box-shadow: inset 0 0 0 1px #fff3; }
@@ -692,7 +692,7 @@ body.organizing #pagenav { visibility: hidden; }   /* the Pages view has its own
 #tabbar .label { color: #c3cad5; margin: 0 2px 0 6px; }   /* Thickness, Corners, Size: readable on the dark bar */
 #tabs { display: flex; flex: 1; min-width: 160px; align-items: flex-end; }   /* too narrow for both: Style goes above the tabs */
 #tabbar #g-style { flex: 0 1 auto; max-width: 100%; flex-wrap: wrap; row-gap: 6px; align-self: center; margin: -3px 0 3px; }   /* a narrow window: its controls wrap inside the box */
-#tabbar #g-style .cap { background: linear-gradient(#1b1e23 6px, transparent 6px); }
+#tabbar #g-style .cap { background: linear-gradient(#1b1e23 7px, transparent 7px); }
 #tabbar .label.two { font-size: 10.5px; line-height: 10.5px; text-align: right; }
 #tb-tip { position: fixed; z-index: 75; top: 8px; right: 150px; display: flex; align-items: center; gap: 14px; max-width: min(430px, calc(100vw - 24px)); padding: 11px 12px 11px 15px; background: #23272e; color: var(--bar-fg); border: 1px solid #454c58; border-radius: 10px; box-shadow: 0 8px 28px #0009; font-size: 13px; line-height: 1.4; opacity: 0; visibility: hidden; transform: translateY(-6px); transition: opacity .2s, transform .2s, visibility .2s; }
 #tb-tip.on { opacity: 1; visibility: visible; transform: none; } #tb-tip b { display: block; } #tb-tip svg { vertical-align: -1px; margin: 0 1px; }
