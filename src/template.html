@@ -680,7 +680,7 @@ body.organizing #pagenav { visibility: hidden; }   /* the Pages view has its own
 #tb-tip.on { opacity: 1; visibility: visible; transform: none; } #tb-tip b { display: block; } #tb-tip svg { vertical-align: -1px; margin: 0 1px; }
 #tb-tip button { flex: none; padding: 6px 13px; border: 0; border-radius: 7px; background: var(--accent); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
 @media (max-width: 620px) { #tb-tip { right: 12px; } }
-#rad-pop { position: fixed; z-index: 70; padding: 8px 8px 6px; background: #23272e; color: var(--bar-fg); border: 1px solid #454c58; border-radius: 10px; box-shadow: 0 8px 28px #0009; text-align: center; font-size: 11.5px; pointer-events: none; opacity: 0; visibility: hidden; transition: opacity .18s, visibility .18s; }
+#rad-pop { position: fixed; box-sizing: border-box; width: 168px; line-height: 1.3; z-index: 70; padding: 8px 8px 6px; background: #23272e; color: var(--bar-fg); border: 1px solid #454c58; border-radius: 10px; box-shadow: 0 8px 28px #0009; text-align: center; font-size: 11.5px; pointer-events: none; opacity: 0; visibility: hidden; transition: opacity .18s, visibility .18s; }
 #rad-pop.on { opacity: 1; visibility: visible; } #rad-pop svg { display: block; margin-bottom: 5px; border-radius: 5px; }
 #tablist { display: flex; align-items: flex-end; gap: 2px; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 .tab { display: flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 110px; max-width: 240px; height: 32px; padding: 0 6px 0 12px;

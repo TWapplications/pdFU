@@ -2821,7 +2821,7 @@ function radiusPreview() {
   const bw = Math.max(8, Math.abs(box?.w ?? 160)), bh = Math.max(8, Math.abs(box?.h ?? 100)), lw = box?.width ?? S.width, most = Math.min(bw, bh) / 2;
   const want = clamp(+inp.value || 0, 0, 200), r = Math.min(want, most), W = 150, H = 96, k = Math.min((W - 22) / (bw + lw), (H - 22) / (bh + lw));
   const dash = box ? box.dash : S.dash, sw = Math.max(1, lw * k);
-  pop.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><rect width="${W}" height="${H}" fill="#fff"/><rect class="rp" x="${(W - bw * k) / 2}" y="${(H - bh * k) / 2}" width="${bw * k}" height="${bh * k}" rx="${r * k}" fill="none" stroke="${esc(box?.color || S.colors.rect)}" stroke-width="${sw}"${dash ? ` stroke-dasharray="${dash === 'dot' ? `${sw} ${sw * 1.6}` : `${sw * 3.5} ${sw * 2}`}"` : ''}/></svg>${want >= most ? `As round as this ${box ? 'box' : 'size'} goes` : want ? `Radius ${+want.toFixed(1)}` : 'Square corners'}`;
+  pop.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><rect width="${W}" height="${H}" fill="#fff"/><rect class="rp" x="${(W - bw * k) / 2}" y="${(H - bh * k) / 2}" width="${bw * k}" height="${bh * k}" rx="${r * k}" fill="none" stroke="${esc(box?.color || S.colors.rect)}" stroke-width="${sw}"${dash ? ` stroke-dasharray="${dash === 'dot' ? `${sw} ${sw * 1.6}` : `${sw * 3.5} ${sw * 2}`}"` : ''}/></svg>${want >= most ? `As round as this ${box ? 'box' : 'preview size'} goes` : want ? `Radius ${+want.toFixed(1)}` : 'Square corners'}`;
   const at = inp.getBoundingClientRect();
   pop.style.left = clamp(at.left + at.width / 2 - 84, 6, innerWidth - 174) + 'px'; pop.style.top = at.bottom + 9 + 'px';
   pop.classList.add('on');
