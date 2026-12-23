@@ -837,9 +837,10 @@ async function liftLayer(bytes, meta) {
     const refs = contentRefs(page.node);
     const keep = refs.filter((r) => !keys.includes(refKey(r)));
     if (refs.length - keep.length !== keys.length) return null;      // file was changed elsewhere: leave as is
-    plan.push([page, keep, refs.filter((r) => keys.includes(refKey(r)))]);
+    plan.push([page, keep, refs.filter((r) => keys.includes(refKey(r))), meta.cut?.[pi]]);
   }
-  for (const [page, keep, drop] of plan) {
+  for (const [page, keep, drop, cut] of plan) {
+    if (cut) try { unstripText(doc, keep, cut); } catch (e) { console.warn('original text', e); }
     page.node.set(P.PDFName.of('Contents'), doc.context.obj(keep));
     drop.forEach((r) => doc.context.delete(r));
   }
@@ -2103,7 +2104,7 @@ function itemMenu(it, cx, cy) {
     (rot ? '<div class="sep"></div><button data-a="rl">↺ Turn 5° left</button><button data-a="rr">↻ Turn 5° right</button>' +
            (it.rot ? '<button data-a="r0">Straighten</button>' : '') : '') +
     '<div class="sep"></div><button data-a="dup">Duplicate<span class="k">Ctrl+D</span></button><button data-a="front">Bring to front</button><button data-a="back">Send to back</button>' +
-    `<div class="sep"></div><button data-a="del" class="danger">${one && it.cover ? 'Put the original text back' : 'Delete'}<span class="k">Del</span></button>`;
+    `<div class="sep"></div><button data-a="del" class="danger">${one && it.cover && !isBack(it) ? 'Put the original text back' : 'Delete'}<span class="k">Del</span></button>`;
   m.classList.add('open');
   const r = m.getBoundingClientRect();
   m.style.left = Math.min(cx, window.innerWidth - r.width - 6) + 'px';
@@ -2589,7 +2590,7 @@ async function editPdfText(pg, x, y) {
   const { bg, fg } = sampleColours(pg, cover);
   cover.c = bg;
   const it = { id: S.nextId++, page: pg.index, kind: 'text', x: run.x, y: run.base - run.size * BASELINE, size: +run.size.toFixed(2),
-               text: run.text, orig: run.text, color: fg, font, cover, src: `${run.x.toFixed(1)},${run.base.toFixed(1)}` };
+               text: run.text, orig: run.text, look: { size: +run.size.toFixed(2), color: fg, font }, color: fg, font, cover, src: `${run.x.toFixed(1)},${run.base.toFixed(1)}` };
   pg.preview = '';
   openEditor(pg, it);
   status(font.exact ? `Editing in ${font.name}, the PDF's own font. Esc or click elsewhere when done.`
@@ -3031,10 +3032,29 @@ function applyStyleToSelection() {
   }
   changed();
 }
-function deleteSelected() {
+// Taking back an edit of the PDF's own text shows the original again. In files saved before pdFU kept the original in the
+// page (or changed by another program since) nothing is left under the cover: then its words are written there instead
+const isBack = (it) => !!it.back && it.text === it.orig;
+async function origGone(it) {                // → true when the page itself no longer has the words under this edit
+  const c = it.cover, t = (it.orig || '').trim();
+  if (!c || !t) return false;
+  const runs = await pageRuns(S.pages[it.page]);
+  return !runs.some((u) => u.text.trim() && u.x < c.x + c.w - 1 && u.x + u.w > c.x + 1 && (u.top + u.bottom) / 2 > c.y && (u.top + u.bottom) / 2 < c.y + c.h);
+}
+function writeOrig(it) {
+  const l = it.look || {}, size = l.size || it.size, c = it.cover, base = +(it.src || '').split(',')[1];
+  delete it.runs; delete it.rot; delete it.underline; delete it.strike;
+  Object.assign(it, { text: it.orig, size, color: l.color || it.color, font: l.font || it.font, x: c.x + size * 0.1, back: true });
+  if (base > c.y && base < c.y + c.h) it.y = base - size * BASELINE;
+}
+async function deleteSelected() {
   if (!S.selected.size) return;
+  const gone = new Set(), pdf = S.pdf, sel = S.selected;
+  for (const it of S.items.filter((i) => sel.has(i.id) && i.cover)) try { if (await origGone(it)) gone.add(it.id); } catch (e) { console.warn(e); }
+  if (S.pdf !== pdf || !S.selected.size) return;
   snapshot();
-  S.items = S.items.filter((i) => !S.selected.has(i.id));
+  S.items = S.items.filter((i) => !S.selected.has(i.id) || gone.has(i.id));
+  for (const it of S.items) if (gone.has(it.id)) { if (isBack(it)) { it.text = ''; delete it.back; delete it.runs; } else writeOrig(it); }
   S.selected.clear();
   changed();
 }
@@ -4118,7 +4138,7 @@ async function pageShowRuns(proxy) {
 // take the covered original words out of one page; rects in the page's user space; refUse: how many pages use each stream
 async function stripEditedText(doc, page, proxy, rects, refUse) {
   const P = PDFLib, ctx = doc.context, refs = contentRefs(page.node);
-  if (!refs.length || refs.some((r) => (refUse.get(refKey(r)) || 0) > 1)) return 0;
+  if (!refs.length || refs.some((r) => (refUse.get(refKey(r)) || 0) > 1)) return null;
   const parts = [];
   for (const r of refs) {
     const o = ctx.lookup(r);
@@ -4154,13 +4174,31 @@ async function stripEditedText(doc, page, proxy, rects, refUse) {
   });
   if (!cuts.length) return 0;
   let out = '', at = 0;
-  for (const [a, b, rep] of cuts) { out += s.slice(at, a) + rep; at = b; }
+  const back = [];                                   // for reopening: where, what stands there now, what stood there
+  for (const [a, b, rep] of cuts) { out += s.slice(at, a); back.push([out.length, rep, s.slice(a, b)]); out += rep; at = b; }
   out += s.slice(at);
   const bytes = new Uint8Array(out.length);
   for (let i = 0; i < out.length; i++) bytes[i] = out.charCodeAt(i) & 255;
   ctx.assign(refs[0], ctx.flateStream(bytes));
   for (const r of refs.slice(1)) ctx.assign(r, ctx.flateStream(new Uint8Array(0)));
-  return cuts.length;
+  return { n: out.length, back };
+}
+// reopening a file saved with edited text: the original words go back under their covers, in their own font, so an edit
+// can still be undone. Only if the page's content is exactly as pdFU left it (nothing else changed the file since)
+function unstripText(doc, refs, cut) {
+  const P = PDFLib, o = refs.length ? doc.context.lookup(refs[0]) : null;
+  if (!(o instanceof P.PDFRawStream) || !Array.isArray(cut?.back)) return;
+  const b = P.decodePDFRawStream(o).decode();
+  if (b.length !== cut.n) return;
+  let s = '';
+  for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode.apply(null, b.subarray(i, i + 8192));
+  if (!cut.back.every(([at, now]) => s.startsWith(now, at))) return;
+  let out = '', at = 0;
+  for (const [i, now, was] of cut.back) { out += s.slice(at, i) + was; at = i + now.length; }
+  out += s.slice(at);
+  const bytes = new Uint8Array(out.length);
+  for (let i = 0; i < out.length; i++) bytes[i] = out.charCodeAt(i) & 255;
+  doc.context.assign(refs[0], doc.context.flateStream(bytes));
 }
 async function buildPdf({ redacted = false, notes = true } = {}) {
   const P = PDFLib;
@@ -4232,7 +4270,7 @@ async function buildPdf({ redacted = false, notes = true } = {}) {
     if (!byPage.has(it.page)) byPage.set(it.page, []);
     byPage.get(it.page).push(it);
   }
-  const layer = {};
+  const layer = {}, cut = {};
   const pages = doc.getPages();
   let refUse = null;
   // header & footer: the pages it shows on, and its font
@@ -4273,7 +4311,7 @@ async function buildPdf({ redacted = false, notes = true } = {}) {
         const pts = [[c.x, c.y], [c.x + c.w, c.y], [c.x, c.y + c.h], [c.x + c.w, c.y + c.h]].map(([x, y]) => apply6(inv, x, y));
         return [Math.min(...pts.map((q) => q[0])), Math.min(...pts.map((q) => q[1])), Math.max(...pts.map((q) => q[0])), Math.max(...pts.map((q) => q[1]))];
       });
-      try { await stripEditedText(doc, page, S.pages[pi].proxy, rects, refUse); } catch (e) { console.warn('edited text', e); }
+      try { const c = await stripEditedText(doc, page, S.pages[pi].proxy, rects, refUse); if (c) cut[pi] = c; } catch (e) { console.warn('edited text', e); }
     }
     const before = contentRefs(page.node).map(refKey);   // taken before pdf-lib adds its q/Q wrapper streams, so those
     page.node.normalize();                                // count as ours and are taken out again on reopening
@@ -4319,7 +4357,7 @@ async function buildPdf({ redacted = false, notes = true } = {}) {
     }
     // comments are real PDF annotations, read back from the page on reopening: not part of our own list
     const mine = S.items.filter((it) => it.kind !== 'note');
-    if (mine.length || S.hf || S.wm) info.set(P.PDFName.of(META_KEY), P.PDFHexString.fromText(JSON.stringify({ v: 1, layer, items: mine, ...(S.hf ? { hf: S.hf } : {}), ...(S.wm ? { wm: S.wm } : {}) })));
+    if (mine.length || S.hf || S.wm) info.set(P.PDFName.of(META_KEY), P.PDFHexString.fromText(JSON.stringify({ v: 1, layer, ...(Object.keys(cut).length ? { cut } : {}), items: mine, ...(S.hf ? { hf: S.hf } : {}), ...(S.wm ? { wm: S.wm } : {}) })));
     if (notes) addNoteAnnots(doc, pages);
     if (S.bmTouched) writeOutline(doc, S.bm);
     return doc.save({ useObjectStreams: false });
@@ -10936,7 +10974,7 @@ function editMark(it, z) {
 }
 const EDIT_NAMES = { text: 'Text', highlight: 'Highlight', whiteout: 'Whiteout', redact: 'Redaction', pen: 'Pen', rrect: 'Box', signature: 'Signature', stamp: 'Stamp', note: 'Comment', image: 'Picture' };
 function editName(it) {
-  if (it.kind === 'text' && it.cover) return it.text.trim() ? 'Edited text' : 'Removed text';
+  if (it.kind === 'text' && it.cover) return isBack(it) ? 'Original text' : it.text.trim() ? 'Edited text' : 'Removed text';
   return EDIT_NAMES[it.kind] || SHAPES.find((s) => s?.[0] === it.kind)?.[1] || 'Markup';
 }
 const editWords = (it) => (it.kind === 'marker' ? `No. ${it.n}` : it.kind === 'stamp' ? it.main || '' : it.text || '') || '';
