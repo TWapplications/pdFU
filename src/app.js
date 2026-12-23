@@ -5914,7 +5914,26 @@ window.addEventListener('drop', async (e) => {
 window.addEventListener('beforeunload', (e) => { if (anyUnsaved() && !S.restarting) { e.preventDefault(); e.returnValue = ''; leaveAsked = Date.now(); } });
 
 /* ============================== keyboard ============================== */
+// Some browser extensions (picture zoomers, for one) take plain keys such as S and Esc for themselves while the mouse is
+// over a picture, and a PDF page is one to them. A plain key pressed on the page itself that never got to mainKey
+// is acted on anyway: seen at its start (KEYS.down) but stopped on the way, or only seen when let go.
+// Never while typing, in a menu or in a window: there pdFU itself may have used the key up.
+const KEYS = { got: null, down: new Set(), since: 0 };
+const plainKey = (e) => e.isTrusted && !e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing && (/^[a-z?]$/i.test(e.key) || e.key === 'Escape');
+const onPage = () => { const a = document.activeElement; return S.pdf && (!a || a === document.body || a === viewer) && !S.editor && !NOTE && !selOpen && !openMenu() && !$('#ctx-menu').classList.contains('open') && !document.querySelector('dialog[open]'); };
 window.addEventListener('keydown', (e) => {
+  KEYS.down.add(e.code);
+  if (plainKey(e) && onPage()) setTimeout(() => { if (KEYS.got !== e && onPage()) mainKey(e); }, 0);
+}, true);
+window.addEventListener('keyup', (e) => {
+  if (KEYS.down.delete(e.code) || !plainKey(e) || !onPage() || performance.now() - KEYS.since < 600) return;      // (just back from another window: its key, not ours)
+  mainKey(e);
+}, true);
+window.addEventListener('focus', () => { KEYS.since = performance.now(); KEYS.down.clear(); });
+window.addEventListener('blur', () => { KEYS.since = Infinity; });
+window.addEventListener('keydown', mainKey);
+function mainKey(e) {
+  KEYS.got = e;
   if (CMP.on) { if (!document.querySelector('dialog[open]')) compareKey(e); return; }
   if (ORG.on) { organizerKey(e); return; }
   if (e.key === 'F3' && S.pdf && !document.querySelector('dialog[open]')) { e.preventDefault(); findStep(e.shiftKey ? -1 : 1); return; }
@@ -5980,7 +5999,7 @@ window.addEventListener('keydown', (e) => {
   if (e.key === '?') { $('#help').showModal(); return; }
   const tool = KEYED_TOOLS.find((t) => t[2].toLowerCase() === k);
   if (tool && S.pdf) { e.preventDefault(); closeShapesMenu(); if (tool[0] === 'signature') useLastSig(); else setTool(tool[0]); }
-});
+}
 
 /* ============================== Shapes drop-down ============================== */
 const ico = (body) => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
