@@ -119,7 +119,7 @@ namespace PdFU {
             bool B(string k) => m.TryGetValue(k, out object v) && v is bool b && b;
             object id = m.TryGetValue("id", out object n) ? n : null;
             var paths = e.AdditionalObjects?.OfType<CoreWebView2FileSystemHandle>().Select((h) => h.Path).ToList() ?? new List<string>();
-            var at = paths.FirstOrDefault();
+            var at = paths.FirstOrDefault(); int count = e.AdditionalObjects?.Count ?? 0;
             await Task.Yield();                                  // a window opened from inside the message would hold pdFU up
             try {
                 switch (S("what")) {
@@ -140,7 +140,7 @@ namespace PdFU {
                     case "printers": Tell(new { id, usual = Paper.Usual(), names = Paper.Names() }); break;
                     case "printpage": Answer(id, new List<string> { Paper.NewFile() }); break;
                     case "print": {
-                        if (paths.Count == 0 || paths.Any((f) => !Paper.Ours(f))) throw new InvalidOperationException("no pages");
+                        if (paths.Count == 0 || paths.Any((f) => !Paper.Ours(f))) throw new InvalidOperationException($"no pages ({paths.Count} of {count})" + (page == Home ? "" : " " + at + " " + Paper.NewFile()));
                         var sizes = ((IEnumerable)m["sizes"]).OfType<IEnumerable>().Select((z) => z.Cast<object>().Select(Convert.ToDouble).ToArray()).ToList();
                         try {
                             var to = await Paper.Print(paths.Select((f, i) => new Paper.Page { File = f, W = sizes[i][0], H = sizes[i][1] }).ToList(), S("printer"), S("name") ?? "pdFU");

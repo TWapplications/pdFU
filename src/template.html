@@ -55,13 +55,12 @@ button, select, input { font: inherit; }
        flex-wrap: wrap; user-select: none; }
 .bar .sep { width: 1px; align-self: stretch; background: var(--line); margin: 2px 6px; }
 .bar .label { color: var(--bar-dim); margin: 0 2px 0 4px; }
-.bar1 { min-height: 59px; box-sizing: border-box; gap: 14px 8px; padding: 12px 8px 5px; align-items: stretch; border-bottom: 1px solid #1b1e23; }
+.bar1 { min-height: 59px; box-sizing: border-box; gap: 14px 8px; padding: 10px 8px 5px; align-items: stretch; border-bottom: 1px solid #1b1e23; }
 .bar1 > .btn { align-self: center; }
 #corner { margin-left: auto; display: flex; align-items: center; gap: 2px; }   /* settings and help, far right */
-.grp { position: relative; display: flex; align-items: center; gap: 3px; background: #1f2329; border: 1px solid #454c58; border-radius: 9px; padding: 3px 6px; }
-.grp .cap { position: absolute; top: -11px; left: 9px; padding: 0 5px; line-height: 12px;   /* sits on the outline: its bottom flush with it, so it covers nothing inside */
-            border-radius: 4px;
-            font-size: 9.5px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: #9aa4b2; background: var(--bar); }
+.grp { position: relative; display: flex; align-items: center; gap: 3px; background: #1f2329; border: 1px solid #454c58; border-radius: 9px; padding: 5px 6px 3px; }
+.grp .cap { position: absolute; top: -6px; left: 9px; padding: 0 4px; line-height: 11px; height: 11px; pointer-events: none;   /* in the middle of the outline, as in Windows' own group boxes; only the line is painted over */
+            font-size: 9.5px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: #9aa4b2; background: linear-gradient(var(--bar) 6px, transparent 6px); }
 .grp .label { margin-left: 6px; }
 #tools { display: inline-flex; gap: 2px; }
 #swatches { display: inline-flex; gap: 8px; padding: 0 5px; }
@@ -253,7 +252,10 @@ select.sig { background: #1d2026; color: var(--bar-fg); border: 1px solid var(--
 #dlg-msg .row { margin-top: 16px; }
 #dlg-msg .row button { border-radius: 8px; padding: 7px 16px; font-weight: 500; }
 #dlg-msg .row button:focus-visible { outline: 3px solid #436cc055; outline-offset: 1px; }
-#dlg-msg:not(.has-cancel) #msg-cancel { display: none; }
+#dlg-msg:not(.has-cancel) #msg-cancel, #dlg-msg:not(.has-other) #msg-other { display: none; }
+#dlg-msg.has-other { width: min(460px, 92vw); } #dlg-msg #msg-other { background: none; border-color: transparent; color: #c62f2f; padding: 7px 10px; margin-left: -10px; } #dlg-msg #msg-other:hover { background: #fde7e7; }
+html:not(.light) #dlg-msg #msg-other { color: #ff8f88; } html:not(.light) #dlg-msg #msg-other:hover { background: #ff8f8822; }
+#dlg-msg .m-text b { font-weight: 600; color: #1d2128; }
 #dlg-msg.k-danger #msg-ok { background: #d33a3a; border-color: #d33a3a; }
 :is(#dlg-redact, #dlg-sharecov) { width: min(540px, 94vw); border-top: 5px solid #d32f2f; }
 :is(#dlg-redact, #dlg-sharecov) h2 { color: #c62828; }
@@ -689,7 +691,7 @@ body.organizing #pagenav { visibility: hidden; }   /* the Pages view has its own
 #tabbar .label { color: #c3cad5; margin: 0 2px 0 6px; }   /* Thickness, Corners, Size: readable on the dark bar */
 #tabs { display: flex; flex: 1; min-width: 160px; align-items: flex-end; }   /* too narrow for both: Style goes above the tabs */
 #tabbar #g-style { flex: 0 1 auto; max-width: 100%; flex-wrap: wrap; row-gap: 6px; align-self: center; margin: -3px 0 3px; }   /* a narrow window: its controls wrap inside the box */
-#tabbar #g-style .cap { background: #1b1e23; }
+#tabbar #g-style .cap { background: linear-gradient(#1b1e23 6px, transparent 6px); }
 #tabbar .label.two { font-size: 10.5px; line-height: 10.5px; text-align: right; }
 #tb-tip { position: fixed; z-index: 75; top: 8px; right: 150px; display: flex; align-items: center; gap: 14px; max-width: min(430px, calc(100vw - 24px)); padding: 11px 12px 11px 15px; background: #23272e; color: var(--bar-fg); border: 1px solid #454c58; border-radius: 10px; box-shadow: 0 8px 28px #0009; font-size: 13px; line-height: 1.4; opacity: 0; visibility: hidden; transform: translateY(-6px); transition: opacity .2s, transform .2s, visibility .2s; }
 #tb-tip.on { opacity: 1; visibility: visible; transform: none; } #tb-tip b { display: block; } #tb-tip svg { vertical-align: -1px; margin: 0 1px; }
@@ -925,7 +927,8 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 #help.searching .set-tab.on { background: none; box-shadow: none; font-weight: 400; } #help.searching .set-tab.on svg { color: #6a717c; }
 #help.searching.nothing .h-none { display: block; }
 #busy { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: #0003; z-index: 50; color: #fff; font-size: 16px; }
-#busy.on { display: flex; }
+@keyframes busy-in { from { opacity: 0; } }
+#busy.on { display: flex; animation: busy-in .12s ease-out .25s backwards; }      /* something quick shows nothing at all */
 :is(#update, #nudge) { position: fixed; right: 14px; bottom: 46px; z-index: 60; display: none; align-items: center; gap: 10px; background: #1f6feb; color: #fff; padding: 9px 12px; border-radius: 10px; box-shadow: 0 6px 24px #0006; font-size: 13px; }
 :is(#update, #nudge) button { white-space: nowrap; } #nudge { right: auto; left: 14px; max-width: calc(100vw - 28px); box-sizing: border-box; flex-wrap: wrap; }
 :is(#update, #nudge).on { display: flex; }
@@ -1565,7 +1568,7 @@ html.light #viewer, html.light #thumbs, html.light #bm-tree, html.light #notes-l
   <div class="m-text" id="msg-text"></div>
   <input id="msg-input" type="text" autocomplete="off" spellcheck="false" aria-labelledby="msg-title">
   <label class="m-check"><input type="checkbox" id="msg-check"><span id="msg-check-text"></span></label>
-  <div class="row"><span class="grow"></span><button id="msg-cancel">Cancel</button><button class="primary" id="msg-ok">OK</button></div>
+  <div class="row"><button id="msg-other"></button><span class="grow"></span><button id="msg-cancel">Cancel</button><button class="primary" id="msg-ok">OK</button></div>
 </dialog>
 <dialog id="dlg-sharecov">
   <h2>What you covered is still in this file</h2>

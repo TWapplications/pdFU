@@ -80,7 +80,7 @@ let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' :
   await p.mouse.move(r.x + 60, r.y + 60); await p.mouse.down(); await p.mouse.move(r.x + 200, r.y + 160, { steps: 3 }); await p.mouse.up(); await p.waitForTimeout(200);
   await p.evaluate(() => sayTo({ event: 'closing' })); await p.waitForTimeout(400);
   check(await p.isVisible('#dlg-msg') && await count('closing') === 1 && await count('close') === 0, 'the X with unsaved work: it asks');
-  await p.click('#dlg-msg button:has-text("Stay")'); await p.waitForTimeout(200); check(await count('stay') === 1 && await count('close') === 0, 'Stay stays');
+  await p.click('#dlg-msg button:has-text("Cancel")'); await p.waitForTimeout(200); check(await count('stay') === 1 && await count('close') === 0, 'Cancel stays');
   await p.keyboard.press('Control+s'); await p.waitForTimeout(1200);
   check(await p.evaluate(() => !QuickPDF.S.dirty) && await count('save') === 0 && !(await p.isVisible('#dlg-folders')), 'Ctrl+S saves straight to the file, nothing asked');
   await p.evaluate(() => sayTo({ event: 'closing' })); await p.waitForTimeout(400); check(await count('close') === 1, 'all saved: the X just closes');

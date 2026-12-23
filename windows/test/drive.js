@@ -73,8 +73,8 @@ const sl = (t) => new Promise((r) => setTimeout(r, t));
   } else if (step === 'unsaved') {
     const q = await p.evaluate(() => (document.querySelector('#dlg-msg[open]')?.innerText || '').replace(/\s+/g, ' '));
     check(/not saved/.test(q), 'the X with unsaved work: it asks', q);
-    await p.click('#dlg-msg button:has-text("Stay")').catch(() => {}); await sl(4500);        // past "isn't answering"
-    await p.keyboard.press('Control+s'); await sl(1500); check(!(await p.evaluate(() => QuickPDF.S.dirty)), 'Stay stays, and it can be saved');
+    await p.click('#dlg-msg button:has-text("Cancel")').catch(() => {}); await sl(4500);        // past "isn't answering"
+    await p.keyboard.press('Control+s'); await sl(1500); check(!(await p.evaluate(() => QuickPDF.S.dirty)), 'Cancel stays, and it can be saved');
   } else {
     await sl(1500); await p.waitForSelector('.rc-row', { timeout: 10000 }).catch(() => {});
     const n = await p.evaluate(() => document.querySelectorAll('.rc-row').length); check(n >= 1, 'recent files are remembered', String(n));

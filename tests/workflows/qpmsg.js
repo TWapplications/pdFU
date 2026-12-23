@@ -19,7 +19,7 @@ module.exports = async function qpmsg(page) {
       const r = await window.__qpMsg(text, type);
       if (r.ok && typeof r.v === 'string') document.getElementById('msg-input').value = r.v;
       d.__asked = false;
-      document.getElementById(r.ok ? 'msg-ok' : 'msg-cancel').click();
+      document.getElementById(!r.ok ? 'msg-cancel' : d.classList.contains('has-other') ? 'msg-other' : 'msg-ok').click();      // (yes to "Unsaved changes" = go on without saving)
     }).observe(document, { subtree: true, attributes: true, attributeFilter: ['open'] });
   });
 };

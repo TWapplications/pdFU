@@ -69,7 +69,7 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
   console.log('== closing a tab with unsaved work asks');
   const before = p.dialogs.length;
   await p.click('#tablist .tab:not(.cur) .x'); await p.waitForTimeout(500);
-  check(p.dialogs.length === before + 1 && /without saving/.test(p.dialogs.at(-1) || ''), 'closing a background tab with changes asks first', p.dialogs.at(-1));
+  check(p.dialogs.length === before + 1 && /Unsaved changes[^]*not saved/.test(p.dialogs.at(-1) || ''), 'closing a background tab with changes asks first', p.dialogs.at(-1));
 
   check(!p.errs.length, 'no page errors ' + p.errs.join(' | '));
   await b.close();

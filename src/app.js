@@ -264,6 +264,7 @@ function msgKind(t) {
   if (/^(saved|done|✓)/i.test(t)) return 'ok';
   return 'info';
 }
+const bold = (n) => `\u0002${n}\u0003`, boldNames = (h) => h.replace(/\u0002/g, '<b>').replace(/\u0003/g, '</b>');      // a file's name in a message
 function msgParts(text) {
   text = String(text ?? '').trim();
   let paras = text.split(/\n\s*\n/), title = paras.shift(), rest = paras;
@@ -272,24 +273,25 @@ function msgParts(text) {
   if (detail) title = title.slice(0, -1);
   const body = rest.map((p) => {
     const lines = p.split('\n'), bullets = lines.filter((l) => /^\s*[•-]\s/.test(l));
-    if (bullets.length && bullets.length === lines.length) return '<ul>' + lines.map((l) => `<li>${esc(l.replace(/^\s*[•-]\s*/, ''))}</li>`).join('') + '</ul>';
-    return detail ? `<p class="m-detail">${esc(p)}</p>` : `<p>${esc(p).replace(/\n/g, '<br>')}</p>`;
+    if (bullets.length && bullets.length === lines.length) return '<ul>' + lines.map((l) => `<li>${boldNames(esc(l.replace(/^\s*[•-]\s*/, '')))}</li>`).join('') + '</ul>';
+    return detail ? `<p class="m-detail">${esc(p)}</p>` : `<p>${boldNames(esc(p)).replace(/\n/g, '<br>')}</p>`;
   }).join('');
   return { title, body };
 }
-function msgBox({ text, kind, ok = 'OK', cancel = null, input = null, check = null }) {
+function msgBox({ text, kind, ok = 'OK', cancel = null, input = null, check = null, other = null }) {
   const run = () => new Promise((done) => {
     const d = $('#dlg-msg'), { title, body } = msgParts(text);
     kind ||= msgKind(title);
-    d.className = 'k-' + kind + (cancel ? ' has-cancel' : '') + (input !== null ? ' has-input' : '') + (check ? ' has-check' : '');
+    d.className = 'k-' + kind + (cancel ? ' has-cancel' : '') + (input !== null ? ' has-input' : '') + (check ? ' has-check' : '') + (other ? ' has-other' : '');
     d.querySelector('.m-ico').innerHTML = MSG_ICONS[kind] || 'i';
     $('#msg-title').textContent = title; $('#msg-text').innerHTML = body;
-    $('#msg-ok').textContent = ok; $('#msg-cancel').textContent = cancel || 'Cancel';
+    $('#msg-ok').textContent = ok; $('#msg-cancel').textContent = cancel || 'Cancel'; $('#msg-other').textContent = other || '';
     const inp = $('#msg-input'); inp.value = input ?? '';
     $('#msg-check').checked = !!check?.on; $('#msg-check-text').innerHTML = check ? check.label : '';
-    const finish = (yes) => { d.onclose = null; d.oncancel = null; if (d.open) d.close(); done(yes ? { ok: true, value: inp.value, checked: $('#msg-check').checked } : { ok: false, value: null }); };
+    const finish = (yes, second = false) => { d.onclose = null; d.oncancel = null; if (d.open) d.close(); done(yes ? { ok: true, value: inp.value, checked: $('#msg-check').checked } : { ok: false, value: null, other: second }); };
     $('#msg-ok').onclick = () => finish(true);
     $('#msg-cancel').onclick = () => finish(false);
+    $('#msg-other').onclick = () => { finish(false, true); };
     inp.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); finish(true); } };
     d.oncancel = (e) => { e.preventDefault(); finish(!cancel); };      // Esc: Cancel, or OK when there's only OK
     d.onclose = () => { if (!d.open) finish(false); };     // (open: a late signal from the box before this one)
@@ -305,6 +307,13 @@ function msgBox({ text, kind, ok = 'OK', cancel = null, input = null, check = nu
 function say(text, kind) { if (msgCount < 4) msgBox({ text, kind }); }     // (a form's own scripts can't flood the screen)
 async function ask(text, { ok = 'OK', cancel = 'Cancel', danger = /^(delete|throw away|close .* without|restart anyway|leave without)/i.test(String(text)) } = {}) {
   return (await msgBox({ text, kind: danger ? 'danger' : 'ask', ok, cancel })).ok;
+}
+// changes that would be lost: 'save', 'drop' or null (Cancel). what: the word for going on, as in "Close without saving"
+async function askUnsaved(names, what = 'Close') {
+  const one = names.length === 1, some = names.length > 6 ? [...names.slice(0, 5).map(bold), `and ${names.length - 5} more`] : names.map(bold);
+  const r = await msgBox({ text: 'Unsaved changes\n\n' + (one ? `${bold(names[0])} has changes that are not saved.` : `These ${names.length} files have changes that are not saved:\n\n${some.map((n) => '• ' + n).join('\n')}`),
+    kind: 'warn', ok: `${one ? 'Save' : 'Save all'} and ${what.toLowerCase()}`, cancel: 'Cancel', other: `${what} without saving` });
+  return r.ok ? 'save' : r.other ? 'drop' : null;
 }
 async function askText(text, start = '', ok = 'OK') {
   const r = await msgBox({ text, kind: 'ask', ok, cancel: 'Cancel', input: String(start ?? '') });
@@ -738,7 +747,7 @@ function defaultSigSize(aspect, sig = null) {
 /* ============================== opening documents ============================== */
 async function openFile(file, handle = null) {
   if (FORM.on) { toast('Finish the form first', 'Done or Cancel at the top right', 4000); return false; }
-  if (S.dirty && !(await ask('You have unsaved changes. Open another file anyway?', { ok: 'Open anyway' }))) return false;
+  if (S.dirty && !(await ask(`Unsaved changes\n\n${bold(S.fileName || 'This file')} has changes that are not saved. Opening another file drops them.`, { ok: 'Open anyway', danger: true }))) return false;
   const token = ++S.docToken;
   busy(true, 'Opening…');
   try {
@@ -802,6 +811,7 @@ async function openFile(file, handle = null) {
     buildThumbs();                   // before zooming: the preview panel changes the width available
     $('#empty').style.display = 'none';
     openZoom();
+    clearTimeout(renderTimer); renderLoop();       // draw it now: the short wait is for zooming, where more steps may follow
     viewer.scrollTop = 0;
     renderAllAnnots();
     updateTitle();
@@ -3085,10 +3095,11 @@ const lastSigDb = (mode, fn) => new Promise((ok, fail) => {
   o.onupgradeneeded = () => o.result.createObjectStore('v'); o.onerror = () => fail(o.error);
   o.onsuccess = () => { const tx = o.result.transaction('v', mode), q = fn(tx.objectStore('v')); tx.oncomplete = () => { o.result.close(); ok(q.result); }; tx.onerror = () => { o.result.close(); fail(tx.error); }; };
 });
-lastSigDb('readonly', (st) => st.get('sig')).then((id) => { if (id && !sigUsed.done) sigLast = id; }).catch(() => {});
+lastSigDb('readonly', (st) => st.get('sig')).then((id) => { if (id && !sigLast) sigLast = id; }).catch(() => {});
 function sigUsed(id) {
   if (!sigById(id)) return;
-  sigLast = id; sigUsed.done = true; saveJson(SIG_LAST_KEY, id);
+  sigLast = id;
+  localStorage.removeItem(SIG_LAST_KEY); saveJson(SIG_LAST_KEY, id);      // (never an old one left there: what is there is the last one)
   lastSigDb('readwrite', (st) => st.put(id, 'sig')).catch(() => {});
 }
 async function useLastSig() {
@@ -5662,7 +5673,7 @@ async function quickPrint() {
     await qpPrinters();                                     // as Windows has it now
     const to = qpTo(), n = S.pages.length, name = S.fileName || 'pdFU';
     if (!to) { alert('No printer is set up in Windows.\n\nAdd one in Windows\' settings, under Printers & scanners.'); return; }
-    if (n > 20 && !(await ask(`Print all ${n} pages on ${to}?`, { ok: `Print ${n} pages` }))) return;
+    if (n > 20 && !(await ask(`Print all ${n} pages?\n\nThey go straight to ${bold(to)}.`, { ok: `Print ${n} pages` }))) return;
     busy(true, 'Preparing to print…');
     pdf = await S.pdfjs.getDocument(docParams(await buildPdf({ notes: !!loadJson(PRINT_NOTES_KEY, false) }))).promise;
     const files = [], sizes = [];
@@ -11391,7 +11402,7 @@ async function bmDelete(id) {
   const f = bmFind(id);
   if (!f) return;
   const n = (() => { let c = 0; for (const _ of bmWalk(f.b.kids)) c++; return c; })();
-  if (n && !(await ask(`Delete "${f.b.title}" and the ${n} bookmark${n === 1 ? '' : 's'} inside it?`, { ok: 'Delete' }))) return;
+  if (n && !(await ask(`Delete "${f.b.title}"?\n\nThe ${n === 1 ? 'bookmark' : `${n} bookmarks`} inside it will be deleted too.`, { ok: 'Delete' }))) return;
   bmSnap();
   f.list.splice(f.i, 1);
   const next = f.list[f.i] || f.list[f.i - 1] || f.parent;
@@ -11723,8 +11734,9 @@ if (SHELL) {
     if (S.editor) commitEditor();
     if (anyUnsaved()) {
       asking = true;
-      const n = S.list.filter((e, i) => (i === S.listIdx ? S.dirty : e.stash)).length;
-      const go = await ask(`Close pdFU without saving?\n\n${n > 1 ? `${n} files have` : 'This file has'} changes that are not saved.`, { ok: 'Close without saving', cancel: 'Stay', danger: true });
+      const names = S.list.filter((e, i) => (i === S.listIdx ? S.dirty : e.stash)).map((e) => e.name);
+      let go = await askUnsaved(names.length ? names : [S.fileName || 'This file']);
+      if (go === 'save') { try { await (S.list.length ? saveAll() : save()); } catch (e) { console.warn(e); } if (anyUnsaved()) go = null; }      // not saved after all (cancelled): stay
       asking = false;
       if (!go) { SHELL.call('stay'); return; }
       S.restarting = true;
@@ -12014,7 +12026,12 @@ async function setupInstalledApp() {
     bar.classList.add('on');
     $('#update-later').onclick = () => bar.classList.remove('on');
     $('#update-go').onclick = async () => {
-      if (anyUnsaved() && !(await ask('Restart anyway and lose your unsaved changes?', { ok: 'Restart' }))) return;
+      if (anyUnsaved()) {
+        const names = unsavedTabs().map((i) => (S.list[i] || i).name || S.fileName);
+        const go = await askUnsaved(names.length ? names : [S.fileName || 'This file'], 'Restart');
+        if (go === 'save') await (S.list.length ? saveAll() : save());
+        if (!go || (go === 'save' && anyUnsaved())) return;
+      }
       S.restarting = true;
       worker.postMessage('skip-waiting');
     };
@@ -12253,7 +12270,11 @@ async function closeListFile(i) {
   const e = S.list[i];
   if (!e) return;
   if (i === S.listIdx) {
-    if (S.dirty && !(await ask(`Close ${e.name} without saving your changes?`, { ok: 'Close without saving' }))) return;
+    if (S.dirty) {
+      const go = await askUnsaved([e.name]);
+      if (go === 'save') await save();
+      if (!go || S.list[S.listIdx] !== e || (go === 'save' && S.dirty)) return;
+    }
     if (S.dirty) { clearTimeout(DRAFT.timer); await dropDraft(); }
     S.dirty = false;
     S.list.splice(i, 1);
@@ -12261,7 +12282,18 @@ async function closeListFile(i) {
     S.listIdx = -1;
     await openEntry(Math.min(i, S.list.length - 1));
   } else {
-    if (e.stash && !(await ask(`Close ${e.name} without saving your changes?`, { ok: 'Close without saving' }))) return;
+    if (e.stash) {
+      const go = await askUnsaved([e.name]), here = S.list[S.listIdx];
+      if (!go) return;
+      if (go === 'save') {                         // it is shown while it is saved, then back to the tab you were on
+        await openEntry(S.list.indexOf(e));
+        if (S.list[S.listIdx] === e) await save();
+        if (S.list[S.listIdx] !== e || S.dirty) return;
+        await openEntry(S.list.indexOf(here));
+      }
+      i = S.list.indexOf(e);
+      if (i < 0) return;
+    }
     if (e.stash) dropDraft(draftKey(e));
     S.list.splice(i, 1);
     if (i < S.listIdx) S.listIdx--;
