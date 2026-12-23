@@ -16,13 +16,14 @@ let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' :
     await p.click('#i-radius'); const seen = [];
     for (const v of ['5', '15', '30', '80']) { await p.fill('#i-radius', v); await p.waitForTimeout(260); seen.push(await pop()); if (process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/rad_${theme}_${v}.png`, clip: { x: 760, y: 55, width: 680, height: 200 } }); }
     check(seen.every((s) => s.on && s.inside) && seen[0].rx < seen[1].rx && seen[1].rx < seen[2].rx && Math.abs(seen[3].rx - seen[3].h / 2) < 0.1, `${theme}: the picture gets rounder as the number goes up`, JSON.stringify(seen.map((s) => s.rx)));
-    check(seen[1].text === 'Radius 15' && seen[3].text === 'As round as it goes', `${theme}: and says so`, seen.map((s) => s.text).join(' / '));
+    check(seen[1].text === 'Radius 15' && seen[3].text === 'As round as this size goes', `${theme}: and says so`, seen.map((s) => s.text).join(' / '));
     await p.fill('#i-radius', '12'); await p.waitForTimeout(1300); const mid = await pop(); await p.waitForTimeout(1200);
     check(mid.on && !(await pop()).on, `${theme}: it stays about 2 seconds, then goes`);
     const g = await p.locator('.page').first().boundingBox(); await p.mouse.move(g.x + 80, g.y + 90); await p.mouse.down(); await p.mouse.move(g.x + 380, g.y + 170, { steps: 4 }); await p.mouse.up();
     await p.evaluate(() => QuickPDF.setTool('select')); await p.mouse.click(g.x + 80, g.y + 130); await p.waitForTimeout(200);
     await p.fill('#i-radius', '20'); await p.waitForTimeout(260); const own = await pop();
     check(own.on && Math.abs(own.w / own.h - 300 / 80) < 0.1, `${theme}: a picked box shows its own shape`, `${own.w} x ${own.h}`);
+    await p.fill('#i-radius', '60'); await p.waitForTimeout(200); const full = await pop(); check(full.text === 'As round as this box goes', `${theme}: a picked box at its roundest says so`, full.text); await p.fill('#i-radius', '20'); await p.waitForTimeout(150);
     await p.keyboard.press('Enter'); await p.waitForTimeout(150);
     check(await p.evaluate(() => QuickPDF.S.items.at(-1).radius) === 20, `${theme}: and gets the new corners`);
     await p.mouse.click(g.x + 400, g.y + 400); await p.waitForTimeout(300);
