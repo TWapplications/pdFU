@@ -3371,7 +3371,7 @@ $('#stamp-new-form').addEventListener('submit', (e) => {
   saveStamps(); setCurStamp(creating.id); backupNudge('stamp');
   if (S.pdf) { setTool('stamp'); viewer.focus(); status('Click where the stamp goes. To change it later, open the Stamp menu and click its pencil.', 5000); }
 });
-function openSigManager() { renderSigList(S.sigs.fav); $('#dlg-sigs').showModal(); }
+function openSigManager() { TURN.clear(); renderSigList(S.sigs.fav); $('#dlg-sigs').showModal(); }
 function drawSigPreview(canvas, sig, color = '#0d2a8a') {
   const ctx = canvas.getContext('2d'), W = canvas.width, H = canvas.height;
   ctx.clearRect(0, 0, W, H);
@@ -3529,7 +3529,7 @@ async function useUploadedImage(file) {
   if (!/^image\//.test(file.type)) { alert('Please choose a picture file (PNG or JPG).'); return; }
   try { sigUi.uploadBitmap = await createImageBitmap(file); }
   catch (e) { alert('Could not read that picture. Try saving it as a PNG or JPG first.'); return; }
-  delete sigUi.at.line;                           // another picture: found again
+  delete sigUi.at.line; delete sigUi.at.rot;     // another picture: found again
   if (sigUi.mode !== 'upload') setSigMode('upload'); else refreshPicture();
   if (!sigUi.picture) alert('No signature was found in that picture. If it is on a coloured or dark background, untick "Remove white background".');
 }
@@ -3567,7 +3567,7 @@ $('#sig-clear').onclick = () => {
   if (sigUi.mode === 'draw') padStrokes = [];
   else if (sigUi.mode === 'type') { $('#sig-text').value = ''; renderFontChoices(); }
   else sigUi.uploadBitmap = null;
-  delete sigUi.at.line;
+  delete sigUi.at.line; delete sigUi.at.rot;
   refreshPicture();
 };
 
@@ -3602,8 +3602,12 @@ $('#sig-ok').onclick = () => {
     sig.imgKey = newImgKey();
     S.images[sig.imgKey] = sig.img;
   }
-  const now = newSigNow();
-  sig.w = now.w; sig.line = +now.line.toFixed(3);
+  let now = newSigNow();
+  if (now.rot) {
+    now = turnSig(now, sigUi.picture); sig.aspect = now.aspect;
+    if (now.strokes) sig.strokes = now.strokes; else { sig.img = now.href; S.images[sig.imgKey] = sig.img; }
+  }
+  sig.w = +now.w.toFixed(1); sig.line = +now.line.toFixed(3);
   S.sigs.items.push(sig);
   if (!S.sigs.fav) S.sigs.fav = sig.id;
   S.activeSig = sig.id;
@@ -3617,47 +3621,93 @@ $('#sig-ok').onclick = () => {
 };
 
 /* ---------- a signature on a sample line: its size and where the line crosses it, set by hand ---------- */
-// get() → { aspect, href or strokes, w, line } or null (nothing yet); set(change, finished) keeps what was changed.
+// get() → { aspect, href or strokes, w, line, rot } or null (nothing yet); set(change, finished) keeps what was changed.
+// rot: degrees it is turned by, about its middle; w and line are those of the signature before turning
 // Drawn enlarged beside ordinary print, so the size is what it will be on paper next to words
+function turnedHalf(w, h, rot) {                  // → half the width and height it takes up once turned, half its own height upright, cos, sin
+  const a = rot * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
+  return [(w * Math.abs(c) + h * Math.abs(s)) / 2, (w * Math.abs(s) + h * Math.abs(c)) / 2, h * Math.abs(c) / 2, c, s];
+}
+// a turned signature made straight again: { aspect, strokes or href, w, line } with the turn in the drawing itself, so the
+// page, stamps and menus need to know nothing about it. pic: its picture (canvas or image)
+function turnSig(s, pic) {
+  const h = s.w / s.aspect, [ex, ey, , c, n] = turnedHalf(s.w, h, s.rot), low = (s.line - 0.5) * h;       // low: the line, below the middle
+  let x0, y0, x1, y1, out;
+  if (s.strokes) {
+    const pts = s.strokes.map((l) => l.map(([x, y]) => { const a = (x - 0.5) * s.w, b = (y - 0.5) * h; return [a * c - b * n, a * n + b * c]; })), all = pts.flat();
+    x0 = y0 = Infinity; x1 = y1 = -Infinity;
+    for (const [x, y] of all) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    const w = Math.max(x1 - x0, 0.5), t = Math.max(y1 - y0, 0.5);
+    x1 = x0 + w; y1 = y0 + t;
+    out = { strokes: pts.map((l) => l.map(([x, y]) => [+((x - x0) / w).toFixed(4), +((y - y0) / t).toFixed(4)])) };
+  } else {
+    const W0 = pic.naturalWidth || pic.width, q = W0 / s.w, cv = document.createElement('canvas');
+    cv.width = Math.ceil(2 * ex * q); cv.height = Math.ceil(2 * ey * q);
+    const g = cv.getContext('2d'); g.imageSmoothingQuality = 'high';
+    g.translate(cv.width / 2, cv.height / 2); g.rotate(s.rot * Math.PI / 180); g.drawImage(pic, -W0 / 2, -h * q / 2, W0, h * q);
+    const d = g.getImageData(0, 0, cv.width, cv.height).data;           // the empty edges turning leaves come off
+    let l = cv.width, t = cv.height, r = -1, b = -1;
+    for (let y = 0; y < cv.height; y++) for (let x = 0; x < cv.width; x++) if (d[(y * cv.width + x) * 4 + 3] > 20) { if (x < l) l = x; if (x > r) r = x; if (y < t) t = y; b = y; }
+    if (r < 0) { l = t = 0; r = cv.width - 1; b = cv.height - 1; }
+    const o = document.createElement('canvas'); o.width = r - l + 1; o.height = b - t + 1; o.getContext('2d').drawImage(cv, -l, -t);
+    x0 = (l - cv.width / 2) / q; x1 = x0 + o.width / q; y0 = (t - cv.height / 2) / q; y1 = y0 + o.height / q;
+    out = { href: o.toDataURL('image/png') };
+  }
+  return { ...out, aspect: (x1 - x0) / (y1 - y0), w: x1 - x0, line: (low - y0) / (y1 - y0) };
+}
 function sigFitter(host, empty, get, set) {
   const W = 560, H = 176, LY = 112, cx = W / 2;            // LY: the line
-  let k = 1.6, drag = null;
-  host.innerHTML = `<svg viewBox="0 0 ${W} ${H}"></svg><div class="sf-cap"><span>Drag it onto the line; drag a corner for the size</span><b></b></div>`;
+  let k = 1.6, drag = null, box = { cy: 0, rot: 0 };
+  host.innerHTML = `<svg viewBox="0 0 ${W} ${H}"></svg><div class="sf-cap"><span>Drag it onto the line; a corner sizes it, the round handle turns it</span><b></b></div>`;
   const svg = host.querySelector('svg');
   const show = () => {
     const s = get(), w = s?.w || 130, h = s ? w / s.aspect : 0;
-    if (!drag) k = s ? Math.max(0.35, Math.min(1.6, (W - 40) / w, (LY - 10) / Math.max(1, h * s.line), (H - LY - 8) / Math.max(1, h * (1 - s.line)))) : 1.6;
-    const x = cx - w * k / 2, y = s ? LY - h * k * s.line : 0, X1 = 40;
+    const rot = s?.rot || 0, [ex, ey, up, cos, sin] = turnedHalf(w, h, rot), c = s ? (s.line - 0.5) * h : 0;       // c: the line, below the middle
+    if (!drag || drag.turn) k = s ? Math.max(0.3, Math.min(1.6, (W - 40) / (2 * ex), (LY - 10) / Math.max(1, c + ey), (H - LY - 8) / Math.max(1, ey - c),      // the turning handle has to fit as well
+      cos > 0 ? (LY - 8 - 20 * cos) / Math.max(1, c + up) : (H - LY - 8 + 20 * cos) / Math.max(1, up - c))) : 1.6;
+    const x = cx - w * k / 2, cy = LY - c * k, y = cy - h * k / 2, X1 = 40;
+    box = { cy, rot };
     let out = `<rect width="${W}" height="${H}" fill="#ffffff"/><g font-family="Arial, Helvetica, sans-serif" fill="#8a919c"><path d="M${X1} ${LY}H${W - 40}" stroke="#444" stroke-width="${Math.max(0.7, 0.75 * k)}"/>` +
       `<text x="${X1}" y="${LY - 3 * k}" font-size="${11 * k}">X</text><text x="${X1}" y="${LY + 13 * k}" font-size="${10 * k}">Authorized signature</text><text x="${W - 40}" y="${LY + 13 * k}" font-size="${10 * k}" text-anchor="end">Date</text></g>`;
     if (s) {
       const bw = w * k, bh = h * k;
+      out += `<g transform="rotate(${rot} ${cx} ${cy})">`;
       out += s.href ? `<image href="${s.href}" x="${x}" y="${y}" width="${bw}" height="${bh}" preserveAspectRatio="none"/>`
         : `<path d="${sigPath(s.strokes, x, y, bw, bh)}" fill="none" stroke="${S.colors.signature}" stroke-width="${Math.max(1, w / 110) * k}" stroke-linecap="round" stroke-linejoin="round"/>`;
       out += `<rect class="sf-body" x="${x}" y="${y}" width="${bw}" height="${bh}" fill="transparent" stroke="#2f7bff" stroke-dasharray="4 3"/>` +
-        [[x, y, 'a'], [x + bw, y, 'b'], [x, y + bh, 'b'], [x + bw, y + bh, 'a']].map(([a, b, c]) => `<rect class="sf-c ${c}" x="${a - 5}" y="${b - 5}" width="10" height="10" rx="2"/>`).join('');
+        `<path d="M${cx} ${y}v-20" stroke="#2f7bff"/><circle class="sf-r" cx="${cx}" cy="${y - 20}" r="6"/>` +
+        [[x, y, 'a'], [x + bw, y, 'b'], [x, y + bh, 'b'], [x + bw, y + bh, 'a']].map(([a, b, c]) => `<rect class="sf-c ${Math.abs(sin) > 0.71 ? (c === 'a' ? 'b' : 'a') : c}" x="${a - 5}" y="${b - 5}" width="10" height="10" rx="2"/>`).join('') + '</g>';
     } else out += `<text x="${cx}" y="${LY - 22}" text-anchor="middle" fill="#999" font-size="14" font-family="system-ui, sans-serif">${empty}</text>`;
     svg.innerHTML = out;
-    host.querySelector('b').textContent = s ? sizeText(w) + ' wide' : '';
+    host.querySelector('b').textContent = s ? sizeText(2 * ex) + ' wide' + (rot ? ` · turned ${Math.abs(rot)}° ${rot > 0 ? 'right' : 'left'}` : '') : '';
   };
   const put = (c, done) => {
     if (c.w != null) c.w = Math.round(clamp(c.w, 24, 400));
-    if (c.line != null) c.line = clamp(c.line, 0.1, 1.6);
+    if (c.rot != null) { c.rot = +((((c.rot + 540) % 360) + 360) % 360 - 180).toFixed(1); if (Math.abs(c.rot) === 180) c.rot = 180; }
+    if (c.line != null) {                       // it stays near the line: counted on the turned signature's height
+      const s = get(), h = (c.w ?? s.w) / s.aspect, ey = turnedHalf(c.w ?? s.w, h, c.rot ?? s.rot ?? 0)[1];
+      c.line = clamp((c.line - 0.5) * h / (2 * ey) + 0.5, 0.1, 1.6); c.line = (c.line - 0.5) * 2 * ey / h + 0.5;
+    }
     set(c, done); show();
   };
+  const along = (x, y, cy, rot) => { const a = rot * Math.PI / 180; return (x - cx) * Math.cos(a) + (y - cy) * Math.sin(a); };      // how far from its middle, along its own width
   const at = (e) => { const r = svg.getBoundingClientRect(); return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height]; };
   svg.addEventListener('pointerdown', (e) => {
-    const s = get(), c = e.target.closest('.sf-c, .sf-body');
+    const s = get(), c = e.target.closest('.sf-c, .sf-body, .sf-r');
     if (!s || !c || e.button) return;
     svg.setPointerCapture(e.pointerId);
     const [x, y] = at(e);
-    drag = { corner: c.classList.contains('sf-c'), y, line: s.line, off: Math.abs(x - cx) - s.w * k / 2 };
+    drag = { corner: c.classList.contains('sf-c'), turn: c.classList.contains('sf-r'), y, line: s.line, cy: box.cy };
+    drag.off = Math.abs(along(x, y, drag.cy, box.rot)) - s.w * k / 2;
   });
   svg.addEventListener('pointermove', (e) => {
     if (!drag) return;
     const s = get(), [x, y] = at(e);
     if (!s) return;
-    if (drag.corner) put({ w: (Math.abs(x - cx) - drag.off) * 2 / k }); else put({ line: drag.line - (y - drag.y) / (s.w / s.aspect * k) });
+    if (drag.turn) {
+      const a = Math.atan2(x - cx, drag.cy - y) * 180 / Math.PI;
+      put({ rot: e.shiftKey ? Math.round(a / 15) * 15 : Math.abs(a) < 1.2 ? 0 : Math.round(a * 2) / 2 });
+    } else if (drag.corner) put({ w: (Math.abs(along(x, y, drag.cy, box.rot)) - drag.off) * 2 / k }); else put({ line: drag.line - (y - drag.y) / (s.w / s.aspect * k) });
   });
   const end = () => { if (drag) { drag = null; put({}, true); } };
   svg.addEventListener('pointerup', end); svg.addEventListener('pointercancel', end);
@@ -3666,6 +3716,7 @@ function sigFitter(host, empty, get, set) {
     if (e.key === 'ArrowUp' || e.key === 'ArrowDown') put({ line: s.line + (e.key === 'ArrowUp' ? 1 : -1) * step * 0.5 / (s.w / s.aspect) }, true);
     else if (e.key === '+' || e.key === '=') put({ w: s.w + 2 }, true);
     else if (e.key === '-') put({ w: s.w - 2 }, true);
+    else if ('[]{}'.includes(e.key)) put({ rot: (s.rot || 0) + ('[{'.includes(e.key) ? -1 : 1) * step }, true);      // as on the page
     else return;
     e.preventDefault();
   });
@@ -3684,11 +3735,37 @@ function newSigNow() {
   return s && { ...s, w: 130, ...sigUi.at };
 }
 const newSigFit = sigFitter($('#sig-fit'), 'Your signature shows here', newSigNow, (c) => Object.assign(sigUi.at, c));
+// one being turned in the list: how it was before turning, so turning on and on never blurs it (until the list is closed)
+const TURN = new Map();
+async function keepTurned(s, t) {
+  const n = (t.n = (t.n || 0) + 1);
+  let to = { ...t.src };
+  if (t.src.rot) {
+    let pic = null;
+    if (t.src.href) { pic = t.pic ||= Object.assign(new Image(), { src: t.src.href }); await pic.decode(); }
+    if (t.n !== n || !S.sigs.items.includes(s)) return;                    // turned again meanwhile
+    to = turnSig(t.src, pic);
+  }
+  Object.assign(s, { aspect: to.aspect, w: +to.w.toFixed(1), line: +to.line.toFixed(3) });
+  if (to.strokes) s.strokes = to.strokes;
+  else if (to.href !== s.img) { s.img = to.href; s.imgKey = newImgKey(); S.images[s.imgKey] = s.img; }     // (a new key: ones already on a page stay as they are)
+  saveSigs(); saveStamps();
+  document.querySelectorAll('#sig-list li').forEach((li, i) => { const g = S.sigs.items[i]; if (g === s) drawSigPreview(li.querySelector('canvas'), s); });
+}
 const mySigFit = sigFitter($('#sigs-fit'), 'Pick a signature above', () => {
   const s = sigById(sigListSel);
+  if (TURN.has(s?.id)) return TURN.get(s.id).src;
   return s && { aspect: s.aspect, href: s.img, strokes: s.strokes, w: defaultSigSize(s.aspect, s)[0], line: s.line ?? SIG_LINE };
 }, (c, done) => {
   const s = sigById(sigListSel);
+  if (c.rot != null && !TURN.has(s.id)) TURN.set(s.id, { src: { aspect: s.aspect, href: s.img, strokes: s.strokes, w: defaultSigSize(s.aspect, s)[0], line: s.line ?? SIG_LINE, rot: 0 } });
+  const t = TURN.get(s.id);
+  if (t) {
+    Object.assign(t.src, c);
+    if (c.line != null || c.rot != null) for (const d of S.stamps) if (d.withSig && d.sigDy && (sigById(d.sigId) || sigById(S.sigs.fav) || S.sigs.items[0]) === s) delete d.sigDy;
+    if (done) keepTurned(s, t).catch((e) => console.warn('turned signature', e));
+    return;
+  }
   if (c.w != null) s.w = c.w;
   if (c.line != null) {
     s.line = +c.line.toFixed(3);

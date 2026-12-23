@@ -822,7 +822,7 @@ dialog .row .grow { flex: 1; }
 .sig-fit:focus-visible { outline: 2px solid var(--accent); }
 .sig-fit[hidden] { display: none; }
 .sig-fit svg { display: block; width: 100%; touch-action: none; user-select: none; }
-.sig-fit .sf-body { cursor: ns-resize; } .sig-fit .sf-c { fill: #fff; stroke: #2f7bff; stroke-width: 1.5; } .sig-fit .sf-c.a { cursor: nwse-resize; } .sig-fit .sf-c.b { cursor: nesw-resize; }
+.sig-fit .sf-body { cursor: ns-resize; } .sig-fit .sf-r { fill: #fff; stroke: #2f7bff; stroke-width: 1.5; cursor: grab; } .sig-fit .sf-r:active { cursor: grabbing; } .sig-fit .sf-c { fill: #fff; stroke: #2f7bff; stroke-width: 1.5; } .sig-fit .sf-c.a { cursor: nwse-resize; } .sig-fit .sf-c.b { cursor: nesw-resize; }
 .sig-fit .sf-cap { display: flex; justify-content: space-between; gap: 12px; padding: 5px 10px; border-top: 1px solid #e3e7ee; background: #f6f8fb; font-size: 12px; color: #555; } .sig-fit .sf-cap b { color: #222; white-space: nowrap; }
 .sig-fit.drop { outline: 3px dashed var(--accent); }
 #stamp-menu .st-item .grip { flex: none; align-self: center; color: #6b7380; cursor: grab; font-size: 11px; letter-spacing: -2px; padding: 0 2px; user-select: none; }
@@ -1362,7 +1362,7 @@ html.light #viewer, html.light #thumbs, html.light #bm-tree, html.light #notes-l
     <input type="file" id="sig-file" accept="image/png,image/jpeg,image/gif,image/webp,image/bmp" hidden>
   </div>
   <canvas id="sig-pad" width="560" height="200"></canvas>
-  <div class="sig-fit" id="sig-fit" tabindex="0" title="Up and down arrows move it, + and − change the size"></div>
+  <div class="sig-fit" id="sig-fit" tabindex="0" title="Up and down arrows move it, + and − change the size, [ and ] turn it"></div>
   <div class="row"><button id="sig-clear">Clear</button><span class="grow"></span>
     <button id="sig-cancel">Cancel</button><button class="primary" id="sig-ok">Save</button></div>
 </dialog>
@@ -1371,7 +1371,7 @@ html.light #viewer, html.light #thumbs, html.light #bm-tree, html.light #notes-l
   <h2>My signatures</h2>
   <p style="color:#666;margin:0 0 8px">★ = favourite. Press <b>Space</b> in a document to place it.</p>
   <ul id="sig-list"></ul>
-  <div class="sig-fit" id="sigs-fit" tabindex="0" title="Up and down arrows move it, + and − change the size"></div>
+  <div class="sig-fit" id="sigs-fit" tabindex="0" title="Up and down arrows move it, + and − change the size, [ and ] turn it"></div>
   <div class="row"><button id="sigs-new">New…</button><button id="sigs-rename">Rename…</button>
     <button id="sigs-delete">Delete</button><button id="sigs-fav">★ Make favourite</button>
     <span class="grow"></span><button class="primary" id="sigs-close">Close</button></div>
