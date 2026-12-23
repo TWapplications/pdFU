@@ -3078,11 +3078,23 @@ function saveSigs() {
 const sigById = (id) => S.sigs.items.find((s) => s.id === id);
 // S brings back the signature used last, also after a restart: placed, picked in the menu or just made
 const SIG_LAST_KEY = 'quickpdf.lastSig.v1';
-const sigUsed = (id) => { if (sigById(id)) saveJson(SIG_LAST_KEY, id); };
+// (kept in the roomier storage too: signature pictures can fill the small one, and then nothing more is noted there)
+let sigLast = loadJson(SIG_LAST_KEY, null);
+const lastSigDb = (mode, fn) => new Promise((ok, fail) => {
+  const o = indexedDB.open('quickpdf-last', 1);
+  o.onupgradeneeded = () => o.result.createObjectStore('v'); o.onerror = () => fail(o.error);
+  o.onsuccess = () => { const tx = o.result.transaction('v', mode), q = fn(tx.objectStore('v')); tx.oncomplete = () => { o.result.close(); ok(q.result); }; tx.onerror = () => { o.result.close(); fail(tx.error); }; };
+});
+lastSigDb('readonly', (st) => st.get('sig')).then((id) => { if (id && !sigUsed.done) sigLast = id; }).catch(() => {});
+function sigUsed(id) {
+  if (!sigById(id)) return;
+  sigLast = id; sigUsed.done = true; saveJson(SIG_LAST_KEY, id);
+  lastSigDb('readwrite', (st) => st.put(id, 'sig')).catch(() => {});
+}
 async function useLastSig() {
   if (!S.pdf) return;
   if (!S.sigs.items.length) { await newSignature(); return; }
-  S.activeSig = (sigById(loadJson(SIG_LAST_KEY, null)) || sigById(S.sigs.fav) || S.sigs.items[0]).id;      // never nothing: the favourite, else the first
+  S.activeSig = (sigById(sigLast) || sigById(S.sigs.fav) || S.sigs.items[0]).id;      // never nothing: the favourite, else the first
   refreshSigSelect(); setTool('signature');
   const s = currentSig();
   if (s) status(`${s.name}: click to place it, or drag to set the size. Esc to cancel.`);
@@ -12253,4 +12265,4 @@ function hideSplash() { $('#empty').classList.remove('show'); }
   }
 })();
 // exposed for automated tests
-window.QuickPDF = { SCRIPT, scanLines, pageLines, detectPageFields, tabOrderOf, tabMode, rebuildPages, addBookmark, readOutline, writeOutline, bmFind, bmMove, bmDelete, protect, unlockPdf, FORM, enterFormMode, applyFormMode, cancelFormMode, FIND, offerRecovery, writeDraft, leftDrafts, currentBytes, docParams, backupRead, menuItems, stampParts, stampLayout, S, APP_VERSION, openFile, buildPdf, changed, bbox, goToPage, setTool, setZoom, useFavourite, openFiles, nextFile, addLaunchedFiles: (hs) => addEntries(hs.map((h) => ({ handle: h, name: h.name }))), closeListFile, addFolder, loadFolders, save };
+window.QuickPDF = { refreshSigs: () => refreshSigSelect(), forgetLastSig: () => { sigLast = null; }, SCRIPT, scanLines, pageLines, detectPageFields, tabOrderOf, tabMode, rebuildPages, addBookmark, readOutline, writeOutline, bmFind, bmMove, bmDelete, protect, unlockPdf, FORM, enterFormMode, applyFormMode, cancelFormMode, FIND, offerRecovery, writeDraft, leftDrafts, currentBytes, docParams, backupRead, menuItems, stampParts, stampLayout, S, APP_VERSION, openFile, buildPdf, changed, bbox, goToPage, setTool, setZoom, useFavourite, openFiles, nextFile, addLaunchedFiles: (hs) => addEntries(hs.map((h) => ({ handle: h, name: h.name }))), closeListFile, addFolder, loadFolders, save };
