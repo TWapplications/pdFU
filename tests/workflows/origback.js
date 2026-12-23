@@ -34,7 +34,9 @@ let bad = 0; const check = (ok, what, d = '') => { console.log((ok ? '  ok   ' :
     const st = await p.evaluate(() => QuickPDF.S.items.map((i) => i.text));
     if (old) {
       check(st.length === 2 && st[1].includes('Jordan Smith'), `${name}: the original words are written back, not left blank`, JSON.stringify(st));
-      await menuBack(0); const l2 = await diff(before, await pic()); check(l2 < 30, `${name}: and look as they did (the lines whose font is at hand)`, l2 + ' pixels');
+      // place and size of the first line's ink (not pixel by pixel: each machine has its own stand-in for Arial)
+      const ink = (x) => p.evaluate(async (x) => { const i = new Image(); i.src = 'data:image/png;base64,' + x; await i.decode(); const c = document.createElement('canvas'); c.width = i.width; c.height = 50; const g = c.getContext('2d'); g.drawImage(i, 0, 0); const d = g.getImageData(0, 0, c.width, 50).data, o = [1e9, 1e9, -1, -1]; for (let k = 0; k < d.length; k += 4) if (d[k] < 140) { const X = (k / 4) % c.width, Y = Math.floor(k / 4 / c.width); o[0] = Math.min(o[0], X); o[1] = Math.min(o[1], Y); o[2] = Math.max(o[2], X); o[3] = Math.max(o[3], Y); } return o; }, x);
+      await menuBack(0); const i0 = await ink(before), i1 = await ink(await pic()); check(i0[2] > 0 && i0.every((v, k) => Math.abs(v - i1[k]) <= (k === 2 ? 4 : 1.5)), `${name}: and stand where they did, at the same size`, i0 + ' / ' + i1);
       const g = text(await save('2')); check(g.includes('Jordan Smith') && g.includes('1,250.00') && !g.includes('Taylor Quinn'), `${name}: saved again, the original words are in the file`);
       const l3 = await menuBack(1); check(l3.startsWith('Delete'), `${name}: then Delete takes the line away`, l3);
       const l4 = await menuBack(1); check(l4.startsWith('Put the original') && (await p.evaluate(() => QuickPDF.S.items[1].text)).includes('Jordan Smith'), `${name}: and it can still be put back`, l4);
