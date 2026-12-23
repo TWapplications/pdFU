@@ -20,8 +20,8 @@ let bad = 0; const check = (ok, what, d = '') => { console.log((ok ? '  ok   ' :
     };
     const inside = (host) => p.evaluate((h) => { const o = document.querySelector(h + ' svg').getBoundingClientRect(); return [...document.querySelectorAll(h + ' .sf-c, ' + h + ' .sf-r')].every((e) => { const r = e.getBoundingClientRect(); return r.left >= o.left - 6 && r.right <= o.right + 6 && r.top >= o.top - 3 && r.bottom <= o.bottom + 3; }); }, host);
     for (const d of [45, 90, 135, 180, -100]) { await turn('#sig-fit', d); check(await inside('#sig-fit'), `${theme}: turned ${d}°, all of it and its handles are in view`); if (SHOT && d === 45) await p.screenshot({ path: `${SHOT}/turn45_${theme}.png` }); }
-    await turn('#sig-fit', 32, true); check((await p.textContent('#sig-fit .sf-cap b')).includes('turned 30° right'), `${theme}: Shift goes in steps of 15°`, await p.textContent('#sig-fit .sf-cap b'));
-    await turn('#sig-fit', 0.6); check(!(await p.textContent('#sig-fit .sf-cap b')).includes('turned'), `${theme}: close to upright snaps upright`);
+    await turn('#sig-fit', 32, true); check((await p.textContent('#sig-fit .sf-cap b')).includes('30° right'), `${theme}: Shift goes in steps of 15°`, await p.textContent('#sig-fit .sf-cap b'));
+    await turn('#sig-fit', 0.6); check(!(await p.textContent('#sig-fit .sf-cap b')).includes('°'), `${theme}: close to upright snaps upright`);
     await p.focus('#sig-fit'); await p.keyboard.press('['); check((await p.textContent('#sig-fit .sf-cap b')).includes('1° left'), `${theme}: [ turns by 1°`);
     await turn('#sig-fit', -10); check((await p.textContent('#sig-fit .sf-cap b')).includes('10° left'), `${theme}: straightened by hand`, await p.textContent('#sig-fit .sf-cap b'));
     const cap = parseFloat(await p.textContent('#sig-fit .sf-cap b')); if (SHOT) await p.screenshot({ path: `${SHOT}/straight_${theme}.png` });

@@ -818,12 +818,12 @@ dialog .row .grow { flex: 1; }
 #sn-rot { width: 190px; } #sn-rot-num { width: 58px; } #sn-rot-num + .lbl { margin-left: -8px; } #sn-rot-0 { padding: 2px 8px; }
 #dlg-stampnew .off { opacity: .45; pointer-events: none; }
 /* a signature on a sample line: drag it onto the line, drag a corner for the size */
-.sig-fit { min-width: 562px; box-sizing: border-box; margin-top: 8px; border: 1px solid #ccd3de; border-radius: 8px; background: #fff; color: #333; overflow: hidden; outline-offset: 1px; }
+.sig-fit { width: 562px; box-sizing: border-box; margin-top: 8px; border: 1px solid #ccd3de; border-radius: 8px; background: #fff; color: #333; overflow: hidden; outline-offset: 1px; }
 .sig-fit:focus-visible { outline: 2px solid var(--accent); }
 .sig-fit[hidden] { display: none; }
 .sig-fit svg { display: block; width: 100%; touch-action: none; user-select: none; }
 .sig-fit .sf-body { cursor: ns-resize; } .sig-fit .sf-r { fill: #fff; stroke: #2f7bff; stroke-width: 1.5; cursor: grab; } .sig-fit .sf-r:active { cursor: grabbing; } .sig-fit .sf-c { fill: #fff; stroke: #2f7bff; stroke-width: 1.5; } .sig-fit .sf-c.a { cursor: nwse-resize; } .sig-fit .sf-c.b { cursor: nesw-resize; }
-.sig-fit .sf-cap { display: flex; justify-content: space-between; gap: 12px; padding: 5px 10px; border-top: 1px solid #e3e7ee; background: #f6f8fb; font-size: 12px; color: #555; } .sig-fit .sf-cap b { color: #222; white-space: nowrap; }
+.sig-fit .sf-cap { display: flex; justify-content: space-between; gap: 12px; padding: 5px 10px; border-top: 1px solid #e3e7ee; background: #f6f8fb; font-size: 12px; color: #555; } .sig-fit .sf-cap b { color: #222; white-space: nowrap; } .sig-fit .sf-cap span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sig-fit.drop { outline: 3px dashed var(--accent); }
 #stamp-menu .st-item .grip { flex: none; align-self: center; color: #6b7380; cursor: grab; font-size: 11px; letter-spacing: -2px; padding: 0 2px; user-select: none; }
 #stamp-menu .st-item.dragging { opacity: .35; }

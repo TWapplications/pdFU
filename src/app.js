@@ -3670,13 +3670,15 @@ function turnSig(s, pic) {
 function sigFitter(host, empty, get, set) {
   const W = 560, H = 176, LY = 112, cx = W / 2;            // LY: the line
   let k = 1.6, drag = null, box = { cy: 0, rot: 0 };
-  host.innerHTML = `<svg viewBox="0 0 ${W} ${H}"></svg><div class="sf-cap"><span>Drag it onto the line; a corner sizes it, the round handle turns it</span><b></b></div>`;
+  host.innerHTML = `<svg viewBox="0 0 ${W} ${H}"></svg><div class="sf-cap"><span>Drag it onto the line. Corner: size. Round handle: turn</span><b></b></div>`;
   const svg = host.querySelector('svg');
-  const show = () => {
+  // the scale stays put while something is dragged, and after turning it only changes if the signature no longer fits:
+  // a sample line that grows and shrinks along with every degree is a flicker
+  const show = (turned) => {
     const s = get(), w = s?.w || 130, h = s ? w / s.aspect : 0;
     const rot = s?.rot || 0, [ex, ey, up, cos, sin] = turnedHalf(w, h, rot), c = s ? (s.line - 0.5) * h : 0;       // c: the line, below the middle
-    if (!drag || drag.turn) k = s ? Math.max(0.3, Math.min(1.6, (W - 40) / (2 * ex), (LY - 10) / Math.max(1, c + ey), (H - LY - 8) / Math.max(1, ey - c),      // the turning handle has to fit as well
-      cos > 0 ? (LY - 8 - 20 * cos) / Math.max(1, c + up) : (H - LY - 8 + 20 * cos) / Math.max(1, up - c))) : 1.6;
+    if (!drag) { const fit = s ? Math.max(0.3, Math.min(1.6, (W - 40) / (2 * ex), (LY - 10) / Math.max(1, c + ey), (H - LY - 8) / Math.max(1, ey - c),      // the turning handle has to fit as well
+      cos > 0 ? (LY - 8 - 20 * cos) / Math.max(1, c + up) : (H - LY - 8 + 20 * cos) / Math.max(1, up - c))) : 1.6; k = turned === true ? Math.min(k, fit) : fit; }
     const x = cx - w * k / 2, cy = LY - c * k, y = cy - h * k / 2, X1 = 40;
     box = { cy, rot };
     let out = `<rect width="${W}" height="${H}" fill="#ffffff"/><g font-family="Arial, Helvetica, sans-serif" fill="#8a919c"><path d="M${X1} ${LY}H${W - 40}" stroke="#444" stroke-width="${Math.max(0.7, 0.75 * k)}"/>` +
@@ -3691,7 +3693,7 @@ function sigFitter(host, empty, get, set) {
         [[x, y, 'a'], [x + bw, y, 'b'], [x, y + bh, 'b'], [x + bw, y + bh, 'a']].map(([a, b, c]) => `<rect class="sf-c ${Math.abs(sin) > 0.71 ? (c === 'a' ? 'b' : 'a') : c}" x="${a - 5}" y="${b - 5}" width="10" height="10" rx="2"/>`).join('') + '</g>';
     } else out += `<text x="${cx}" y="${LY - 22}" text-anchor="middle" fill="#999" font-size="14" font-family="system-ui, sans-serif">${empty}</text>`;
     svg.innerHTML = out;
-    host.querySelector('b').textContent = s ? sizeText(2 * ex) + ' wide' + (rot ? ` · turned ${Math.abs(rot)}° ${rot > 0 ? 'right' : 'left'}` : '') : '';
+    host.querySelector('b').textContent = s ? sizeText(2 * ex) + ' wide' + (rot ? ` · ${Math.abs(rot)}° ${rot > 0 ? 'right' : 'left'}` : '') : '';
   };
   const put = (c, done) => {
     if (c.w != null) c.w = Math.round(clamp(c.w, 24, 400));
@@ -3700,7 +3702,7 @@ function sigFitter(host, empty, get, set) {
       const s = get(), h = (c.w ?? s.w) / s.aspect, ey = turnedHalf(c.w ?? s.w, h, c.rot ?? s.rot ?? 0)[1];
       c.line = clamp((c.line - 0.5) * h / (2 * ey) + 0.5, 0.1, 1.6); c.line = (c.line - 0.5) * 2 * ey / h + 0.5;
     }
-    set(c, done); show();
+    set(c, done); show(c.rot != null);
   };
   const along = (x, y, cy, rot) => { const a = rot * Math.PI / 180; return (x - cx) * Math.cos(a) + (y - cy) * Math.sin(a); };      // how far from its middle, along its own width
   const at = (e) => { const r = svg.getBoundingClientRect(); return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height]; };
@@ -3721,7 +3723,7 @@ function sigFitter(host, empty, get, set) {
       put({ rot: e.shiftKey ? Math.round(a / 15) * 15 : Math.abs(a) < 1.2 ? 0 : Math.round(a * 2) / 2 });
     } else if (drag.corner) put({ w: (Math.abs(along(x, y, drag.cy, box.rot)) - drag.off) * 2 / k }); else put({ line: drag.line - (y - drag.y) / (s.w / s.aspect * k) });
   });
-  const end = () => { if (drag) { drag = null; put({}, true); } };
+  const end = () => { if (drag) { const turned = drag.turn; drag = null; set({}, true); show(turned); } };
   svg.addEventListener('pointerup', end); svg.addEventListener('pointercancel', end);
   host.addEventListener('keydown', (e) => {
     const s = get(), step = e.shiftKey ? 5 : 1; if (!s || e.ctrlKey || e.metaKey || e.altKey) return;
