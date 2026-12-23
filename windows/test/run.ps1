@@ -78,8 +78,8 @@ function Press($fromRight) { $h, $r = Where-Is; $edge = if ([Win]::IsZoomed($h))
 $h = Press 69; if ([Win]::IsZoomed($h)) { 'ok   the maximize button' } else { 'FAIL the maximize button'; $bad++ }
 Shot 'maximized'
 $h = Press 69; if (-not [Win]::IsZoomed($h)) { 'ok   and back to a window' } else { 'FAIL back to a window'; $bad++ }
-$h, $a = Where-Is; [Mouse]::Drag(($a.L + $a.Rr) / 2 - 150, $a.T + 20, 60, 24); Start-Sleep 1; $h, $b = Where-Is
-if ($b.L - $a.L -ge 50 -and $b.T -gt $a.T) { 'ok   dragging the title bar moves the window' } else { "FAIL dragging the title bar moves the window $($a.L),$($a.T) $($b.L),$($b.T)"; $bad++ }
+$h, $a = Where-Is; [Mouse]::Drag($a.Rr - 170, $a.T + 24, 60, 24); Start-Sleep 1; $h, $b = Where-Is
+if ($b.L - $a.L -ge 50 -and $b.T -gt $a.T) { 'ok   dragging the empty end of the title bar moves the window' } else { "FAIL dragging the empty end of the title bar moves the window $($a.L),$($a.T) $($b.L),$($b.T)"; $bad++ }
 [Mouse]::Drag(($b.L + $b.Rr) / 2, $b.T + 1, 0, 40); Start-Sleep 1; $h, $c = Where-Is
 if ($c.T - $b.T -ge 30 -and $c.B -eq $b.B) { 'ok   the top edge resizes it' } else { "FAIL the top edge resizes it $($b.T),$($b.B) $($c.T),$($c.B)"; $bad++ }
 $h = Press 115; if ([Win]::IsIconic($h)) { 'ok   the minimize button' } else { 'FAIL the minimize button'; $bad++ }

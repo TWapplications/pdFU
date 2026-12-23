@@ -1,4 +1,4 @@
-// The strip at the top: Undo, Redo, Open, Save, Print and the file tabs. In the installed app (Window Controls Overlay)
+// The strip at the top: Open, Save, Print, Undo, Redo and the file tabs. In the installed app (Window Controls Overlay)
 // it is the window's title bar, with an empty stretch to drag the window by; in a browser tab it is just the top row.
 const { chromium } = require('playwright');
 const BASE = process.env.QP_URL || 'http://127.0.0.1:8125';
@@ -14,12 +14,14 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
     const p = await ctx.newPage(); p.on('pageerror', (e) => errs.push(e.message));
     await require('./qpmsg')(p); await p.goto(BASE + '/'); await p.waitForFunction(() => window.QuickPDF);
     await p.setInputFiles('#file-input', SP + 'five.pdf'); await p.waitForFunction(() => QuickPDF.S.pages.length && QuickPDF.S.pages[0].base); await p.waitForTimeout(600);
-    const w = await p.evaluate(() => { const r = (s) => document.querySelector(s).getBoundingClientRect(), t = r('#titlebar'), ids = ['#b-undo', '#b-redo', '#b-open', '#b-save', '#b-print', '#tabs'];
+    const w = await p.evaluate(() => { const r = (s) => document.querySelector(s).getBoundingClientRect(), t = r('#titlebar'), ids = ['#b-open', '#b-save', '#b-print', '#b-undo', '#b-redo', '#tabs'];
       return { top: t.top, order: ids.every((s, i) => !i || r(s).left >= r(ids[i - 1]).right), inside: ids.every((s) => r(s).top >= t.top && r(s).bottom <= t.bottom + 1 && r(s).width > 0), bar: r('#bar1').top >= t.bottom - 1,
         drag: getComputedStyle(document.querySelector('#titlebar')).webkitAppRegion, btn: getComputedStyle(document.querySelector('#b-save')).webkitAppRegion, tabs: getComputedStyle(document.querySelector('#tabs')).webkitAppRegion, free: t.right - r('#tabs').right, logo: r('#tb-logo').width > 0 }; });
-    check(w.top === 0 && w.order && w.inside && w.bar, 'Undo, Redo, Open, Save, Print and the tabs are in the strip at the top', JSON.stringify(w));
+    check(w.top === 0 && w.order && w.inside && w.bar, 'Open, Save, Print, Undo, Redo and the tabs are in the strip at the top', JSON.stringify(w));
     if (wco) check(w.drag === 'drag' && w.btn === 'no-drag' && w.tabs === 'no-drag' && w.free >= 40 && w.logo, 'it moves the window, its buttons and tabs still click', JSON.stringify(w));
     else check(w.drag !== 'drag' && !w.logo, 'a plain row in a browser tab');
+    await p.click('#nav-find'); await p.waitForTimeout(200);
+    check(await p.isVisible('#find-input') && await p.evaluate(() => document.activeElement.id === 'find-input' && !!document.querySelector('#nav-find').closest('#corner')), 'the search button at the top right opens the search box, ready to type'); await p.keyboard.press('Escape');
     await p.click('#b-file');
     const items = await p.evaluate(() => [...document.querySelectorAll('#file-menu button')].map((b) => b.querySelector('.name').textContent + (b.disabled ? '!' : '')).join());
     check(items === 'Open…,New blank PDF,Save,Save as…,Print…', 'File ▾ has all five', items);

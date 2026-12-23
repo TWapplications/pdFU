@@ -1623,7 +1623,7 @@ for (const id of ['#b-save', '#b-saveas', '#b-print']) {
 function updateButtons() {
   $('#b-undo').disabled = !S.undo.length; $('#b-redo').disabled = !S.redo.length;
   const has = !!S.pdf;
-  ['#b-save', '#b-saveas', '#b-print', '#b-quickprint', '#b-redacted', '#b-pages', '#b-form', '#b-ocr', '#b-more', '#b-loupe'].forEach((s) => ($(s).disabled = !has));
+  ['#b-save', '#b-saveas', '#b-print', '#b-quickprint', '#b-redacted', '#b-pages', '#b-form', '#b-ocr', '#b-more', '#b-loupe', '#nav-find'].forEach((s) => ($(s).disabled = !has));
   document.body.classList.toggle('nofile', !has);     // the tools and style bar look switched off (still hover cards, and a click says to open a PDF)
 }
 function updateTitle() {

@@ -55,7 +55,7 @@ button, select, input { font: inherit; }
        flex-wrap: wrap; user-select: none; }
 .bar .sep { width: 1px; align-self: stretch; background: var(--line); margin: 2px 6px; }
 .bar .label { color: var(--bar-dim); margin: 0 2px 0 4px; }
-/* the top of the window: a strip with Undo, Redo, Open, Save, Print and the file tabs, and under it the toolbar, in
+/* the top of the window: a strip with Open, Save, Print, Undo, Redo and the file tabs, and under it the toolbar, in
    the same colour as the open tab. No outlines: File and Tools each sit on a soft tint */
 .bar1 { gap: 5px 14px; padding: 6px 10px; background: var(--tbar); color: var(--ttx); border-bottom: 1px solid var(--tln); }
 .bar1 > .btn { align-self: center; }
@@ -1185,13 +1185,13 @@ html.light #viewer, html.light #thumbs, html.light #bm-tree, html.light #notes-l
 <div id="titlebar">
   <img id="tb-logo" src="data:image/png;base64,{{ICON_B64}}" alt="">
   <span id="tb-edit">
-    <button class="btn icon" id="b-undo" title="Undo (Ctrl+Z)"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9,5 4,10 9,15"/><path d="M4 10h10a6 6 0 0 1 0 12h-3"/></svg></button>
-    <button class="btn icon" id="b-redo" title="Redo (Ctrl+Y)"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15,5 20,10 15,15"/><path d="M20 10H10a6 6 0 0 0 0 12h3"/></svg></button>
-    <i class="div"></i>
     <button class="btn icon" id="b-open" title="Open PDFs or pictures (Ctrl+O)" aria-label="Open"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.5 19H5a2 2 0 0 1-2-2V6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h7.5A1.5 1.5 0 0 1 20 9v2"/><path d="M17 21v-7M13.8 17l3.2-3.2 3.2 3.2"/></svg></button>
     <button class="btn icon" id="b-save" title="Save (Ctrl+S)" aria-label="Save"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h11l4 4v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"/><path d="M8 4v5h7V4M7.5 20v-6h9v6"/></svg></button>
     <button class="btn icon" id="b-quickprint" title="Quick print: straight to your printer" aria-label="Quick print" hidden><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 9V4h10v5"/><path d="M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2"/><rect x="7" y="14" width="10" height="6.5"/></svg></button>
     <button class="btn icon" id="b-print" title="Print (Ctrl+P)" aria-label="Print"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 9V4h10v5"/><path d="M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2"/><rect x="7" y="14" width="10" height="6.5"/></svg></button>
+    <i class="div"></i>
+    <button class="btn icon" id="b-undo" title="Undo (Ctrl+Z)"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9,5 4,10 9,15"/><path d="M4 10h10a6 6 0 0 1 0 12h-3"/></svg></button>
+    <button class="btn icon" id="b-redo" title="Redo (Ctrl+Y)"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15,5 20,10 15,15"/><path d="M20 10H10a6 6 0 0 0 0 12h3"/></svg></button>
   </span>
   <div id="tabs" role="tablist"></div>
   <span id="tb-win"><i class="w-min" title="Minimize"><svg viewBox="0 0 10 10"><path d="M0 5.5h10"/></svg></i><i class="w-max" title="Maximize"><svg viewBox="0 0 10 10" class="up"><rect x=".5" y=".5" width="9" height="9" rx="1"/></svg><svg viewBox="0 0 10 10" class="down"><path d="M2.5 2.5v-1a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-1"/><rect x=".5" y="2.5" width="7" height="7" rx="1"/></svg></i><i class="w-close" title="Close"><svg viewBox="0 0 10 10"><path d="M.5.5l9 9M9.5.5l-9 9"/></svg></i></span>
@@ -1211,7 +1211,8 @@ html.light #viewer, html.light #thumbs, html.light #bm-tree, html.light #notes-l
     <span id="tools"></span>
   </div>
   <div id="corner">
-  <button class="btn icon" id="b-loupe" title="Magnifier (Q): a lens that follows the mouse to read a spot up close. + / − = stronger or weaker; Q or Esc turns it off"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-linecap="round"><circle cx="10" cy="10" r="7.2" stroke-width="2"/><line x1="15.3" y1="15.3" x2="21" y2="21" stroke-width="2.6"/><line x1="6.6" y1="7.6" x2="13.4" y2="7.6" stroke-width="1.5"/><line x1="6.6" y1="10.2" x2="13.4" y2="10.2" stroke-width="1.5"/><line x1="6.6" y1="12.8" x2="11.2" y2="12.8" stroke-width="1.5"/></svg></button>
+  <button class="btn icon" id="nav-find" title="Find words in this PDF (Ctrl+F)" aria-label="Find"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.8"/><path d="M15.6 15.6L21 21"/></svg></button>
+  <button class="btn icon" id="b-loupe" title="Magnifier (Q): a lens that follows the mouse to read a spot up close. + / − = stronger or weaker; Q or Esc turns it off"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-linecap="round"><circle cx="10" cy="10" r="7.2" stroke-width="2"/><line x1="15.3" y1="15.3" x2="21" y2="21" stroke-width="2.6"/><path d="M10 7v6M7 10h6" stroke-width="1.7"/></svg></button>
   <button class="btn icon" id="b-settings" title="Settings: appearance, start screen, signatures, stamps, comments, forms, dates and saving"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
     <button class="btn icon" id="b-help" title="Help: every shortcut, step-by-step guides for everyday jobs, and a search box. The quickest way to learn pdFU (?)" aria-label="Help"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.5"/><path d="M9.2 8.55a2.9 2.9 0 0 1 5.6 1c0 1.9-2.8 2.6-2.8 4.2"/><circle cx="12" cy="16.85" r=".6" fill="currentColor"/></svg></button>
   </div>
@@ -1318,8 +1319,6 @@ html.light #viewer, html.light #thumbs, html.light #bm-tree, html.light #notes-l
 </div>
 <div id="statusbar"><span id="status">Ready.</span><span id="docinfo"><span id="lock-badge" role="button" tabindex="0"></span><span id="signed-badge" title=""><svg class="ei" aria-hidden="true"><use href="#eq-signed"/></svg>Digitally signed</span><button id="b-edits" hidden title="Everything added or changed in this PDF: a list, and marked on the pages"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l9 4.8-9 4.8-9-4.8z"/><path d="M4.6 12.6L3 13.5l9 4.8 9-4.8-1.6-.9"/></svg> <span class="n"></span><span class="w"></span></button><span id="unsaved" title="This file has changes that are not saved yet">●<span class="w"> Unsaved changes</span></span></span>
 <div id="pagenav">
-  <button id="nav-find" title="Find text (Ctrl+F)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><line x1="15.5" y1="15.5" x2="21" y2="21"/></svg></button>
-  <span class="div"></span>
   <button id="b-zout" title="Zoom out (Ctrl+-)">−</button>
   <button id="zoom-label" title="Zoom: fit the width or the whole page, pick a size, or type your own">100%</button>
   <div id="zoom-menu"></div>
