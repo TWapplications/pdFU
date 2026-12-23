@@ -21,6 +21,8 @@ const HIDES = [                       // the Hide ▾ drop-down: draw a box, or 
 ];
 const HLS = [['highlight', 'Highlight – Box', 'G'], ['highlightsel', 'Highlight – Select text', 'F'], ['hlpen', 'Highlight – Draw', 'I']];   // the Highlight ▾ drop-down
 // select-text tools -> the kind of box they make
+// (on a scan there are no words to select: the one to use there)
+const HIDE_DRAW = { whiteoutsel: 'Whiteout – Draw (W)', redactsel: 'Redact – Draw (X)', highlightsel: 'Highlight – Box (G)' };
 const HIDE_SEL = { whiteoutsel: 'whiteout', redactsel: 'redact', highlightsel: 'highlight' };
 const SHAPES = [                    // the Shapes ▾ drop-down, in two columns (null = gap at the end of the first)
   ['rect', 'Box', 'R'], ['ellipse', 'Circle', 'E'], ['line', 'Line', 'L'], ['arrow', 'Arrow', 'A'],
@@ -529,7 +531,11 @@ function stampParts(it) {
       const hMax = (rowH + 0.1) * u, wMax = (x2 - x1) * 0.94, a = it.sigAspect || 3;
       let h = hMax, w = h * a;
       if (w > wMax) { w = wMax; h = w / a; }
-      sig = { x: x1 + (x2 - x1 - w) / 2, y: base + 0.18 * u - h, w, h };
+      if (it.sigBase != null) {                   // it knows where the line crosses it: what hangs below must fit in the stamp, what stands above in its row
+        const b = it.sigBase, below = it.y + it.h - bw * 1.3 - base, k = Math.min(1, b < 1 ? below / (h * (1 - b)) : 1, b > 0 ? (rowH + ST.gap * 0.6) * u / (h * b) : 1);
+        w *= k; h *= k;
+      }
+      sig = { x: x1 + (x2 - x1 - w) / 2, y: it.sigBase != null ? base - h * it.sigBase : base + 0.18 * u - h, w, h };
       if (it.sigDx || it.sigDy) {                 // moved by hand in the stamp maker; its middle stays inside the stamp
         const mx = clamp(sig.x + w / 2 + (it.sigDx || 0) * u * sx, it.x, it.x + it.w), my = clamp(sig.y + h / 2 + (it.sigDy || 0) * u, it.y, it.y + it.h);
         sig.x = mx - w / 2; sig.y = my - h / 2;
@@ -594,6 +600,7 @@ function stampFromDesign(d, withSigData = true) {
   const sig = d.sigLine && d.withSig && withSigData ? (sigById(d.sigId) || sigById(S.sigs.fav) || S.sigs.items[0]) : null;
   if (sig) {
     out.sigAspect = sig.aspect; out.sigColor = S.colors.signature;
+    if (sig.line != null) out.sigBase = sig.line;
     if (d.sigDx) out.sigDx = d.sigDx;
     if (d.sigDy) out.sigDy = d.sigDy;
     if (sig.img) { S.images[sig.imgKey] = sig.img; out.img = sig.imgKey; } else out.sigStrokes = sig.strokes;
@@ -718,6 +725,9 @@ function simplify(pts, eps) {
   }
   return pts.filter((_, i) => keep[i]).map(([x, y]) => [+x.toFixed(2), +y.toFixed(2)]);
 }
+// Where the signature line crosses a signature, as a part of its height from the top (over 1: it floats above the line).
+// Ones made before pdFU knew are placed by their middle, as they were
+const SIG_LINE = 0.87, sigAt = (sig) => sig.line ?? 0.5;
 function defaultSigSize(aspect, sig = null) {
   if (sig?.w) return [sig.w, sig.w / aspect];          // the size picked for this signature
   let h = 36, w = h * aspect;
@@ -796,7 +806,7 @@ async function openFile(file, handle = null) {
     renderAllAnnots();
     updateTitle();
     status(`${pdf.numPages} page${pdf.numPages === 1 ? '' : 's'}` +
-           ((n) => (n ? `, ${n} editable annotation${n === 1 ? '' : 's'}` : ''))(items.filter((it) => it.kind !== 'note').length) +
+           ((n) => (n ? `, ${n} editable markup${n === 1 ? '' : 's'}` : ''))(items.filter((it) => it.kind !== 'note').length) +
            (noteCount() ? `, ${noteCount()} comment${noteCount() === 1 ? '' : 's'} (see the Comments tab at the right)` : '') +
            '', 5000);
     loadFormFields().then((n) => {
@@ -1789,11 +1799,11 @@ viewer.addEventListener('pointerdown', (e) => {
     if (S.selected.size) { S.selected.clear(); renderAllAnnots(); }
     if (!pg.text?.querySelector('span')) {
       window.getSelection()?.removeAllRanges();
-      status('This page has no selectable text (it may be a scan). Use the Draw version instead.', 6000);
+      status(`This page has no selectable text (it may be a scan). Use ${HIDE_DRAW[S.tool]} instead.`, 6000);
     } else if (!e.target.closest('.textLayer')) {
       window.getSelection()?.removeAllRanges();
-      status(pg.text ? 'Start the drag on a word. (Pictures of text, like scans, can\'t be selected — use the Draw version.)'
-                     : 'This page has no selectable text (it may be a scan). Use the Draw version from the Hide menu.', 6000);
+      status(pg.text ? `Start the drag on a word. (Pictures of text, like scans, can't be selected: use ${HIDE_DRAW[S.tool]}.)`
+                     : `This page has no selectable text (it may be a scan). Use ${HIDE_DRAW[S.tool]} instead.`, 6000);
     }
     return;
   }
@@ -1996,8 +2006,8 @@ viewer.addEventListener('pointerup', (e) => {
     const pg = d.pg, sig = d.sig;
     pg.preview = '';
     let w = Math.abs(d.cx - d.x), h = Math.abs(d.cy - d.y), x, y;
-    if (w < 12 / S.zoom) {                         // plain click: default size, centred on the click
-      [w, h] = defaultSigSize(sig.aspect, sig); x = d.x - w / 2; y = d.y - h / 2;
+    if (w < 12 / S.zoom) {                         // plain click: its own size, its line where you click
+      [w, h] = defaultSigSize(sig.aspect, sig); x = d.x - w / 2; y = d.y - h * sigAt(sig);
     } else {                                      // fit inside the dragged box
       const bw = w, bh = Math.max(h, 1); w = Math.min(bw, bh * sig.aspect); h = w / sig.aspect;
       x = Math.min(d.x, d.cx); y = Math.min(d.y, d.cy);
@@ -2010,7 +2020,7 @@ viewer.addEventListener('pointerup', (e) => {
     setTool('select');
     S.selected = new Set([it.id]);
     changed();
-    status('Signature placed. Drag to move, drag a corner to resize, Delete to remove.', 5000);
+    status('Signature placed. Drag to move it, drag a corner to resize it, Del removes it.', 5000);
   }
 });
 function pushBefore(before) {
@@ -2150,8 +2160,8 @@ function updateGhost(pg, e) {
   const [x, y] = toPage(pg, e);
   const [w, h] = defaultSigSize(sig.aspect, sig);
   pg.ghost = sig.img
-    ? `<image href="${imgHref(sig.imgKey)}" x="${x - w / 2}" y="${y - h / 2}" width="${w}" height="${h}" opacity="0.5" preserveAspectRatio="none"/>`
-    : `<path d="${sigPath(sig.strokes, x - w / 2, y - h / 2, w, h)}" fill="none" stroke="${S.colors.signature}" stroke-opacity="0.45" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>`;
+    ? `<image href="${imgHref(sig.imgKey)}" x="${x - w / 2}" y="${y - h * sigAt(sig)}" width="${w}" height="${h}" opacity="0.5" preserveAspectRatio="none"/>`
+    : `<path d="${sigPath(sig.strokes, x - w / 2, y - h * sigAt(sig), w, h)}" fill="none" stroke="${S.colors.signature}" stroke-opacity="0.45" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>`;
   renderAnnots(pg.index);
 }
 function clearGhost() {
@@ -3258,7 +3268,7 @@ $('#stamp-new-form').addEventListener('submit', (e) => {
   const i = S.stamps.findIndex((d) => d.id === creating.id);
   if (i >= 0) S.stamps[i] = creating; else S.stamps.push(creating);
   saveStamps(); setCurStamp(creating.id); backupNudge('stamp');
-  if (S.pdf) { setTool('stamp'); viewer.focus(); status('Click where the stamp goes. Stamp ▾ ✎ changes it later.', 5000); }
+  if (S.pdf) { setTool('stamp'); viewer.focus(); status('Click where the stamp goes. To change it later, open the Stamp menu and click its pencil.', 5000); }
 });
 function openSigManager() { renderSigList(S.sigs.fav); $('#dlg-sigs').showModal(); }
 function drawSigPreview(canvas, sig, color = '#0d2a8a') {
@@ -3283,7 +3293,7 @@ function drawSigPreview(canvas, sig, color = '#0d2a8a') {
 /* ---------- the "New signature" window: draw, type or upload ---------- */
 const SIG_FONTS = [['great-vibes', 'Great Vibes'], ['dancing-script', 'Dancing Script'], ['allura', 'Allura'], ['mr-dafoe', 'Mr Dafoe']];
 const SIG_INKS = [['#0d2a8a', 'Blue'], ['#111111', 'Black']];
-const sigUi = { mode: 'draw', font: 0, ink: SIG_INKS[0][0], picture: null, uploadBitmap: null };
+const sigUi = { mode: 'draw', font: 0, ink: SIG_INKS[0][0], picture: null, uploadBitmap: null, at: { w: 130 } };     // at: size and line, once set by hand
 let padStrokes = [];
 const pad = $('#sig-pad');
 
@@ -3304,7 +3314,7 @@ function cropToInk(src, margin = 4) {
   if (x1 < 0) return null;
   x0 = Math.max(0, x0 - margin); y0 = Math.max(0, y0 - margin); x1 = Math.min(W - 1, x1 + margin); y1 = Math.min(H - 1, y1 + margin);
   const out = document.createElement('canvas');
-  out.width = x1 - x0 + 1; out.height = y1 - y0 + 1;
+  out.width = x1 - x0 + 1; out.height = y1 - y0 + 1; out.y0 = y0;
   out.getContext('2d').drawImage(src, x0, y0, out.width, out.height, 0, 0, out.width, out.height);
   return out;
 }
@@ -3319,7 +3329,9 @@ function typedPicture() {
   const g = c.getContext('2d', { willReadFrequently: true });
   g.font = font; g.fillStyle = sigUi.ink; g.textBaseline = 'alphabetic';
   g.fillText(text, 120, 240);
-  return cropToInk(c);
+  const out = cropToInk(c);
+  if (out) out.line = (240 - out.y0) / out.height;          // the letters' own baseline
+  return out;
 }
 function uploadPicture() {
   const bmp = sigUi.uploadBitmap;
@@ -3358,22 +3370,23 @@ function uploadPicture() {
 }
 function refreshPicture() {
   sigUi.picture = sigUi.mode === 'type' ? typedPicture() : sigUi.mode === 'upload' ? uploadPicture() : null;
-  drawPad();
+  if (sigUi.picture) sigUi.picture.href = sigUi.picture.toDataURL('image/png');
+  $('#sig-fit').hidden = sigUi.mode === 'upload' && !sigUi.picture;
+  pad.hidden = sigUi.mode === 'type' || !!sigUi.picture;          // the picture is shown on the line below instead
+  drawPad(); newSigFit.show();
 }
 function drawPad() {
   const ctx = pad.getContext('2d');
   ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, pad.width, pad.height);
-  ctx.strokeStyle = '#ccc'; ctx.setLineDash([5, 4]); ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.moveTo(20, pad.height * 0.75); ctx.lineTo(pad.width - 20, pad.height * 0.75); ctx.stroke();
-  ctx.setLineDash([]);
+  if (sigUi.mode === 'draw') {
+    ctx.strokeStyle = '#ccc'; ctx.setLineDash([5, 4]); ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(20, PAD_LINE); ctx.lineTo(pad.width - 20, PAD_LINE); ctx.stroke();
+    ctx.setLineDash([]);
+  }
   if (sigUi.mode !== 'draw') {
-    const p = sigUi.picture;
-    if (p) {
-      const k = Math.min((pad.width - 40) / p.width, (pad.height - 30) / p.height, sigUi.mode === 'type' ? 0.6 : 1);
-      ctx.drawImage(p, (pad.width - p.width * k) / 2, (pad.height - p.height * k) / 2, p.width * k, p.height * k);
-    } else {
+    if (!sigUi.picture) {
       ctx.fillStyle = '#999'; ctx.font = '15px system-ui, sans-serif'; ctx.textAlign = 'center';
-      ctx.fillText(sigUi.mode === 'type' ? 'Type your name above' : 'Choose an image, drop one here, or paste one (Ctrl+V)', pad.width / 2, pad.height / 2);
+      ctx.fillText('Choose a picture, drop one here, or paste one (Ctrl+V)', pad.width / 2, pad.height / 2);
       ctx.textAlign = 'start';
     }
     return;
@@ -3415,18 +3428,21 @@ async function useUploadedImage(file) {
   if (!/^image\//.test(file.type)) { alert('Please choose a picture file (PNG or JPG).'); return; }
   try { sigUi.uploadBitmap = await createImageBitmap(file); }
   catch (e) { alert('Could not read that picture. Try saving it as a PNG or JPG first.'); return; }
+  delete sigUi.at.line;                           // another picture: found again
   if (sigUi.mode !== 'upload') setSigMode('upload'); else refreshPicture();
   if (!sigUi.picture) alert('No signature was found in that picture. If it is on a coloured or dark background, untick "Remove white background".');
 }
 $('#sig-pick').onclick = () => $('#sig-file').click();
 $('#sig-file').onchange = (e) => { useUploadedImage(e.target.files[0]); e.target.value = ''; };
 $('#sig-bg').onchange = refreshPicture;
-pad.addEventListener('dragover', (e) => { e.preventDefault(); e.stopPropagation(); pad.classList.add('drop'); });
-pad.addEventListener('dragleave', () => pad.classList.remove('drop'));
-pad.addEventListener('drop', (e) => {
-  e.preventDefault(); e.stopPropagation(); pad.classList.remove('drop');
-  useUploadedImage([...(e.dataTransfer?.files || [])][0]);
-});
+for (const el of [pad, $('#sig-fit')]) {
+  el.addEventListener('dragover', (e) => { e.preventDefault(); e.stopPropagation(); el.classList.add('drop'); });
+  el.addEventListener('dragleave', () => el.classList.remove('drop'));
+  el.addEventListener('drop', (e) => {
+    e.preventDefault(); e.stopPropagation(); el.classList.remove('drop');
+    useUploadedImage([...(e.dataTransfer?.files || [])][0]);
+  });
+}
 $('#dlg-sig').addEventListener('paste', (e) => {
   const file = [...(e.clipboardData?.files || [])].find((f) => /^image\//.test(f.type));
   if (file) { e.preventDefault(); useUploadedImage(file); }
@@ -3437,19 +3453,20 @@ pad.addEventListener('pointerdown', (e) => {
   pad.setPointerCapture(e.pointerId);
   const r = pad.getBoundingClientRect();
   padStrokes.push([[(e.clientX - r.left) * pad.width / r.width, (e.clientY - r.top) * pad.height / r.height]]);
-  drawPad();
+  drawPad(); newSigFit.show();
 });
 pad.addEventListener('pointermove', (e) => {
   if (sigUi.mode !== 'draw' || !(e.buttons & 1) || !padStrokes.length) return;
   const r = pad.getBoundingClientRect(), s = padStrokes[padStrokes.length - 1];
   const p = [(e.clientX - r.left) * pad.width / r.width, (e.clientY - r.top) * pad.height / r.height];
   const last = s[s.length - 1];
-  if (Math.hypot(p[0] - last[0], p[1] - last[1]) >= 1.2) { s.push(p); drawPad(); }
+  if (Math.hypot(p[0] - last[0], p[1] - last[1]) >= 1.2) { s.push(p); drawPad(); newSigFit.show(); }
 });
 $('#sig-clear').onclick = () => {
   if (sigUi.mode === 'draw') padStrokes = [];
   else if (sigUi.mode === 'type') { $('#sig-text').value = ''; renderFontChoices(); }
   else sigUi.uploadBitmap = null;
+  delete sigUi.at.line;
   refreshPicture();
 };
 
@@ -3459,7 +3476,7 @@ function newSignature() {
     padStrokes = []; sigUi.uploadBitmap = null; sigUi.picture = null;
     $('#sig-text').value = '';
     $('#sig-name').value = `Signature ${S.sigs.items.length + 1}`;
-    $('#sig-size').value = 130; sigSizeLabel();
+    sigUi.at = { w: 130 };
     sigDialogResolve = resolve;
     $('#dlg-sig').showModal();
     setSigMode('draw');
@@ -3473,21 +3490,19 @@ $('#sig-ok').onclick = () => {
   while (sigById('sig' + n)) n++;
   const sig = { id: 'sig' + n, name: $('#sig-name').value.trim() || 'Signature ' + n };
   if (sigUi.mode === 'draw') {
-    const pts = padStrokes.flat();
-    if (!pts.length) { alert('Draw your signature first.'); return; }
-    const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
-    const x0 = Math.min(...xs), y0 = Math.min(...ys), w = Math.max(Math.max(...xs) - x0, 1), h = Math.max(Math.max(...ys) - y0, 1);
-    sig.aspect = w / h;
-    sig.strokes = padStrokes.map((s) => s.map(([x, y]) => [+((x - x0) / w).toFixed(4), +((y - y0) / h).toFixed(4)]));
+    const d = drawnSig();
+    if (!d) { alert('Draw your signature first.'); return; }
+    sig.aspect = d.aspect; sig.strokes = d.strokes;
   } else {
     const p = sigUi.picture;
     if (!p) { alert(sigUi.mode === 'type' ? 'Type your name first.' : 'Choose a picture of your signature first.'); return; }
     sig.aspect = p.width / p.height;
-    sig.img = p.toDataURL('image/png');
+    sig.img = p.href;
     sig.imgKey = newImgKey();
     S.images[sig.imgKey] = sig.img;
   }
-  sig.w = +$('#sig-size').value;
+  const now = newSigNow();
+  sig.w = now.w; sig.line = +now.line.toFixed(3);
   S.sigs.items.push(sig);
   if (!S.sigs.fav) S.sigs.fav = sig.id;
   S.activeSig = sig.id;
@@ -3500,25 +3515,92 @@ $('#sig-ok').onclick = () => {
   if (S.pdf && !$('#dlg-sigs').open) setTool('signature');
 };
 
-// how wide a signature comes out when placed (it can still be resized on the page)
-function sigSizeLabel() { $('#sig-size-val').textContent = sizeText(+$('#sig-size').value) + ' wide'; }
-$('#sig-size').addEventListener('input', sigSizeLabel);
-function sigsSizeShow() {
-  const s = sigById(sigListSel), row = $('#sigs-size-row');
-  row.classList.toggle('off', !s);
-  if (!s) return;
-  $('#sigs-size').value = Math.round(defaultSigSize(s.aspect, s)[0]);
-  $('#sigs-size-val').textContent = sizeText(+$('#sigs-size').value) + ' wide';
+/* ---------- a signature on a sample line: its size and where the line crosses it, set by hand ---------- */
+// get() → { aspect, href or strokes, w, line } or null (nothing yet); set(change, finished) keeps what was changed.
+// Drawn enlarged beside ordinary print, so the size is what it will be on paper next to words
+function sigFitter(host, empty, get, set) {
+  const W = 560, H = 176, LY = 112, cx = W / 2;            // LY: the line
+  let k = 1.6, drag = null;
+  host.innerHTML = `<svg viewBox="0 0 ${W} ${H}"></svg><div class="sf-cap"><span>Drag it onto the line; drag a corner for the size</span><b></b></div>`;
+  const svg = host.querySelector('svg');
+  const show = () => {
+    const s = get(), w = s?.w || 130, h = s ? w / s.aspect : 0;
+    if (!drag) k = s ? Math.max(0.35, Math.min(1.6, (W - 40) / w, (LY - 10) / Math.max(1, h * s.line), (H - LY - 8) / Math.max(1, h * (1 - s.line)))) : 1.6;
+    const x = cx - w * k / 2, y = s ? LY - h * k * s.line : 0, X1 = 40;
+    let out = `<rect width="${W}" height="${H}" fill="#ffffff"/><g font-family="Arial, Helvetica, sans-serif" fill="#8a919c"><path d="M${X1} ${LY}H${W - 40}" stroke="#444" stroke-width="${Math.max(0.7, 0.75 * k)}"/>` +
+      `<text x="${X1}" y="${LY - 3 * k}" font-size="${11 * k}">X</text><text x="${X1}" y="${LY + 13 * k}" font-size="${10 * k}">Authorized signature</text><text x="${W - 40}" y="${LY + 13 * k}" font-size="${10 * k}" text-anchor="end">Date</text></g>`;
+    if (s) {
+      const bw = w * k, bh = h * k;
+      out += s.href ? `<image href="${s.href}" x="${x}" y="${y}" width="${bw}" height="${bh}" preserveAspectRatio="none"/>`
+        : `<path d="${sigPath(s.strokes, x, y, bw, bh)}" fill="none" stroke="${S.colors.signature}" stroke-width="${Math.max(1, w / 110) * k}" stroke-linecap="round" stroke-linejoin="round"/>`;
+      out += `<rect class="sf-body" x="${x}" y="${y}" width="${bw}" height="${bh}" fill="transparent" stroke="#2f7bff" stroke-dasharray="4 3"/>` +
+        [[x, y, 'a'], [x + bw, y, 'b'], [x, y + bh, 'b'], [x + bw, y + bh, 'a']].map(([a, b, c]) => `<rect class="sf-c ${c}" x="${a - 5}" y="${b - 5}" width="10" height="10" rx="2"/>`).join('');
+    } else out += `<text x="${cx}" y="${LY - 22}" text-anchor="middle" fill="#999" font-size="14" font-family="system-ui, sans-serif">${empty}</text>`;
+    svg.innerHTML = out;
+    host.querySelector('b').textContent = s ? sizeText(w) + ' wide' : '';
+  };
+  const put = (c, done) => {
+    if (c.w != null) c.w = Math.round(clamp(c.w, 24, 400));
+    if (c.line != null) c.line = clamp(c.line, 0.1, 1.6);
+    set(c, done); show();
+  };
+  const at = (e) => { const r = svg.getBoundingClientRect(); return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height]; };
+  svg.addEventListener('pointerdown', (e) => {
+    const s = get(), c = e.target.closest('.sf-c, .sf-body');
+    if (!s || !c || e.button) return;
+    svg.setPointerCapture(e.pointerId);
+    const [x, y] = at(e);
+    drag = { corner: c.classList.contains('sf-c'), y, line: s.line, off: Math.abs(x - cx) - s.w * k / 2 };
+  });
+  svg.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const s = get(), [x, y] = at(e);
+    if (!s) return;
+    if (drag.corner) put({ w: (Math.abs(x - cx) - drag.off) * 2 / k }); else put({ line: drag.line - (y - drag.y) / (s.w / s.aspect * k) });
+  });
+  const end = () => { if (drag) { drag = null; put({}, true); } };
+  svg.addEventListener('pointerup', end); svg.addEventListener('pointercancel', end);
+  host.addEventListener('keydown', (e) => {
+    const s = get(), step = e.shiftKey ? 5 : 1; if (!s || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') put({ line: s.line + (e.key === 'ArrowUp' ? 1 : -1) * step * 0.5 / (s.w / s.aspect) }, true);
+    else if (e.key === '+' || e.key === '=') put({ w: s.w + 2 }, true);
+    else if (e.key === '-') put({ w: s.w - 2 }, true);
+    else return;
+    e.preventDefault();
+  });
+  return { show };
 }
-$('#sigs-size').addEventListener('input', () => {
-  const s = sigById(sigListSel); if (!s) return;
-  s.w = +$('#sigs-size').value; saveSigs(); sigsSizeShow();
+const PAD_LINE = 150;                              // the line on the drawing pad
+function drawnSig() {
+  const pts = padStrokes.flat();
+  if (!pts.length) return null;
+  const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+  const x0 = Math.min(...xs), y0 = Math.min(...ys), w = Math.max(Math.max(...xs) - x0, 1), h = Math.max(Math.max(...ys) - y0, 1);
+  return { aspect: w / h, line: clamp((PAD_LINE - y0) / h, 0.1, 1.6), strokes: padStrokes.map((s) => s.map(([x, y]) => [+((x - x0) / w).toFixed(4), +((y - y0) / h).toFixed(4)])) };
+}
+function newSigNow() {
+  const p = sigUi.picture, s = sigUi.mode === 'draw' ? drawnSig() : p && { aspect: p.width / p.height, line: p.line ?? SIG_LINE, href: p.href };
+  return s && { ...s, w: 130, ...sigUi.at };
+}
+const newSigFit = sigFitter($('#sig-fit'), 'Your signature shows here', newSigNow, (c) => Object.assign(sigUi.at, c));
+const mySigFit = sigFitter($('#sigs-fit'), 'Pick a signature above', () => {
+  const s = sigById(sigListSel);
+  return s && { aspect: s.aspect, href: s.img, strokes: s.strokes, w: defaultSigSize(s.aspect, s)[0], line: s.line ?? SIG_LINE };
+}, (c, done) => {
+  const s = sigById(sigListSel);
+  if (c.w != null) s.w = c.w;
+  if (c.line != null) {
+    s.line = +c.line.toFixed(3);
+    // stamps with it follow the line from now on, so a correction made by hand in one would count twice
+    for (const d of S.stamps) if (d.withSig && d.sigDy && (sigById(d.sigId) || sigById(S.sigs.fav) || S.sigs.items[0]) === s) delete d.sigDy;
+  }
+  if (done) { saveSigs(); saveStamps(); }
 });
 let sigListSel = null;
 function renderSigList(selId = sigListSel) {
   sigListSel = selId;
   const ul = $('#sig-list');
-  setTimeout(sigsSizeShow, 0);
+  setTimeout(mySigFit.show, 0);
   if (!S.sigs.items.length) { ul.innerHTML = '<li class="empty">No signatures yet. Click "New…" to add one.</li>'; return; }
   ul.innerHTML = '';
   for (const s of S.sigs.items) {
@@ -5570,7 +5652,7 @@ async function pastePicture(file) {
   setTool('select');
   S.selected = new Set([it.id]);
   changed();
-  status('Picture pasted. Drag it to move it, drag a corner to resize it, Delete removes it.', 6000);
+  status('Picture pasted. Drag it to move it, drag a corner to resize it, Del removes it.', 6000);
 }
 
 /* ============================== opening UI ============================== */
@@ -6268,7 +6350,7 @@ async function rebuildPages(list, goTo, before = null, doneMsg = '') {
     S.undo.push(undoEntry); S.redo = [];
     goToPage(goTo);
     if (doneMsg) { status(doneMsg, 5000); return true; }
-    status(`Pages arranged: ${n} page${n === 1 ? '' : 's'}` + (gone ? ` (${gone} annotation${gone === 1 ? '' : 's'} on removed pages went with them)` : '') +
+    status(`Pages arranged: ${n} page${n === 1 ? '' : 's'}` + (gone ? ` (${gone} markup${gone === 1 ? '' : 's'} on removed pages went with them)` : '') +
            '. Ctrl+Z puts them back. Save to keep the change.', 8000);
     return true;
   } catch (e) {
@@ -6881,7 +6963,7 @@ async function runShrink(d, lvl) {
     await loadBaseBytes(r.bytes, S.items);
     S.undo.push(undoEntry); S.redo = [];
     goToPage(page);
-    toast(`${fmtSize(before)} → ${fmtSize(r.bytes.length)}`, `${Math.round(100 - 100 * r.bytes.length / before)}% smaller · ${r.changed} picture${r.changed === 1 ? '' : 's'} shrunk`, 6000);
+    toast(`${fmtSize(before)} → ${fmtSize(r.bytes.length)}`, `${Math.round(100 - 100 * r.bytes.length / before)}% smaller · ${r.changed} picture${r.changed === 1 ? '' : 's'} compressed`, 6000);
     status('Look over the pages: Ctrl+Z puts the full quality back. Save as keeps the original file as it was.', 10000);
   } catch (e) {
     d.close(); console.error(e);
