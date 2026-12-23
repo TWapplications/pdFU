@@ -1816,6 +1816,7 @@ viewer.addEventListener('pointerdown', (e) => {
     if (it) calcPick(it);
     return;
   }
+  if (FORM.on && FORM.miss) { e.preventDefault(); missClick(pg, x, y); return; }
   if (FORM.on && FORM.tabView) {               // choosing the tab order: a click numbers the field, nothing moves
     e.preventDefault();
     const it = hitItem(pg.index, x, y);
@@ -9532,6 +9533,17 @@ async function pageHasPicture(pg) {
   const O = S.pdfjs.OPS, ol = await pg.proxy.getOperatorList({ annotationMode: S.pdfjs.AnnotationMode.DISABLE });
   return ol.fnArray.some((f) => f === O.paintImageXObject || f === O.paintInlineImageXObject || f === O.paintImageMaskXObject);
 }
+function applyFound(it, c) {
+  if (c.type === 'check' || c.type === 'radio') { const s = Math.min(c.w, c.h); Object.assign(it, { x: c.x + (c.w - s) / 2, y: c.y + (c.h - s) / 2, w: s, h: s }); }
+  it.border = false;                                         // the page already draws the box or line
+  if (c.comb) Object.assign(it, { maxLen: c.comb, comb: true });
+  if (c.src === 4) {                                         // a filled-in value: keep it, in the page's own look, covering the print
+    Object.assign(it, { value: c.value, fontSize: c.fontSize || 0, align: c.align || 0 });
+    if (c.font) it.font = c.font;
+    if (c.color) it.color = c.color;
+    if (c.value) it.bg = c.bg || '#ffffff';
+  }
+}
 async function autoDetectFields() {
   if (!FORM.on) return;
   busy(true, 'Looking for the fields…');
@@ -9555,22 +9567,275 @@ async function autoDetectFields() {
   const added = [];
   for (const [pg, c] of found) {
     const it = newFieldItem(c.type, pg, c.x, c.y, c.w, c.h);
-    if (c.type === 'check') { const s = Math.min(c.w, c.h); Object.assign(it, { x: c.x + (c.w - s) / 2, y: c.y + (c.h - s) / 2, w: s, h: s }); }
-    it.border = false;                                       // the page already draws the box or line
-    if (c.comb) Object.assign(it, { maxLen: c.comb, comb: true });
-    if (c.src === 4) {                                       // a filled-in value: keep it, in the page's own look, covering the print
-      Object.assign(it, { value: c.value, fontSize: c.fontSize || 0, align: c.align || 0 });
-      if (c.font) it.font = c.font;
-      if (c.color) it.color = c.color;
-      if (c.value) it.bg = c.bg || '#ffffff';
-    }
+    applyFound(it, c);
     it.name = uniqueName(c.label || `${FIELD_WORD[c.type]} 1`);
     S.items.push(it); added.push(it);
   }
   S.selected = new Set();
   changed(); renderFormPanel(true);
   const pages = new Set(added.map((i) => i.page)).size;
-  status(`Found ${added.length} field${added.length === 1 ? '' : 's'}${S.pages.length > 1 ? ` on ${pages} page${pages === 1 ? '' : 's'}` : ''}. Check them: click one to change it, Del removes a wrong one, Ctrl+Z takes them all away.${busyPages.length ? ` Skipped page${busyPages.length === 1 ? '' : 's'} ${busyPages.join(', ')}: ${busyPages.length === 1 ? 'it looks' : 'they look'} like a drawing.` : ''}`, 12000);
+  status(`Found ${added.length} field${added.length === 1 ? '' : 's'}${S.pages.length > 1 ? ` on ${pages} page${pages === 1 ? '' : 's'}` : ''}. Check them: click one to change it, Del removes a wrong one, Ctrl+Z takes them all away. One missing? Use "Missing one? Click it" at the right.${busyPages.length ? ` Skipped page${busyPages.length === 1 ? '' : 's'} ${busyPages.join(', ')}: ${busyPages.length === 1 ? 'it looks' : 'they look'} like a drawing.` : ''}`, 12000);
+}
+
+/* ---------- Missing one? Click it: a harder look at one spot ---------- */
+// The search over whole pages is careful: it leaves out what might not be a field. A click says there is one, so here
+// the page is read as a picture, around that spot: any closed shape (also a shaded one with no lines, or a round one),
+// the room over a line, or the space after a label. Moving the mouse shows what a click would add.
+const MISS = { maps: new Map(), like: [], shown: '', raf: 0, at: null };
+function setMiss(on) {
+  if (!!FORM.miss === on) return;
+  if (on) { if (FORM.pick) setPick(false); if (FORM.tabView) setTabView(false); setTool('select'); setFieldType(FORM.type); }
+  FORM.miss = on; MISS.like = []; MISS.shown = '';
+  if (!on) MISS.maps.clear();
+  document.body.classList.toggle('form-miss', on);
+  clearGhost(); S.selected.clear(); renderAllAnnots(); renderFormPanel(true);
+  status(on ? 'Point at a field that was missed: a preview shows what a click adds. Esc when you\'re done.' : 'Click a field to change it.', on ? 60000 : 3000);
+}
+function missMap(pg) {                                      // the page as pixels, its words, and what the usual search finds
+  if (!MISS.maps.has(pg.index)) MISS.maps.set(pg.index, (async () => {
+    const k = Math.min(2, Math.sqrt(6e6 / (pg.w * pg.h))), vp = pg.proxy.getViewport({ scale: k }), c = document.createElement('canvas');
+    c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+    await pg.proxy.render({ canvasContext: g, viewport: vp, annotationMode: S.pdfjs.AnnotationMode.DISABLE }).promise;
+    const W = c.width, H = c.height, px = g.getImageData(0, 0, W, H).data;
+    const photo = await pageHasPicture(pg), runs = await pageRuns(pg).catch(() => []), cands = await detectPageFields(pg).catch(() => []);
+    let x1 = W, x2 = 0;                                       // the print's left and right edges
+    for (let i = 0, p = 0; i < px.length; i += 4, p++) if (px[i] + px[i + 1] + px[i + 2] < 600) { const x = p % W; if (x < x1) x1 = x; if (x > x2) x2 = x; }
+    return { k, W, H, px, T: photo ? 150 : 24, photo, runs, cands, x1, x2, parts: new Map() };
+  })());
+  return MISS.maps.get(pg.index);
+}
+const missSame = (m, i, c) => Math.abs(m.px[i] - c[0]) + Math.abs(m.px[i + 1] - c[1]) + Math.abs(m.px[i + 2] - c[2]) <= m.T;
+// every joined-up area of one colour: its edges and how much of them it fills
+function missParts(m, col) {
+  const key = m.T + ':' + col.join();
+  if (m.parts.has(key)) return m.parts.get(key);
+  const { W, H } = m, id = new Int32Array(W * H), list = [null], stack = [];
+  for (let s = 0; s < id.length; s++) {
+    if (id[s] || !missSame(m, s * 4, col)) continue;
+    const n = list.length, r = { x1: W, x2: 0, y1: H, y2: 0, n: 0 };
+    list.push(r); id[s] = n; stack.push(s);
+    while (stack.length) {
+      const p = stack.pop(), x = p % W, y = (p - x) / W;
+      r.n++; if (x < r.x1) r.x1 = x; if (x > r.x2) r.x2 = x; if (y < r.y1) r.y1 = y; if (y > r.y2) r.y2 = y;
+      if (x && !id[p - 1] && missSame(m, (p - 1) * 4, col)) { id[p - 1] = n; stack.push(p - 1); }
+      if (x < W - 1 && !id[p + 1] && missSame(m, (p + 1) * 4, col)) { id[p + 1] = n; stack.push(p + 1); }
+      if (y && !id[p - W] && missSame(m, (p - W) * 4, col)) { id[p - W] = n; stack.push(p - W); }
+      if (y < H - 1 && !id[p + W] && missSame(m, (p + W) * 4, col)) { id[p + W] = n; stack.push(p + W); }
+    }
+  }
+  if (m.parts.size > 2) m.parts.delete(m.parts.keys().next().value);
+  const out = { id, list };
+  m.parts.set(key, out);
+  return out;
+}
+const missLetters = (r) => /[\p{L}\p{N}]{2}/u.test(r.text);
+// what a click at x, y (page units) adds: { x, y, w, h, type, … }, or { guess } when nothing marks the spot
+function missLook(pg, m, x, y) {
+  let c;
+  for (const T of m.photo ? [150, 28] : [24]) { m.T = T; c = missSpot(pg, m, x, y); if (!c.guess) break; }     // a scan: again for pale shading
+  return c;
+}
+function missSpot(pg, m, x, y) {
+  const { k, W, H, px } = m, have = S.items.filter((i) => isField(i) && i.page === pg.index);
+  const free = (c) => !have.some((o) => adOverlap(o, c) > 0.25 * Math.min(o.w * o.h, c.w * c.h));
+  const known = m.cands.filter((c) => x >= c.x - 2 && x <= c.x + c.w + 2 && y >= c.y - 2 && y <= c.y + c.h + 2 && free(c)).sort((a, b) => a.w * a.h - b.w * b.h)[0];
+  if (known) return { ...known };
+  let cx = clamp(Math.round(x * k), 1, W - 2), cy = clamp(Math.round(y * k), 1, H - 2);
+  // the paper's colour here, and a clear spot next to the click (it may be on a line or a letter)
+  const count = new Map(), R = Math.round(5 * k);
+  for (let b = Math.max(0, cy - R); b <= Math.min(H - 1, cy + R); b++) for (let a = Math.max(0, cx - R); a <= Math.min(W - 1, cx + R); a++) { const i = (b * W + a) * 4, q = (px[i] >> 3) << 10 | (px[i + 1] >> 3) << 5 | px[i + 2] >> 3; count.set(q, (count.get(q) || 0) + 1); }
+  const at = (a, b) => { const i = (b * W + a) * 4; return [px[i], px[i + 1], px[i + 2]]; };
+  const near = (c, a, b) => { let n = 0; for (let v = -1; v <= 1; v++) for (let u = -1; u <= 1; u++) if (missSame(m, ((b + v) * W + a + u) * 4, c)) n++; return n; };
+  let col = at(cx, cy);
+  if (near(col, cx, cy) < 9) {
+    const top = [...count].sort((a, b) => b[1] - a[1])[0][0], c = [(top >> 10) * 8 + 4, (top >> 5 & 31) * 8 + 4, (top & 31) * 8 + 4];
+    let best = null;
+    for (let b = Math.max(1, cy - R); b <= Math.min(H - 2, cy + R); b++) for (let a = Math.max(1, cx - R); a <= Math.min(W - 2, cx + R); a++) {
+      const d = Math.hypot(a - cx, b - cy) + (b > cy ? 2 * k : 0);                  // above rather than below: on a line, the field is over it
+      if ((!best || d < best.d) && near(c, a, b) === 9) best = { d, a, b };
+    }
+    if (best) { cx = best.a; cy = best.b; col = at(cx, cy); }
+  }
+  const run = m.runs.find((r) => x >= r.x - 1 && x <= r.x + r.w + 1 && y >= r.top && y <= r.bottom && !/^[_.…\s]+$/.test(r.text));
+  // a small closed shape: a tick box, or a round button; or one of a row of little boxes
+  const parts = missParts(m, col), me = parts.list[parts.id[cy * W + cx]];
+  const shape = (p) => ({ x: p.x1 / k, y: p.y1 / k, w: (p.x2 - p.x1 + 1) / k, h: (p.y2 - p.y1 + 1) / k, full: p.n / ((p.x2 - p.x1 + 1) * (p.y2 - p.y1 + 1)) });
+  const b = me && shape(me);
+  if (b && b.w >= 4.5 && b.h >= 4.5 && b.w <= 30 && b.h <= 30 && !(run && missLetters(run) && (b.full < 0.9 || b.w < run.size * 0.5))) {
+    const row = parts.list.filter((p) => p && p !== me && Math.abs(p.y1 - me.y1) < 2 * k && Math.abs(p.y2 - me.y2) < 2 * k && Math.abs((p.x2 - p.x1) - (me.x2 - me.x1)) < 2.5 * k).concat(me).sort((p, q) => p.x1 - q.x1);
+    let a = row.indexOf(me), z = a;
+    while (a > 0 && row[a].x1 - row[a - 1].x2 < 2.5 * k) a--;
+    while (z < row.length - 1 && row[z + 1].x1 - row[z].x2 < 2.5 * k) z++;
+    if (z - a >= 3 && b.full > 0.85) return { x: row[a].x1 / k, y: b.y, w: (row[z].x2 - row[a].x1 + 1) / k, h: b.h, type: 'text', comb: z - a + 1, part: me };
+    if (Math.abs(b.w - b.h) <= 2.5 && b.w <= 24 && b.full > (m.photo ? 0.82 : 0.88)) return { x: b.x - 0.5, y: b.y - 0.5, w: b.w + 1, h: b.h + 1, type: 'check', part: me };
+    if (Math.abs(b.w - b.h) <= 1.5 && b.w <= 24 && b.full > 0.7) return { x: b.x - 0.5, y: b.y - 0.5, w: b.w + 1, h: b.h + 1, type: 'radio', part: me };
+  }
+  if (run) {                                                 // on print: a field over it that holds it (the part after the : )
+    const c = /^([^:]*\p{L}[^:]*:\s*)(.+)$/u.exec(run.text), cut = c ? adSpan(run, c[1].length, run.text.length) : null, part = cut && x >= cut[0] - 2;
+    const x1 = part ? cut[0] : run.x;
+    return { x: x1 - 1, y: run.top - 1, w: run.x + run.w - x1 + 3, h: run.bottom - run.top + 2, type: 'text', value: (part ? c[2] : run.text).trim(), label: part ? adClean(c[1]) : '', run, src: 4 };
+  }
+  // a large empty box, or shaded area: all of it
+  if (b && b.w > 24 && b.h > 24 && b.w < pg.w * 0.97 && b.h < pg.h * 0.5 && b.full > 0.93 && !m.runs.some((r) => r.x + r.w / 2 > b.x && r.x + r.w / 2 < b.x + b.w && (r.top + r.bottom) / 2 > b.y && (r.top + r.bottom) / 2 < b.y + b.h) &&
+      free({ x: b.x, y: b.y, w: b.w, h: b.h })) {
+    const e = Math.round(5 * k); let n = 0, all = 0;           // (a scan's label is only ink: then not all of it)
+    for (let v = me.y1 + e; v < me.y2 - e; v++) for (let u = me.x1 + e; u < me.x2 - e; u++) { all++; if (parts.id[v * W + u] !== parts.id[cy * W + cx]) n++; }
+    if (n < 0.0004 * all) return { x: b.x + 1.5, y: b.y + 1.5, w: b.w - 3, h: b.h - 3, type: b.h > 44 && b.w > 120 ? 'multiline' : 'text', part: me };
+  }
+  // open space: as far as it stays clear
+  const boxes = have.map((o) => [o.x * k, o.y * k, (o.x + o.w) * k, (o.y + o.h) * k]);
+  const inked = (x1, y1, x2, y2) => {
+    if (x1 < 0 || y1 < 0 || x2 >= W || y2 >= H) return true;
+    if (boxes.some((o) => o[0] <= x2 && o[2] >= x1 && o[1] <= y2 && o[3] >= y1)) return true;
+    const max = m.photo ? Math.max(1, 0.02 * (x2 - x1 + y2 - y1)) : 0; let n = 0;
+    for (let b = y1; b <= y2; b++) for (let a = x1; a <= x2; a++) if (!missSame(m, (b * W + a) * 4, col) && ++n > max) return true;
+    return false;
+  };
+  // is there a line (also dashed, or the edge of a shaded area) along these rows? its ends around the click
+  const line = (row, dir) => {
+    const mark = (a, from = 0, to = 2 * k) => { for (let d = from; d < to; d++) { const b = row + d * dir; if (b < 0 || b >= H || !missSame(m, (b * W + a) * 4, col)) return true; } return false; };
+    let l = cx, r = cx, gap = 0, hits = 0;
+    for (let a = cx; a >= 0 && gap <= 6 * k; a--) if (mark(a)) { l = a; gap = 0; hits++; } else gap++;
+    gap = 0;
+    for (let a = cx; a < W && gap <= 6 * k; a++) if (mark(a)) { r = a; gap = 0; hits++; } else gap++;
+    if (r - l < 18 * k || hits < 0.08 * (r - l)) return null;
+    if (hits < 0.95 * (r - l)) { let past = 0; for (let a = l; a <= r; a++) if (mark(a, Math.round(2.5 * k), Math.round(4 * k))) past++; if (past > 0.12 * (r - l)) return null; }   // words, not a line
+    return [l, r];
+  };
+  const reach = Math.round(160 * k), s = Math.max(1, Math.round(2 * k));
+  const half = inked(cx - s, cy, cx + s, cy) ? 0 : s;
+  let t = cy, d = cy;
+  while (cy - t < reach && !inked(cx - half, t - 1, cx + half, t - 1)) t--;
+  while (d - cy < reach && !inked(cx - half, d + 1, cx + half, d + 1)) d++;
+  let base = d - cy < reach ? line(d + 1, 1) : null;
+  if (base && d - cy > 26 * k && !line(t - 1, -1)) base = null;            // a line far below, open above: not this one's
+  const shut = m.photo && base && b && b.w > 60 && b.h > 24 && b.w < pg.w * 0.97 && b.h < pg.h * 0.5 && b.full > 0.9;     // a scan's box, a little crooked: its own sides
+  const [y1, y2] = base && !shut ? [Math.max(t, d - Math.round(8 * k)), d - Math.min(1, d - t)] : [Math.max(t, cy - Math.round(3 * k)), Math.min(d, cy + Math.round(3 * k))];
+  let l = cx, r = cx;
+  const lo = shut ? me.x1 + Math.round(2 * k) : base ? Math.max(base[0], 0) : m.x1, hi = shut ? me.x2 - Math.round(2 * k) : base ? Math.min(base[1], W - 1) : m.x2;
+  while (l > lo && !inked(l - 1, y1, l - 1, y2)) l--;
+  while (r < hi && !inked(r + 1, y1, r + 1, y2)) r++;
+  t = y1; d = y2;
+  while (y2 - t < reach && !inked(l + 1, t - 1, r - 1, t - 1)) t--;
+  while (d - y1 < reach && !inked(l + 1, d + 1, r - 1, d + 1)) d++;
+  const roof = y2 - t < reach && line(t - 1, -1), box = { x: l / k, y: t / k, w: (r - l + 1) / k, h: (d - t + 1) / k };
+  if (box.w < 10 || box.h < 6.5) return { guess: true };
+  // closed at the sides too? Two lines above each other are write-on lines, not a box, unless they are close
+  const wall = (a, dir) => { let n = 0; for (let v = t; v <= d; v++) for (let u = 1; u <= 3 * k; u++) { const e = a + u * dir; if (e < 0 || e >= W || !missSame(m, (v * W + e) * 4, col)) { n++; break; } } return n > 0.8 * (d - t); };
+  if (base && ((roof && box.h <= 24) || (wall(l, -1) && wall(r, 1)))) {
+    const p = Math.min(1.5, box.h * 0.1);
+    return { x: box.x + p, y: box.y + p, w: box.w - 2 * p, h: box.h - 2 * p, type: box.h > 44 && box.w > 120 ? 'multiline' : 'text', part: me };
+  }
+  if (base) { const h = Math.max(6.5, Math.min(box.h - 1, 18)); return { x: box.x + 1, y: box.y + box.h - 0.5 - h, w: box.w - 2, h, type: 'text', room: box.h - 1 }; }
+  // nothing under it: beside a label, as high as its words
+  const lab = m.runs.filter((o) => o.top - 2 <= y && o.bottom + 2 >= y && o.x + o.w <= box.x + 6 && box.x - (o.x + o.w) < 12 && missLetters(o)).pop();
+  if (!lab && !(m.photo && l > m.x1 + 12 * k && inked(l - 2 * k, y1, l - 1, y2))) return { guess: true };      // (a scan's words are only ink)
+  const h = Math.min(box.h, lab ? (lab.bottom - lab.top) + 2 : 14), mid = lab ? (lab.top + lab.bottom) / 2 : y;
+  return { x: box.x + 3, y: clamp(mid - h / 2, box.y, box.y + box.h - h), w: Math.min(box.w - 3, 200), h, type: 'text' };
+}
+// the look-alikes of a closed shape elsewhere on the page that have no field yet
+function missLike(pg, m, c, x, y) {
+  if (!c.part) return [];
+  const all = [...m.parts.values()].find((p) => p.list.includes(c.part))?.list || [], me = c.part, w = me.x2 - me.x1, h = me.y2 - me.y1, k = m.k;
+  if (w > m.W * 0.9 || w * h > m.W * m.H * 0.3) return [];
+  const out = [];
+  for (const p of all) {
+    if (!p || p === me || Math.abs(p.x2 - p.x1 - w) > 1.5 * k || Math.abs(p.y2 - p.y1 - h) > 1.5 * k || p.n < me.n * 0.75) continue;
+    const q = missLook(pg, m, c.type === 'check' || c.type === 'radio' ? (p.x1 + p.x2) / 2 / k : p.x1 / k + (x - me.x1 / k), c.type === 'check' || c.type === 'radio' ? (p.y1 + p.y2) / 2 / k : p.y1 / k + (y - me.y1 / k));
+    if (q.guess || q.type !== c.type || q.value || Math.abs(q.w - c.w) > 3 || Math.abs(q.h - c.h) > 3 || !!q.comb !== !!c.comb) continue;
+    if (!out.some((o) => adOverlap(o, q) > 0.25 * q.w * q.h) && !(adOverlap(c, q) > 0.25 * q.w * q.h)) out.push(q);
+  }
+  return out.sort((a, b) => a.y - b.y || a.x - b.x);
+}
+async function missAdd(pg, m, c) {
+  const it = newFieldItem(c.type, pg, c.x, c.y, c.w, c.h);
+  if (c.value) {
+    const f = await fontForRun(pg, c.run, false), look = sampleColours(pg, { x: c.x, y: c.y, w: c.w, h: c.h });
+    Object.assign(it, { value: c.value, fontSize: Math.round(c.run.size * 2) / 2, color: look.fg, bg: look.bg || '#ffffff',
+                        font: { Times: f.bold ? 'TiBo' : 'TiRo', Courier: f.bold ? 'CoBo' : 'Cour' }[f.std] || (f.bold ? 'HeBo' : 'Helv') });
+  } else applyFound(it, c);
+  it.border = false;
+  if (c.type === 'radio') {                                  // joins the buttons beside it, not any further away
+    const by = S.items.filter((i) => isField(i) && i.ftype === 'radio' && i.page === pg.index && Math.hypot(i.x - it.x, (i.y - it.y) * 3) < 170).sort((a, b) => Math.hypot(a.x - it.x, a.y - it.y) - Math.hypot(b.x - it.x, b.y - it.y))[0];
+    FORM.lastRadio = by || null;
+    await nameNewField(it);
+  } else {
+    const label = c.label || (await labelFor(it, c.type === 'check' ? 'right' : 'auto'));
+    if (it.ftype === 'text' && !c.value && !c.comb) {
+      it.ftype = adTypeFor(label);
+      if (it.ftype === 'date') it.dateFmt = defaultDateFmt();
+      if (it.ftype === 'signature' && c.room > it.h) { const h = Math.min(30, c.room); it.y -= h - it.h; it.h = h; }
+    }
+    it.name = uniqueName(label || `${FIELD_WORD[it.ftype]} 1`);
+  }
+  S.items.push(it);
+  return it;
+}
+async function missClick(pg, x, y) {
+  if (MISS.busy) return;
+  const on = S.items.findLast((i) => isField(i) && i.page === pg.index && x >= i.x && x <= i.x + i.w && y >= i.y && y <= i.y + i.h);
+  if (on) { MISS.like = []; S.selected = new Set([on.id]); renderAllAnnots(); renderFormPanel(true); status(`There is a field here already: "${on.name}".`, 4000); return; }
+  MISS.busy = true;
+  try {
+    const m = await missMap(pg), c = missLook(pg, m, x, y);
+    if (!FORM.miss) return;
+    const like = c.guess ? [] : missLike(pg, m, c, x, y);
+    snapshot();
+    let it;
+    if (c.guess) {                                           // nothing to go by: the usual size, where the click was
+      const [w, h] = FIELD_DEFAULT.text;
+      it = newFieldItem('text', pg, x, y - h / 2, Math.min(w, pg.w - x - 4), h); it.border = false; matchStyle(it, true);
+      it.name = uniqueName((await labelFor(it)) || 'Text 1'); S.items.push(it);
+    } else it = await missAdd(pg, m, c);
+    MISS.like = like.map((q) => [pg, q]); MISS.shown = ''; clearGhost();
+    S.selected = new Set([it.id]);
+    changed(); renderFormPanel(true);
+    status(c.guess ? `No box or line to see here, so "${it.name}" is the usual size. Drag a corner to fit it.` : `Added "${it.name}". Click the next one, or Esc when you're done.`, 8000);
+  } finally { MISS.busy = false; }
+}
+async function missAddLike() {
+  const list = MISS.like, ids = [];
+  MISS.like = [];
+  if (!list.length) return;
+  snapshot();
+  for (const [pg, c] of list) ids.push((await missAdd(pg, await missMap(pg), c)).id);
+  S.selected = new Set(ids);
+  changed(); renderFormPanel(true);
+  status(`Added ${ids.length} more. Ctrl+Z takes them away again.`, 6000);
+}
+// the preview under the mouse
+async function missHover() {
+  const at = MISS.at;
+  if (!at || !FORM.miss || S.drag) return;
+  const pg = pageAt(at.x, at.y);
+  if (!pg) { if (MISS.shown) { MISS.shown = ''; clearGhost(); } return; }
+  const m = await missMap(pg);
+  if (!FORM.miss || MISS.at !== at || MISS.busy || S.pages[pg.index] !== pg) return;
+  const [x, y] = toPage(pg, { clientX: at.x, clientY: at.y });
+  const on = S.items.some((i) => isField(i) && i.page === pg.index && x >= i.x && x <= i.x + i.w && y >= i.y && y <= i.y + i.h);
+  const c = on ? { guess: true } : missLook(pg, m, x, y), key = c.guess ? '' : [pg.index, c.x, c.y, c.w, c.h].map((v) => Math.round(v * 2)).join();
+  if (key === MISS.shown) return;
+  clearGhost(); MISS.shown = key;
+  if (!key) return;
+  const z = S.zoom, word = c.comb ? `${c.comb} letters` : c.value ? `Text: ${c.value.slice(0, 24)}` : { check: 'Tick box', radio: 'Radio button', multiline: 'Multi-line' }[c.type] || FIELD_WORD[c.type];
+  pg.ghost = `<g class="miss-ghost" pointer-events="none"><rect x="${c.x}" y="${c.y}" width="${c.w}" height="${c.h}" rx="${c.type === 'radio' ? c.w / 2 : 0}" fill="rgb(30 158 87 / .2)" stroke="#1e9e57" stroke-width="2" stroke-dasharray="5 3" vector-effect="non-scaling-stroke"/>` +
+    `<text x="${c.x}" y="${c.y - 4 / z}" font-size="${11 / z}" font-weight="600" font-family="${FONT_CSS}" fill="#157a42" stroke="#fff" stroke-width="${3 / z}" paint-order="stroke">+ ${esc(word)}</text></g>`;
+  lastGhostPage = pg; renderAnnots(pg.index);
+}
+viewer.addEventListener('pointermove', (e) => {
+  if (!FORM.miss) return;
+  MISS.at = { x: e.clientX, y: e.clientY };
+  cancelAnimationFrame(MISS.raf); MISS.raf = requestAnimationFrame(missHover);
+}, { passive: true });
+viewer.addEventListener('pointerleave', () => { MISS.at = null; MISS.shown = ''; });
+function missBar() {                                         // at the top of the panel while it is on
+  const el = $('#form-panel'); $('#fp-missbar')?.remove();
+  if (!FORM.on || !FORM.miss) return;
+  const n = MISS.like.length;
+  el.insertAdjacentHTML('afterbegin', `<div id="fp-missbar"><b>Click each field that was missed</b><span>A green preview shows what a click adds.</span>` +
+    (n ? `<button type="button" id="fp-like" class="pri">Add ${n} more like it</button>` : '') + `<button type="button" id="fp-missdone">Finish</button></div>`);
 }
 
 /* ---------- entering and leaving the mode ---------- */
@@ -9703,7 +9968,7 @@ async function enterFormMode(restore = null) {
 }
 function leaveFormMode() {
   FORM.on = false;
-  setTabView(false); FORM.pick = false; document.body.classList.remove('form-pick');
+  setTabView(false); FORM.pick = false; document.body.classList.remove('form-pick', 'form-miss'); FORM.miss = false; MISS.maps.clear(); MISS.like = [];
   document.body.classList.remove('form-mode');
   setTool('select');
   formRepaint();
@@ -9994,6 +10259,7 @@ function freezeTabs() {                              // the order as it stands b
   setTabMode('M');
 }
 function setTabView(on) {
+  if (on) setMiss(false);
   if (on && FORM.pick) { FORM.pick = false; document.body.classList.remove('form-pick'); }
   FORM.tabView = on; FORM.tabNext = null;
   document.body.classList.toggle('form-tabs', on);
@@ -10040,7 +10306,8 @@ $('#form-panel').addEventListener('change', (e) => {
 
 /* ---------- the settings panel at the right ---------- */
 function fieldOptions(sel, cur) { return sel.map(([v, l]) => `<option value="${esc(v)}"${String(v) === String(cur) ? ' selected' : ''}>${esc(l)}</option>`).join(''); }
-function renderFormPanel(force = false) {
+function renderFormPanel(force = false) { formPanel(force); missBar(); }
+function formPanel(force) {
   const el = $('#form-panel');
   if (!FORM.on) { el.innerHTML = ''; return; }
   if (FORM.tabView) {
@@ -10055,9 +10322,12 @@ function renderFormPanel(force = false) {
   FORM.panelKey = key;
   const all = S.items.filter(isField);
   if (!sel.length) {
+    if (FORM.miss) { el.innerHTML = ''; return; }
     el.innerHTML = `<h3>Make form</h3>
       <button type="button" id="fp-auto" class="fp-auto" title="Adds a field at each empty box, write-on line, ____ and ☐ on every page. On a filled-in report, also over each value (table values, underlined values, Label: value), keeping it, so next time you only change what's new. You can check and change them afterwards">${eico('spark')}Find the fields for me</button>
-      <p class="fp-hint fp-autohint">Adds a field at each empty box, write-on line, ____ and ☐ on every page, and over the values of a filled-in report (keeping them). Or place them yourself:</p>
+      <p class="fp-hint fp-autohint">Adds a field at each empty box, write-on line, ____ and ☐ on every page, and over the values of a filled-in report (keeping them).</p>
+      <button type="button" id="fp-miss" class="fp-miss" title="Click where a field should be: pdFU looks harder at that spot, sizes the field to it and names it">Missing one? Click it</button>
+      <p class="fp-hint fp-autohint">Or place them yourself:</p>
       <p>1. Pick a kind of field in the bar above.<br>2. Click on the page where it goes, or drag a box.<br>3. Set it up here: click a field to see its settings.</p>
       <p class="fp-hint">Names come from the words next to each field. Fields with the same name share one answer (handy for a job number on every page).
       Radio buttons placed one after another form a group: only one of them can be chosen.</p>
@@ -10244,6 +10514,9 @@ $('#form-panel').addEventListener('keydown', (e) => {
 });
 $('#form-panel').addEventListener('click', (e) => {
   if (e.target.closest('#fp-auto')) { autoDetectFields(); return; }
+  if (e.target.closest('#fp-miss')) { setMiss(true); return; }
+  if (e.target.closest('#fp-missdone')) { setMiss(false); return; }
+  if (e.target.closest('#fp-like')) { missAddLike(); return; }
   const a = e.target.closest('[data-act]');
   if (!a) return;
   if (a.dataset.act === 'tab-close') { setTabView(false); return; }
@@ -10306,6 +10579,7 @@ function setFieldType(t) {
 $('#form-bar').addEventListener('click', (e) => {
   const b = e.target.closest('[data-ft]');
   if (b) { if (FORM.pick) setPick(false); if (FORM.tabView) setTabView(false); if (b.dataset.ft !== FORM.type) FORM.lastRadio = null; setTool('field'); setFieldType(b.dataset.ft); status(`${FIELD_TYPES_UI.find((x) => x[0] === b.dataset.ft)[2]}: click on the page, or drag a box. Esc stops.`, 6000); return; }
+  if (b || e.target.closest('#fb-select')) setMiss(false);
   if (e.target.closest('#fb-select')) { if (FORM.pick) setPick(false); if (FORM.tabView) setTabView(false); setTool('select'); setFieldType(FORM.type); }
   if (e.target.closest('#fb-tabs')) {
     setTabView(!FORM.tabView);
@@ -10326,6 +10600,7 @@ function formKey(e, typing) {
   if (mod && k === 'a') { e.preventDefault(); setTool('select'); setFieldType(FORM.type); S.selected = new Set(S.items.filter(isField).map((i) => i.id)); renderAllAnnots(); renderFormPanel(true); return true; }
   if (mod) return false;
   if (e.key === 'Escape' && FORM.pick) { e.preventDefault(); setPick(false); return true; }
+  if (e.key === 'Escape' && FORM.miss) { e.preventDefault(); setMiss(false); return true; }
   if (e.key === 'Escape' && FORM.tabView) { e.preventDefault(); setTabView(false); return true; }
   if (e.key === 'Escape') { e.preventDefault(); if (S.tool === 'field') { setTool('select'); setFieldType(FORM.type); } else { S.selected.clear(); renderAllAnnots(); renderFormPanel(true); } return true; }
   if (e.key === 'Delete' || e.key === 'Backspace' || e.key.startsWith('Arrow') || e.key === 'PageUp' || e.key === 'PageDown' || e.key === '?') return false;

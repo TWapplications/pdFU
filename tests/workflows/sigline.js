@@ -44,10 +44,10 @@ let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' :
     check(st.slice(1).every((q) => Math.abs(q.at - q.line) < 0.01 && q.bottom <= 100 && q.w > 15) && Math.abs(st[0].at - 0.87) < 0.06, `${theme}: stamps put it on their line, inside the border; old signatures as before`, JSON.stringify(st));
     // My signatures: change it later; a hand-made correction in a stamp goes when the line does
     await p.evaluate(() => { const S = QuickPDF.S; S.stamps.push({ id: 'tt', main: 'OK', sigLine: true, withSig: true, sigId: S.sigs.items.at(-1).id, sigDy: 0.2, sigDx: 0.1 }); });
-    await p.click('#b-sign'); await p.click('#sig-menu [data-act="manage"]'); await p.waitForSelector('#sigs-fit .sf-body'); r = await box('#sigs-fit .sf-body');
+    await p.click('#b-sign'); await p.click('#sig-menu [data-act="manage"]'); await p.waitForSelector('#sigs-fit .sf-body'); await p.waitForTimeout(300); r = await box('#sigs-fit .sf-body');
     await drag(r.x, r.y + r.height, 25, 0); const w2 = (await last()).w; let tt = await p.evaluate(() => QuickPDF.S.stamps.at(-1));
     check(w2 < s.w - 10 && tt.sigDy === 0.2, `${theme}: My signatures: smaller by a corner`, `${s.w} → ${w2}`);
-    r = await box('#sigs-fit .sf-body'); await drag(r.x + r.width / 2, r.y + r.height / 2, 0, -8); tt = await p.evaluate(() => QuickPDF.S.stamps.at(-1));
+    await p.waitForTimeout(200); r = await box('#sigs-fit .sf-body'); await drag(r.x + r.width / 2, r.y + r.height / 2, 0, -8); tt = await p.evaluate(() => QuickPDF.S.stamps.at(-1));
     const kept = await p.evaluate(() => JSON.parse(localStorage.getItem('quickpdf.signatures.v1')).items.at(-1).line); check(kept > s.line + 0.05 && !tt.sigDy && tt.sigDx === 0.1, `${theme}: and moved on the line; kept`, `${s.line} → ${kept}`);
     await shot('manage'); await p.click('#sigs-close');
     // typed: on the letters' baseline by itself; drawn: where it was drawn on the pad's line

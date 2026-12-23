@@ -1,0 +1,97 @@
+[
+{
+"name": "Customer",
+"x": 170,
+"y": 90,
+"w": 200,
+"h": 18,
+"type": "text",
+"like": 2
+},
+{
+"name": "Contact",
+"x": 170,
+"y": 120,
+"w": 200,
+"h": 18,
+"type": "text",
+"like": 2
+},
+{
+"name": "Purchase order",
+"x": 170,
+"y": 150,
+"w": 200,
+"h": 18,
+"type": "text",
+"like": 2
+},
+{
+"name": "Pickup",
+"x": 140,
+"y": 195,
+"w": 10,
+"h": 10,
+"type": "radio",
+"like": 2
+},
+{
+"name": "Courier",
+"x": 220,
+"y": 195,
+"w": 10,
+"h": 10,
+"type": "radio",
+"like": 2
+},
+{
+"name": "Mail",
+"x": 300,
+"y": 195,
+"w": 10,
+"h": 10,
+"type": "radio",
+"like": 2
+},
+{
+"name": "Qty",
+"x": 92,
+"y": 228,
+"w": 22,
+"h": 17,
+"type": "text"
+},
+{
+"name": "Heat treatment",
+"x": 146,
+"y": 270,
+"w": 200,
+"h": 14,
+"type": "text"
+},
+{
+"name": "Part number",
+"x": 150,
+"y": 304,
+"w": 48,
+"h": 12,
+"type": "text",
+"value": "AX-20418"
+},
+{
+"name": "Approval signature",
+"x": 170,
+"y": 336,
+"w": 230,
+"h": 28,
+"type": "signature"
+},
+{
+"name": "Notes",
+"x": 72,
+"y": 400,
+"w": 460,
+"h": 80,
+"type": "multiline"
+}
+]
