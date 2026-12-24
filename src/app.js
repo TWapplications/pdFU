@@ -1910,7 +1910,7 @@ for (const id of ['#b-save', '#b-saveas', '#b-print']) {
 function updateButtons() {
   $('#b-undo').disabled = !S.undo.length; $('#b-redo').disabled = !S.redo.length;
   const has = !!S.pdf;
-  ['#b-save', '#b-saveas', '#b-print', '#b-quickprint', '#b-redacted', '#b-pages', '#b-form', '#b-ocr', '#b-more', '#b-loupe', '#nav-find'].forEach((s) => ($(s).disabled = !has));
+  ['#b-save', '#b-saveas', '#b-noedit', '#b-print', '#b-quickprint', '#b-redacted', '#b-pages', '#b-form', '#b-ocr', '#b-more', '#b-loupe', '#nav-find'].forEach((s) => ($(s).disabled = !has));
   document.body.classList.toggle('nofile', !has);     // the tools and style bar look switched off (still hover cards, and a click says to open a PDF)
 }
 function updateTitle() {
@@ -12914,10 +12914,10 @@ function buildToolbar() {
   $('#i-size').onchange = (e) => { S.fontSize = clamp(+e.target.value || 12, 5, 96); e.target.value = S.fontSize; applyStyleToSelection(); };
   $('#b-open').onclick = $('#b-open2').onclick = openDialog;
   $('#b-save').onclick = save;
-  $('#b-saveas').onclick = () => saveAs();
+  $('#b-saveas').onclick = () => saveAs(); $('#b-noedit').onclick = saveLocked;
   $('#b-print').onclick = printDoc; $('#b-quickprint').onclick = quickPrint;
   $('#b-redacted').onclick = () => {
-    if (!S.items.some((i) => i.kind === 'whiteout' || i.kind === 'redact' || i.cover)) { alert('There are no Whiteout, Redact or Edit text changes in this document.'); return; }
+    if (!S.items.some((i) => i.kind === 'whiteout' || i.kind === 'redact' || i.cover)) { alert('Nothing is covered yet\n\nCover something with Redact or Whiteout first (both are in Hide ▾), or change some text with Edit text. Then a redacted copy leaves out what was underneath.'); return; }
     saveAs(true);
   };
   $('#b-undo').onclick = undo; $('#b-redo').onclick = redo;
