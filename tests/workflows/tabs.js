@@ -27,6 +27,14 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
   const tabs = () => p.evaluate(() => [...document.querySelectorAll('#tablist .tab')].map((t) => (t.classList.contains('cur') ? '*' : '') + t.querySelector('.nm').textContent + (t.querySelector('.dot') ? '●' : '')));
   const go = async (i) => { await p.click(`#tablist .tab[data-i="${i}"] .nm`); await settle(); };
 
+  console.log('== opening another file never closes the ones you have');
+  await p.setInputFiles('#file-input', SP + 'five.pdf'); await p.waitForFunction(() => QuickPDF.S.pages.length); await settle();
+  let pick = p.waitForEvent('filechooser'); await p.click('#b-open'); await (await pick).setFiles(SP + 'extra.pdf'); await settle();
+  check(JSON.stringify(await tabs()) === JSON.stringify(['five', '*extra']), 'Open: a new tab beside it', (await tabs()).join(' '));
+  await p.evaluate(async () => { const b = await QuickPDF.S.pdf.getData(), dt = new DataTransfer(); dt.items.add(new File([b], 'dropped.pdf', { type: 'application/pdf' })); window.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true })); }); await settle();
+  check(JSON.stringify(await tabs()) === JSON.stringify(['five', 'extra', '*dropped']), 'dragged in: the same', (await tabs()).join(' '));
+  await p.close(); p = await newPage();
+
   console.log('== two files, both edited');
   await p.setInputFiles('#file-input', [SP + 'five.pdf', SP + 'extra.pdf']); await p.waitForFunction(() => QuickPDF.S.pages.length); await settle();
   await addText('ALPHA'); await addText('ALPHA2', 150);

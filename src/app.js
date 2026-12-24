@@ -5981,25 +5981,16 @@ async function pickPdfs() {                   // the Open window, starting in th
   if (S.fileHandle) try { return await window.showOpenFilePicker({ ...o, startIn: S.fileHandle }); } catch (e) { if (e.name === 'AbortError') throw e; }
   return window.showOpenFilePicker(o);
 }
-async function addDialog() {                  // the + after the tabs: open more files, keep these
-  if (!window.showOpenFilePicker) { addingFiles = true; $('#file-input').click(); return; }
-  try {
-    const hs = await pickPdfs();
-    await addEntries(hs.map((h) => ({ handle: h, name: h.name })));
-  } catch (e) { if (e.name !== 'AbortError') console.error(e); }
-}
-let addingFiles = false;
-async function openDialog() {
-  addingFiles = false;
+async function openDialog() {                 // Open, Ctrl+O and the + after the tabs: next to the files already open
   if (window.showOpenFilePicker) {
     try {
       const hs = await pickPdfs();
-      return openFiles(hs.map((h) => ({ handle: h, name: h.name })));
-    } catch (e) { if (e.name === 'AbortError') return; }
+      return await addEntries(hs.map((h) => ({ handle: h, name: h.name })));
+    } catch (e) { if (e.name === 'AbortError') return; console.error(e); }
   }
   $('#file-input').click();
 }
-$('#file-input').onchange = (e) => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) (addingFiles ? addEntries : openFiles)(fs.map((f) => ({ file: f, name: f.name }))); addingFiles = false; };
+$('#file-input').onchange = (e) => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) addEntries(fs.map((f) => ({ file: f, name: f.name }))); };
 let dragDepth = 0;
 window.addEventListener('dragenter', (e) => { if (e.dataTransfer?.types?.includes('Files') && !document.querySelector('dialog[open]')) { dragDepth++; document.body.classList.add('dragover'); e.preventDefault(); } });
 window.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('dragover'); } });
@@ -6021,7 +6012,7 @@ window.addEventListener('drop', async (e) => {
     entries.push(handle && handle.kind === 'file' ? { handle, name } : { file, name });
   }
   if (!entries.length) { alert('Please drop a PDF or a picture (PNG, JPG).'); return; }
-  openFiles(entries);
+  addEntries(entries);
 });
 window.addEventListener('beforeunload', (e) => { if (anyUnsaved() && !S.restarting) { e.preventDefault(); e.returnValue = ''; leaveAsked = Date.now(); } });
 
@@ -12145,7 +12136,7 @@ function countLaunch(files) {
     if (all.length > 1 && one) {
       toast(`${BR} sent the same file ${all.length} times`, `${br} leaves out the others you selected`, 20000, true);
       const b = document.createElement('button'); b.id = 'toast-rest'; b.textContent = 'Open the others…'; b.title = 'Opens the same folder: Ctrl+A picks every PDF, Ctrl+click picks some';
-      b.onclick = () => { clearTimeout(toastTimer); $('#toast').classList.remove('on'); addDialog(); };
+      b.onclick = () => { clearTimeout(toastTimer); $('#toast').classList.remove('on'); openDialog(); };
       $('#toast').append(b);
     }
     else if (all.length > 1 && S.pdf) status(`${all.length} files from Windows, now in tabs`, 6000);
@@ -12375,7 +12366,7 @@ function closeDocument() {                    // the last tab was closed: back t
   status('Ready.');
 }
 $('#tabs').addEventListener('click', (e) => {
-  if (e.target.closest('#tab-add')) { addDialog(); return; }
+  if (e.target.closest('#tab-add')) { openDialog(); return; }
   if (e.target.closest('#tab-saveall')) { saveAll(); return; }
   const x = e.target.closest('[data-close]');
   if (x) { closeListFile(+x.dataset.close); return; }

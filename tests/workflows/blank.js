@@ -40,7 +40,7 @@ const fails = []; const check = (ok, what, d = '') => { console.log((ok ? '  ok 
   await p.setInputFiles('#file-input', SP + 'five.pdf'); await p.waitForFunction(() => QuickPDF.S.fileName === 'five.pdf'); await p.waitForTimeout(500);
   await paste([['four.png', '#fb8c00', 100, 100]]); await p.waitForFunction(() => QuickPDF.S.items.length === 1);
   await p.click('#b-file'); await p.click('#b-blank'); await p.waitForFunction(() => /^New document/.test(QuickPDF.S.fileName)); await p.waitForTimeout(400);
-  check(await p.evaluate(() => QuickPDF.S.list.length === 2 && !!QuickPDF.S.list[0].stash), 'with unsaved work open: a tab of its own, the work is kept');
+  check(await p.evaluate(() => QuickPDF.S.list.length === 3 && !!QuickPDF.S.list[1].stash), 'with unsaved work open: a tab of its own, the work is kept');
   check(!errs.length, 'no page errors', errs.join(' | ')); await b.close();
   console.log(fails.length ? 'FAILED: ' + fails.join('; ') : 'ALL PASSED'); process.exit(fails.length ? 1 : 0);
 })();
