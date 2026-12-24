@@ -1126,7 +1126,7 @@ body.shell #set-folders-sec { display: none; }                /* nothing to allo
 body.shell #set-splash { margin-top: 14px; } #set-splash .sf-row { display: flex; align-items: center; gap: 8px; padding: 3px 0; } #set-splash .sf-row span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #ttip b { display: flex; align-items: center; gap: 7px; font-size: 13.5px; font-weight: 650; color: #fff; }
 #ttip .ti { display: inline-flex; color: #8fb0f2; } #ttip .ti svg { width: 16px; height: 16px; }
-#ttip .d { color: #b9c1cd; }
+#ttip .d { color: #b9c1cd; white-space: pre-line; }
 #ttip .k { display: flex; align-items: center; justify-content: flex-end; gap: 3px; margin-top: 3px; color: #8a93a1; font-size: 11px; }
 #ttip .k em { font-style: normal; margin-right: 4px; }
 #ttip .k i { font-style: normal; margin: 0 3px; }
@@ -1236,7 +1236,7 @@ html.light #viewer, html.light #thumbs, html.light #bm-tree, html.light #notes-l
 </div>
 <div id="main">
   <div id="g-style" class="grp">
-    <span id="sty-grip" title="Move this bar: drag it out of the way. Double-click puts it back in the middle"><svg viewBox="0 0 10 16" width="10" height="16" fill="currentColor" aria-hidden="true"><circle cx="2.5" cy="3" r="1.25"/><circle cx="2.5" cy="8" r="1.25"/><circle cx="2.5" cy="13" r="1.25"/><circle cx="7.5" cy="3" r="1.25"/><circle cx="7.5" cy="8" r="1.25"/><circle cx="7.5" cy="13" r="1.25"/></svg></span>
+    <span id="sty-grip" title="Drag to move&#10;Double-click to reset position"><svg viewBox="0 0 10 16" width="10" height="16" fill="currentColor" aria-hidden="true"><circle cx="2.5" cy="3" r="1.25"/><circle cx="2.5" cy="8" r="1.25"/><circle cx="2.5" cy="13" r="1.25"/><circle cx="7.5" cy="3" r="1.25"/><circle cx="7.5" cy="8" r="1.25"/><circle cx="7.5" cy="13" r="1.25"/></svg></span>
     <button type="button" id="sw-cur" title="Colour: click for the standard colours and any other"><i></i><span class="caret">▾</span></button>
     <span id="sw-wrap"><span id="swatches"></span>
     <span id="sw-any">Any colour</span><input type="color" id="cur-color" title="Custom colour for the current tool"></span>

@@ -57,6 +57,7 @@ let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' :
       const drag = async (dx, dy) => { const g = await p.locator('#sty-grip').boundingBox(); await p.mouse.move(g.x + 9, g.y + 10); await p.mouse.down(); await p.mouse.move(g.x + 9 + dx, g.y + 10 + dy, { steps: 5 }); await p.mouse.up(); await p.waitForTimeout(150); };
       const box = await p.locator('.page').first().boundingBox(), vt = await p.evaluate(() => document.querySelector('#viewer').getBoundingClientRect().top);
       await p.evaluate(() => QuickPDF.setTool('text')); await p.waitForTimeout(150); await p.mouse.click(box.x + 120, vt + 330); await p.keyboard.type('Hello');
+      await p.hover('#sty-grip'); await p.waitForTimeout(250); check(await p.evaluate(() => { const d = document.querySelector('#ttip.on .d'); return d?.innerText === 'Drag to move\nDouble-click to reset position' && d.getBoundingClientRect().height < 45; }), `${w}: its hover card says both, a line each`);
       const a = await at(); await drag(-60, 200); const b1 = await at();
       check(Math.abs(b1.t - a.t - 200) < 3 && b1.l < a.l && b1.page === a.page, `${w}: its dots move it, the page stays`, JSON.stringify([a, b1]));
       await p.keyboard.type(' you'); check(await p.evaluate(() => QuickPDF.S.editor && /Hello you/.test(QuickPDF.S.editor.ta.value ?? QuickPDF.S.editor.ta.textContent)), `${w}: and typing carries on`); await p.keyboard.press('Escape');
