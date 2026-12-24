@@ -8510,7 +8510,7 @@ function openFind() {
 }
 function closeFind() {
   FIND.token++; FIND.searching = false;
-  $('#find').classList.remove('on');
+  $('#find').classList.remove('on'); $('#find-cols').classList.remove('open');
   clearFindMarks();
   viewer.focus({ preventScroll: true });
 }
@@ -8523,6 +8523,25 @@ $('#find-next').onclick = () => findStep(1);
 $('#find-prev').onclick = () => findStep(-1);
 $('#find-close').onclick = closeFind;
 $('#nav-find').onclick = openFind;
+// The colour of the matches: some pages have yellow rows, some are grey scans. Remembered
+const FINDCOL_KEY = 'quickpdf.findColour.v1', FIND_COLS = [['#ff8c00', 'Orange'], ['#facc15', 'Yellow'], ['#4ade80', 'Green'], ['#22d3ee', 'Blue'], ['#f472b6', 'Pink']];
+function findColour(c) {
+  if (!FIND_COLS.some(([x]) => x === c)) c = FIND_COLS[0][0];
+  document.documentElement.style.setProperty('--find', c);
+  for (const b of document.querySelectorAll('#find-cols button')) { b.classList.toggle('on', b.dataset.c === c); b.setAttribute('aria-pressed', b.dataset.c === c); }
+}
+$('#find-cols').innerHTML = FIND_COLS.map(([c, n]) => `<button type="button" data-c="${c}" style="background:${c}" title="${n}" aria-label="${n}"></button>`).join('');
+findColour(loadJson(FINDCOL_KEY, null));
+const findCols = (on) => {
+  const m = $('#find-cols'), b = $('#find-col');
+  m.classList.toggle('open', on);
+  if (on) m.style.left = clamp(b.offsetLeft + b.offsetWidth / 2 - m.offsetWidth / 2, 0, $('#find').clientWidth - m.offsetWidth) + 'px';
+};
+$('#find-col').onclick = () => findCols(!$('#find-cols').classList.contains('open'));
+$('#find-cols').onclick = (e) => { const b = e.target.closest('[data-c]'); if (b) { findColour(b.dataset.c); saveJson(FINDCOL_KEY, b.dataset.c); findCols(false); } };
+for (const id of ['#find-col', '#find-cols']) $(id).addEventListener('pointerdown', (e) => e.preventDefault());       // the search word keeps the cursor
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#find-cols, #find-col')) findCols(false); }, true);
+window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#find-cols').classList.contains('open')) { e.preventDefault(); e.stopImmediatePropagation(); findCols(false); } }, true);
 
 /* ============================== Forms: fill in the PDF's own fields ============================== */
 // pdf.js draws each field on the page picture with the answer typed here (its "annotation storage");
@@ -11925,7 +11944,7 @@ applyTheme();
 // user keeps; with a password its contents are AES-256 encrypted. Not in it: what belongs to this browser alone
 // (recent files, quick saving folders, drafts, window layout).
 const BACKUP_KEY = 'quickpdf.backup.v1', BACKUP_REMIND_KEY = 'quickpdf.backupRemind.v1', BACKUP_APP = 'pdFU backup', BACKUP_ROUNDS = 600000;
-const BACKUP_KEYS = [SIG_KEY, STAMPS_KEY, STAMP_CUR_KEY, STAMP_SIZE_KEY, STAMP_SCOPE_KEY, HF_KEY, HF_PRESETS_KEY, WM_KEY, TEXT_STYLE_KEY, RADIUS_KEY, MARK_SIZE_KEY, HLW_KEY,
+const BACKUP_KEYS = [SIG_KEY, STAMPS_KEY, STAMP_CUR_KEY, STAMP_SIZE_KEY, STAMP_SCOPE_KEY, HF_KEY, HF_PRESETS_KEY, WM_KEY, TEXT_STYLE_KEY, RADIUS_KEY, MARK_SIZE_KEY, HLW_KEY, FINDCOL_KEY,
   THEME_KEY, RECENT_PREF_KEY, KEEP_ON_LEAVE_KEY, FOLDERS_NEVER_KEY, REDACT_OCR_KEY, SCRIPTS_KEY, DATE_FMT_KEY, AUTHOR_KEY, AUTHOR_ASKED_KEY, PRINT_NOTES_KEY, BACKUP_REMIND_KEY];
 const BACKUP_PLAIN = new Set([STAMP_CUR_KEY, STAMP_SIZE_KEY, THEME_KEY]);       // kept as plain text, the rest as JSON
 const b64 = (u) => { let s = ''; for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode(...u.subarray(i, i + 8192)); return btoa(s); };
@@ -11986,7 +12005,7 @@ function backupApply(got) {
     throw e;
   }
   S.stamps = loadStamps(); loadSigs(); updateStampButton();
-  S.textStyle = loadTextStyle(); S.radius = loadJson(RADIUS_KEY, 0); S.hlWidth = loadJson(HLW_KEY, 12); S.markSize = { ...STAMP_SIZE, ...loadJson(MARK_SIZE_KEY, {}) };
+  S.textStyle = loadTextStyle(); S.radius = loadJson(RADIUS_KEY, 0); S.hlWidth = loadJson(HLW_KEY, 12); findColour(loadJson(FINDCOL_KEY, null)); S.markSize = { ...STAMP_SIZE, ...loadJson(MARK_SIZE_KEY, {}) };
   applyTheme(); updateStyleBar(); renderRecent();
 }
 const backupDay = (iso) => { const d = new Date(iso); return isNaN(d) ? 'an unknown day' : d.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }); };
