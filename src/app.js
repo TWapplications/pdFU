@@ -338,7 +338,7 @@ function toast(msg, sub = '', ms = 2200, warn = false) {   // short banner that 
   el.classList.toggle('warn', warn);
   el.innerHTML = icoTitle(msg) + (sub ? `<span class="sub">${esc(sub)}</span>` : '');
   const bar = $('#g-style').getBoundingClientRect();
-  el.style.top = (bar.height ? bar.bottom + 10 : $('#main').getBoundingClientRect().top + 14) + 'px';   // just under the toolbar, or the style bar
+  el.style.top = (bar.height && !STYBAR.at ? bar.bottom + 10 : $('#main').getBoundingClientRect().top + 14) + 'px';   // just under the toolbar, or the style bar
   el.classList.add('on');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.remove('on'), ms);
@@ -2915,6 +2915,7 @@ function radiusPreview() {
   pop.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><rect width="${W}" height="${H}" fill="#fff"/><rect class="rp" x="${(W - bw * k) / 2}" y="${(H - bh * k) / 2}" width="${bw * k}" height="${bh * k}" rx="${r * k}" fill="none" stroke="${esc(box?.color || S.colors.rect)}" stroke-width="${sw}"${dash ? ` stroke-dasharray="${dash === 'dot' ? `${sw} ${sw * 1.6}` : `${sw * 3.5} ${sw * 2}`}"` : ''}/></svg>${want >= most ? `As round as this ${box ? 'box' : 'preview size'} goes` : want ? `Radius ${+want.toFixed(1)}` : 'Square corners'}`;
   const at = inp.getBoundingClientRect();
   pop.style.left = clamp(at.left + at.width / 2 - 84, 6, innerWidth - 174) + 'px'; pop.style.top = at.bottom + 9 + 'px';
+  if (at.bottom + 15 + pop.offsetHeight > innerHeight) pop.style.top = at.top - 9 - pop.offsetHeight + 'px';     // the bar was moved low down
   pop.classList.add('on');
   clearTimeout(radTimer); radTimer = setTimeout(hideRadius, 2000);
 }
@@ -3011,17 +3012,47 @@ function markSwatch(c) {             // ring around the colour the current tool 
   document.querySelectorAll('#swatches .swatch').forEach((b) => b.classList.toggle('on', b.dataset.c.toLowerCase() === c));
   const chip = $('#sw-cur i'); if (chip) chip.style.background = c || $('#cur-color').value;   // the colour button of a narrow window
 }
+// The dots at its left end move it out of the way, wherever you like over the page; a double-click puts it back.
+// Remembered on this computer
+const STYBAR = { KEY: 'quickpdf.styleBar.v1', at: loadJson('quickpdf.styleBar.v1', null) };
+if (!Number.isFinite(STYBAR.at?.x) || !Number.isFinite(STYBAR.at?.y)) STYBAR.at = null;
+{ const grip = $('#sty-grip'), g = $('#g-style'); let d = null;
+  grip.addEventListener('pointerdown', (e) => {
+    e.preventDefault();                            // (keeps typing in the text box)
+    if (e.button) return;
+    d = { x: e.clientX, y: e.clientY, l: g.offsetLeft, t: g.offsetTop, moved: false };
+    grip.setPointerCapture(e.pointerId);
+  });
+  grip.addEventListener('pointermove', (e) => {
+    if (!d || (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 4)) return;
+    d.moved = true; g.classList.add('moving'); closeSwatches();
+    g.style.left = clamp(d.l + e.clientX - d.x, 4, Math.max(4, viewer.clientWidth - g.offsetWidth - 4)) + 'px';
+    g.style.top = clamp(d.t + e.clientY - d.y, 4, Math.max(4, viewer.clientHeight - g.offsetHeight - 4)) + 'px';
+  });
+  const drop = () => {
+    if (d?.moved) { STYBAR.at = { x: g.offsetLeft - (viewer.clientWidth - g.offsetWidth) / 2, y: g.offsetTop }; saveJson(STYBAR.KEY, STYBAR.at); }
+    d = null; g.classList.remove('moving'); fitStyle();
+  };
+  grip.addEventListener('pointerup', drop); grip.addEventListener('pointercancel', drop);
+  grip.addEventListener('dblclick', () => { STYBAR.at = null; localStorage.removeItem(STYBAR.KEY); fitStyle(); });
+}
 // The style bar floats over the top of the page, centred over it and clear of the search box and the
 // magnifier's pill. Too narrow for one line: its swatches fold into one colour button
 function fitStyle() {
   const g = $('#g-style'), shown = () => g.offsetWidth > 0;
   g.classList.remove('swfold'); closeSwatches();
-  styleRoom(shown());
+  const put = STYBAR.at;                         // where it was dragged to: from the middle, and from the top
+  styleRoom(shown() && (!put || put.y < STYLE_ROOM));
   if (!shown()) return;
   const room = viewer.clientWidth - 16;
   g.style.setProperty('--room', room + 'px');
   if (g.scrollWidth > g.clientWidth + 1) g.classList.add('swfold');
   const v = viewer.getBoundingClientRect(), w = g.offsetWidth;
+  if (put) {                                     // never off the edge, however small the window gets
+    g.style.left = Math.round(clamp((viewer.clientWidth - w) / 2 + put.x, 4, Math.max(4, viewer.clientWidth - w - 4))) + 'px';
+    g.style.top = Math.round(clamp(put.y, 4, Math.max(4, viewer.clientHeight - g.offsetHeight - 4))) + 'px';
+    return;
+  }
   let right = 8 + room, top = 8;
   for (const o of [$('#find'), $('#loupebar')]) {
     if (!o.offsetWidth) continue;
@@ -3053,8 +3084,8 @@ $('#sw-cur').onclick = () => {
   const w = $('#sw-wrap');
   if (w.classList.contains('open')) { closeSwatches(); return; }
   const r = $('#sw-cur').getBoundingClientRect();
-  w.style.left = Math.max(6, Math.min(r.left, innerWidth - 170)) + 'px'; w.style.top = r.bottom + 6 + 'px';
-  w.classList.add('open');
+  w.style.left = Math.max(6, Math.min(r.left, innerWidth - 170)) + 'px'; w.classList.add('open');
+  w.style.top = (r.bottom + 6 + w.offsetHeight > innerHeight - 6 ? r.top - 6 - w.offsetHeight : r.bottom + 6) + 'px';
 };
 document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#sw-wrap, #sw-cur')) closeSwatches(); }, true);
 function applyStyleToSelection() {

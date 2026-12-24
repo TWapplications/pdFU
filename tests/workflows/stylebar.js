@@ -52,6 +52,29 @@ let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' :
       check(!off.on && picked.on && still.on && !gone.on && picked.top === off.top, `${w}: picking a box brings Style back, letting go hides it`, JSON.stringify([off.on, picked.on, still.on, gone.on]));
       check(/^#4[0-9a-f]a/i.test(col) || col === '#43a047', `${w}: and its colour can be changed`, col);
     }
+    if (w === 1440 || w === 740) {                       // moved by its dots
+      const at = () => p.evaluate(() => { const g = document.querySelector('#g-style').getBoundingClientRect(), v = document.querySelector('#viewer').getBoundingClientRect(); return { l: Math.round(g.left - v.left), t: Math.round(g.top - v.top), in: g.left >= v.left && g.right <= innerWidth && g.top >= v.top && g.bottom <= v.bottom, page: document.querySelector('.page').getBoundingClientRect().top }; });
+      const drag = async (dx, dy) => { const g = await p.locator('#sty-grip').boundingBox(); await p.mouse.move(g.x + 9, g.y + 10); await p.mouse.down(); await p.mouse.move(g.x + 9 + dx, g.y + 10 + dy, { steps: 5 }); await p.mouse.up(); await p.waitForTimeout(150); };
+      const box = await p.locator('.page').first().boundingBox(), vt = await p.evaluate(() => document.querySelector('#viewer').getBoundingClientRect().top);
+      await p.evaluate(() => QuickPDF.setTool('text')); await p.waitForTimeout(150); await p.mouse.click(box.x + 120, vt + 330); await p.keyboard.type('Hello');
+      const a = await at(); await drag(-60, 200); const b1 = await at();
+      check(Math.abs(b1.t - a.t - 200) < 3 && b1.l < a.l && b1.page === a.page, `${w}: its dots move it, the page stays`, JSON.stringify([a, b1]));
+      await p.keyboard.type(' you'); check(await p.evaluate(() => QuickPDF.S.editor && /Hello you/.test(QuickPDF.S.editor.ta.value ?? QuickPDF.S.editor.ta.textContent)), `${w}: and typing carries on`); await p.keyboard.press('Escape');
+      await p.evaluate(() => QuickPDF.setTool('hand')); await p.evaluate(() => QuickPDF.setTool('rect')); await p.waitForTimeout(150); const c1 = await at(); check(c1.t === b1.t && c1.page === a.page, `${w}: it stays there with another tool`, JSON.stringify([b1, c1]));
+      await drag(3000, 3000); check((await at()).in, `${w}: never off the edge`);
+      if (await p.isVisible('#sw-cur')) { await p.click('#sw-cur'); check(await p.evaluate(() => document.querySelector('#sw-wrap').getBoundingClientRect().bottom <= innerHeight), `${w}: its colours open upwards there`); await p.click('#sw-cur'); }
+      const far = await at();
+      for (const [W, H] of [[w - 60, 480], [420, 320], [w, 280], [420, 700]]) {      // from the corner to a tiny window
+        await p.setViewportSize({ width: W, height: H }); await p.waitForTimeout(300);
+        const s = await at(), grip = await p.evaluate(() => { const r = document.querySelector('#sty-grip').getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('#sty-grip') !== null; });
+        check(s.in && grip, `${w}: the window shrinks to ${W} by ${H}: all of it still in view, and it can be taken hold of`, JSON.stringify(s));
+      }
+      await p.setViewportSize({ width: w, height: 700 }); await p.waitForTimeout(300); const back = await at();
+      check(Math.abs(back.l - far.l) < 3 && Math.abs(back.t - far.t) < 3, `${w}: big again: back in your spot`, JSON.stringify([far, back]));
+      { const q = await c.newPage(); await q.goto(URL); await q.waitForFunction(() => window.QuickPDF); await q.setInputFiles('#file-input', F); await q.waitForSelector('.page canvas'); await q.evaluate(() => QuickPDF.setTool('rect')); await q.waitForTimeout(300);
+        const l = await q.evaluate(() => { const g = document.querySelector('#g-style'); return [g.offsetLeft, g.offsetTop]; }); await q.close(); check(Math.abs(l[0] - far.l) < 3 && Math.abs(l[1] - far.t) < 3, `${w}: opened again: still in that spot`, JSON.stringify([far, l])); }
+      await p.dblclick('#sty-grip'); await p.waitForTimeout(200); const d = await look(); check(d.mid && (await at()).t === 8 && await p.evaluate(() => !localStorage.getItem('quickpdf.styleBar.v1')), `${w}: a double-click puts it back in the middle`, JSON.stringify(d));
+    }
     await p.evaluate(() => QuickPDF.setTool('select')); await p.waitForTimeout(150);
     const row = () => p.evaluate(() => { const l = document.querySelector('#tablist'), g = [...document.querySelectorAll('.tab-go')]; return { x: Math.round(l.scrollLeft), end: l.scrollLeft + l.clientWidth >= l.scrollWidth - 1, shown: g.every((b) => b.offsetWidth > 0), off: g.map((b) => b.disabled).join(), fade: l.className }; });
     const slid = async () => { for (let x = -1, same = 0, i = 0; same < 3 && i < 40; i++) { await p.waitForTimeout(80); const n = await p.$eval('#tablist', (e) => e.scrollLeft); same = n === x ? same + 1 : 0; x = n; } };   // the slide has finished
