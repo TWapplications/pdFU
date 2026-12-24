@@ -779,7 +779,8 @@ function stampPart(p, page = 0, v = {}) {
   if (p.k === 'pages') return String(S.pages.length || 1);
   return p.k === 'line' ? '_'.repeat(12) : p.k === 'box' ? BOX : '';
 }
-const stampRowText = (row, lower, page, v) => row.p.map((p) => { const t = typeof p === 'string' ? p : stampPart(p, page, v); return lower || row.lc || p.k === 'date' || p.as ? t : t.toUpperCase(); }).join('').replace(/\s+(\uE000)?/g, (m, box) => (box ? ' '.repeat(clamp(m.length - 1, 1, 3)) + box : ' ')).trim();      // (room typed before a tick box stays)
+// (a question not answered yet: a blank after the line's own words, "PO ____"; alone on its line, what it asks)
+const stampRowText = (row, lower, page, v) => row.p.map((p) => { const t = typeof p === 'string' ? p : p.k === 'ask' && !v?.ans && row.p.some((x) => /[\p{L}\p{N}]/u.test(typeof x === 'string' ? x : x.k === 't' ? x.t : '')) ? '____' : stampPart(p, page, v); return lower || row.lc || p.k === 'date' || p.as ? t : t.toUpperCase(); }).join('').replace(/\s+(\uE000)?/g, (m, box) => (box ? ' '.repeat(clamp(m.length - 1, 1, 3)) + box : ' ')).trim();      // (room typed before a tick box stays)
 // A design's lines, also for the ones made before stamps had any number of them
 function stampRows(d) {
   if (d.rows) return structuredClone(d.rows);
@@ -902,7 +903,8 @@ function stampDialog(it, isNew) {
   const asks = (i) => !!it.tpl?.[i]?.p.some((p) => p.k === 'ask');      // a line with a question in it is changed by its answer
   $('#st-ask').innerHTML = stampAskFields(it, isNew); dlg.classList.toggle('asks', stampAsks(it).length > 0); $('#st-label').parentElement.classList.toggle('gone', asks(0));
   dlg.classList.toggle('lower', !!it.lower);
-  $('#st-more').innerHTML = [...(it.lines || []).slice(1).map((t, i) => [`Line ${i + 2}`, t, 'line', i + 1]).filter((l) => !asks(l[3])), ...['arcT', 'arcB'].filter((k) => it[k]).map((k) => [k === 'arcT' ? 'Round the top' : 'Round the bottom', it[k], k, ''])]
+  const gaps = !!it.tpl?.some((r, i) => asks(i));      // lines changed by an answer are not listed, so the others have no number: it would skip
+  $('#st-more').innerHTML = [...(it.lines || []).slice(1).map((t, i) => [gaps ? (asks(0) ? 'Wording' : 'More wording') : `Line ${i + 2}`, t, 'line', i + 1]).filter((l) => !asks(l[3])), ...['arcT', 'arcB'].filter((k) => it[k]).map((k) => [k === 'arcT' ? 'Round the top' : 'Round the bottom', it[k], k, ''])]
     .map(([n, t, k, i]) => `<label class="st-lbl"><span>${n}</span><input data-k="${k}" data-i="${i}" maxlength="80" autocomplete="off" spellcheck="false" value="${esc(stampShown(t))}"></label>`).join('');
   dlg.classList.toggle('pic', !!it.pic);
   stampDialog.size = null;                          // a size button only changes the size when clicked
