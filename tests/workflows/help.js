@@ -19,6 +19,9 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
   check(!(await f.evaluate((d) => d.open)), 'Features start folded');
   await f.locator('summary').click(); await p.waitForTimeout(150);
   check(await f.evaluate((d) => d.open) && (await f.textContent()).includes('side by side'), 'a click opens one');
+  // the collage under the tabs: down to the bottom, About on top of it, no scrolling because of it, hidden in a low window
+  for (const [h, there] of [[760, true], [560, true], [440, false]]) { await p.setViewportSize({ width: 1280, height: h }); await p.waitForTimeout(100); const o = await p.evaluate(() => { const n = document.querySelector('#help .set-nav'), a = document.querySelector('#hp-art'), r = a.getBoundingClientRect(), tabs = [...n.querySelectorAll('.set-tab')], ab = tabs.at(-1).getBoundingClientRect(); return { there: getComputedStyle(a).visibility === 'visible', ok: [n.scrollHeight <= n.clientHeight, Math.abs(r.bottom - n.getBoundingClientRect().bottom) < 4, r.top >= tabs.at(-2).getBoundingClientRect().bottom, ab.width < 120, tabs.at(-1).contains(document.elementFromPoint(ab.left + ab.width / 2, ab.top + ab.height / 2))].join() }; }); check(o.there === there && o.ok === 'true,true,true,true,true', `the collage, window ${h} high`, JSON.stringify(o)); }
+  await p.setViewportSize({ width: 1280, height: 760 });
   // search across all three
   await p.fill('#help-q', 'redact'); await p.waitForTimeout(200);
   const vis = await p.evaluate(() => [...document.querySelectorAll('#help .h-item')].filter((e) => e.offsetParent).map((e) => e.className.split(' ')[0]));
