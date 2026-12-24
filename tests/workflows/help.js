@@ -39,6 +39,9 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
   check(await p.evaluate(() => document.querySelector('#help').open), 'the ? key opens it');
   await p.keyboard.press('Escape'); await p.waitForTimeout(150);
   check(!(await p.evaluate(() => document.querySelector('#help').open)), 'Esc closes it');
+  // Settings has one too
+  await p.evaluate(() => { document.querySelectorAll('dialog[open]').forEach((d) => d.close()); openSettings(); }); await p.waitForTimeout(100);
+  check(await p.evaluate(() => { const n = document.querySelector('#dlg-settings .set-nav'), r = document.querySelector('#st-art').getBoundingClientRect(), tabs = [...n.querySelectorAll('.set-tab')], ab = tabs.at(-1).getBoundingClientRect(); return n.scrollHeight <= n.clientHeight && Math.abs(r.bottom - n.getBoundingClientRect().bottom) < 4 && r.top >= tabs.at(-2).getBoundingClientRect().bottom && tabs.at(-1).contains(document.elementFromPoint(ab.left + ab.width / 2, ab.top + ab.height / 2)); }), 'the collage in Settings');
   check(!errs.length, 'no page errors', errs.join(' | '));
   await b.close();
   console.log(fails.length ? 'FAILED: ' + fails.join('; ') : 'ALL PASSED');
