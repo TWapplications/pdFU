@@ -13763,6 +13763,13 @@ function markListSaved() {                  // called after a save: tick it off,
 }
 
 function showSplash() { if (!S.pdf && !S.launching) { $('#empty').classList.add('show'); renderRecent(); } }
+// The start screen's drawing: the desk needs a wide window, the page looking over the card needs room above it
+function startRoom() {
+  const e = $('#empty'), c = $('#empty .card'); if (!e.clientWidth) return;
+  e.classList.toggle('nodesk', e.clientWidth < 960 || e.clientHeight < 400);
+  e.classList.toggle('nopeek', (e.clientHeight - c.offsetHeight) / 2 < 88);
+}
+{ const o = new ResizeObserver(startRoom); o.observe($('#empty')); o.observe($('#empty .card')); }
 function hideSplash() { $('#empty').classList.remove('show'); }
 
 (async function start() {
