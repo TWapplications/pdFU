@@ -12149,11 +12149,11 @@ const showIcon = (t) => $(t.at)?.querySelector('.ico svg, :scope > svg')?.outerH
 { const card = document.createElement('div'); card.id = 'bcard'; card.setAttribute('role', 'tooltip'); $('#help').append(card);
   const words = Object.fromEntries([...document.querySelectorAll('#help .bw')].map((b) => [b.dataset.show, b.textContent]));
   const name = (k) => SHOW[k].name || words[k] || $(SHOW[k].at)?.textContent.trim() || '';
-  const chip = (k, it) => `<span class="chip${it ? ' it' : ''}">${showIcon(SHOW[k])}<span>${esc(name(k).replace(/^⚙ /, ''))}</span></span>`;
+  const chip = (k, it, n) => `<span class="chip${it ? ' it' : ''}">${n ? `<i>${n}</i>` : ''}${showIcon(SHOW[k])}<span>${esc(name(k).replace(/^⚙ /, ''))}</span></span>`;
   const hide = () => card.classList.remove('on');
   const hover = (b) => {
     const t = SHOW[b.dataset.show], up = t.in, tab = t.pane && !/set-tab/.test(t.at) ? (t.pane === 'saving' ? 'setsaving' : 'setbackup') : '';
-    card.innerHTML = `<div class="pic">${up ? chip(up) + '<span>→</span>' : ''}${tab ? chip(tab) + '<span>→</span>' : ''}${chip(b.dataset.show, true)}</div><div class="tx">${esc(up ? (SHOW_MENUS[up] ? `In the menu under ${name(up).replace(' ▾', '')}` : `Inside ${name(up).replace('⚙ ', '')}`) + `. ${SHOW[up].where}` : t.where)}<em>Click to show me where</em></div>`;
+    card.innerHTML = `<div class="pic">${up ? chip(up, false, 1) + '<span>→</span>' : ''}${tab ? chip(tab, false, 2) + '<span>→</span>' : ''}${chip(b.dataset.show, true, up ? (tab ? 3 : 2) : 0)}</div><div class="tx">${esc(up ? (SHOW_MENUS[up] ? `In the menu under ${name(up).replace(' ▾', '')}` : `Inside ${name(up).replace('⚙ ', '')}`) + `. ${SHOW[up].where}` : t.where)}<em>Click to show me where</em></div>`;
     card.classList.add('on');
     const r = b.getClientRects()[0], w = card.offsetWidth, h = card.offsetHeight;
     card.style.left = clamp(r.left - 14, 8, innerWidth - w - 8) + 'px'; card.style.top = (r.bottom + 9 + h < innerHeight - 6 ? r.bottom + 9 : r.top - 9 - h) + 'px';
@@ -12186,56 +12186,88 @@ async function helpTrip(b, name) {
     await fly(false);
     if (!dlg.open) return;                         // Esc on the way
     dlg.close();
-    const pane = $('#dlg-settings .set-tab.on')?.dataset.pane, stay = await showMe(k, name);
-    if (stay || document.querySelector('dialog[open]:not(#dlg-settings)') || helpAway !== trip) return;
-    if (t.pane) { $('#dlg-settings').close(); if (pane) showSetPane(pane); }
+    const pane = $('#dlg-settings .set-tab.on')?.dataset.pane, tool = S.tool, view = [viewer.scrollTop, viewer.scrollLeft], opened = { org: !ORG.on, form: !FORM.on };
+    const how = await showMe(k, name);
+    if (how === 'stay' || helpAway !== trip) return;
+    if (t.pane) { if ($('#dlg-settings').open) $('#dlg-settings').close(); if (pane) showSetPane(pane); }
     for (const [, , shut] of Object.values(SHOW_MENUS)) shut();
+    if (opened.org && ORG.on) { closeOrganizer(); status(''); }         // nothing was touched in there: a click or key would have meant staying
+    if (opened.form && FORM.on) { cancelFormMode(); status(''); if (S.tool !== tool) setTool(tool); }
+    [viewer.scrollTop, viewer.scrollLeft] = view;
+    if (how === 'esc' || document.querySelector('dialog[open]')) return;
     dlg.showModal(); main.scrollTop = at; b.focus({ preventScroll: true });
     await fly(true);
   } finally { helpAway = null; }
 }
 let showOff = () => {};
-async function showMe(k, name) {               // → true when you did something meanwhile
+// The way to a button, one step after another: { el() → what to ring, open() → what clicking it would bring up }
+function showSteps(k) {
+  const t = SHOW[k], top = (key, open) => {
+    const b = $(SHOW[key].at); if (b?.getClientRects().length) return [{ el: () => b, open }];
+    const fold = () => $(`#more-menu [data-fold=${b?.id}]`);        // no room for it on the bar: it is in More ▾
+    return [{ el: () => $('#b-more'), open: () => { if (!$('#more-menu').classList.contains('open')) toggleMoreMenu(); } }, { el: fold, open: async () => { closeMoreMenu(); await open?.(); } }];
+  }, last = { el: () => $(t.at) };
+  if (!t.in) return top(k);
+  if (t.pane) {
+    const tab = () => $(`#dlg-settings .set-tab[data-pane=${t.pane}]`), way = [...top('settings', openSettings), { el: tab, open: () => tab().click() }];
+    return /set-tab/.test(t.at) ? way : [...way, last];
+  }
+  if (SHOW_MENUS[t.in]) { const [m, open] = SHOW_MENUS[t.in]; return [...top(t.in, () => { if (!$(m).classList.contains('open')) open(); }), last]; }
+  if (t.in === 'pages' ? ORG.on && !CROP.on : FORM.on) return [last];
+  return [...top(t.in, t.in === 'pages' ? openOrganizer : () => enterFormMode()), last];
+}
+async function showMe(k, name) {               // → 'stay' when you did something meanwhile, 'esc', or '' when it is over
   showOff();
-  const t = SHOW[k], shown = (el) => (el && el.getClientRects().length ? el : null), label = name(k).replace(' ▾', '');
-  let el = null, note = '';
-  // where it can be seen: on the bar, or in More ▾ when the window is too narrow for it
-  const top = async (key) => {
-    const b = $(SHOW[key].at); if (shown(b)) return b;
-    if ($('#b-more').disabled) return $('#b-more');
-    if (!$('#more-menu').classList.contains('open')) toggleMoreMenu();
-    return shown($(`#more-menu [data-fold=${b?.id}]`)) || $('#b-more');
-  };
+  const t = SHOW[k], shown = (el) => (el?.getClientRects().length ? el : null), label = name(k).replace(' ▾', '');
+  let steps = showSteps(k), note = '';
+  const only = (text) => { steps = steps.slice(0, 1); note = text; };
   if (t.pdf && !S.pdf) {
-    const up = t.in || k, b = $(SHOW[up].at);
-    el = shown(b) || $('#b-more'); note = k === 'password' ? 'Open a PDF first: Add password is then at the bottom here.' : t.in ? `Open a PDF first. You'll find ${label} in here.` : 'Open a PDF first, then this works.';
-    if (k === 'password') el = $('#statusbar');
-  } else if (t.pane) {
-    await openSettings(); $(`#dlg-settings .set-tab[data-pane=${t.pane}]`).click(); await sleep(60);
-    el = shown($(t.at)); el?.scrollIntoView({ block: 'nearest' });
-  } else if (SHOW_MENUS[t.in]) {
-    const [m, open] = SHOW_MENUS[t.in]; if (!$(m).classList.contains('open')) open();
-    el = shown($(t.at));
-  } else if (t.in) {                              // in the Pages view, or the form maker: only there while that is open
-    el = (t.in === 'pages' ? ORG.on && !CROP.on : FORM.on) ? shown($(t.at)) : null;
-    if (!el) { el = await top(t.in); note = `Click ${name(t.in)} first, then you'll see ${label}`; }
-  } else el = await top(k);
-  if (!el) return false;
-  const ring = document.createElement('div'), host = el.closest('dialog[open]') || document.body; ring.id = 'showring'; host.append(ring);
-  let tip = null; if (note) { tip = document.createElement('div'); tip.id = 'shownote'; tip.textContent = note; tip.setAttribute('role', 'status'); host.append(tip); }
+    only(k === 'password' ? 'Open a PDF first: Add password is then at the bottom here.' : t.in ? `Open a PDF first. You'll find ${label} in here.` : 'Open a PDF first, then this works.');
+    if (k === 'password') steps = [{ el: () => $('#statusbar') }];
+  } else if (steps.length > 1 && (t.in === 'pages' || t.in === 'form')) {
+    if (ORG.on || FORM.on) only(`Finish what you have open first (Done or Cancel), then click ${name(t.in)}`);
+    else if (t.in === 'form' && (Object.keys(S.formVals).length || S.signed || S.lock)) only(`Click ${name(t.in)} first, then you'll see ${label}`);      // opening it would touch your answers, or raise a warning
+  }
+  const rings = [], many = steps.length > 1; let tip = null, how = null, onto = null, wake = () => {};
   const place = () => {
-    const r = el.getBoundingClientRect(); if (!r.width) { clearInterval(look); ring.remove(); tip?.remove(); setTimeout(() => showOff(), 250); return; }     // (its menu closed; a key may have done that)
-    const p = el.id === 'statusbar' ? 0 : 4; Object.assign(ring.style, { left: r.left - p + 'px', top: r.top - p + 'px', width: r.width + 2 * p + 'px', height: r.height + 2 * p + 'px' });
-    if (tip) { const below = r.bottom + 14 + tip.offsetHeight < innerHeight; tip.style.left = clamp(r.left + Math.min(r.width, 200) / 2 - tip.offsetWidth / 2, 8, innerWidth - tip.offsetWidth - 8) + 'px'; tip.style.top = (below ? r.bottom + 14 : r.top - 14 - tip.offsetHeight) + 'px'; }
+    for (const { el, ring } of rings) {
+      const r = shown(el)?.getBoundingClientRect(), p = el.id === 'statusbar' ? 0 : 4, d = document.querySelector('dialog[open]');
+      ring.hidden = !r || (d && !d.contains(el)); if (!r) continue;
+      Object.assign(ring.style, { left: r.left - p + 'px', top: r.top - p + 'px', width: r.width + 2 * p + 'px', height: r.height + 2 * p + 'px' });
+      if (tip) { const below = r.bottom + 14 + tip.offsetHeight < innerHeight; tip.style.left = clamp(r.left + Math.min(r.width, 200) / 2 - tip.offsetWidth / 2, 8, innerWidth - tip.offsetWidth - 8) + 'px'; tip.style.top = (below ? r.bottom + 14 : r.top - 14 - tip.offsetHeight) + 'px'; }
+    }
   };
-  let end, look = 0; const over = new Promise((r) => { end = r; }), used = () => showOff(true), up = (e) => { if (e.key === 'Escape') used(); };
-  const t0 = performance.now(), long = note ? 4500 : 2600;
-  const done = setInterval(() => { if (performance.now() - t0 > long && !el.matches(':hover')) showOff(); }, 100);          // (not while the mouse is on it: you may be about to click)
-  showOff = (stay = false) => { showOff = () => {}; clearInterval(done); clearInterval(look); ring.remove(); tip?.remove(); for (const ev of ['pointerdown', 'keydown', 'wheel']) removeEventListener(ev, used, true); removeEventListener('keyup', up, true); end(stay); };
-  for (const ev of ['pointerdown', 'keydown', 'wheel']) addEventListener(ev, used, true);
-  addEventListener('keyup', up, true);
-  look = setInterval(place, 200); place();
-  return over;
+  const used = (e) => {                          // clicking the step that glows goes on to the next; anything else means you want to stay
+    if (e.type === 'keyup' && e.key !== 'Escape') return;
+    if (e.type === 'pointerdown' && onto?.contains(e.target)) { onto.next = true; wake(); return; }
+    how ??= e.key === 'Escape' ? 'esc' : 'stay'; wake();
+  };
+  const EVS = ['pointerdown', 'keydown', 'keyup', 'wheel'], look = setInterval(place, 120);
+  showOff = () => { showOff = () => {}; how ??= 'stay'; wake(); };
+  for (const ev of EVS) addEventListener(ev, used, true);
+  let self = false;                              // you clicked your way there: Help stays away
+  try {
+    for (let i = 0; i < steps.length && !how; i++) {
+      const st = steps[i], end = i === steps.length - 1; let el = null;
+      for (let n = 0; n < 40 && !(el = shown(st.el())) && !how; n++) await sleep(50);
+      if (!el || how) break;
+      el.scrollIntoView({ block: 'nearest' });
+      const ring = document.createElement('div'), host = el.closest('dialog[open]') || document.body; ring.className = 'showring' + (end ? ' last' : ''); if (many) ring.innerHTML = `<b>${i + 1}</b>`;
+      rings.at(-1)?.ring.classList.add('past'); host.append(ring); rings.push({ el, ring });
+      if (note) { tip = document.createElement('div'); tip.id = 'shownote'; tip.textContent = note; tip.setAttribute('role', 'status'); host.append(tip); }
+      place();
+      onto = end ? null : el; el.next = false;
+      const t0 = performance.now(), long = end ? (note ? 4500 : 2600) : 1150;
+      while (!how && !el.next && (performance.now() - t0 < long || (end && el.matches(':hover')))) {       // (the mouse on it: you may be about to click)
+        await new Promise((r) => { wake = r; setTimeout(r, 100); });
+        if (end && !shown(el)) { await sleep(250); break; }           // its menu closed; a key may have done that
+      }
+      onto = null;
+      if (el.next) { self = true; await sleep(60); await new Promise((r) => { const up = () => { removeEventListener('pointerup', up, true); setTimeout(r, 80); }; addEventListener('pointerup', up, true); setTimeout(up, 700); }); }
+      else if (!end && !how) await st.open();
+    }
+  } finally { showOff = () => {}; clearInterval(look); for (const r of rings) r.ring.remove(); tip?.remove(); for (const ev of EVS) removeEventListener(ev, used, true); }
+  return how || (self ? 'stay' : '');
 }
 
 

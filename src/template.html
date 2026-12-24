@@ -978,9 +978,13 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 #bcard .chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; border-radius: 8px; background: var(--tbar); font-size: 13px; box-shadow: 0 0 0 1px var(--tln); } #bcard .chip.it { box-shadow: 0 0 0 2px var(--tacc), 0 1px 4px #0002; } #bcard .chip svg { width: 16px; height: 16px; flex: none; }
 #bcard .tx { padding: 9px 13px 10px; } #bcard em { display: block; font-style: normal; font-weight: 600; font-size: 12px; color: var(--tacc); margin-top: 5px; }
 /* … and the real button, ringed for a few seconds */
-#showring { position: fixed; z-index: 210; box-sizing: border-box; border: 2.5px solid var(--tacc); border-radius: 11px; pointer-events: none; animation: showring 1.1s ease-in-out infinite alternate; }
+.showring { position: fixed; z-index: 210; box-sizing: border-box; border: 2.5px solid var(--tacc); border-radius: 11px; pointer-events: none; animation: showring 1.1s ease-in-out infinite alternate; }
 @keyframes showring { from { box-shadow: 0 0 0 2px color-mix(in srgb, var(--tacc) 20%, transparent), 0 0 10px 1px color-mix(in srgb, var(--tacc) 30%, transparent); } to { box-shadow: 0 0 0 6px color-mix(in srgb, var(--tacc) 30%, transparent), 0 0 24px 8px color-mix(in srgb, var(--tacc) 50%, transparent); } }
-@media (prefers-reduced-motion: reduce) { #showring { animation: none; box-shadow: 0 0 0 5px color-mix(in srgb, var(--tacc) 30%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .showring { animation: none; box-shadow: 0 0 0 5px color-mix(in srgb, var(--tacc) 30%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .showring { animation: none; } }
+.showring[hidden] { display: none; } .showring.past { animation: none; border-color: color-mix(in srgb, var(--tacc) 65%, transparent); }
+.showring > b { position: absolute; left: -11px; top: -11px; width: 22px; height: 22px; box-sizing: border-box; display: grid; place-items: center; border-radius: 50%; border: 2px solid #fff; background: #2563eb; color: #fff; font-size: 12px; line-height: 1; font-weight: 700; box-shadow: 0 1px 5px #0005; }
+#bcard .chip i { display: grid; place-items: center; width: 17px; height: 17px; margin-left: -3px; border-radius: 50%; background: #2563eb; color: #fff; font-style: normal; font-size: 11px; font-weight: 700; }
 #shownote { position: fixed; z-index: 210; max-width: min(300px, calc(100vw - 16px)); box-sizing: border-box; padding: 9px 13px; border-radius: 11px; background: #2563eb; color: #fff !important; font-size: 13px; line-height: 1.4; box-shadow: 0 6px 20px #0004; pointer-events: none; }
 #help .h-how li + li { margin-top: 4px; }
 #help .h-intro { margin: -6px 0 14px; color: #666; font-size: 13px; }
