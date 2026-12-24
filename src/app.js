@@ -3677,7 +3677,7 @@ function libPicture(i, j) {
   for (const row of d.rows) row.p = row.p.map((p) => (p.k === 'ask' ? LIB_SAMPLE[p.q] || p.q : p.k === 'name' ? noteAuthor() || 'Your name' : p));
   return stampPreviewSvg(d, 224, n > 3 || ['round', 'seal'].includes(d.shape) ? 128 : n > 1 ? 96 : 42);
 }
-// The faded collage in the room below the last cards: hand stamps, old and new, and the prints they made
+// The faded collage along the bottom, behind the cards: hand stamps, old and new, and the prints they made
 const LIB_TOOLS = [      // [width, height, drawing]; f: the body, d: the darker parts
   [120, 150, '<path class="f" d="M60 8c17 0 26 11 26 24 0 12-8 18-12 26-3 7-3 14 1 22 3 6 9 9 9 16H36c0-7 6-10 9-16 4-8 4-15 1-22-4-8-12-14-12-26C34 19 43 8 60 8z"/><path class="f" d="M12 96h96v26H12z"/><path class="d" d="M12 122h96v9H12z"/><path d="M45 60h30M43 84h34M46 20c4-5 9-6 13-6M12 109h96"/>'],
   [120, 150, '<path class="f" d="M30 14q0-8 8-8h44q8 0 8 8v34H30z"/><path class="f" d="M22 48h76v18H22z"/><path class="f" d="M14 66h92v66H88V92H32v40H14z"/><path class="d" d="M38 96h44v20H38z"/><path d="M40 18h40v18H40zM14 122h18M88 122h18M44 106h32"/>'],
@@ -3697,9 +3697,10 @@ const LIB_ART = [        // [print or tool, which one, middle x, middle y, heigh
   ['tool', 0, 42, 90, 122, -10], ['tool', 2, 262, 160, 112, 6], ['tool', 1, 403, 108, 100, -14], ['tool', 8, 494, 205, 56, -5], ['tool', 4, 624, 192, 84, 4], ['tool', 3, 748, 118, 90, 10], ['tool', 7, 962, 118, 112, -8], ['tool', 9, 1030, 118, 98, 9], ['tool', 5, 322, 118, 68, -4],
   ['hit', 0, 32, 22, 1.4, -10]];
 function drawLibArt() {
-  const el = $('#lb-art'), list = $('#lb-list'), last = list.lastElementChild, room = last ? list.getBoundingClientRect().bottom - last.getBoundingClientRect().bottom : 0;
-  el.hidden = room < 130 || list.clientWidth < 600; if (el.hidden) return;
-  el.style.height = room - 8 + 'px';
+  // always the same size along the bottom, behind the cards; less of it, or none, where the list of types needs the room
+  const el = $('#lb-art'), room = $('#dlg-stamplib').getBoundingClientRect().bottom - $('#lb-nav').lastElementChild.getBoundingClientRect().bottom - 10;
+  el.hidden = room < 120 || $('#lb-list').clientWidth < 600; if (el.hidden) return;
+  el.style.height = Math.min(208, room) + 'px';
   if (el.firstChild) return;
   const svg = (x, y, r, w, h, inner, box, cls) => `<g transform="translate(${x} ${y}) rotate(${r})"><svg class="${cls}" x="${-w / 2}" y="${-h / 2}" width="${w}" height="${h}" viewBox="${box}">${inner}</svg></g>`;
   let out = '';
