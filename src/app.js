@@ -751,16 +751,19 @@ const isLive = (p) => ['page', 'pages', 'ask', 'count'].includes(p.k);      // n
 const STAMP_STATE_KEY = 'quickpdf.stampState.v1';
 const stampState = (id) => { const o = loadJson(STAMP_STATE_KEY, {})?.[id] || {}; return { n: Number.isInteger(o.n) && o.n >= 0 ? o.n : 1, last: o.last && typeof o.last === 'object' ? o.last : {} }; };
 const setStampState = (id, v) => { const all = loadJson(STAMP_STATE_KEY, {}); saveJson(STAMP_STATE_KEY, { ...all, [id]: { ...stampState(id), ...v } }); };
-// A number is used up once stamped. Undone (none of those stamps left in the PDF), it is given out again
-const numsUsed = [];
+// A number is used up once stamped. Undone (none of those stamps left in the PDF), it is given out again; redone, it is taken again
+const numsUsed = [], numsFreed = [];
 function takeNumbers(id, count, ids, from = null) {
   if (from === null) from = nextNumber(id);
   setStampState(id, { n: from + count }); numsUsed.push({ id, doc: S.pdf, n: from, next: from + count, ids });
   return from;
 }
 function nextNumber(id) {
-  let { n } = stampState(id);
-  for (let u; (u = numsUsed.at(-1)) && u.id === id && u.doc === S.pdf && u.next === n && !S.items.some((i) => u.ids.includes(i.id)); numsUsed.pop()) setStampState(id, { n: n = u.n });
+  const { n: was } = stampState(id), here = (u) => S.items.some((i) => u.ids.includes(i.id)); let n = was;
+  const last = (l, key) => { const k = l.findLastIndex((u) => u.id === id), u = l[k]; return u && u.doc === S.pdf && u[key] === n ? [k, u] : null; };
+  for (let t; (t = last(numsFreed, 'n')) && here(t[1]);) { n = t[1].next; numsUsed.push(...numsFreed.splice(t[0], 1)); }
+  for (let t; (t = last(numsUsed, 'next')) && !here(t[1]);) { n = t[1].n; numsFreed.push(...numsUsed.splice(t[0], 1)); }
+  if (n !== was) setStampState(id, { n });
   return n;
 }
 function stampPart(p, page = 0, v = {}) {
@@ -4047,7 +4050,7 @@ $('#stamp-new-form').addEventListener('submit', (e) => {
     c.next = next;
     stop(`There is no room left in ${SHELL ? 'the app' : 'this browser'}'s storage for this stamp. Use a smaller picture, or delete stamps or signatures you no longer use.`); return;
   }
-  if (counts && next !== stampState(c.id).n) { setStampState(c.id, { n: next }); numsUsed.length = 0; }
+  if (counts && next !== stampState(c.id).n) { setStampState(c.id, { n: next }); numsUsed.length = numsFreed.length = 0; }
   setCurStamp(c.id); backupNudge('stamp');
   if (S.pdf) { setTool('stamp'); viewer.focus(); status('Click where the stamp goes. To change it later, open the Stamp menu and click its pencil.', 5000); }
 });
