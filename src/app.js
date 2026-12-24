@@ -779,7 +779,7 @@ function stampPart(p, page = 0, v = {}) {
   if (p.k === 'pages') return String(S.pages.length || 1);
   return p.k === 'line' ? '_'.repeat(12) : p.k === 'box' ? BOX : '';
 }
-const stampRowText = (row, lower, page, v) => row.p.map((p) => { const t = typeof p === 'string' ? p : stampPart(p, page, v); return lower || row.lc || p.k === 'date' || p.as ? t : t.toUpperCase(); }).join('').replace(/\s+/g, ' ').trim();
+const stampRowText = (row, lower, page, v) => row.p.map((p) => { const t = typeof p === 'string' ? p : stampPart(p, page, v); return lower || row.lc || p.k === 'date' || p.as ? t : t.toUpperCase(); }).join('').replace(/\s+(\uE000)?/g, (m, box) => (box ? ' '.repeat(clamp(m.length - 1, 1, 3)) + box : ' ')).trim();      // (room typed before a tick box stays)
 // A design's lines, also for the ones made before stamps had any number of them
 function stampRows(d) {
   if (d.rows) return structuredClone(d.rows);
@@ -3526,7 +3526,7 @@ function renderStampMenu() {
     `<div class="st-item" draggable="true" data-drag="${esc(d.id)}"><span class="grip" title="Drag to reorder">⋮⋮</span>` +
     `<button data-id="${esc(d.id)}" class="pick${d === cur ? ' on' : ''}" title="${esc(designName(d))}">${stampPreviewSvg(d, 160, d.sigLine || ['round', 'seal', 'oval', 'octagon'].includes(d.shape) || d.rows?.length > 1 ? 46 : d.pic ? 34 : 22)}</button>` +
     `<button class="edit" data-edit="${esc(d.id)}" title="Change this stamp">✎</button></div>`).join('') +
-    '<button data-act="new" class="wide"><span class="name">+ New stamp…</span></button><button data-act="shared" class="wide" title="A stamp somebody shared with you as a file"><span class="name">Add a shared stamp…</span></button>' +
+    '<button data-act="new" class="wide"><span class="name">+ New stamp…</span></button><button data-act="lib" class="wide"><span class="name">Ready-made stamps…</span></button><button data-act="shared" class="wide" title="A stamp somebody shared with you as a file"><span class="name">Add a shared stamp…</span></button>' +
     `<div class="sep"></div><div class="st-size-cap">Size of ${esc(cur.pic ? 'the picture' : cur.main || 'this stamp')}${cur.date || cur.time || cur.sigLine || cur.extra || cur.rows?.length > 1 ? ' (with extras)' : ''}: ${sizeText(h)} tall</div><div class="st-size-row">` +
     STAMP_SIZES.map(([n, s1]) => { const v = stampHFor(item, s1); return `<button data-h="${v.toFixed(1)}" class="${Math.abs(v - h) < 0.6 ? 'on' : ''}" title="${n}">${n === 'Extra large' ? 'XL' : n[0]}</button>`; }).join('') +
     (STAMP_SIZES.some(([, s1]) => Math.abs(stampHFor(item, s1) - h) < 0.6) ? '' : '<span class="custom-size on" title="Set with the Size slider in ✎">Custom</span>') + '</div>' +
@@ -3546,6 +3546,7 @@ $('#stamp-menu').onclick = (e) => {
   }
   closeStampMenu();
   if (b.dataset.act === 'new') { openStampCreator(null); return; }
+  if (b.dataset.act === 'lib') { openStampLib(); return; }
   if (b.dataset.act === 'shared') { $('#stamp-file').click(); return; }
   if (b.dataset.edit) { openStampCreator(S.stamps.find((d) => d.id === b.dataset.edit)); return; }
   setCurStamp(b.dataset.id);
@@ -3581,6 +3582,126 @@ $('#stamp-menu').addEventListener('dragend', () => { if (stampDragId) { stampDra
 document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#stamp-menu, #b-stamp')) closeStampMenu(); }, true);
 window.addEventListener('blur', () => { if (!stampDragId) closeStampMenu(); });
 
+// ---- ready-made stamps ----
+// [type, [name, what is special about it, the design, what is still to be typed over: the words round it ('arc') or the first line]]
+const STAMP_LIB = (() => {
+  const R = STAMP_COLORS[0], B = STAMP_COLORS[1], G = STAMP_COLORS[2], K = STAMP_COLORS[3], O = '#c2570c';
+  const DT = { k: 'date', f: 'MMM D, YYYY' }, DD = { k: 'date', f: 'MMM DD YYYY' }, TM = { k: 'time' }, ME = { k: 'name' }, LN = { k: 'line' }, BX = { k: 'box' }, N = { k: 'count' };
+  const ask = (q, l) => ({ k: 'ask', q, ...(l ? { l } : {}) }), r = (f, ...p) => ({ p, f }), n = (row) => ({ ...row, n: true }), c = (row, col) => ({ ...row, c: col });
+  const d = (color, rows, more) => ({ main: rows[0].p.filter((p) => typeof p === 'string').join('').trim() || 'Stamp', color, rows, sigLine: false, ...more }), SG = { sigLine: true, withSig: true };
+  return [
+  ['Received',  [
+    ['Received, signed', 'Red date, your signature', d(B,[r(1,'Received'), c(r(.85,DD), R)],{border:'thin', square:true,outline:true,...SG})],
+    ['Received dater', 'Company, big red date, counts up', d(B,[r(.55,'Your company'), r(.8,'Received'), c(r(.85,DD), R), n(r(.42,'No. ', N,' · By ', ME))],{border:'double', count:{pad:4}}), 'line'],
+    ['Receiving check', 'Tick boxes, asks PO, signature', d(B,[r(.85,'Goods received'), c(r(.6,DD), R), n(r(.45,'PO ', ask('PO number'), ' · ', ask('Packages'), ' packages')), r(.45,BX,' Complete   ', BX,' Short   ', BX,' Damaged')],{border:'thin', square:true,...SG})],
+    ['Plain', '', d(R,[r(1,'Received')])],
+    ['With the date', "Today's date",d(B,[r(1,'Received'), r(.5,DT)],{border:'double'})],
+    ['Date and time', 'The moment you stamp', d(R,[r(1,'Received'), r(.45,DT,' · ', TM)],{fill:true})],
+    ['Received by', 'Date and your name', d(B,[r(1,'Received'), r(.5,DT), n(r(.42,'By: ', ME))])],
+    ['Company round', 'Your company round the edge', d(B,[r(.8,'Received'), r(.42,DT)],{shape:'round', border:'double', arcT:'Your company', arcB:'Your town'}), 'arc'],
+    ['PO and number', 'Asks for the PO, counts up', d(R,[r(1,'Received'), r(.5,'PO ', ask('PO number')), r(.45,DT,' · No. ', N)],{border:'double', count:{pad:4}})]]],
+  ['Paid & invoices',  [
+    ['Paid in full', 'Asks check no. and amount', d(G,[r(1,'Paid in full'), c(r(.65,DD), R), n(r(.45,'Check ', ask('Check number'), ' · $', ask('Amount')))],{border:'double', outline:true,...SG})],
+    ['Accounts payable', 'Coding, approval and signature', d(K,[c(r(.7,'OK to pay'), G), n(r(.42,'PO ', ask('PO number'), ' · Account ', ask('Account'))), n(r(.42,'Amount $', ask('Amount'))), c(r(.45,DT), R)],{border:'thin', square:true,...SG})],
+    ['Paid', '', d(G,[r(1,'Paid')],{spacing:.12,border:'double'})],
+    ['Paid with date', "Today's date",d(R,[r(1,'Paid'), r(.45,DT)],{shape:'oval', border:'double'})],
+    ['Paid by check', 'Asks for the check number', d(G,[r(1,'Paid'), r(.45,'Check no. ', ask('Check number')), r(.45,DT)])],
+    ['Posted', "Today's date",d(B,[r(.9,'Posted'), r(.45,DT)],{border:'dash'})],
+    ['Entered', 'Date and your name', d(B,[r(.9,'Entered'), n(r(.42,DT,' · ', ME))])],
+    ['Past due', '', d(R,[r(1,'Past due')],{fill:true,shape:'octagon'})],
+    ['Invoice coding', 'Asks for PO and account', d(K,[r(.6,'Invoice approval'), n(r(.42,'PO: ', ask('PO number'))), n(r(.42,'Account: ', ask('Account'))), n(r(.42,'Approved by: ', ME)), n(r(.42,'Date: ', DT))],{border:'thin', square:true})]]],
+  ['Approved',  [
+    ['Approved, signed', 'Signature above name and date', d(G,[r(1,'Approved'), r(.45,ME), c(r(.5,DD), R)],{border:'double', tint:true,...SG,sigAt:1})],
+    ['Approval seal', 'Words round the edge, red date', d(B,[r(.8,'Approved'), c(r(.42,DD), R), n(r(.34,ME))],{shape:'seal', arcT:'Your company', arcB:'Your town'}), 'arc'],
+    ['Approved', '', d(G,[r(1,'Approved')],{fill:true})],
+    ['By you', 'Date and your name', d(G,[r(1,'Approved'), r(.45,ME), n(r(.42,DT))],{border:'double'})],
+    ['To sign', 'Signature line above the date', d(G,[r(1,'Approved'), r(.42,DT)],{sigLine:true,sigAt:1})],
+    ['Approved as noted', '', d(O,[r(.9,'Approved'), r(.55,'as noted')],{shape:'oval'})],
+    ['Not approved', '', d(R,[r(.55,'Not'), r(.9,'Approved')],{shape:'octagon', border:'double'})],
+    ['Yes or no', 'Tick boxes to mark', d(K,[r(.6,BX,' Approved'), r(.6,BX,' Rejected'), n(r(.4,'By ', LN))],{border:'thin'})]]],
+  ['Inspection',  [
+    ['Inspection report', 'Four checks, inspector, signature', d(B,[r(.8,'Inspection'), r(.42,BX,' Dimensions   ', BX,' Finish'), r(.42,BX,' Paperwork   ', BX,' Quantity'), n(r(.42,'Inspector ', ask('Inspector number'), ' · No. ', N)), c(r(.5,DD), R)],{border:'thin', square:true,count:{pad:4}, ...SG})],
+    ['QC passed', 'Round, inspector and red date', d(G,[r(.42,'Quality control'), r(.95,'Passed'), c(r(.45,DD), R), n(r(.36,'Inspector ', ask('Inspector number')))],{shape:'round', border:'double', arcT:'Your company', arcB:'Quality department'}), 'arc'],
+    ['Hold tag', 'Asks why, signature to release', d(O,[r(1,'Hold'), n(r(.45,'Reason: ', ask('Reason'))), c(r(.5,DD), R), n(r(.38,'Do not use until released'))],{border:'dash', tint:true,...SG})],
+    ['Passed', "Today's date",d(G,[r(1,'Passed'), r(.42,DT)],{shape:'round', border:'double'})],
+    ['Rejected', 'Asks for the reason', d(R,[r(1,'Rejected'), n(r(.42,ask('Reason', ['Damaged', 'Wrong size', 'No papers'])))],{fill:true})],
+    ['On hold', 'Date and your name', d(O,[r(1,'On hold'), n(r(.42,ME,' · ', DT))],{border:'dash'})],
+    ['Inspector seal', 'Asks for your number', d(B,[r(.95,'No. ', ask('Inspector number')), r(.38,DT)],{shape:'seal', arcT:'Inspected by'})],
+    ['Material check', 'Tick boxes, PO, date, number', d(B,[r(.85,'Material check'), r(.5,BX,' Accept   ', BX,' Reject'), r(.45,'PO ', ask('PO number')), r(.42,DT,' · No. ', N)],{border:'double', count:{pad:4}})],
+    ['Checked by', 'Your name', d(B,[r(.7,'Checked'), r(.42,ME)],{shape:'oval'})]]],
+  ['Copy & file',  [
+    ['Certified copy', 'Wording, signature, red date', d(B,[r(.8,'Certified copy'), n(r(.42,'True copy of the original')), c(r(.5,DD), R)],{border:'double', font:'serif', spacing:.08,...SG,sigAt:2})],
+    ['Copy', '', d(R,[r(1,'Copy')],{spacing:.2})],
+    ['File copy', '', d(B,[r(1,'File copy')],{border:'thin', square:true,outline:true})],
+    ['Original', '', d(B,[r(1,'Original')],{font:'serif', border:'double', spacing:.12})],
+    ['Controlled copy', 'Numbers every copy', d(R,[r(.8,'Controlled copy'), r(.5,'Copy no. ', N)],{border:'double', count:{pad:3}})],
+    ['Scanned', "Today's date",d(K,[r(.8,'Scanned'), r(.45,DT)],{shape:'flag'})],
+    ['Emailed', "Today's date",d(B,[r(.9,'Emailed'), r(.42,DT)],{shape:'arrow', dir:'right'})],
+    ['Mailed', "Today's date",d(R,[r(.62,'Mailed'), r(.38,DT)],{shape:'round', border:'double'})]]],
+  ['Status',  [
+    ['Draft', '', d(K,[r(1,'Draft')],{border:'dash', spacing:.2})],
+    ['Final', '', d(G,[r(1,'Final')],{border:'double', spacing:.12})],
+    ['Void', '', d(R,[r(1,'Void')],{spacing:.3,border:'double'})],
+    ['Confidential', '', d(R,[r(1,'Confidential')],{fill:true})],
+    ['For comment', '', d(B,[r(1,'For comment')],{tint:true})],
+    ['Completed', "Today's date",d(G,[r(.9,'Completed'), r(.42,DT)],{shape:'oval', border:'double'})]]],
+  ['Drawings',  [
+    ['Drawing release', 'Asks revision, signature', d(R,[r(.8,'Released'), n(r(.42,'For construction · Rev ', ask('Revision'))), c(r(.55,DD), B)],{border:'thin', square:true,outline:true,...SG})],
+    ['For construction', "Today's date",d(G,[r(.55,'Issued for'), r(.9,'Construction'), r(.42,DT)],{border:'double'})],
+    ['Not for construction', '', d(R,[r(.55,'Not for'), r(.9,'Construction')],{fill:true})],
+    ['As-built', 'Your name and the date', d(B,[r(1,'As-built'), n(r(.42,'By: ', ME)), n(r(.42,DT))],{border:'thin', square:true})],
+    ['Review', 'Four tick boxes', d(R,[...['Reviewed', 'Reviewed as noted', 'Revise and resubmit', 'Rejected'].map((t)=>r(.45,BX,' '+t)), n(r(.4,ME,' · ', DT))],{border:'thin', square:true})]]],
+  ['Sign here',  [
+    ['Sign here', '', d(R,[r(1,'Sign here')],{shape:'arrow', fill:true})],
+    ['Initial here', '', d(B,[r(1,'Initial here')],{shape:'arrow', fill:true})],
+    ['Date here', '', d(G,[r(1,'Date here')],{shape:'arrow', fill:true})],
+    ['Signature and date', 'Your signature or a blank line', d(K,[n(r(.45,'Date: ', DT))],{...SG,sigAt:0,border:'none'})]]],
+  ['Personal & school',  [
+    ['Return address', 'Fill in once', d(K,[r(.7,'Your name'), n(r(.5,'123 Your Street')), n(r(.5,'Your town'))],{lower:true,font:'serif', border:'none'}), 'line'],
+    ['My library', 'Your name', d(B,[r(.42,'From the library of'), r(.75,ME)],{shape:'oval', border:'double', font:'serif', lower:true})],
+    ['For deposit only', 'Asks for the account number', d(B,[r(.7,'For deposit only'), n(r(.45,ask('Account number'))), n(r(.45,ME))],{border:'none'})],
+    ['Great work', '', d(G,[r(.8,'Great'), r(.8,'Work!')],{shape:'seal'})],
+    ['Parent signature', 'Line to sign', d(R,[r(.6,'Parent signature')],{sigLine:true,lineStyle:'plain'})],
+    ['Name seal', 'Your name round the edge', d(K,[r(1,'YN')],{shape:'round', border:'double', arcT:'Your name'}), 'arc']]]];
+})();
+const LIB_SAMPLE = { 'PO number': '4471', 'Check number': '1052', Account: '6120', Reason: 'Damaged', 'Inspector number': '7', Amount: '1,250.00', Packages: '3', Revision: 'C', 'Account number': '000 123 456' };      // what the pictures show for a question
+let libType = '';                                     // the type last looked at
+function libStamp(i, j) {                             // a copy to use or change, with this person's signature and time
+  const d = structuredClone(STAMP_LIB[i][1][j][2]), sig = d.withSig && (sigById(S.sigs.fav) || S.sigs.items[0]);
+  if (sig) d.sigId = sig.id; else delete d.withSig;
+  for (const row of d.rows) for (const p of row.p) if (p.k === 'time') p.f = snTimeFmt();
+  return d;
+}
+function libPicture(i, j) {
+  const d = libStamp(i, j), n = d.rows.length + (d.sigLine ? 1.6 : 0); d.id = 'lib'; d.next = 1;
+  for (const row of d.rows) row.p = row.p.map((p) => (p.k === 'ask' ? LIB_SAMPLE[p.q] || p.q : p.k === 'name' ? noteAuthor() || 'Your name' : p));
+  return stampPreviewSvg(d, 224, n > 3 || ['round', 'seal'].includes(d.shape) ? 128 : n > 1 ? 96 : 42);
+}
+function openStampLib() { drawStampLib(); if (!$('#dlg-stamplib').open) $('#dlg-stamplib').showModal(); $('#lb-nav .on').focus(); }
+function drawStampLib() {
+  const nav = (t, n, count) => `<button type="button" data-t="${esc(t)}" class="${t === libType ? 'on' : ''}"${t === libType ? ' aria-current="true"' : ''}>${esc(n)}<i>${count}</i></button>`;
+  $('#lb-nav').innerHTML = nav('', 'All', STAMP_LIB.reduce((a, [, l]) => a + l.length, 0)) + STAMP_LIB.map(([t, l]) => nav(t, t, l.length)).join('');
+  $('#lb-list').innerHTML = STAMP_LIB.map(([t, l], i) => (libType && t !== libType ? '' : `<h3>${esc(t)}</h3><div class="lb-grid">` + l.map(([name, note], j) =>
+    `<div class="lb-card" data-i="${i}" data-j="${j}"><button type="button" class="pv" data-act="open" title="Open in editor" aria-label="Open ${esc(name)} in the editor">${libPicture(i, j)}</button><div class="tx"><b>${esc(name)}</b><span>${esc(note || 'Just the words')}</span></div>` +
+    '<div class="bt"><button type="button" class="primary" data-act="use">Use it</button><button type="button" data-act="open">Open in editor</button></div></div>').join('') + '</div>')).join('');
+  $('#lb-list').scrollTop = 0;
+}
+$('#lb-nav').onclick = (e) => { const b = e.target.closest('[data-t]'); if (b) { libType = b.dataset.t; drawStampLib(); $('#lb-nav .on').focus(); } };
+$('#lib-close').onclick = () => $('#dlg-stamplib').close();
+$('#lb-list').onclick = (e) => {
+  const b = e.target.closest('[data-act]'), card = b?.closest('.lb-card'); if (!card) return;
+  const { i, j } = card.dataset, fill = STAMP_LIB[i][1][j][3], d = libStamp(i, j), noName = stampHas(d, 'name') && !noteAuthor(), use = b.dataset.act === 'use';
+  $('#dlg-stamplib').close();
+  if (use && !fill && !noName) {                      // as it is: the same one again when it is already among the stamps
+    const like = (o) => { const { id, h, sigId, withSig, ...x } = o; return JSON.stringify(Object.entries(x).sort()) + !!withSig; }, had = S.stamps.find((o) => like(o) === like(d)); if ($('#dlg-stampnew').open) $('#dlg-stampnew').close();
+    if (had) { setCurStamp(had.id); if (S.pdf) setTool('stamp'); } else if (!addStamp(d)) return;
+    if (S.pdf) viewer.focus(); status(S.pdf ? 'Click where the stamp goes. It is in your Stamp menu from now on.' : 'The stamp is in your Stamp menu. Open a PDF to use it.', 6000); return;
+  }
+  d.id = 's' + Date.now().toString(36); openStampCreator(d, true);
+  if (fill === 'arc') { snTab('adv'); snPane('shape'); const el = $('#sn-arcT'); el.focus(); el.select(); } else if (fill) { snTab('adv'); const ed = $('#sn-rows .sn-ed'); ed.focus(); getSelection().selectAllChildren(ed); }
+  $('#sn-err').classList.toggle('tip', !!fill || use);
+  if (fill) $('#sn-err').textContent = `Type your own over "${(fill === 'arc' ? d.arcT : d.rows[0].p[0])}", then Save and use`; else if (use) { $('#sn-err').textContent = 'Type your name first'; snAskName(); }
+};
 // ---- stamp creator ----
 // `creating` is the design being made: its lines are always rows here. The controls change it, snShow() shows it.
 let creating = null, snSize = 0, snSizeSet = false, snOn = 0, snPic = null, snBmp = null;      // snSize: the height a one-line stamp of this size has; snOn: the line in use; snPic: the picture as kept { key, img, a }, snBmp: the one just picked, as it was
@@ -3596,21 +3717,21 @@ const LOOKS = [['Plain', {}], ['Double border', { border: 'double' }], ['Solid',
   ['Arrow', { shape: 'arrow', fill: true }], ['Stop sign', { shape: 'octagon', fill: true }], ['Classic', { border: 'double', font: 'serif', spacing: 0.12 }], ['Outline', { border: 'thin', square: true, outline: true }]];
 const lookVal = (d, k) => (k === 'border' ? d.border || 'single' : k === 'font' ? d.font || 'sans' : k === 'dir' ? '' : d[k] || (k === 'shape' ? 'box' : false));
 const hasLook = (d, look) => !d.pic && LOOK_KEYS.every((k) => lookVal(d, k) === lookVal(look, k));
-function openStampCreator(d) {
+function openStampCreator(d, fresh = false) {       // fresh: d is a ready-made one, to make a new stamp from
   creating = d ? structuredClone(d) : { id: 's' + Date.now().toString(36), main: '', sigLine: false, withSig: false, color: STAMP_COLORS[0] };
   const c = creating;
   if (c.dbl && !c.border) c.border = 'double';
-  c.rows = c.pic ? [{ p: [''], f: 1 }] : stampRows(c); c.next = d ? nextNumber(d.id) : 1;
+  c.rows = c.pic ? [{ p: [''], f: 1 }] : stampRows(c); c.next = d && !fresh ? nextNumber(d.id) : 1;
   for (const k of ['dbl', 'date', 'time', 'bigDate', 'dateColor', 'extra', 'extraLower']) delete c[k];      // they are rows now
   snPic = c.pic ? { key: c.pic, img: c.img, a: c.picA || 1 } : null; snBmp = null; snOn = 0; snSaved = null;
   snSizeSet = !!c.h;
   snSize = c.h ? c.h * STAMP_H1 / stampLayout(stampFromDesign(d, false)).hu : stampDefaultH();
-  $('#sn-title').textContent = d ? 'Change stamp' : 'New stamp';
+  $('#sn-title').textContent = d && !fresh ? 'Change stamp' : 'New stamp'; $('#sn-lib').hidden = d && !fresh; $('#sn-lib span').textContent = fresh ? 'Back to ready-made stamps' : 'Ready-made stamps';
   $('#sn-sig').innerHTML = '<option value="">Nothing (sign on paper)</option>' +
     S.sigs.items.map((g) => `<option value="${esc(g.id)}">My signature: ${esc(g.name)}${g.id === S.sigs.fav ? ' ★' : ''}</option>`).join('');
   $('#sn-sig').value = c.withSig ? (sigById(c.sigId) || sigById(S.sigs.fav) || S.sigs.items[0] || {}).id || '' : '';
-  $('#sn-del').style.display = d && S.stamps.length > 1 ? '' : 'none';
-  $('#sn-err').textContent = '';
+  $('#sn-del').style.display = d && !fresh && S.stamps.length > 1 ? '' : 'none';
+  $('#sn-err').textContent = ''; $('#sn-err').classList.remove('tip');
   // simple enough for the Simple tab: a word, maybe a date under it, one of the looks
   const plain = c.pic || (!c.sigLine && !c.arcT && !c.arcB && !c.rot && !c.tilt && !(c.ink < 1) && c.rows.length < 3 && c.rows[0].p.every((p) => typeof p === 'string') && (!c.rows[1] || snJustDate(c.rows[1])) && LOOKS.some(([, l]) => hasLook(c, l)));
   snTab(plain ? 'simple' : 'adv'); snPane(c.pic ? 'finish' : 'lines');
@@ -3618,7 +3739,7 @@ function openStampCreator(d) {
   for (const k of ['arcT', 'arcB']) $('#sn-' + k).value = c[k] || '';
   $('#sn-rot-num').value = c.rot || 0;
   snShow();
-  $('#dlg-stampnew').showModal();
+  if (!$('#dlg-stampnew').open) $('#dlg-stampnew').showModal();
   if (!c.pic) snFocus(plain ? $('#sn-main') : $('#sn-rows .sn-ed'));
 }
 const snJustDate = (row) => row.p.length === 1 && row.p[0].k === 'date';
@@ -4011,16 +4132,20 @@ $('#sn-share').onclick = async () => {
 async function addSharedStamp(file) {
   let d = null; try { const o = file.size < 8e6 && JSON.parse(await file.text()); if (o?.pdfuStamp) d = cleanStamp(o.stamp); } catch (e) { /* not one */ }
   if (!d) { alert('This is not a pdFU stamp, or it is damaged.'); return; }
+  if (addStamp(d)) status(`Stamp "${designName(d)}" is added to your stamps.${S.pdf ? ' Click where it goes.' : ''}`, 6000);
+}
+function addStamp(d) {
   d.id = 's' + Date.now().toString(36); S.stamps.push(d);
-  if (!saveStamps()) { S.stamps.pop(); alert(`There is no room left in ${SHELL ? 'the app' : 'this browser'}'s storage for this stamp.`); return; }
+  if (!saveStamps()) { S.stamps.pop(); alert(`There is no room left in ${SHELL ? 'the app' : 'this browser'}'s storage for this stamp.`); return false; }
   if (d.img) S.images[d.pic] = d.img; if (d.logo) S.images[d.logo.key] = d.logo.img;
   setCurStamp(d.id); backupNudge('stamp'); if (S.pdf) setTool('stamp');
-  status(`Stamp "${designName(d)}" is added to your stamps.${S.pdf ? ' Click where it goes.' : ''}`, 6000);
+  return true;
 }
 $('#stamp-file').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) addSharedStamp(f); };
 $('#sn-rot-num').addEventListener('change', (e) => { e.target.value = $('#sn-rot').value; });
 $('#sn-rot-0').onclick = () => { delete creating.rot; $('#sn-rot-num').value = 0; snShow(); };
 for (const id of ['#sn-colors', '#sn-colors2']) $(id).onclick = (e) => { const b = e.target.closest('[data-c]'); if (b) { creating.color = b.dataset.c; snShow(); } };
+$('#sn-lib').onclick = () => { snPop(null); openStampLib(); };
 $('#sn-cancel').onclick = $('#sn-close').onclick = () => $('#dlg-stampnew').close();
 $('#dlg-stampnew').addEventListener('close', () => snPop(null));
 $('#sn-del').onclick = async () => {
@@ -4028,11 +4153,12 @@ $('#sn-del').onclick = async () => {
   S.stamps = S.stamps.filter((d) => d.id !== creating.id); saveStamps(); updateStampButton();
   $('#dlg-stampnew').close();
 };
+const snAskName = () => { snTab('adv'); snPane('lines'); const chip = [...$('#sn-rows').querySelectorAll('.chip')].find((x) => JSON.parse(x.dataset.p).k === 'name'); if (chip) snChipMenu(chip); };
 $('#stamp-new-form').addEventListener('submit', (e) => {
-  const c = creating, stop = (t, el) => { e.preventDefault(); $('#sn-err').textContent = t; el?.focus(); };
+  const c = creating, stop = (t, el) => { e.preventDefault(); $('#sn-err').textContent = t; $('#sn-err').classList.remove('tip'); el?.focus(); };
   if (!c.pic) {
     if (!snWritten()) { stop('Type the stamp wording, e.g. RECEIVED', $('#dlg-stampnew').classList.contains('adv') ? $('#sn-rows .sn-ed') : $('#sn-main')); return; }
-    if (stampHas(c, 'name') && !noteAuthor()) { snTab('adv'); snPane('lines'); stop('Type your name first: click My name'); const chip = [...$('#sn-rows').querySelectorAll('.chip')].find((x) => JSON.parse(x.dataset.p).k === 'name'); if (chip) snChipMenu(chip); return; }
+    if (stampHas(c, 'name') && !noteAuthor()) { stop('Type your name first: click My name'); snAskName(); return; }
     for (let i = c.rows.length - 1; i >= 0; i--) if (!c.rows[i].p.some((p) => typeof p !== 'string' || p.trim())) snCutRow(i);
     c.rows = c.rows.map((r) => ({ ...r, p: r.p.filter((p) => typeof p !== 'string' || p) })).filter((r) => r.p.some((p) => typeof p !== 'string' || p.trim()));
     if (!ROUNDISH.has(c.shape)) { delete c.arcT; delete c.arcB; }
