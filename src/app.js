@@ -3718,7 +3718,7 @@ function drawStampLib() {
   const nav = (t, n, count) => `<button type="button" data-t="${esc(t)}" class="${t === libType ? 'on' : ''}"${t === libType ? ' aria-current="true"' : ''}>${esc(n)}<i>${count}</i></button>`;
   $('#lb-nav').innerHTML = nav('', 'All', STAMP_LIB.reduce((a, [, l]) => a + l.length, 0)) + STAMP_LIB.map(([t, l]) => nav(t, t, l.length)).join('');
   $('#lb-list').innerHTML = STAMP_LIB.map(([t, l], i) => (libType && t !== libType ? '' : `<h3>${esc(t)}</h3><div class="lb-grid">` + l.map(([name, note], j) =>
-    `<div class="lb-card" data-i="${i}" data-j="${j}"><button type="button" class="pv" data-act="open" title="Open in editor" aria-label="Open ${esc(name)} in the editor">${libPicture(i, j)}</button><div class="tx"><b>${esc(name)}</b><span>${esc(note || 'Just the words')}</span></div>` +
+    `<div class="lb-card" data-i="${i}" data-j="${j}"><button type="button" class="pv" data-act="open" aria-label="Open ${esc(name)} in the editor">${libPicture(i, j)}</button><div class="tx"><b>${esc(name)}</b><span>${esc(note || 'Just the words')}</span></div>` +
     '<div class="bt"><button type="button" class="primary" data-act="use">Use it</button><button type="button" data-act="open">Open in editor</button></div></div>').join('') + '</div>')).join('');
   $('#lb-list').scrollTop = 0; if ($('#dlg-stamplib').open) drawLibArt();
 }
