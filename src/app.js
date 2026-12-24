@@ -12922,6 +12922,7 @@ function buildToolbar() {
   $('#b-zin').onclick = () => zoomStep(1); $('#b-zout').onclick = () => zoomStep(-1);
   buildZoomMenu();
   $('#b-loupe').onclick = () => setLoupe(!LOUPE.on);
+  $('#dlg-settings .ab-art').innerHTML = $('#help .ab-art').innerHTML;      // the same drawing on both About pages
   $('#b-help').onclick = () => $('#help').showModal(); $('#help-close').onclick = () => $('#help').close();
   // Help: a page each for Shortcuts, How to and Features; the search box looks through all of them
   const helpPane = (k) => { for (const el of document.querySelectorAll('#help [data-pane]')) el.classList.toggle('on', el.dataset.pane === k); $('#help .set-main').scrollTop = 0; };
@@ -13423,7 +13424,6 @@ function listenForLaunchFiles() {
   if (!('launchQueue' in window)) return;
   const take = (params) => {
     const files = (params.files || []).filter((h) => h.kind === 'file');
-    noteLaunch(files);
     if (files.length) { LAUNCH.wait.push(...files); countLaunch(files); takeLaunched(); }
   };
   window.launchQueue.setConsumer(take);
@@ -13431,14 +13431,7 @@ function listenForLaunchFiles() {
 }
 // One window for every file (launch_handler in the manifest). Windows can hand over ten selected files as ten
 // launches a moment apart, so they queue: the first one shows, the ones right behind it become tabs next to it.
-const LAUNCH = { wait: [], busy: false, last: 0, names: [], timer: 0, at: 0, log: [] };
-// What the browser really handed over, in About: the last few, with the time (kept only while this window is open)
-function noteLaunch(files) {
-  const d = new Date();
-  LAUNCH.log.push(`${d.toLocaleTimeString()}  ${files.length ? files.map((f) => f.name).join(', ') : 'no file'}`);
-  const text = `Opened from Windows, ${LAUNCH.log.length} ${LAUNCH.log.length === 1 ? 'time' : 'times'}:\n${LAUNCH.log.slice(-12).join('\n')}`;
-  document.querySelectorAll('.set-abt-win').forEach((e) => { e.hidden = false; e.textContent = text; });
-}
+const LAUNCH = { wait: [], busy: false, last: 0, names: [], timer: 0, at: 0 };
 // Edge on Windows can hand over the same file once for every file selected. Nothing in pdFU can know the others, so say so
 function countLaunch(files) {
   if (Date.now() - LAUNCH.at > 8000) LAUNCH.names = [];      // a new lot (a slow computer can take seconds between two)

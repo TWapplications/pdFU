@@ -43,11 +43,7 @@ let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' :
   await p.evaluate(() => { window.showOpenFilePicker = async (o) => { window.asked = o.startIn?.name || ''; return [hs[15]]; }; });
   await p.click('#tab-add'); await p.waitForTimeout(1500);
   check(await p.evaluate(() => window.asked) === 'R15.pdf' && (await tabs()).endsWith('R16*'), '+ starts in the folder of the file showing', await p.evaluate(() => window.asked));
-  await p.evaluate(() => sendLaunch([])); await p.click('#b-settings'); await p.click('#dlg-settings [data-pane="about"]'); await p.waitForTimeout(300);
-  const log = await p.locator('#dlg-settings .set-abt-win').innerText();
-  check(/^Opened from Windows, 21 times:/.test(log) && /R15\.pdf/.test(log) && /no file$/.test(log), 'About lists what the browser handed over', log);
-  if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + '/log.png' });
-  await p.keyboard.press('Escape');
+  { const was = await tabs(); await p.evaluate(() => sendLaunch([])); await p.waitForTimeout(500); check(await tabs() === was, 'started without a file: nothing changes'); }
   // Chrome and Edge keep an installed app's allowed files and folders for good, but only if the address's own front page
   // is inside the app (they look the app up by it). pdFU lives at /pdFU/, so its scope is one level up
   const m = await p.evaluate(() => fetch('manifest.webmanifest').then((r) => r.json()));
