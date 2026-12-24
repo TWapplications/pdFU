@@ -11606,7 +11606,7 @@ function fitToolbar() {
 // pdFU's own hover card, in place of the browser's slow plain tooltip: the name (with the button's icon) on top,
 // what it does underneath, and its shortcut as little keys in the corner. Toolbar buttons show it at once,
 // everything else after a short pause. Inside an open dialog the card goes into the dialog, so it shows on top.
-const TIP_NAMES = { 'b-toolmore': 'More tools', 'b-undo': 'Undo', 'b-redo': 'Redo', 'b-quickprint': 'Quick print', 'b-open': 'Open', 'b-save': 'Save', 'b-print': 'Print', 'b-loupe': 'Magnifier', 'b-settings': 'Settings', 'b-help': 'Help',
+const TIP_NAMES = { 'b-toolmore': 'More tools', 'b-undo': 'Undo', 'b-redo': 'Redo', 'b-quickprint': 'Quick print', 'sty-grip': 'Move this bar', 'b-open': 'Open', 'b-save': 'Save', 'b-print': 'Print', 'b-loupe': 'Magnifier', 'b-settings': 'Settings', 'b-help': 'Help',
   'nav-find': 'Find', 'b-zout': 'Zoom out', 'b-zin': 'Zoom in', 'zoom-label': 'Zoom', 'nav-rl': 'Turn left', 'nav-rr': 'Turn right', 'nav-prev': 'Previous page',
   'nav-next': 'Next page', 'nav-thumbs': 'Side panel', 'lb-out': 'Weaker', 'lb-in': 'Stronger', 'lb-close': 'Close the magnifier', 'sw-cur': 'Colour', 'tab-add': 'Open more files' };
 const ttip = document.createElement('div');
