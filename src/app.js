@@ -1064,7 +1064,7 @@ async function openFile(file, handle = null) {
     S.nextId = items.reduce((m, it) => Math.max(m, it.id || 0), 0) + 1;
     await buildPages();
     buildThumbs();                   // before zooming: the preview panel changes the width available
-    $('#empty').style.display = 'none';
+    $('#empty').style.display = 'none'; $('#empty').classList.remove('spill', 'cross', 'hi');
     openZoom();
     clearTimeout(renderTimer); renderLoop();       // draw it now: the short wait is for zooming, where more steps may follow
     viewer.scrollTop = 0;
@@ -13772,7 +13772,12 @@ function startRoom() {
   const room = (e.clientHeight - c.offsetHeight) / 2;
   e.classList.toggle('nopeek', room < 88); e.style.setProperty('--up', clamp(room - 86, 0, 34) + 'px');
 }
-$('#empty .pal').onclick = () => { const e = $('#empty'); if (e.classList.contains('hi')) return; e.classList.add('hi'); setTimeout(() => e.classList.remove('hi'), 1900); };
+$('#empty .pal').onclick = () => { const e = $('#empty'); if (e.matches('.hi, .cross')) return; e.classList.add('hi'); setTimeout(() => e.classList.remove('hi'), 1900); };
+$('#empty .em-in').onclick = (e) => {               // (the desk is behind this scroller: its mug is found by where the click was)
+  const r = $('#empty .cof .tip').getBoundingClientRect(); if (e.target.closest('.card, .peek') || !r.width || e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return;
+  const c = $('#empty').classList; if (c.contains('spill') || c.contains('cross')) return;
+  c.remove('hi'); c.add('spill'); setTimeout(() => c.add('cross'), 380); setTimeout(() => c.remove('cross'), 4300);      // (the mug stays down until a file is opened)
+};
 { const o = new ResizeObserver(startRoom); o.observe($('#empty')); o.observe($('#empty .card')); }
 function hideSplash() { $('#empty').classList.remove('show'); }
 
