@@ -36,6 +36,28 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
     check(await p.evaluate(() => QuickPDF.S.items.length) === 1, 'Redo brings it back');
     await ctx.close();
   }
+  console.log('== installed: somewhere to take hold of the window, however many tabs are open');
+  { const ctx = await b.newContext({ viewport: { width: 1366, height: 700 } });
+    await ctx.addInitScript(() => Object.defineProperty(navigator, 'windowControlsOverlay', { value: { visible: true, addEventListener() {}, getTitlebarAreaRect: () => new DOMRect(0, 0, innerWidth, 33) } }));
+    const p = await ctx.newPage(); p.on('pageerror', (e) => errs.push(e.message)); await require('./qpmsg')(p); await p.goto(BASE + '/'); await p.waitForFunction(() => window.QuickPDF);
+    const buf = require('fs').readFileSync(SP + 'five.pdf'); await p.setInputFiles('#file-input', Array.from({ length: 22 }, (_, i) => ({ name: `Purchase order ${4400 + i}.pdf`, mimeType: 'application/pdf', buffer: buf })));
+    await p.waitForFunction(() => QuickPDF.S.list.length === 22 && QuickPDF.S.pages.length); await p.waitForTimeout(700);
+    // what the browser makes of it: the boxes in the page's order, each adding to or cutting from the part that drags
+    const drags = (x, y) => p.evaluate(([x, y]) => { let on = false; for (const e of document.querySelectorAll('body *')) { const v = getComputedStyle(e).webkitAppRegion; if (v !== 'drag' && v !== 'no-drag') continue; const own = e.parentElement && getComputedStyle(e.parentElement).webkitAppRegion === v; const r = e.getBoundingClientRect(); if (!own && r.width && x >= r.left && x < r.right && y >= r.top && y < r.bottom) on = v === 'drag'; } return on; }, [x, y]);
+    const mid = (sel) => p.evaluate((sel) => { const r = document.querySelector(sel).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }, sel);
+    for (const w of [1920, 1366, 900, 600]) {
+      await p.setViewportSize({ width: w, height: 700 }); await p.waitForTimeout(350);
+      const free = await p.evaluate(() => innerWidth - document.querySelector('#tabs').getBoundingClientRect().right), gap = await p.evaluate(() => { const a = document.querySelector('.grp.tools').getBoundingClientRect(), c = document.querySelector('#corner').getBoundingClientRect(); return [(a.right + c.left) / 2, (c.top + c.bottom) / 2, c.left - a.right]; });
+      check(free >= 70 && await drags(w - 20, 20), `${w}: 22 tabs, and the end of the strip is still free`, Math.round(free) + ' px');
+      if (gap[2] > 4) check(await drags(gap[0], gap[1]), `${w}: so is the empty part of the toolbar`, Math.round(gap[2]) + ' px');
+      for (const s of ['#b-file', '#nav-find', '#b-save', '#tab-add', '.tab.cur']) if (await drags(...await mid(s))) check(false, `${w}: ${s} still clicks`);
+    }
+    await p.setViewportSize({ width: 1366, height: 700 }); await p.waitForTimeout(300);
+    await p.click('#b-settings'); await p.waitForTimeout(200); await p.setViewportSize({ width: 1000, height: 360 }); await p.waitForTimeout(200); check(!(await drags(...await mid('#dlg-settings .dlg-x'))), 'a window that reaches up there still takes clicks'); await p.click('#dlg-settings .dlg-x'); await p.setViewportSize({ width: 1366, height: 700 });
+    await p.click('#b-more'); await p.click('#more-menu [data-act=compare]'); await p.click('#cmp-files button >> nth=0'); await p.waitForSelector('#cmp.on'); await p.waitForTimeout(1500);
+    const bs = await p.evaluate(() => [...document.querySelectorAll('#cmp-bar button, #cmp-bar label')].filter((e) => e.offsetWidth).map((e) => { const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })); let ok = bs.length > 2; for (const q of bs) if (await drags(...q)) ok = false;
+    check(ok, 'Compare: its buttons take clicks', bs.length + ' buttons'); check(await p.evaluate(() => { const r = document.querySelector('#cmp-bar .grow').getBoundingClientRect(); return r.width > 20 ? [r.left + 10, 20] : null; }).then((q) => !q || drags(...q)), 'and the empty part of its bar moves the window');
+    await ctx.close(); }
   console.log('== the tip about the title bar');
   for (const theme of ['light', 'dark']) {
     const ctx = await b.newContext({ viewport: { width: 1366, height: 700 }, deviceScaleFactor: process.env.SHOTS ? 2 : 1 });

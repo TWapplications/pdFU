@@ -82,6 +82,8 @@ $h, $a = Where-Is; [Mouse]::Drag($a.Rr - 170, $a.T + 24, 60, 24); Start-Sleep 1;
 if ($b.L - $a.L -ge 50 -and $b.T -gt $a.T) { 'ok   dragging the empty end of the title bar moves the window' } else { "FAIL dragging the empty end of the title bar moves the window $($a.L),$($a.T) $($b.L),$($b.T)"; $bad++ }
 [Mouse]::Drag(($b.L + $b.Rr) / 2, $b.T + 1, 0, 40); Start-Sleep 1; $h, $c = Where-Is
 if ($c.T - $b.T -ge 30 -and $c.B -eq $b.B) { 'ok   the top edge resizes it' } else { "FAIL the top edge resizes it $($b.T),$($b.B) $($c.T),$($c.B)"; $bad++ }
+$h, $a = Where-Is; [Mouse]::Drag($a.Rr - 175, $a.T + 64, -50, 24); Start-Sleep 1; $h, $b = Where-Is
+if ($a.L - $b.L -ge 40 -and $b.T -gt $a.T) { 'ok   so does dragging the empty part of the toolbar' } else { "FAIL so does dragging the empty part of the toolbar $($a.L),$($a.T) $($b.L),$($b.T)"; $bad++ }
 $h = Press 115; if ([Win]::IsIconic($h)) { 'ok   the minimize button' } else { 'FAIL the minimize button'; $bad++ }
 Enter-Files @('PO 2.pdf', 'PO 4.pdf')                   # pdFU already open: one that is open, one that isn't
 node "$PSScriptRoot\drive.js" open; $bad += $LASTEXITCODE

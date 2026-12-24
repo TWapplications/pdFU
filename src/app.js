@@ -6090,7 +6090,7 @@ function mainKey(e) {
     if (!typing && S.pdf && fmtKey(e)) return;
     if (k === 'b' && !typing && !S.editor && S.pdf) { e.preventDefault(); addBookmark(); return; }
     if (k === 'p') { e.preventDefault(); printDoc(); return; }
-    if (e.key === 'PageDown' || e.key === 'PageUp') { e.preventDefault(); nextFile(e.key === 'PageDown' ? 1 : -1); return; }
+    if (e.key === 'PageDown' || e.key === 'PageUp') { e.preventDefault(); const by = e.key === 'PageDown' ? 1 : -1; e.shiftKey ? moveTab(S.listIdx, S.listIdx + by) : nextFile(by); return; }
     if (k === '=' || k === '+') { e.preventDefault(); zoomStep(1); return; }
     if (k === '-') { e.preventDefault(); zoomStep(-1); return; }
     if (k === '0') { e.preventDefault(); setZoom(1); return; }
@@ -12237,7 +12237,11 @@ async function stashCurrent() {
   S.dirty = false;
   DRAFT.written = false; DRAFT.bytes = null;       // the next tab's copy starts fresh
 }
-async function openEntry(i) {
+// While a tab opens, closes or is saved its place in the row is in use: moving tabs waits for that
+let tabBusy = 0;
+async function whileBusy(f) { tabBusy++; try { return await f(); } finally { tabBusy--; } }
+const openEntry = (i) => whileBusy(() => openEntryAt(i));
+async function openEntryAt(i) {
   const e = S.list[i];
   if (!e) return false;
   if (FORM.on) { toast('Finish the form first', 'Done or Cancel at the top right', 4000); return false; }
@@ -12259,7 +12263,7 @@ async function openEntry(i) {
     renderBookmarks();
     await loadFormFields(st.form);
     S.dirty = true; DRAFT.written = st.drafted; DRAFT.bytes = null;
-    setTimeout(() => { if (S.listIdx === i) { S.signedOk = st.signedOk; S.redactOk = st.redactOk; } }, 1500);   // after the signature check resets them
+    setTimeout(() => { if (S.list[S.listIdx] === e) { S.signedOk = st.signedOk; S.redactOk = st.redactOk; } }, 1500);   // after the signature check resets them
     if (st.zoom && st.zoom !== S.zoom) setZoom(st.zoom);
     showLock(); renderAllAnnots(); updateTitle(); updateButtons();
     goToPage(Math.min(st.page || 0, S.pages.length - 1));
@@ -12353,7 +12357,8 @@ function tabArrows() {                          // which sides have more: that a
 const unsavedTabs = () => S.list.map((e, i) => i).filter((i) => (i === S.listIdx ? S.dirty : !!S.list[i].stash));
 // Save all: each file with unsaved changes in turn, then back to the one you were on. A file never saved before
 // asks where (Save as); stops if one isn't saved (cancelled or not allowed)
-async function saveAll() {
+const saveAll = () => whileBusy(saveAllTabs);
+async function saveAllTabs() {
   if (S.editor) commitEditor();
   const todo = unsavedTabs();
   if (!todo.length) { status('Nothing to save: every file is saved.', 4000); return; }
@@ -12370,7 +12375,8 @@ async function saveAll() {
   if (left) status(`Saved ${done} of ${todo.length} files. ${S.fileName} isn't saved: Save all again for the rest.`, 9000);
   else toast('✓ All saved', `${done} file${done === 1 ? '' : 's'}`);
 }
-async function closeListFile(i) {
+const closeListFile = (i) => whileBusy(() => closeTabAt(i));
+async function closeTabAt(i) {
   const e = S.list[i];
   if (!e) return;
   if (i === S.listIdx) {
@@ -12432,6 +12438,65 @@ $('#tabs').addEventListener('click', (e) => {
   const t = e.target.closest('.tab');
   if (t && +t.dataset.i !== S.listIdx) openEntry(+t.dataset.i);
 });
+// Drag a tab along the row to move it (Ctrl+Shift+PgUp / PgDn does the same for the open one)
+function moveTab(from, to) {
+  const n = S.list.length, open = S.list[S.listIdx], list = $('#tablist');
+  if (tabBusy || from === to || !S.list[from] || to < 0 || to >= n) return false;
+  const x = list.scrollLeft;
+  S.list.splice(to, 0, S.list.splice(from, 1)[0]);
+  S.listIdx = S.list.indexOf(open);
+  updateFileSwitcher();
+  if (from !== S.listIdx && to !== S.listIdx) { $('#tablist').scrollLeft = x; tabArrows(); }       // another tab: the row stays where you were looking
+  return true;
+}
+{ let d = null;
+  const stop = (drop) => {
+    const g = d; d = null; removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', cancel); removeEventListener('keydown', esc, true); removeEventListener('blur', cancel);
+    if (!g?.on) return;
+    cancelAnimationFrame(g.raf); g.list.classList.remove('dragging');
+    for (const t of g.tabs) { t.style.transform = ''; t.classList.remove('held'); }
+    addEventListener('click', swallow, true); setTimeout(() => removeEventListener('click', swallow, true), 0);      // letting go isn't a click on the tab
+    if (drop && g.list.isConnected) moveTab(g.from, g.to);
+  };
+  const swallow = (e) => { e.stopPropagation(); e.preventDefault(); };
+  const up = (e) => { if (e.pointerId === d?.id) stop(true); }, cancel = () => stop(false);
+  const esc = (e) => { if (e.key === 'Escape' && d?.on) { e.preventDefault(); e.stopImmediatePropagation(); stop(false); } };
+  const place = () => {
+    const { list, tabs, box, from } = d, me = box[from], last = box[box.length - 1];
+    const by = clamp(d.now - d.x + list.scrollLeft - d.scroll, box[0].l - me.l, last.r - me.r), l = me.l + by, r = me.r + by, mid = (b) => (b.l + b.r) / 2;
+    let to = from;
+    while (to < box.length - 1 && r > mid(box[to + 1])) to++;
+    while (to > 0 && l < mid(box[to - 1])) to--;
+    d.to = to;
+    tabs.forEach((t, i) => { t.style.transform = `translateX(${i === from ? by : i > from && i <= to ? -(me.r - me.l + 2) : i < from && i >= to ? me.r - me.l + 2 : 0}px)`; });
+  };
+  const edge = () => {                             // held near an end of a long row: it moves along
+    const v = d.list.getBoundingClientRect(), go = d.now < v.left + 26 ? -7 : d.now > v.right - 26 ? 7 : 0;
+    if (go && d.list.scrollWidth > d.list.clientWidth + 1) { const was = d.list.scrollLeft; d.list.scrollLeft += go; if (d.list.scrollLeft !== was) place(); }
+    d.raf = requestAnimationFrame(edge);
+  };
+  const move = (e) => {
+    if (!d || e.pointerId !== d.id) return;
+    if (!d.list.isConnected) { stop(false); return; }                 // the row was drawn again (a file opened or closed)
+    d.now = e.clientX;
+    if (!d.on) {
+      if (Math.abs(d.now - d.x) < 6) return;
+      d.on = true; d.scroll = d.list.scrollLeft; d.tabs = [...d.list.children];
+      d.box = d.tabs.map((t) => { const r = t.getBoundingClientRect(); return { l: r.left, r: r.right }; });
+      d.list.classList.add('dragging'); d.tabs[d.from].classList.add('held'); $('#ttip').classList.remove('on');
+      try { $('#tabs').setPointerCapture(d.id); } catch (err) { /* let go already */ }
+      d.raf = requestAnimationFrame(edge);
+    }
+    place();
+  };
+  $('#tabs').addEventListener('pointerdown', (e) => {
+    const t = e.target.closest('.tab');
+    if (!t || e.button || e.target.closest('.x') || e.pointerType === 'touch' || S.list.length < 2) return;            // (a finger scrolls the row)
+    if (d) stop(false);
+    d = { id: e.pointerId, x: e.clientX, now: e.clientX, from: +t.dataset.i, to: +t.dataset.i, list: $('#tablist') };
+    addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', cancel); addEventListener('keydown', esc, true); addEventListener('blur', cancel);
+  });
+}
 $('#tabs').addEventListener('wheel', (e) => {     // the mouse wheel scrolls the tabs sideways
   const list = e.target.closest('#tablist');
   if (!list || list.scrollWidth <= list.clientWidth || e.ctrlKey) return;
