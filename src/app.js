@@ -13769,8 +13769,10 @@ function showSplash() { if (!S.pdf && !S.launching) { $('#empty').classList.add(
 function startRoom() {
   const e = $('#empty'), c = $('#empty .card'); if (!e.clientWidth) return;
   e.classList.toggle('nodesk', e.clientWidth < 960 || e.clientHeight < 400);
-  e.classList.toggle('nopeek', (e.clientHeight - c.offsetHeight) / 2 < 88);
+  const room = (e.clientHeight - c.offsetHeight) / 2;
+  e.classList.toggle('nopeek', room < 88); e.style.setProperty('--up', clamp(room - 86, 0, 34) + 'px');
 }
+$('#empty .pal').onclick = () => { const e = $('#empty'); if (e.classList.contains('hi')) return; e.classList.add('hi'); setTimeout(() => e.classList.remove('hi'), 1900); };
 { const o = new ResizeObserver(startRoom); o.observe($('#empty')); o.observe($('#empty .card')); }
 function hideSplash() { $('#empty').classList.remove('show'); }
 

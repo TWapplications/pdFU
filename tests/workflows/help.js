@@ -28,7 +28,7 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
   check(vis.includes('h-key') && vis.includes('h-how') && vis.includes('h-feat') && vis.length < 12, 'search shows matches from Shortcuts, How to and Features', vis.join(','));
   check(await p.evaluate(() => [...document.querySelectorAll('#help .h-item')].filter((e) => e.offsetParent).every((e) => e.textContent.toLowerCase().includes('redact'))), 'and only things that match');
   await p.fill('#help-q', 'zzqx'); await p.waitForTimeout(200);
-  check(await p.isVisible('#help .h-none'), 'nothing found says so');
+  check(await p.isVisible('#help .h-none') && await p.isVisible('#help .h-puz'), 'nothing found says so, with the puzzled page');
   await p.click('#help .set-tab[data-pane="keys"]'); await p.waitForTimeout(150);
   check(await p.inputValue('#help-q') === '' && await p.isVisible('#help .set-pane[data-pane="keys"]'), 'clicking a page clears the search');
   await p.click('#help .set-tab[data-pane="about"]'); await p.waitForTimeout(150);
