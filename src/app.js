@@ -768,32 +768,8 @@ async function openFile(file, handle = null) {
       if (!(await unlock())) return false;
       pdf = await S.pdfjs.getDocument(docParams(bytes.slice())).promise;
     }
-    let items = [], hf = null, wm = null;
-    // Our own earlier annotations? Lift them off the pages so they are editable again.
-    let custom = null;
-    try {
-      const c = (await pdf.getMetadata())?.info?.Custom;      // a Map in pdf.js 6, a plain object before
-      custom = c instanceof Map ? c.get(META_KEY) : c?.[META_KEY];
-    } catch (e) { /* ignore */ }
-    if (custom) {
-      try {
-        const res = await liftLayer(bytes, JSON.parse(custom));
-        if (res) {
-          closeDoc(pdf);
-          bytes = res.bytes; items = res.items; hf = res.hf || null; wm = res.wm || null; Object.assign(S.images, res.images);
-          pdf = await S.pdfjs.getDocument(docParams(bytes.slice())).promise;
-        }
-      } catch (e) { console.warn('Could not restore annotations as editable', e); }
-    }
-    // Sticky-note comments (from pdFU, Adobe, Bluebeam, Edge…) become notes you can open, edit and move
-    let others = [];
-    try {
-      const imp = await importComments(pdf, bytes);
-      if (imp.bytes) { closeDoc(pdf); bytes = imp.bytes; pdf = await S.pdfjs.getDocument(docParams(bytes.slice())).promise; }
-      let id = items.reduce((m, it) => Math.max(m, it.id || 0), 0);
-      for (const n of imp.notes) n.id = ++id;
-      items = items.concat(imp.notes); others = imp.others;
-    } catch (e) { console.warn('Could not read the comments', e); }
+    let items, hf, wm, others;
+    ({ pdf, bytes, items, hf, wm, others } = await readMarks(pdf, bytes));
     const bm = await readOutline(pdf);
     let outlineMode = false;
     try { outlineMode = (await pdf.getPageMode()) === 'UseOutlines'; } catch (e) { /* ignore */ }
@@ -836,6 +812,33 @@ async function openFile(file, handle = null) {
   } finally { busy(false); }
 }
 
+// What pdFU put on a PDF earlier, and its comments, lifted off the pages so they are editable again
+async function readMarks(pdf, bytes) {
+  let items = [], hf = null, wm = null, others = [], custom = null;
+  try {
+    const c = (await pdf.getMetadata())?.info?.Custom;      // a Map in pdf.js 6, a plain object before
+    custom = c instanceof Map ? c.get(META_KEY) : c?.[META_KEY];
+  } catch (e) { /* ignore */ }
+  if (custom) {
+    try {
+      const res = await liftLayer(bytes, JSON.parse(custom));
+      if (res) {
+        closeDoc(pdf);
+        bytes = res.bytes; items = res.items; hf = res.hf || null; wm = res.wm || null; Object.assign(S.images, res.images);
+        pdf = await S.pdfjs.getDocument(docParams(bytes.slice())).promise;
+      }
+    } catch (e) { console.warn('Could not restore annotations as editable', e); }
+  }
+  // Sticky-note comments (from pdFU, Adobe, Bluebeam, Edge…) become notes you can open, edit and move
+  try {
+    const imp = await importComments(pdf, bytes);
+    if (imp.bytes) { closeDoc(pdf); bytes = imp.bytes; pdf = await S.pdfjs.getDocument(docParams(bytes.slice())).promise; }
+    let id = items.reduce((m, it) => Math.max(m, it.id || 0), 0);
+    for (const n of imp.notes) n.id = ++id;
+    items = items.concat(imp.notes); others = imp.others;
+  } catch (e) { console.warn('Could not read the comments', e); }
+  return { pdf, bytes, items, hf, wm, others };
+}
 async function liftLayer(bytes, meta) {
   const P = PDFLib;
   if (!meta || !meta.layer || !Array.isArray(meta.items)) return null;
@@ -4368,11 +4371,13 @@ function unstripText(doc, refs, cut) {
   for (let i = 0; i < out.length; i++) bytes[i] = out.charCodeAt(i) & 255;
   doc.context.assign(refs[0], doc.context.flateStream(bytes));
 }
-async function buildPdf({ redacted = false, notes = true } = {}) {
+const APP = S;
+// of: the document to write, the open one unless said ({ baseBytes, items, hf, wm, pages, images, … })
+async function buildPdf({ redacted = false, notes = true, of: S = APP } = {}) {
   const P = PDFLib;
   commitNoteText();
   let doc;
-  try { doc = await P.PDFDocument.load(await currentBytes(), { updateMetadata: false }); }
+  try { doc = await P.PDFDocument.load(S === APP ? await currentBytes() : S.baseBytes, { updateMetadata: false }); }
   catch (e) {
     if (/encrypt/i.test(e.message)) throw new Error('This PDF is encrypted (password or permission protected). pdFU can view and mark it up, but cannot save it.');
     throw e;
@@ -4526,7 +4531,7 @@ async function buildPdf({ redacted = false, notes = true } = {}) {
     // comments are real PDF annotations, read back from the page on reopening: not part of our own list
     const mine = S.items.filter((it) => it.kind !== 'note');
     if (mine.length || S.hf || S.wm) info.set(P.PDFName.of(META_KEY), P.PDFHexString.fromText(JSON.stringify({ v: 1, layer, ...(Object.keys(cut).length ? { cut } : {}), items: mine, ...(S.hf ? { hf: S.hf } : {}), ...(S.wm ? { wm: S.wm } : {}) })));
-    if (notes) addNoteAnnots(doc, pages);
+    if (notes) addNoteAnnots(doc, pages, S);
     if (S.bmTouched) writeOutline(doc, S.bm);
     return doc.save({ useObjectStreams: false });
   }
@@ -6408,7 +6413,7 @@ async function orgSaveSelected() {
     for (const e of picked) {
       if (e.src === 'blank') { out.addPage([e.w, e.h]); continue; }
       let src = full;
-      if (e.src === 'ext') { if (!ext.has(e.ext)) ext.set(e.ext, await P.PDFDocument.load(ORG.ext.get(e.ext).bytes, { updateMetadata: false })); src = ext.get(e.ext); }
+      if (e.src === 'ext') { if (!ext.has(e.ext)) { const x = ORG.ext.get(e.ext); ext.set(e.ext, await P.PDFDocument.load(x.items.length ? await buildPdf({ of: { ...S, baseBytes: x.bytes, items: x.items, pages: x.pages, hf: null, wm: null, bmTouched: false } }) : x.bytes, { updateMetadata: false })); } src = ext.get(e.ext); }
       const [pg] = await out.copyPages(src, [e.i]);
       if (e.fit) fitPage(pg, e.fit);
       if (e.rot) pg.setRotation(P.degrees((pg.getRotation().angle + 90 * e.rot) % 360));
@@ -6447,8 +6452,9 @@ async function orgPicture(e, wpx) {
   return c;
 }
 function orgMarks(e) {
-  const its = e.src === 'doc' ? S.items.filter((it) => it.page === e.i) : [], pg = S.pages[e.i], f = e.fit;
+  const its = extItems(e), f = e.fit;
   if (!its.length) return '';
+  const pg = extPage(e);
   return `<svg viewBox="0 0 ${e.w} ${e.h}" preserveAspectRatio="none"><g transform="${turnMatrix(e.rot || 0, f ? f.w : pg.w, f ? f.h : pg.h)}${f ? ` translate(${f.x} ${f.y}) scale(${f.s})` : ''}">` +
     its.filter((it) => it.kind === 'highlight' || it.hl).map((it) => itemSvg(it, 1, true)).join('') +
     its.filter((it) => !(it.kind === 'highlight' || it.hl)).map((it) => itemSvg(it, 1, true)).join('') + '</g></svg>';
@@ -6509,32 +6515,63 @@ function orgDuplicate() {
   renderOrg(); orgScrollTo(copies[0].id);
 }
 function orgScrollTo(id) { $(`#org-grid [data-id="${id}"]`)?.scrollIntoView({ block: 'nearest' }); }
-// Pages from other PDFs: from the button, or dropped onto the grid from Explorer
+// Another PDF for the Pages view: its clean copy, with what was put on it in pdFU beside it, still editable once added.
+// st: a tab's unsaved work (stashCurrent)
+async function orgSource(name, bytes, st = null) {
+  const open = (b) => S.pdfjs.getDocument(docParams(b.slice())).promise;
+  let pdf = await open(bytes), src;
+  if (st) {
+    if (Object.keys(st.fill || {}).length) {     // the answers typed into its form
+      for (const [id, v] of Object.entries(st.fill)) pdf.annotationStorage.setValue(id, v);
+      bytes = new Uint8Array(await pdf.saveDocument()); closeDoc(pdf); pdf = await open(bytes);
+    }
+    src = { pdf, bytes, items: JSON.parse(JSON.stringify(st.items)), hf: st.hf, wm: st.wm };
+  } else src = await readMarks(pdf, bytes);
+  const sizes = async () => {
+    const out = [];
+    for (let i = 0; i < src.pdf.numPages; i++) { const proxy = await src.pdf.getPage(i + 1), vp = proxy.getViewport({ scale: 1 }); out.push({ index: i, proxy, w: vp.width, h: vp.height, transform: vp.transform.slice() }); }
+    return out;
+  };
+  src.pages = await sizes();
+  if (src.hf || src.wm) {                        // its header, footer and watermark go on for good: they count its own pages
+    src.bytes = await buildPdf({ notes: false, of: { ...S, baseBytes: src.bytes, items: [], hf: src.hf, wm: src.wm, pages: src.pages, bmTouched: false } });
+    closeDoc(src.pdf); src.pdf = await open(src.bytes); src.pages = await sizes();
+  }
+  return { name, bytes: src.bytes, pdf: src.pdf, items: src.items, pages: src.pages };
+}
+const extItems = (e) => (e.src === 'doc' ? S.items : e.src === 'ext' ? ORG.ext.get(e.ext)?.items || [] : []).filter((it) => it.page === e.i);
+const extPage = (e) => (e.src === 'ext' ? ORG.ext.get(e.ext).pages : S.pages)[e.i];
+function pagesAllowed(lock, name) {              // the author's limits
+  const p = lock?.perms;
+  if (!p || lock.owner || p.all || p.assembly) return true;
+  alert(`The author of ${name} doesn't allow its pages to be used in other files.`); return false;
+}
+// Pages from other PDFs: from the menu, or dropped onto the grid from Explorer. An entry of { tab } is one of the open tabs
 async function orgInsertFiles(files, at = orgInsertAt()) {
   const added = [];
   busy(true, 'Adding pages…');
   try {
     for (const f of files) {
-      const pic = isImageName(f.name, f.type);
-      if (!isPdfName(f.name, f.type) && !pic) continue;
+      const st = f.tab?.stash, name = st?.name || f.tab?.name || f.name;
+      if (!f.tab && !isPdfName(f.name, f.type) && !isImageName(f.name, f.type)) continue;
       try {
-        let bytes = pic ? await imagesToPdf([f], f.name) : new Uint8Array(await f.arrayBuffer());
-        if (looksEncrypted(bytes)) {
-          const u = await unlockPdf(bytes, f.name);
-          busy(true, 'Adding pages…');
-          if (!u) continue;
-          const p = u.lock?.perms;
-          if (p && !u.lock.owner && !p.all && !p.assembly) { alert(`The author of ${f.name} doesn't allow its pages to be used in other files.`); continue; }
-          bytes = u.bytes;
+        let bytes;
+        if (st) { if (!pagesAllowed(st.lock, name)) continue; bytes = st.bytes; }
+        else {
+          const file = f.tab ? (f.tab.handle ? await f.tab.handle.getFile() : f.tab.file) : f;
+          if (!file) throw new Error('save it first, then add it again');
+          bytes = isImageName(file.name, file.type) ? await imagesToPdf([file], file.name) : new Uint8Array(await file.arrayBuffer());
+          if (looksEncrypted(bytes)) {
+            const u = await unlockPdf(bytes, name);
+            busy(true, 'Adding pages…');
+            if (!u || !pagesAllowed(u.lock, name)) continue;
+            bytes = u.bytes;
+          }
         }
-        const pdf = await S.pdfjs.getDocument(docParams(bytes.slice())).promise;
-        const key = String(orgUid++);
-        ORG.ext.set(key, { name: f.name, bytes, pdf });
-        for (let i = 0; i < pdf.numPages; i++) {
-          const vp = (await pdf.getPage(i + 1)).getViewport({ scale: 1 });
-          added.push({ id: orgUid++, src: 'ext', ext: key, i, w: vp.width, h: vp.height });
-        }
-      } catch (e) { alert(`Could not add ${f.name}:\n${e.name === 'PasswordException' ? 'it is password protected' : e.message}`); }
+        const src = await orgSource(name, bytes, st), key = String(orgUid++);
+        ORG.ext.set(key, src);
+        for (const pg of src.pages) added.push({ id: orgUid++, src: 'ext', ext: key, i: pg.index, w: pg.w, h: pg.h });
+      } catch (e) { alert(`Could not add ${name}:\n${e.name === 'PasswordException' ? 'it is password protected' : e.message}`); }
     }
   } finally { busy(false); }
   if (!added.length) return;
@@ -6657,9 +6694,8 @@ function wireOrganizer() {
     if (orgSig(ORG.list) === ORG.start) { closeOrganizer(); goToPage(n); }
   });
   scroller.addEventListener('pointerdown', (ev) => { if (ev.target === scroller || ev.target === grid) { ORG.sel.clear(); markOrgSel(); } });
-  $('#org-blank').onclick = () => orgAddBlank();
   $('#org-extract').onclick = orgSaveSelected;
-  $('#org-insert').onclick = () => orgPickFiles();
+  $('#org-insert').onclick = (e) => openOrgIns(e.currentTarget);
   $('#org-dup').onclick = orgDuplicate;
   $('#org-del').onclick = orgDelete;
   $('#org-fit').onclick = (e) => openOrgIns(e.currentTarget);
@@ -6674,28 +6710,35 @@ function wireOrganizer() {
   $('#nav-rr').onclick = () => turnCurrentPage(1);
   $('#b-pages').onclick = () => (ORG.on ? applyOrganizer() : openOrganizer());
 }
-// the + between two pages: a blank page or pages from other PDFs, right there
+// + Add pages, and the + between two pages (the pages go right there): a file, a blank page, or another open tab
+const insIcon = (d) => `<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">${d}</svg>`;
+const INS_PAGE = '<path d="M4 1.8h5.2L12.6 5v9.2H4zM9 2v3.2h3.4"/>', INS_OPEN = '<path d="M1.8 12.8V3.6h4l1.4 1.6h7v7.6zM8 11V7.6M6.4 9L8 7.4 9.6 9"/>', INS_TAB = '<path d="M1.8 3h12.4v10H1.8zM1.8 6.2h12.4M7.4 3v3.2"/>';
 function openOrgIns(btn) {
-  const m = $('#org-ins-menu'), size = btn.id === 'org-fit', at = size ? 'fit' : +btn.dataset.ins, r = btn.getBoundingClientRect();
+  const m = $('#org-ins-menu'), size = btn.id === 'org-fit', at = size ? 'fit' : btn.dataset.ins ?? 'sel', r = btn.getBoundingClientRect();
   if (m.classList.contains('open') && m.dataset.at === String(at)) { closeOrgIns(); return; }
+  closeOrgIns();
   m.dataset.at = at;
-  m.innerHTML = `<button data-k="blank"><span class="name">Blank page</span></button><button data-k="pdf"><span class="name">Pages from PDF…</span></button>`;
+  const tabs = S.list.filter((e, i) => i !== S.listIdx);
   if (size) m.innerHTML = '<button data-k="size"><span class="name">Page size…<span class="sub">Letter, A4 and more, content scaled to fit</span></span></button><button data-k="crop"><span class="name">Crop…<span class="sub">Trim the edges off pages</span></span></button>';
+  else m.innerHTML = `<button data-k="pdf">${insIcon(INS_OPEN)}<span class="name">PDF or picture from this computer…</span></button><button data-k="blank">${insIcon(INS_PAGE)}<span class="name">Blank page</span></button>` +
+    (tabs.length ? '<div class="sep"></div><div class="hd">From your open tabs</div><div class="tabs">' + tabs.map((e) => { const n = (e.stash?.name || e.name).replace(/\.pdf$/i, '');
+      return `<button data-k="tab" data-i="${S.list.indexOf(e)}" title="${esc(n)}: adds a copy of all its pages${e.stash ? ', with your unsaved changes' : ''}. The tab stays as it is">${insIcon(INS_TAB)}<span class="name">${esc(n)}</span>${e.stash ? '<span class="ed">edited</span>' : ''}</button>`; }).join('') + '</div>' : '');
   m.classList.toggle('size', size);
   m.classList.add('open');
   const w = m.offsetWidth, hgt = m.offsetHeight;
-  m.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2)) + 'px';
-  m.style.top = (r.bottom + 6 + hgt > innerHeight - 8 ? r.top - 6 - hgt : r.bottom + 6) + 'px';
+  m.style.left = Math.max(8, Math.min(innerWidth - w - 8, at === 'sel' ? r.left : r.left + r.width / 2 - w / 2)) + 'px';
+  m.style.top = Math.max(8, r.bottom + 6 + hgt > innerHeight - 8 ? r.top - 6 - hgt : r.bottom + 6) + 'px';
   btn.classList.add('open');
 }
-function closeOrgIns() { $('#org-ins-menu').classList.remove('open'); document.querySelectorAll('.org-ins.open, #org-fit.open').forEach((b) => b.classList.remove('open')); }
+function closeOrgIns() { $('#org-ins-menu').classList.remove('open'); document.querySelectorAll('.org-ins.open, #org-fit.open, #org-insert.open').forEach((b) => b.classList.remove('open')); }
 $('#org-ins-menu').onclick = (e) => {
-  const b = e.target.closest('[data-k]'), at = +$('#org-ins-menu').dataset.at;
+  const b = e.target.closest('[data-k]'), to = $('#org-ins-menu').dataset.at, at = to === 'sel' ? orgInsertAt() : +to;
   if (!b) return;
   closeOrgIns();
-  if (b.dataset.k === 'size') openPageSize(); else if (b.dataset.k === 'crop') openCrop(); else if (b.dataset.k === 'blank') orgAddBlank(at); else orgPickFiles(at);
+  if (b.dataset.k === 'size') openPageSize(); else if (b.dataset.k === 'crop') openCrop(); else if (b.dataset.k === 'blank') orgAddBlank(at);
+  else if (b.dataset.k === 'tab') whileBusy(() => orgInsertFiles([{ tab: S.list[+b.dataset.i] }], at)); else orgPickFiles(at);
 };
-document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#org-ins-menu, .org-ins, #org-fit')) closeOrgIns(); }, true);
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#org-ins-menu, .org-ins, #org-fit, #org-insert')) closeOrgIns(); }, true);
 function organizerKey(e) {                     // keys while the Pages view is open
   const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
   if (CROP.on) { cropKey(e); return; }
@@ -6887,7 +6930,7 @@ async function emptyEdges(e) {
   const first = (a) => a.findIndex((v) => v > 1), last = (a) => a.findLastIndex((v) => v > 1), k = e.w / w;
   let b = first(cols) < 0 || first(rows) < 0 ? null : [first(cols) * k, first(rows) * k, (last(cols) + 1) * k, (last(rows) + 1) * k];
   c.width = c.height = 0;
-  if (e.src === 'doc') for (const it of S.items) if (it.page === e.i) {              // markups count too
+  for (const it of extItems(e)) {                // markups count too
     const o = outerBox(it), f = fitOf(e), q = e.rot || 0, [x1, y1] = turnPagePt(o.x * f.s + f.x, o.y * f.s + f.y, q, f.w, f.h), [x2, y2] = turnPagePt((o.x + o.w) * f.s + f.x, (o.y + o.h) * f.s + f.y, q, f.w, f.h);
     const r = [Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2)]; if (r[0] > e.w || r[1] > e.h || r[2] < 0 || r[3] < 0) continue;
     b = b ? [Math.min(b[0], r[0]), Math.min(b[1], r[1]), Math.max(b[2], r[2]), Math.max(b[3], r[3])] : r;
@@ -7001,13 +7044,14 @@ async function rebuildPages(list, goTo, before = null, doneMsg = '') {
     const undoEntry = { doc: src, items: JSON.stringify(S.items), bm: JSON.stringify(S.bm), bmT: S.bmTouched };
     const old = JSON.parse(undoEntry.items), items = [], used = new Set();
     list.forEach((e, n) => {
-      if (e.src !== 'doc') return;
-      const again = used.has(e.i); used.add(e.i);
-      for (const it of old) if (it.page === e.i) {
+      if (e.src === 'blank') return;
+      const own = e.src === 'doc', again = !own || used.has(e.i), pg = extPage(e); if (own) used.add(e.i);
+      for (const it of own ? old : extItems(e)) if (it.page === e.i) {
         const c = again ? { ...JSON.parse(JSON.stringify(it)), id: S.nextId++ } : JSON.parse(JSON.stringify(it));
         c.page = n;
+        if (!own && c.group) c.group += '-' + e.ext;       // stamps that belong together: not with ones already here
         if (e.fit) fitItem(c, e.fit);
-        if (e.rot) turnItemWithPage(c, e.rot, e.fit?.w ?? S.pages[e.i].w, e.fit?.h ?? S.pages[e.i].h);    // annotations turn with their page
+        if (e.rot) turnItemWithPage(c, e.rot, e.fit?.w ?? pg.w, e.fit?.h ?? pg.h);    // annotations turn with their page
         items.push(c);
       }
     });
@@ -11359,7 +11403,7 @@ async function importComments(pdf, bytes) {
   return { notes, others, bytes: await doc.save({ useObjectStreams: false }) };
 }
 // write the notes into the saved file as PDF comments (with replies as replies)
-function addNoteAnnots(doc, pages) {
+function addNoteAnnots(doc, pages, S = APP) {
   const P = PDFLib, seen = new Set(), txt = (t) => P.PDFHexString.fromText(t || '');
   for (const it of S.items) {
     if (it.kind !== 'note' || !pages[it.page] || !S.pages[it.page]) continue;
@@ -12320,7 +12364,7 @@ if (appWindow()) {
 // Arrows go by where things are on screen, so menus with columns or a row of sizes work too.
 const MENU_KEYS = [['#file-menu', '#b-file', () => closeFileMenu()], ['#more-menu', '#b-more', () => closeMoreMenu()], ['#shapes-menu', '#b-shapes', () => closeShapesMenu()], ['#hl-menu', '#b-hl', () => closeHlMenu()],
   ['#hide-menu', '#b-hide', () => closeHideMenu()], ['#sig-menu', '#b-sign', () => closeSigMenu()], ['#stamp-menu', '#b-stamp', () => closeStampMenu()],
-  ['#toolmore-menu', '#b-toolmore', () => closeToolMore()], ['#zoom-menu', '#zoom-label', () => closeZoomMenu()], ['#ctx-menu', '', () => closeCtx()], ['#org-ins-menu', '.org-ins.open', () => closeOrgIns()]];
+  ['#toolmore-menu', '#b-toolmore', () => closeToolMore()], ['#zoom-menu', '#zoom-label', () => closeZoomMenu()], ['#ctx-menu', '', () => closeCtx()], ['#org-ins-menu', '.org-ins.open, #org-insert.open, #org-fit.open', () => closeOrgIns()]];
 const openMenu = () => MENU_KEYS.find(([m]) => $(m).classList.contains('open'));
 const menuItems = (m) => [...$(m).querySelectorAll('button, input')].filter((b) => !b.disabled && b.offsetParent !== null);
 function menuStep(list, cur, key) {              // the item the arrow leads to
@@ -12675,7 +12719,7 @@ async function stashCurrent() {
   clearTimeout(DRAFT.timer);
   await writeDraft();                              // its recovery copy is up to date before it is put aside
   e.stash = { bytes: S.baseBytes, name: S.fileName, handle: S.fileHandle, lock: S.lock, items: S.items, hf: S.hf, wm: S.wm,
-              form: { ...S.formVals }, bm: S.bm, bmTouched: S.bmTouched, undo: S.undo, redo: S.redo, nextId: S.nextId,
+              form: { ...S.formVals }, fill: Object.fromEntries(Object.keys(S.formVals).map((id) => [id, S.pdf.annotationStorage.getRawValue(id) || { value: S.formVals[id] }])), bm: S.bm, bmTouched: S.bmTouched, undo: S.undo, redo: S.redo, nextId: S.nextId,
               page: currentPage(), zoom: S.zoom, signedOk: S.signedOk, redactOk: S.redactOk, pictures: S.fromPictures, drafted: DRAFT.written };
   S.dirty = false;
   DRAFT.written = false; DRAFT.bytes = null;       // the next tab's copy starts fresh

@@ -28,7 +28,7 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
   const [fc] = await Promise.all([p.waitForEvent('filechooser'), (async () => { await p.click('#org-grid [data-ins="0"]'); await p.click('#org-ins-menu [data-k="pdf"]'); })()]);
   await fc.setFiles(SP + 'v1.pdf'); await p.waitForTimeout(1500);
   const o = await order();
-  check(/^\+ v1( \+ v1)* p p Blank/.test(o), 'Pages from PDF… lands before page 1', o);
+  check(/^\+ v1( \+ v1)* p p Blank/.test(o), 'A PDF from this computer lands before page 1', o);
   // Esc closes the menu, not the Pages view
   await p.click('#org-grid [data-ins="1"]'); await p.keyboard.press('Escape'); await p.waitForTimeout(200);
   check(!(await p.isVisible('#org-ins-menu.open')) && (await p.evaluate(() => QuickPDF.S && document.body.classList.contains('org-mode') || !!document.querySelector('#org-grid .org-card'))), 'Esc closes the menu and stays in Pages');

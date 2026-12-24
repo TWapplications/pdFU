@@ -75,7 +75,7 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
 
   console.log('== insert two pages and reorder');
   await p.click('#b-pages'); await p.waitForTimeout(1000);
-  const [fc] = await Promise.all([p.waitForEvent('filechooser'), p.click('#org-insert')]);
+  const [fc] = await Promise.all([p.waitForEvent('filechooser'), (async () => { await p.click('#org-insert'); await p.click('#org-ins-menu [data-k=pdf]'); })()]);
   await fc.setFiles(SP + 'extra.pdf'); await p.waitForTimeout(1500);
   const cards = () => p.locator('#org-grid .org-card');
   const nCards = await cards().count();
