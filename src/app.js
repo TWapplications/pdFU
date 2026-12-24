@@ -3012,34 +3012,45 @@ function markSwatch(c) {             // ring around the colour the current tool 
   document.querySelectorAll('#swatches .swatch').forEach((b) => b.classList.toggle('on', b.dataset.c.toLowerCase() === c));
   const chip = $('#sw-cur i'); if (chip) chip.style.background = c || $('#cur-color').value;   // the colour button of a narrow window
 }
-// The dots at its left end move it out of the way, wherever you like over the page; a double-click puts it back.
-// Remembered on this computer
-const STYBAR = { KEY: 'quickpdf.styleBar.v1', at: loadJson('quickpdf.styleBar.v1', null) };
-if (!Number.isFinite(STYBAR.at?.x) || !Number.isFinite(STYBAR.at?.y)) STYBAR.at = null;
-{ const grip = $('#sty-grip'), g = $('#g-style'); let d = null;
+// The bars that float over the page (the style bar, the search box) have dots at their left end that move them out of the
+// way, wherever you like over the page; a double-click puts them back. Remembered on this computer
+function floatBar(bar, grip, KEY, from, fit) {    // from(): where along the window it is measured from, so it keeps its place as the window changes
+  const F = { at: loadJson(KEY, null) }; let d = null;
+  if (!Number.isFinite(F.at?.x) || !Number.isFinite(F.at?.y)) F.at = null;
+  const top = (y) => clamp(y, 4, Math.max(4, viewer.clientHeight - bar.offsetHeight - 4)), left = (x) => clamp(x, 4, Math.max(4, viewer.clientWidth - bar.offsetWidth - 4));
+  F.put = () => { bar.style.left = Math.round(left(from() + F.at.x)) + 'px'; bar.style.top = Math.round(top(F.at.y)) + 'px'; };       // never off the edge, however small the window gets
   grip.addEventListener('pointerdown', (e) => {
     e.preventDefault();                            // (keeps typing in the text box)
     if (e.button) return;
-    d = { x: e.clientX, y: e.clientY, l: g.offsetLeft, t: g.offsetTop, moved: false };
+    d = { x: e.clientX, y: e.clientY, l: bar.offsetLeft, t: bar.offsetTop, moved: false };
     grip.setPointerCapture(e.pointerId);
   });
   grip.addEventListener('pointermove', (e) => {
     if (!d || (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 4)) return;
-    d.moved = true; g.classList.add('moving'); closeSwatches();
-    g.style.left = clamp(d.l + e.clientX - d.x, 4, Math.max(4, viewer.clientWidth - g.offsetWidth - 4)) + 'px';
-    g.style.top = clamp(d.t + e.clientY - d.y, 4, Math.max(4, viewer.clientHeight - g.offsetHeight - 4)) + 'px';
+    d.moved = true; bar.classList.add('barmove'); closeSwatches(); $('#find-cols').classList.remove('open');
+    bar.style.right = 'auto'; bar.style.left = left(d.l + e.clientX - d.x) + 'px'; bar.style.top = top(d.t + e.clientY - d.y) + 'px';
   });
   const drop = () => {
-    if (d?.moved) { STYBAR.at = { x: g.offsetLeft - (viewer.clientWidth - g.offsetWidth) / 2, y: g.offsetTop }; saveJson(STYBAR.KEY, STYBAR.at); }
-    d = null; g.classList.remove('moving'); fitStyle();
+    if (d?.moved) { F.at = { x: bar.offsetLeft - from(), y: bar.offsetTop }; saveJson(KEY, F.at); }
+    d = null; bar.classList.remove('barmove'); fit();
   };
   grip.addEventListener('pointerup', drop); grip.addEventListener('pointercancel', drop);
-  grip.addEventListener('dblclick', () => { STYBAR.at = null; localStorage.removeItem(STYBAR.KEY); fitStyle(); });
+  grip.addEventListener('dblclick', () => { F.at = null; localStorage.removeItem(KEY); fit(); });
+  return F;
+}
+const STYBAR = floatBar($('#g-style'), $('#sty-grip'), 'quickpdf.styleBar.v1', () => (viewer.clientWidth - $('#g-style').offsetWidth) / 2, () => fitStyle());
+const FINDBAR = floatBar($('#find'), $('#find-grip'), 'quickpdf.findBar.v1', () => viewer.clientWidth - $('#find').offsetWidth, () => fitStyle());
+function fitFind() {
+  const b = $('#find');
+  b.classList.toggle('put', !!FINDBAR.at);
+  if (!FINDBAR.at) { b.style.left = b.style.right = b.style.top = ''; return; }
+  if (b.offsetWidth) { b.style.right = 'auto'; FINDBAR.put(); }
 }
 // The style bar floats over the top of the page, centred over it and clear of the search box and the
 // magnifier's pill. Too narrow for one line: its swatches fold into one colour button
 function fitStyle() {
   const g = $('#g-style'), shown = () => g.offsetWidth > 0;
+  fitFind();
   g.classList.remove('swfold'); closeSwatches();
   const put = STYBAR.at;                         // where it was dragged to: from the middle, and from the top
   styleRoom(shown() && (!put || put.y < STYLE_ROOM));
@@ -3048,15 +3059,12 @@ function fitStyle() {
   g.style.setProperty('--room', room + 'px');
   if (g.scrollWidth > g.clientWidth + 1) g.classList.add('swfold');
   const v = viewer.getBoundingClientRect(), w = g.offsetWidth;
-  if (put) {                                     // never off the edge, however small the window gets
-    g.style.left = Math.round(clamp((viewer.clientWidth - w) / 2 + put.x, 4, Math.max(4, viewer.clientWidth - w - 4))) + 'px';
-    g.style.top = Math.round(clamp(put.y, 4, Math.max(4, viewer.clientHeight - g.offsetHeight - 4))) + 'px';
-    return;
-  }
+  if (put) { STYBAR.put(); return; }
   let right = 8 + room, top = 8;
   for (const o of [$('#find'), $('#loupebar')]) {
     if (!o.offsetWidth) continue;
     const r = o.getBoundingClientRect(), l = r.left - v.left - 8;
+    if (r.top - v.top > top + g.offsetHeight + 6) continue;       // moved lower down: not in its way
     if (l - w >= 8) right = Math.min(right, l); else top = Math.max(top, r.bottom - v.top + 6);
   }
   g.style.left = Math.round(clamp((viewer.clientWidth - w) / 2, 8, Math.max(8, right - w))) + 'px';
@@ -8501,7 +8509,7 @@ function openFind() {
   if (!S.pdf) return;
   const bar = $('#find'), inp = $('#find-input');
   const sel = window.getSelection()?.toString().replace(/\s+/g, ' ').trim();
-  bar.classList.add('on');
+  bar.classList.add('on'); fitFind();
   $('#toast').classList.remove('on');           // a message banner would sit over the find bar
   if (sel && sel.length < 80 && !bar.contains(document.activeElement)) inp.value = sel;
   inp.focus(); inp.select();
@@ -8536,6 +8544,7 @@ const findCols = (on) => {
   const m = $('#find-cols'), b = $('#find-col');
   m.classList.toggle('open', on);
   if (on) m.style.left = clamp(b.offsetLeft + b.offsetWidth / 2 - m.offsetWidth / 2, 0, $('#find').clientWidth - m.offsetWidth) + 'px';
+  if (on) m.classList.toggle('up', $('#find').getBoundingClientRect().bottom + 8 + m.offsetHeight > innerHeight);      // moved low down
 };
 $('#find-col').onclick = () => findCols(!$('#find-cols').classList.contains('open'));
 $('#find-cols').onclick = (e) => { const b = e.target.closest('[data-c]'); if (b) { findColour(b.dataset.c); saveJson(FINDCOL_KEY, b.dataset.c); findCols(false); } };
@@ -11625,7 +11634,7 @@ function fitToolbar() {
 // pdFU's own hover card, in place of the browser's slow plain tooltip: the name (with the button's icon) on top,
 // what it does underneath, and its shortcut as little keys in the corner. Toolbar buttons show it at once,
 // everything else after a short pause. Inside an open dialog the card goes into the dialog, so it shows on top.
-const TIP_NAMES = { 'b-toolmore': 'More tools', 'b-undo': 'Undo', 'b-redo': 'Redo', 'b-quickprint': 'Quick print', 'sty-grip': 'Move this bar', 'b-open': 'Open', 'b-save': 'Save', 'b-print': 'Print', 'b-loupe': 'Magnifier', 'b-settings': 'Settings', 'b-help': 'Help',
+const TIP_NAMES = { 'b-toolmore': 'More tools', 'b-undo': 'Undo', 'b-redo': 'Redo', 'b-quickprint': 'Quick print', 'sty-grip': 'Move this bar', 'find-grip': 'Move the search box', 'b-open': 'Open', 'b-save': 'Save', 'b-print': 'Print', 'b-loupe': 'Magnifier', 'b-settings': 'Settings', 'b-help': 'Help',
   'nav-find': 'Find', 'b-zout': 'Zoom out', 'b-zin': 'Zoom in', 'zoom-label': 'Zoom', 'nav-rl': 'Turn left', 'nav-rr': 'Turn right', 'nav-prev': 'Previous page',
   'nav-next': 'Next page', 'nav-thumbs': 'Side panel', 'lb-out': 'Weaker', 'lb-in': 'Stronger', 'lb-close': 'Close the magnifier', 'sw-cur': 'Colour', 'tab-add': 'Open more files' };
 const ttip = document.createElement('div');
@@ -11681,7 +11690,7 @@ document.addEventListener('pointerover', (e) => {
   if (el === tipBtn) return;
   hideTip();
   if (!el || e.pointerType === 'touch' || !el.title.trim()) return;
-  const now = el.closest('#titlebar, #bar1, #statusbar, #loupebar, #g-style');
+  const now = el.closest('#titlebar, #bar1, #statusbar, #loupebar, #g-style, #find-grip');
   tipTimer = setTimeout(() => { if (el.isConnected && el.matches(':hover')) showTip(el); }, now ? 60 : 350);
 });
 document.addEventListener('pointerdown', hideTip, true);         // clicking: the menu or the tool takes over
