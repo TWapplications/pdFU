@@ -12144,7 +12144,7 @@ const SHOW = {
   setsaving: { in: 'settings', at: '#dlg-settings .set-tab[data-pane=saving]', pane: 'saving' }, folders: { in: 'settings', at: '#set-folders', pane: 'saving' },
   setbackup: { in: 'settings', at: '#dlg-settings .set-tab[data-pane=backup]', pane: 'backup' }, backup: { in: 'settings', at: '#set-backup', pane: 'backup' }, restore: { in: 'settings', at: '#set-restore', pane: 'backup' },
 };
-const SHOW_MENUS = { file: ['#file-menu', toggleFileMenu], more: ['#more-menu', toggleMoreMenu], sign: ['#sig-menu', toggleSigMenu], hide: ['#hide-menu', toggleHideMenu] };
+const SHOW_MENUS = { file: ['#file-menu', toggleFileMenu, closeFileMenu], more: ['#more-menu', toggleMoreMenu, closeMoreMenu], sign: ['#sig-menu', toggleSigMenu, closeSigMenu], hide: ['#hide-menu', toggleHideMenu, closeHideMenu] };
 const showIcon = (t) => $(t.at)?.querySelector('.ico svg, :scope > svg')?.outerHTML || '';
 { const card = document.createElement('div'); card.id = 'bcard'; card.setAttribute('role', 'tooltip'); $('#help').append(card);
   const words = Object.fromEntries([...document.querySelectorAll('#help .bw')].map((b) => [b.dataset.show, b.textContent]));
@@ -12158,18 +12158,44 @@ const showIcon = (t) => $(t.at)?.querySelector('.ico svg, :scope > svg')?.outerH
     const r = b.getClientRects()[0], w = card.offsetWidth, h = card.offsetHeight;
     card.style.left = clamp(r.left - 14, 8, innerWidth - w - 8) + 'px'; card.style.top = (r.bottom + 9 + h < innerHeight - 6 ? r.bottom + 9 : r.top - 9 - h) + 'px';
   };
-  let timer = 0;
-  $('#help').addEventListener('pointerover', (e) => { clearTimeout(timer); const b = e.target.closest('.bw'); if (b && e.pointerType !== 'touch') timer = setTimeout(() => b.matches(':hover') && hover(b), 120); else hide(); });
+  let timer = 0, still = false;                    // still: Help just came back under the mouse; no card until it moves
+  $('#help').addEventListener('pointermove', () => { still = false; });
+  $('#help').addEventListener('pointerover', (e) => { clearTimeout(timer); if (still) return; const b = e.target.closest('.bw'); if (b && e.pointerType !== 'touch') timer = setTimeout(() => b.matches(':hover') && hover(b), 120); else hide(); });
   $('#help').addEventListener('focusin', (e) => { const b = e.target.closest('.bw'); if (b?.matches(':focus-visible')) hover(b); else hide(); });
   $('#help').addEventListener('scroll', hide, true); $('#help').addEventListener('close', () => { clearTimeout(timer); hide(); });
-  $('#help').addEventListener('click', (e) => { const b = e.target.closest('.bw'); if (b) { $('#help').close(); showMe(b.dataset.show, name); } });
+  $('#help').addEventListener('click', (e) => { const b = e.target.closest('.bw'); if (b) { still = true; hide(); helpTrip(b, name); } });
   new MutationObserver((m, o) => {                // the buttons' own icons, once the toolbar is there
     if (!$('#help').open) return; o.disconnect();
     for (const b of document.querySelectorAll('#help .bw')) if (!SHOW[b.dataset.show].in && b.dataset.show !== 'settings') b.insertAdjacentHTML('afterbegin', showIcon(SHOW[b.dataset.show]));
   }).observe($('#help'), { attributes: true, attributeFilter: ['open'] });
 }
+// Help shrinks into the button, the button glows, and Help grows back where you were reading. Using anything meanwhile
+// (a click or a key) means you want to stay: then Help doesn't come back
+let helpAway = null;
+async function helpTrip(b, name) {
+  if (helpAway) return;
+  const dlg = $('#help'), main = $('#help .set-main'), k = b.dataset.show, t = SHOW[k], at = main.scrollTop, trip = helpAway = {}, seen = (el) => (el?.getClientRects().length ? el : $('#b-more'));
+  const fly = (back) => {
+    const r = seen($(SHOW[t.in || k].at)).getBoundingClientRect(), d = dlg.getBoundingClientRect(), calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const small = { transform: calm ? 'none' : `translate(${r.left + r.width / 2 - d.left - d.width / 2}px, ${r.top + r.height / 2 - d.top - d.height / 2}px) scale(.06)`, opacity: 0 }, big = { transform: 'none', opacity: 1 };
+    const how = { duration: back ? 340 : 300, easing: back ? 'cubic-bezier(.2,.8,.25,1)' : 'cubic-bezier(.55,0,.8,.35)' };
+    dlg.animate(back ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 1 }, { opacity: 0 }], { ...how, pseudoElement: '::backdrop' });
+    return dlg.animate(back ? [small, { opacity: 1, offset: 0.6 }, big] : [big, { opacity: 1, offset: 0.55 }, small], how).finished.catch(() => {});
+  };
+  try {
+    await fly(false);
+    if (!dlg.open) return;                         // Esc on the way
+    dlg.close();
+    const pane = $('#dlg-settings .set-tab.on')?.dataset.pane, stay = await showMe(k, name);
+    if (stay || document.querySelector('dialog[open]:not(#dlg-settings)') || helpAway !== trip) return;
+    if (t.pane) { $('#dlg-settings').close(); if (pane) showSetPane(pane); }
+    for (const [, , shut] of Object.values(SHOW_MENUS)) shut();
+    dlg.showModal(); main.scrollTop = at; b.focus({ preventScroll: true });
+    await fly(true);
+  } finally { helpAway = null; }
+}
 let showOff = () => {};
-async function showMe(k, name) {
+async function showMe(k, name) {               // → true when you did something meanwhile
   showOff();
   const t = SHOW[k], shown = (el) => (el && el.getClientRects().length ? el : null), label = name(k).replace(' ▾', '');
   let el = null, note = '';
@@ -12194,18 +12220,22 @@ async function showMe(k, name) {
     el = (t.in === 'pages' ? ORG.on && !CROP.on : FORM.on) ? shown($(t.at)) : null;
     if (!el) { el = await top(t.in); note = `Click ${name(t.in)} first, then you'll see ${label}`; }
   } else el = await top(k);
-  if (!el) return;
+  if (!el) return false;
   const ring = document.createElement('div'), host = el.closest('dialog[open]') || document.body; ring.id = 'showring'; host.append(ring);
   let tip = null; if (note) { tip = document.createElement('div'); tip.id = 'shownote'; tip.textContent = note; tip.setAttribute('role', 'status'); host.append(tip); }
   const place = () => {
-    const r = el.getBoundingClientRect(); if (!r.width) { showOff(); return; }
+    const r = el.getBoundingClientRect(); if (!r.width) { clearInterval(look); ring.remove(); tip?.remove(); setTimeout(() => showOff(), 250); return; }     // (its menu closed; a key may have done that)
     const p = el.id === 'statusbar' ? 0 : 4; Object.assign(ring.style, { left: r.left - p + 'px', top: r.top - p + 'px', width: r.width + 2 * p + 'px', height: r.height + 2 * p + 'px' });
     if (tip) { const below = r.bottom + 14 + tip.offsetHeight < innerHeight; tip.style.left = clamp(r.left + Math.min(r.width, 200) / 2 - tip.offsetWidth / 2, 8, innerWidth - tip.offsetWidth - 8) + 'px'; tip.style.top = (below ? r.bottom + 14 : r.top - 14 - tip.offsetHeight) + 'px'; }
   };
-  const off = () => showOff(), timer = setTimeout(off, note ? 9000 : 6000), look = setInterval(place, 200);
-  showOff = () => { showOff = () => {}; clearTimeout(timer); clearInterval(look); ring.remove(); tip?.remove(); for (const ev of ['pointerdown', 'keydown', 'wheel']) removeEventListener(ev, off, true); };
-  for (const ev of ['pointerdown', 'keydown', 'wheel']) addEventListener(ev, off, true);
-  place();
+  let end, look = 0; const over = new Promise((r) => { end = r; }), used = () => showOff(true), up = (e) => { if (e.key === 'Escape') used(); };
+  const t0 = performance.now(), long = note ? 4500 : 2600;
+  const done = setInterval(() => { if (performance.now() - t0 > long && !el.matches(':hover')) showOff(); }, 100);          // (not while the mouse is on it: you may be about to click)
+  showOff = (stay = false) => { showOff = () => {}; clearInterval(done); clearInterval(look); ring.remove(); tip?.remove(); for (const ev of ['pointerdown', 'keydown', 'wheel']) removeEventListener(ev, used, true); removeEventListener('keyup', up, true); end(stay); };
+  for (const ev of ['pointerdown', 'keydown', 'wheel']) addEventListener(ev, used, true);
+  addEventListener('keyup', up, true);
+  look = setInterval(place, 200); place();
+  return over;
 }
 
 
