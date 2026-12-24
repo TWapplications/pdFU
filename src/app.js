@@ -487,11 +487,12 @@ const STAMP_FONTS = { sans: ['Helvetica, Arial, sans-serif', 'Helvetica-Bold'], 
 const STAMP_THIN = { 'Helvetica-Bold': 'Helvetica', 'Times-Bold': 'Times-Roman', 'Courier-Bold': 'Courier' };      // lines that are not bold (the narrow font only comes in bold)
 const stampFontCss = (it) => (STAMP_FONTS[it?.font] || STAMP_FONTS.sans)[0];
 // A line's width at size 1. A tick box in it (BOX) is drawn, not written
-const BOX = '\uE000', BOX_W = 0.78;
+const BOX = '\uE000', BOX_W = 0.78, LOGO = '\uE001', DRAWN = /([\uE000\uE001])/;      // (LOGO: a picture as a line of its own or in one)
+const drawnW = (c, it) => (c === BOX ? BOX_W : (it?.logoA || 1) * 1.06);
+const stampShown = (t) => t.replaceAll(BOX, '☐').replaceAll(LOGO, '▣'), stampTyped = (t) => t.replaceAll('☐', BOX).replaceAll('▣', LOGO);
 function stampUnits(label, it = null, ls = 0, thin = false) {
   measureCtx.font = `${thin ? 'normal' : 'bold'} 100px ${stampFontCss(it)}`;
-  const parts = label.split(BOX);
-  return parts.reduce((w, t) => w + (t ? measureCtx.measureText(t).width / 100 : 0), 0) + BOX_W * (parts.length - 1) + ls * Math.max(0, [...label].length - 1);
+  return label.split(DRAWN).reduce((w, t) => w + (!t ? 0 : t === BOX || t === LOGO ? drawnW(t, it) : measureCtx.measureText(t).width / 100), 0) + ls * Math.max(0, [...label].length - 1);
 }
 const stampDated = (it, i) => i > 0 && (i === it.dateLine || i === it.timeLine);
 // How big each line is, next to the main one. Stamps made with lines of their own say so (rs: [{ f, c: colour, n: not bold }])
@@ -608,7 +609,7 @@ const stampSizeOf = (it) => it.h * STAMP_H1 / stampLayout(it).hu;
 // Two colours that can't be read on each other (a blue date on a red stamp): the date is then in the wording's colour
 function tooClose(a, b) { const L = (c) => { const [r, g, h] = hexRgb(c).map((v) => (v <= 0.04 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * h + 0.05; }, p = L(a), q = L(b); return Math.max(p, q) / Math.min(p, q) < 3; }
 function stampParts(it) {
-  if (it.pic) return { borders: [], texts: [], rings: [], boxes: [], rule: null, sig: null, fill: null };
+  if (it.pic) return { borders: [], texts: [], rings: [], boxes: [], logos: [], rule: null, sig: null, fill: null };
   const L = stampLayout(it), u = it.h / L.hu, sx = it.w / (L.wu * u), lines = stampLines(it);
   const bw = STAMP_H1 * u * (it.border === 'thin' ? 0.035 : 0.08), rr = it.square ? 0 : STAMP_H1 * u * 0.14, borders = [];
   const at = (d) => {                            // the outline, d further in
@@ -634,7 +635,7 @@ function stampParts(it) {
     borders.push({ x: it.x + g, y: it.y + g, w: it.w - 2 * g, h: it.h - 2 * g, r: Math.max(0, rr - g * 0.7), sw: t });
   } else if (it.border !== 'none') borders.push({ x: it.x + bw / 2, y: it.y + bw / 2, w: it.w - bw, h: it.h - bw, r: rr, sw: bw });
   const cx = it.shape ? it.x + L.cx * u * sx : it.x + it.w / 2, texts = [], on = it.fill ? contrastOn(it.color) : null;      // on: the wording's colour on a filled stamp
-  const [px, py] = stampPads(it), boxes = [], rings = [];
+  const [px, py] = stampPads(it), boxes = [], rings = [], logos = [];
   if (ROUNDISH.has(it.shape)) {                 // the ring inside, and the words round the edge
     const my = it.y + it.h / 2, ring = (r, more) => rings.push({ x: cx - r, y: my - r, w: 2 * r, h: 2 * r, r: 0, oval: true, sw: STAMP_H1 * u * 0.03, ...more });
     if (L.arcs && it.border !== 'none') ring(L.arcs.r0 * u);
@@ -649,16 +650,17 @@ function stampParts(it) {
     const f = stampLineF(it, i) * u;
     if (i) cur += ST.gap * u;
     const ls = i === 0 ? it.spacing || 0 : 0, thin = stampThin(it, i), k = f * sx, w = Math.max(f * 0.2, stampLineW(it, t, i) * u * sx), own = it.rs ? it.rs[i]?.c : stampDated(it, i) ? it.dateColor : null;
-    const color = (own && !(on && tooClose(own, it.color)) ? own : null) || on, line = { f, y: cur + 0.86 * f, ls, thin, color, outline: i === 0 && it.outline }, bits = t.split(BOX);
+    const color = (own && !(on && tooClose(own, it.color)) ? own : null) || on, line = { f, y: cur + 0.86 * f, ls, thin, color, outline: i === 0 && it.outline }, bits = t.split(DRAWN);
     let x = cx - w / 2;
     if (bits.length === 1) texts.push({ t, x, w, ...line });
-    else bits.forEach((bit, j) => {              // words and tick boxes in turn; a space at an end only takes room
-      if (j) { const s = 0.62 * f; boxes.push({ x: x + 0.08 * k, y: line.y - 0.68 * f, w: s * sx, h: s, r: 0, sw: 0.075 * f, color }); x += (BOX_W + ls) * k; }
-      if (!bit) return;
+    else for (const bit of bits) {               // words, tick boxes and pictures in turn; a space at an end only takes room
+      if (!bit) continue;
+      if (bit === BOX) { const s = 0.62 * f; boxes.push({ x: x + 0.08 * k, y: line.y - 0.68 * f, w: s * sx, h: s, r: 0, sw: 0.075 * f, color }); x += (BOX_W + ls) * k; continue; }
+      if (bit === LOGO) { if (it.logo) logos.push({ x: x + (it.logoA || 1) * 0.03 * k, y: cur - 0.04 * f, w: (it.logoA || 1) * k, h: f }); x += drawnW(LOGO, it) * k + ls * k; continue; }
       const lead = stampUnits(bit.slice(0, bit.length - bit.trimStart().length), it, 0, thin) * k, words = bit.trim();
       if (words) texts.push({ t: words, x: x + lead, w: stampUnits(words, it, ls, thin) * k, ...line });
       x += stampUnits(bit, it, ls, thin) * k + (ls ? ls * k : 0);
-    });
+    }
     cur += f;
   });
   let rule = null, sig = null;
@@ -684,7 +686,7 @@ function stampParts(it) {
       }
     }
   }
-  return { borders, texts, rings, boxes, rule, sig, fill, on };
+  return { borders, texts, rings, boxes, logos, rule, sig, fill, on };
 }
 // ---- saved stamp designs (Stamp ▾ menu and the stamp creator) ----
 const STAMPS_KEY = 'quickpdf.stamps.v1', STAMP_CUR_KEY = 'quickpdf.stampCur.v1', STAMP_WORD_KEY = 'quickpdf.stampWord.v1', STAMP_HERE_KEY = 'quickpdf.stampHere.v1';
@@ -705,7 +707,7 @@ function fmtDate(fmt, d = stampDateNow()) {
 }
 function loadStamps() {
   const here = { id: 'sign-here', main: 'SIGN HERE', shape: 'arrow', fill: true };
-  const pics = (l) => { for (const d of l) if (d.pic && d.img) S.images[d.pic] = d.img; return l; };
+  const pics = (l) => { for (const d of l) { if (d.pic && d.img) S.images[d.pic] = d.img; if (d.logo?.img) S.images[d.logo.key] = d.logo.img; } return l; };
   try {
     const v = JSON.parse(localStorage.getItem(STAMPS_KEY));
     if (Array.isArray(v) && v.length) {          // stamps kept from before there were arrows: the ready-made one joins them, once
@@ -734,9 +736,29 @@ const stampWorn = (d) => (d.worn ? { tex: stampTex(), ...(d.worn !== true && d.w
 const stampTex = () => Math.floor((stampTilt + 1) * 5e5) + 1;       // another print each time, like the tilt
 // ---- lines: rows [{ p: [words or a part that fills itself in], f: size, c: colour, n: not bold, lc: as typed }] ----
 // Parts: { k: 'date' | 'time', f: format }, name, file, page, pages, line (a blank to write on), box (a tick box)
-const PART_NAMES = { date: 'Date', time: 'Time', name: 'My name', file: 'File name', page: 'Page', pages: 'Total pages', line: 'Blank line', box: 'Tick box' };
-const isPaged = (p) => p.k === 'page' || p.k === 'pages';
-function stampPart(p, page = 0) {
+const PART_NAMES = { date: 'Date', time: 'Time', name: 'My name', file: 'File name', page: 'Page', pages: 'Total pages', line: 'Blank line', box: 'Tick box', ask: 'Question', count: 'Counting number', logo: 'Picture' };
+const isLive = (p) => ['page', 'pages', 'ask', 'count'].includes(p.k);      // not the same on every page, or not known before stamping: kept with the stamp
+// The next number of each counting stamp and the answers given last, apart from the designs: { design's id: { n, last: { question: answer } } }
+const STAMP_STATE_KEY = 'quickpdf.stampState.v1';
+const stampState = (id) => { const o = loadJson(STAMP_STATE_KEY, {})?.[id] || {}; return { n: Number.isInteger(o.n) && o.n >= 0 ? o.n : 1, last: o.last && typeof o.last === 'object' ? o.last : {} }; };
+const setStampState = (id, v) => { const all = loadJson(STAMP_STATE_KEY, {}); saveJson(STAMP_STATE_KEY, { ...all, [id]: { ...stampState(id), ...v } }); };
+// A number is used up once stamped. Undone (none of those stamps left in the PDF), it is given out again
+const numsUsed = [];
+function takeNumbers(id, count, ids, from = null) {
+  if (from === null) from = nextNumber(id);
+  setStampState(id, { n: from + count }); numsUsed.push({ id, doc: S.pdf, n: from, next: from + count, ids });
+  return from;
+}
+function nextNumber(id) {
+  let { n } = stampState(id);
+  for (let u; (u = numsUsed.at(-1)) && u.id === id && u.doc === S.pdf && u.next === n && !S.items.some((i) => u.ids.includes(i.id)); numsUsed.pop()) setStampState(id, { n: n = u.n });
+  return n;
+}
+function stampPart(p, page = 0, v = {}) {
+  if (p.k === 't') return p.t;
+  if (p.k === 'ask') return v.ans ? v.ans[p.q] ?? '' : p.q;
+  if (p.k === 'count') return String(v.num ?? 1).padStart(v.pad || 1, '0');
+  if (p.k === 'logo') return LOGO;
   if (p.k === 'date') return fmtDate(p.f || 'MMM D, YYYY');
   if (p.k === 'time') return fmtTime(p.f);
   if (p.k === 'name') return noteAuthor();
@@ -745,7 +767,7 @@ function stampPart(p, page = 0) {
   if (p.k === 'pages') return String(S.pages.length || 1);
   return p.k === 'line' ? '_'.repeat(12) : p.k === 'box' ? BOX : '';
 }
-const stampRowText = (row, lower, page) => row.p.map((p) => { const t = typeof p === 'string' ? p : stampPart(p, page); return lower || row.lc || p.k === 'date' ? t : t.toUpperCase(); }).join('').replace(/\s+/g, ' ').trim();
+const stampRowText = (row, lower, page, v) => row.p.map((p) => { const t = typeof p === 'string' ? p : stampPart(p, page, v); return lower || row.lc || p.k === 'date' || p.as ? t : t.toUpperCase(); }).join('').replace(/\s+/g, ' ').trim();
 // A design's lines, also for the ones made before stamps had any number of them
 function stampRows(d) {
   if (d.rows) return structuredClone(d.rows);
@@ -758,10 +780,10 @@ function stampRows(d) {
 }
 const stampHas = (d, k) => !!(k === 'date' ? d.date : k === 'time' ? d.time : '') || !!d.rows?.some((r) => r.p.some((p) => p.k === k));
 // The same stamp on another page: its page number is that page's (lines changed by hand stay as they are)
-function stampOnPage(it, page) {
-  const g = { ...it, page, lines: it.lines && [...it.lines] };
+function stampOnPage(it, page, num = it.num) {
+  const g = { ...it, page, ...(num === undefined ? {} : { num }), lines: it.lines && [...it.lines] };
   if (!it.tpl) return g;
-  it.tpl.forEach((row, i) => { if (row) g.lines[i] = stampRowText(row, it.lower, page); });
+  it.tpl.forEach((row, i) => { if (row) g.lines[i] = stampRowText(row, it.lower, page, g); });
   g.label = g.lines[0]; const cx = it.x + it.w / 2; g.w = g.h * stampAspect(g); g.x = cx - g.w / 2;
   return g;
 }
@@ -776,11 +798,13 @@ function stampFromDesign(d, withSigData = true, page = S.pages.length ? currentP
   let lines, own = null;
   const time = d.time && TIME_FMTS.includes(d.time) ? fmtTime(d.time) : '', apart = d.shape === 'round' && d.date && time;      // round: the time on a line of its own
   if (d.rows) {
-    const l = d.rows.map((row) => ({ row, t: stampRowText(row, d.lower, page) })).filter((r) => r.t);
+    const v = d.rows.some((r) => r.p.some((p) => p.k === 'count')) ? { num: d.next ?? nextNumber(d.id), pad: d.count?.pad || 1, ...(d.count?.each ? { each: true } : {}) } : {}, live = (row) => row.p.some(isLive);
+    const l = d.rows.map((row) => ({ row, t: stampRowText(row, d.lower, page, v) })).filter((r) => r.t);
     if (!l.length) l.push({ row: { p: ['COPY'], f: 1 }, t: 'COPY' });
     lines = l.map((r) => r.t);
     own = { rs: l.map(({ row }) => ({ f: row.f || 1, ...(row.c ? { c: row.c } : {}), ...(row.n ? { n: true } : {}) })) };
-    if (l.some((r) => r.row.p.some(isPaged))) own.tpl = l.map(({ row }) => (row.p.some(isPaged) ? structuredClone(row) : null));
+    if (l.some((r) => live(r.row))) own.tpl = l.map(({ row }) => (live(row) ? { ...row, p: row.p.map((p) => (typeof p === 'string' || isLive(p) ? structuredClone(p) : { k: 't', t: stampPart(p), as: p.k === 'date' })) } : null));      // (the date and time are the ones it was stamped with)
+    Object.assign(own, v); if (d.logo && lines.some((t) => t.includes(LOGO))) { own.logo = d.logo.key; own.logoA = d.logo.a || 1; if (d.logo.img) S.images[d.logo.key] = d.logo.img; }
   } else {
     lines = [d.lower ? d.main || 'COPY' : (d.main || 'COPY').toUpperCase()];
     if (d.date || time) lines.push(apart ? fmtDate(d.date) : [d.date && fmtDate(d.date), time].filter(Boolean).join(' '));
@@ -817,7 +841,7 @@ function stampFromDesign(d, withSigData = true, page = S.pages.length ? currentP
   return out;
 }
 let stampTilt = Math.random() * 2 - 1;                // -1..1, picked again after each stamp
-const stampRowsName = (d) => [...d.rows.map((r) => r.p.map((p) => (typeof p === 'string' ? p : PART_NAMES[p.k].toLowerCase())).join('').trim()), d.arcT, d.arcB, d.sigLine && (d.withSig ? 'signed' : 'signature line')].filter(Boolean).join(' + ');
+const stampRowsName = (d) => [...d.rows.map((r) => r.p.map((p) => (typeof p === 'string' ? p : p.k === 'ask' ? p.q : PART_NAMES[p.k].toLowerCase())).join('').trim()), d.arcT, d.arcB, d.sigLine && (d.withSig ? 'signed' : 'signature line')].filter(Boolean).join(' + ');
 const designName = (d) => d.pic ? 'Picture' : d.rows ? stampRowsName(d) : [d.main, d.date && 'date', d.time && 'time', d.extra && d.extra.toLowerCase(), d.sigLine && (d.withSig ? 'signed' : 'signature line')].filter(Boolean).join(' + ');
 const designH = (d) => d.h || stampHFor(stampFromDesign(d, false), stampDefaultH());   // each stamp has its own height (points)
 const stampSizeFor = (kind) => (kind === 'stamp' ? designH(curStamp()) : S.markSize?.[kind] || STAMP_SIZE[kind]);
@@ -841,6 +865,17 @@ function parsePages(txt, n) {                 // "1-3, 5" -> Set of page indexes
   return out.size ? out : 'Type the pages, e.g. 1-3, 5';
 }
 function stampGroup(it) { return it.group ? S.items.filter((i) => i.kind === 'stamp' && i.group === it.group) : [it]; }
+// The questions a stamp asks: [{ q, l: answers to pick from }], each once
+const stampAsks = (it) => { const m = new Map(); for (const r of it.tpl || []) for (const p of r?.p || []) if (p.k === 'ask' && !m.has(p.q)) m.set(p.q, p); return [...m.values()]; };
+function stampAskFields(it, isNew) {
+  const last = stampState(it.design).last;
+  return stampAsks(it).map((p) => {
+    const was = it.ans?.[p.q] ?? '', old = typeof last[p.q] === 'string' ? last[p.q] : '', id = esc(p.q);
+    if (p.l?.length) { const v = isNew ? old : was, l = v && !p.l.includes(v) ? [...p.l, v] : p.l; return `<label class="st-q"><span>${id}</span><select data-q="${id}">${l.map((o) => `<option${o === v ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select></label>`; }
+    return `<label class="st-q"><span>${id}</span><input data-q="${id}" maxlength="80" autocomplete="off" spellcheck="false" value="${esc(was)}"></label>${isNew && old ? `<button type="button" class="st-last" data-last="${esc(old)}" title="Use it again">Last time: ${esc(old)}</button>` : ''}`;
+  }).join('');
+}
+$('#st-ask').onclick = (e) => { const b = e.target.closest('[data-last]'); if (b) { const i = b.previousElementSibling.querySelector('input'); i.value = b.dataset.last; i.focus(); } };
 function stampDialog(it, isNew) {
   const dlg = $('#dlg-stamp'), n = S.pages.length, group = stampGroup(it);
   const onPages = [...new Set(group.map((i) => i.page))].sort((a, b) => a - b);
@@ -849,10 +884,12 @@ function stampDialog(it, isNew) {
     try { ({ scope = 'this', list = '' } = JSON.parse(localStorage.getItem(STAMP_SCOPE_KEY)) || {}); } catch (e) { /* ignore */ }
   } else if (onPages.length === n && n > 1) scope = 'all';
   else if (onPages.length > 1) { scope = 'some'; list = onPages.map((p) => p + 1).join(', '); }
-  $('#st-label').value = stampLabel(it).replaceAll(BOX, '☐');
+  $('#st-label').value = stampShown(stampLabel(it));
+  const asks = (i) => !!it.tpl?.[i]?.p.some((p) => p.k === 'ask');      // a line with a question in it is changed by its answer
+  $('#st-ask').innerHTML = stampAskFields(it, isNew); dlg.classList.toggle('asks', stampAsks(it).length > 0); $('#st-label').parentElement.classList.toggle('gone', asks(0));
   dlg.classList.toggle('lower', !!it.lower);
-  $('#st-more').innerHTML = [...(it.lines || []).slice(1).map((t, i) => [`Line ${i + 2}`, t, 'line', i + 1]), ...['arcT', 'arcB'].filter((k) => it[k]).map((k) => [k === 'arcT' ? 'Round the top' : 'Round the bottom', it[k], k, ''])]
-    .map(([n, t, k, i]) => `<label class="st-lbl"><span>${n}</span><input data-k="${k}" data-i="${i}" maxlength="80" autocomplete="off" spellcheck="false" value="${esc(t.replaceAll(BOX, '☐'))}"></label>`).join('');
+  $('#st-more').innerHTML = [...(it.lines || []).slice(1).map((t, i) => [`Line ${i + 2}`, t, 'line', i + 1]).filter((l) => !asks(l[3])), ...['arcT', 'arcB'].filter((k) => it[k]).map((k) => [k === 'arcT' ? 'Round the top' : 'Round the bottom', it[k], k, ''])]
+    .map(([n, t, k, i]) => `<label class="st-lbl"><span>${n}</span><input data-k="${k}" data-i="${i}" maxlength="80" autocomplete="off" spellcheck="false" value="${esc(stampShown(t))}"></label>`).join('');
   dlg.classList.toggle('pic', !!it.pic);
   stampDialog.size = null;                          // a size button only changes the size when clicked
   markStampSize(isNew ? stampDefaultH() : stampSizeOf(it));
@@ -864,7 +901,8 @@ function stampDialog(it, isNew) {
   dlg.dataset.isNew = isNew ? '1' : '';
   stampDialog.it = it;
   dlg.showModal();
-  if ((isNew || it.pic) && n > 1) dlg.querySelector('input[name="st-scope"]:checked').focus(); else if (!it.pic) $('#st-label').select();
+  const ask = $('#st-ask').querySelector('input, select');
+  if (ask) ask.focus(); else if ((isNew || it.pic) && n > 1) dlg.querySelector('input[name="st-scope"]:checked').focus(); else if (!it.pic) $('#st-label').select();
 }
 function markStampSize(h) {
   $('#st-sizes').querySelectorAll('[data-h]').forEach((b) => b.classList.toggle('on', Math.abs(+b.dataset.h - h) < 0.5));
@@ -873,11 +911,16 @@ $('#st-sizes').innerHTML = STAMP_SIZES.map(([n, h]) => `<button type="button" da
 $('#st-sizes').onclick = (e) => { const b = e.target.closest('[data-h]'); if (b) { stampDialog.size = +b.dataset.h; markStampSize(stampDialog.size); } };
 $('#st-list').addEventListener('focus', () => { $('#dlg-stamp input[value="some"]').checked = true; });
 $('#dlg-stamp .st-quick').onclick = (e) => { const b = e.target.closest('[data-w]'); if (b) { $('#st-label').value = b.dataset.w; $('#st-label').focus(); } };
-$('#st-cancel').onclick = () => $('#dlg-stamp').close();
+$('#st-cancel').onclick = () => { stampNoAnswer(); $('#dlg-stamp').close(); };
+$('#dlg-stamp').addEventListener('cancel', () => stampNoAnswer());
+function stampNoAnswer() {                        // a stamp that asks, not answered: it isn't put on the page
+  const it = stampDialog.it; if (!$('#dlg-stamp').dataset.isNew || !stampAsks(it).length) return;
+  S.items = S.items.filter((i) => i !== it && i.id !== it.id); S.selected.delete(it.id); S.undo.pop(); changed(); refreshStampGhost();
+}
 $('#stamp-form').addEventListener('submit', (e) => {
   const it = stampDialog.it, dlg = $('#dlg-stamp'), n = S.pages.length;
   const cap = (t) => (it.lower ? t : t.toUpperCase());
-  const label = it.pic ? 'Picture' : cap($('#st-label').value.trim()).slice(0, 60).replaceAll('☐', BOX) || 'COPY';
+  const said = $('#st-label').value.trim(), label = it.pic ? 'Picture' : said === stampShown(stampLabel(it)).trim() || it.tpl?.[0]?.p.some((p) => p.k === 'ask') ? stampLabel(it) : stampTyped(cap(said).slice(0, 80)) || 'COPY';
   const scope = dlg.querySelector('input[name="st-scope"]:checked')?.value || 'this';
   let pages = new Set([it.page]);
   if (n > 1 && scope === 'all') pages = new Set(S.pages.map((p) => p.index));
@@ -888,13 +931,15 @@ $('#stamp-form').addEventListener('submit', (e) => {
   }
   const typed = [];                              // the other lines, where they were changed: [line or 'arcT' / 'arcB', words]
   for (const el of $('#st-more').querySelectorAll('input')) {
-    const v = el.value.trim().replaceAll('☐', BOX), k = el.dataset.k, was = k === 'line' ? it.lines[+el.dataset.i] : it[k];
+    const v = stampTyped(el.value.trim()), k = el.dataset.k, was = k === 'line' ? it.lines[+el.dataset.i] : it[k];
     if (v && v !== was) typed.push([k === 'line' ? +el.dataset.i : k, k === 'line' ? v : cap(v)]);
   }
   if (dlg.dataset.isNew) try { localStorage.setItem(STAMP_SCOPE_KEY, JSON.stringify({ scope, list: $('#st-list').value })); } catch (err) { /* ignore */ }
-  applyStamp(it, label, pages, !dlg.dataset.isNew, stampDialog.size, typed);
+  const qs = [...$('#st-ask').querySelectorAll('[data-q]')], ans = qs.length ? Object.fromEntries(qs.map((el) => [el.dataset.q, el.value.trim()])) : null;
+  if (ans) setStampState(it.design, { last: { ...stampState(it.design).last, ...Object.fromEntries(Object.entries(ans).filter(([, v]) => v)) } });
+  applyStamp(it, label, pages, !dlg.dataset.isNew, stampDialog.size, typed, ans);
 });
-function applyStamp(it, label, pages, takeSnapshot, newH = null, typed = []) {
+function applyStamp(it, label, pages, takeSnapshot, newH = null, typed = [], ans = null) {
   if (takeSnapshot) snapshot();               // a new stamp: undo already removes it and its copies in one go
   const group = stampGroup(it);
   it.group ||= 'st' + it.id;
@@ -907,17 +952,24 @@ function applyStamp(it, label, pages, takeSnapshot, newH = null, typed = []) {
     if (it.tpl) { it.tpl = it.tpl.map((r, i) => (hand.has(i) ? null : r)); if (!it.tpl.some(Boolean)) it.tpl = null; }
   }
   it.label = label;
+  if (ans) { it.ans = ans; it.lines = stampOnPage(it, it.page).lines; it.label = it.lines[0]; }
+  const had = new Map(group.map((g) => [g.page, g])), nums = new Map();      // counting on every page: in page order; ones already there keep theirs
+  if (it.each && it.tpl) {
+    const more = [...pages].filter((p) => !had.has(p)).sort((a, b) => a - b), all = [...pages].sort((a, b) => a - b), ids = more.map((_, i) => S.nextId + i);
+    if (!takeSnapshot && more.length) { all.forEach((p, i) => nums.set(p, it.num + i)); takeNumbers(it.design, all.length, [it.id, ...ids], it.num); it.num = nums.get(it.page) ?? it.num; Object.assign(it, { lines: stampOnPage(it, it.page).lines }); it.label = it.lines[0]; }
+    else if (more.length) { const from = takeNumbers(it.design, more.length, ids); more.forEach((p, i) => nums.set(p, from + i)); }
+  }
   it.h = stampHFor(it, size); it.y = cy - it.h / 2;
   it.w = it.h * stampAspect(it); it.x = cx - it.w / 2;
   for (const g of group) if (g !== it) {         // copies on other pages: same look, each stays where it is
     const c = g.x + g.w / 2, cy2 = g.y + g.h / 2;
-    Object.assign(g, stampOnPage(it, g.page), { id: g.id }); g.x = c - g.w / 2; g.y = cy2 - g.h / 2;
+    Object.assign(g, stampOnPage(it, g.page, it.each ? g.num : it.num), { id: g.id }); g.x = c - g.w / 2; g.y = cy2 - g.h / 2;
   }
   const have = new Map(group.map((g) => [g.page, g]));
   for (const p of pages) {
     if (have.has(p)) continue;
     const pg = S.pages[p];
-    const g = stampOnPage(it, p);
+    const g = stampOnPage(it, p, nums.get(p) ?? it.num);
     g.x = clamp(g.x, 0, Math.max(0, pg.w - g.w)); g.y = clamp(g.y, 0, Math.max(0, pg.h - g.h));   // same spot, kept on the page
     S.items.push(Object.assign(g, { id: S.nextId++ }));
   }
@@ -1713,7 +1765,7 @@ function itemSvg(it, z, inline = false) {
       let out = (P_.fill ? `<path d="${svgSteps(stampOutline(P_.fill))}" fill="${c}"${it.fill ? '' : ' fill-opacity="0.13" style="mix-blend-mode:multiply"'}/>` : '') + P_.borders.map((r) => stroke(r, c)).join('');
       const base = P_.on ? inked(out) : '';            // filled in: the letters are not part of the see-through ink
       if (P_.on) out = '';
-      out += P_.rings.map((q) => stroke(q, ruleC)).join('') + P_.boxes.map((q) => stroke(q, q.color || c)).join('');
+      out += P_.rings.map((q) => stroke(q, ruleC)).join('') + P_.boxes.map((q) => stroke(q, q.color || c)).join('') + P_.logos.map((q) => `<image href="${inline ? S.images[it.logo] : imgHref(it.logo)}" x="${q.x}" y="${q.y}" width="${q.w}" height="${q.h}" preserveAspectRatio="none"/>`).join('');
       for (const t of P_.texts) out += `<text x="${t.x}" y="${t.y}" font-family="${esc(stampFontCss(it))}" font-weight="${t.thin ? 'normal' : 'bold'}" font-size="${t.f}" style="font-kerning:none" ${t.a ? `transform="rotate(${t.a * 180 / Math.PI} ${t.x} ${t.y})" ` : ''}` +
         `textLength="${t.w}" lengthAdjust="${t.ls ? 'spacing' : 'spacingAndGlyphs'}" ${t.outline ? `fill="none" stroke="${P_.on || c}" stroke-width="${t.f * 0.035}"` : `fill="${t.color || c}"`}>${esc(t.t)}</text>`;
       if (P_.rule) out += `<line x1="${P_.rule.x1}" y1="${P_.rule.y}" x2="${P_.rule.x2}" y2="${P_.rule.y}" stroke="${ruleC}" stroke-width="${P_.rule.sw}"${P_.rule.dash ? ` stroke-dasharray="${P_.rule.dash.join(' ')}"` : ''}/>`;
@@ -2218,8 +2270,9 @@ viewer.addEventListener('pointerup', (e) => {
     if (d.kind === 'marker') it.n = nextMarkerNumber();
     if (d.kind === 'stamp') { Object.assign(it, stampFromDesign(curStamp(), true, pg.index)); stampTilt = Math.random() * 2 - 1; }
     S.items.push(it);
+    if (d.kind === 'stamp' && it.num !== undefined) takeNumbers(it.design, 1, [it.id], it.num);
     changed();
-    if (d.kind === 'stamp' && S.pages.length > 1) { S.drag = null; stampDialog(it, true); }
+    if (d.kind === 'stamp' && (S.pages.length > 1 || stampAsks(it).length)) { S.drag = null; stampDialog(it, true); }
     updateGhost(pg, e);
   } else if (d.type === 'draw' && d.it.kind === 'field') {
     pushBefore(d.before);
@@ -3459,7 +3512,7 @@ function renderStampMenu() {
     `<div class="st-item" draggable="true" data-drag="${esc(d.id)}"><span class="grip" title="Drag to reorder">⋮⋮</span>` +
     `<button data-id="${esc(d.id)}" class="pick${d === cur ? ' on' : ''}" title="${esc(designName(d))}">${stampPreviewSvg(d, 160, d.sigLine || ['round', 'seal', 'oval', 'octagon'].includes(d.shape) || d.rows?.length > 1 ? 46 : d.pic ? 34 : 22)}</button>` +
     `<button class="edit" data-edit="${esc(d.id)}" title="Change this stamp">✎</button></div>`).join('') +
-    '<button data-act="new" class="wide"><span class="name">+ New stamp…</span></button>' +
+    '<button data-act="new" class="wide"><span class="name">+ New stamp…</span></button><button data-act="shared" class="wide" title="A stamp somebody shared with you as a file"><span class="name">Add a shared stamp…</span></button>' +
     `<div class="sep"></div><div class="st-size-cap">Size of ${esc(cur.pic ? 'the picture' : cur.main || 'this stamp')}${cur.date || cur.time || cur.sigLine || cur.extra || cur.rows?.length > 1 ? ' (with extras)' : ''}: ${sizeText(h)} tall</div><div class="st-size-row">` +
     STAMP_SIZES.map(([n, s1]) => { const v = stampHFor(item, s1); return `<button data-h="${v.toFixed(1)}" class="${Math.abs(v - h) < 0.6 ? 'on' : ''}" title="${n}">${n === 'Extra large' ? 'XL' : n[0]}</button>`; }).join('') +
     (STAMP_SIZES.some(([, s1]) => Math.abs(stampHFor(item, s1) - h) < 0.6) ? '' : '<span class="custom-size on" title="Set with the Size slider in ✎">Custom</span>') + '</div>' +
@@ -3479,6 +3532,7 @@ $('#stamp-menu').onclick = (e) => {
   }
   closeStampMenu();
   if (b.dataset.act === 'new') { openStampCreator(null); return; }
+  if (b.dataset.act === 'shared') { $('#stamp-file').click(); return; }
   if (b.dataset.edit) { openStampCreator(S.stamps.find((d) => d.id === b.dataset.edit)); return; }
   setCurStamp(b.dataset.id);
   if (S.pdf) { setTool('stamp'); viewer.focus(); } else status('Open a PDF first.', 3000);
@@ -3532,7 +3586,7 @@ function openStampCreator(d) {
   creating = d ? structuredClone(d) : { id: 's' + Date.now().toString(36), main: '', sigLine: false, withSig: false, color: STAMP_COLORS[0] };
   const c = creating;
   if (c.dbl && !c.border) c.border = 'double';
-  c.rows = c.pic ? [{ p: [''], f: 1 }] : stampRows(c);
+  c.rows = c.pic ? [{ p: [''], f: 1 }] : stampRows(c); c.next = d ? nextNumber(d.id) : 1;
   for (const k of ['dbl', 'date', 'time', 'bigDate', 'dateColor', 'extra', 'extraLower']) delete c[k];      // they are rows now
   snPic = c.pic ? { key: c.pic, img: c.img, a: c.picA || 1 } : null; snBmp = null; snOn = 0; snSaved = null;
   snSizeSet = !!c.h;
@@ -3567,7 +3621,7 @@ function snDraw(ed, row) {
     return [document.createTextNode('\u200b'), b, document.createTextNode('\u200b')];      // (somewhere for the cursor to stand)
   }));
 }
-const snChip = (p) => (p.k === 'date' ? fmtDate(p.f) : p.k === 'time' ? fmtTime(p.f) : p.k === 'name' ? noteAuthor() || 'My name' : p.k === 'page' ? 'Page no.' : PART_NAMES[p.k]);
+const snChip = (p) => (p.k === 'date' ? fmtDate(p.f) : p.k === 'time' ? fmtTime(p.f) : p.k === 'name' ? noteAuthor() || 'My name' : p.k === 'page' ? 'Page no.' : p.k === 'ask' ? '? ' + p.q : p.k === 'count' ? 'No. ' + stampPart(p, 0, { num: creating.next, pad: creating.count?.pad }) : PART_NAMES[p.k]);
 function snRead(ed) {
   const out = [];
   const walk = (n) => { for (const x of n.childNodes) {
@@ -3650,10 +3704,14 @@ $('#dlg-stampnew').addEventListener('cancel', (e) => { if (!$('#sn-pop').hidden)
 const snIco = (d) => `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const SN_PARTS = [['date', 'Date', 'The day you stamp', '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8 3v4M16 3v4"/>'], ['time', 'Time', 'When you stamp', '<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/>'],
   ['name', 'My name', '', '<circle cx="12" cy="8" r="4"/><path d="M4 21c1-5 4-7 8-7s7 2 8 7"/>'], ['file', 'File name', '', '<path d="M6 3h8l4 4v14H6zM14 3v4h4"/>'], ['page', 'Page number', 'Of the page the stamp is on', '<path d="M9 4L7 20M17 4l-2 16M4 9h16M4 15h16"/>'], ['pages', 'Total pages', '', '<path d="M8 3h11v14H8zM5 7v14h11"/>'],
-  ['line', 'Blank line', 'To write on', '<path d="M4 18h16"/>'], ['box', 'Tick box', '', '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12l3 3 5-6"/>']];
+  ['ask', 'Ask me when I stamp', 'Type it, or pick from your own list', '<path d="M4 5h16v11H11l-5 4v-4H4z"/><path d="M9.800 9a2.200 2.200 0 1 1 2.900 2c-.6.3-.7.6-.7 1.100"/>'], ['count', 'Counting number', 'Goes up each time: 0001, 0002…', '<path d="M4 19h4v-5h4V9h4V4h4"/>'],
+  ['line', 'Blank line', 'To write on', '<path d="M4 18h16"/>'], ['box', 'Tick box', '', '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12l3 3 5-6"/>'], ['logo', 'Logo or picture', 'As big as the line is', '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="M4 18l6-5 4 3 3-3 4 4"/>']];
 $('#sn-addto').onclick = (e) => {
   const m = snPop(e.currentTarget, SN_PARTS.map(([k, n, d, i]) => `<button type="button" class="it" data-k="${k}">${snIco(i)}<span>${n}${d ? `<small>${d}</small>` : ''}</span></button>`).join('')); if (!m) return;
-  m.onclick = (ev) => { const b = ev.target.closest('[data-k]'); if (b) { snPop(null); snInsert({ k: b.dataset.k, ...(b.dataset.k === 'date' ? { f: 'MMM D, YYYY' } : b.dataset.k === 'time' ? { f: snTimeFmt() } : {}) }); } };
+  m.onclick = (ev) => { const b = ev.target.closest('[data-k]'); if (!b) return; snPop(null);
+    if (b.dataset.k === 'logo') { $('#sn-logo-file').click(); return; }
+    if (b.dataset.k === 'count') creating.count ||= { pad: 4 };
+    { snInsert({ k: b.dataset.k, ...(b.dataset.k === 'ask' ? { q: 'Question' } : {}), ...(b.dataset.k === 'date' ? { f: 'MMM D, YYYY' } : b.dataset.k === 'time' ? { f: snTimeFmt() } : {}) }); } };
 };
 function snInsert(p) {
   const ed = $('#sn-rows').querySelectorAll('.sn-ed')[snOn] || $('#sn-rows .sn-ed'), i = snEdRow(ed); if (!ed) return;
@@ -3663,16 +3721,40 @@ function snInsert(p) {
   for (const q of snRead(ed)) { if (typeof q !== 'string' || !q.includes(mark)) { out.push(q); continue; } const [a, b] = q.split(mark); if (a) out.push(/[\p{L}\p{N}:,]$/u.test(a) ? a + ' ' : a); else if (typeof out.at(-1) === 'object') out.push(' '); out.push(p); if (b) out.push(/^[\p{L}\p{N}]/u.test(b) ? ' ' + b : b); }
   creating.rows[i].p = out; snDraw(ed, creating.rows[i]); if (!i) snDrawMain();
   snShow(); snFocus(ed);
-  if (p.k === 'name' && !noteAuthor()) snChipMenu([...ed.querySelectorAll('.chip')].find((x) => JSON.parse(x.dataset.p).k === 'name'));
+  if (p.k === 'ask') snChipMenu([...ed.querySelectorAll('.chip')].filter((x) => JSON.parse(x.dataset.p).k === 'ask').at(-1), true); else if (p.k === 'name' && !noteAuthor()) snChipMenu([...ed.querySelectorAll('.chip')].find((x) => JSON.parse(x.dataset.p).k === 'name'));
 }
-function snChipMenu(chip) {
+// a picture in a line: one per stamp
+$('#sn-logo-file').onchange = async (e) => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  const keep = [snPic, snBmp]; try { snBmp = await createImageBitmap(f); } catch (err) { $('#sn-err').textContent = 'That picture could not be read. Use a PNG or JPG.'; return; }
+  snPic = null; $('#sn-white').checked = true; snMakePic(); const got = snPic; [snPic, snBmp] = keep; if (!got) return;
+  const has = creating.logo && creating.rows.some((r) => r.p.some((p) => p.k === 'logo')); creating.logo = { key: got.key, img: got.img, a: got.a };
+  if (has) { snShow(); return; }
+  const own = !creating.rows[snOn]?.p.some((p) => typeof p !== 'string' || p.trim());      // in an empty line: that line, and a good size
+  if (own) creating.rows[snOn].f = 1.4;
+  snInsert({ k: 'logo' }); if (own) { snDrawRows(); }
+};
+function snChipMenu(chip, fresh) {
   const ed = chip.closest('.sn-ed'), i = snEdRow(ed), p = JSON.parse(chip.dataset.p), fmts = p.k === 'date' ? stampDateFmts().map((f) => [f, fmtDate(f)]) : p.k === 'time' ? TIME_FMTS.map((f) => [f, fmtTime(f)]) : [];
-  const m = snPop(chip, (p.k === 'name' ? `<label class="nm">My name <input type="text" id="sn-name" maxlength="60" autocomplete="off" value="${esc(noteAuthor())}"></label>` : '') + fmts.map(([f, t]) => `<button type="button" class="it${f === p.f ? ' on' : ''}" data-f="${f}">${t}</button>`).join('') + '<button type="button" class="it rm" data-rm="1">Remove</button>'); if (!m) return;
+  const m = snPop(chip, (p.k === 'name' ? `<label class="nm">My name <input type="text" id="sn-name" maxlength="60" autocomplete="off" value="${esc(noteAuthor())}"></label>` : '') + (p.k === 'ask' ? `<label class="nm">What to ask <input type="text" id="sn-q" maxlength="40" autocomplete="off" value="${esc(p.q)}"></label><label class="nm">Answers to pick from <small>One on each line. Leave empty to type the answer</small><textarea id="sn-ql" rows="4" spellcheck="false">${esc((p.l || []).join('\n'))}</textarea></label><button type="button" class="it" data-done="1">Done</button>`
+    : p.k === 'count' ? `<label class="nm">Next number <input type="number" id="sn-cn" min="0" max="999999999" value="${creating.next}"></label><label class="nm">Digits <select id="sn-cp">${[1, 2, 3, 4, 5, 6].map((n) => `<option value="${n}"${n === (creating.count?.pad || 1) ? ' selected' : ''}>${'1'.padStart(n, '0')}</option>`).join('')}</select></label><label class="nm">Goes up <select id="sn-ce"><option value="">each time I stamp</option><option value="1"${creating.count?.each ? ' selected' : ''}>on every page I stamp</option></select></label>` : p.k === 'logo' ? '<button type="button" class="it" data-other="1">Choose another…</button>' : '') + fmts.map(([f, t]) => `<button type="button" class="it${f === p.f ? ' on' : ''}" data-f="${f}">${t}</button>`).join('') + '<button type="button" class="it rm" data-rm="1">Remove</button>'); if (!m) return;
   const redraw = () => { creating.rows[i].p = snRead(ed); snDrawMain(); snDrawRows(); snShow(); };
   m.onclick = (e) => {
     const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.done) { snPop(null); snFocus($('#sn-rows').querySelectorAll('.sn-ed')[i]); return; }
+    if (b.dataset.other) { snPop(null); $('#sn-logo-file').click(); return; }
     if (b.dataset.rm) chip.remove(); else chip.dataset.p = JSON.stringify({ ...p, f: b.dataset.f });
     snPop(null); redraw();
+  };
+  const q = m.querySelector('#sn-q');
+  if (q) {
+    const ql = m.querySelector('#sn-ql'), set = (e) => { e.stopPropagation(); const l = [...new Set(ql.value.split('\n').map((t) => t.trim().slice(0, 60)).filter(Boolean))].slice(0, 40); chip.dataset.p = JSON.stringify({ k: 'ask', q: q.value.trim() || 'Question', ...(l.length ? { l } : {}) }); chip.textContent = snChip(JSON.parse(chip.dataset.p)); creating.rows[i].p = snRead(ed); if (!i && ed.id !== 'sn-main') snDrawMain(); snShow(); };
+    q.oninput = ql.oninput = set; q.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); snPop(null); snFocus(ed); } };
+    q.focus(); if (fresh) q.select();
+  }
+  if (p.k === 'count') m.oninput = (e) => {
+    e.stopPropagation(); const n = Math.floor(+m.querySelector('#sn-cn').value), each = !!m.querySelector('#sn-ce').value; if (Number.isFinite(n) && n >= 0) creating.next = Math.min(n, 999999999);
+    creating.count = { pad: +m.querySelector('#sn-cp').value, ...(each ? { each } : {}) }; for (const c of $('#dlg-stampnew').querySelectorAll('.chip')) c.textContent = snChip(JSON.parse(c.dataset.p)); snShow();
   };
   const nm = m.querySelector('#sn-name');
   if (nm) { nm.focus(); nm.select(); nm.oninput = (e) => { e.stopPropagation(); saveJson(AUTHOR_KEY, nm.value.trim()); saveJson(AUTHOR_ASKED_KEY, true); for (const c of $('#dlg-stampnew').querySelectorAll('.chip')) c.textContent = snChip(JSON.parse(c.dataset.p)); snShow(); }; nm.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); snPop(null); snFocus(ed.isConnected ? ed : $('#sn-rows .sn-ed')); } }; }
@@ -3840,6 +3922,48 @@ $('#stamp-new-form').addEventListener('input', (e) => {
   else return;
   snShow();
 });
+// ---- sharing: a stamp as a small file. Read back piece by piece, so nothing but a stamp can come in ----
+const STAMP_EXT = '.pdfu-stamp', isStampName = (n) => /\.pdfu-stamp$/i.test(n || '');
+function cleanStamp(o) {
+  if (!o || typeof o !== 'object') return null;
+  const str = (v, n) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\uE000\uE001]/g, ' ').slice(0, n) : ''), col = (v) => (/^#[0-9a-f]{6}$/i.test(v) ? v : undefined), num = (v, a, b) => (Number.isFinite(v) ? clamp(v, a, b) : undefined), one = (v, l) => (l.includes(v) ? v : undefined);
+  const img = (v) => (typeof v === 'string' && v.length < 3e6 && /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(v) ? v : undefined), yes = (v) => v === true || undefined, d = {};
+  const part = (p) => {
+    if (typeof p === 'string') return str(p, 80);
+    if (p?.k === 'date') return { k: 'date', f: one(p.f, stampDateFmts()) || 'MMM D, YYYY' };
+    if (p?.k === 'time') return { k: 'time', f: one(p.f, TIME_FMTS) || TIME_FMTS[0] };
+    if (p?.k === 'ask') { const l = Array.isArray(p.l) ? p.l.map((t) => str(t, 60).trim()).filter(Boolean).slice(0, 40) : []; return { k: 'ask', q: str(p.q, 40).trim() || 'Question', ...(l.length ? { l } : {}) }; }
+    return PART_NAMES[p?.k] ? { k: p.k } : '';
+  };
+  Object.assign(d, { color: col(o.color) || STAMP_COLORS[0], shape: one(o.shape, ['arrow', 'round', 'oval', 'octagon', 'seal', 'flag']), dir: one(o.dir, ['right']), border: one(o.border, ['single', 'thin', 'double', 'dash', 'dot', 'none']), fill: yes(o.fill), tint: yes(o.tint), square: yes(o.square), outline: yes(o.outline), lower: yes(o.lower),
+    font: one(o.font, Object.keys(STAMP_FONTS)), spacing: num(o.spacing, 0, 0.6), ink: num(o.ink, 0.4, 1), worn: o.worn === true ? 50 : num(o.worn, 1, 100), rot: num(o.rot, -180, 180), tilt: num(o.tilt, 0, 8), h: num(o.h, 8, 600), sigLine: o.sigLine === true, lineStyle: one(o.lineStyle, ['plain', 'dash']), arcT: str(o.arcT, 40) || undefined, arcB: str(o.arcB, 40) || undefined });
+  const pic = img(o.img); if (pic) { Object.assign(d, { main: '', pic: newImgKey(), img: pic, picA: num(o.picA, 0.02, 50) || 1 }); return JSON.parse(JSON.stringify(d)); }
+  if (!Array.isArray(o.rows)) return null;
+  d.rows = o.rows.slice(0, 12).filter((r) => Array.isArray(r?.p)).map((r) => ({ p: r.p.slice(0, 30).map(part).filter((p) => p !== ''), f: num(r.f, 0.2, 2) || 1, c: col(r.c), n: yes(r.n), lc: yes(r.lc) })).filter((r) => r.p.some((p) => typeof p !== 'string' || p.trim()));
+  if (!d.rows.length) return null;
+  const lg = img(o.logo?.img); if (lg) d.logo = { key: newImgKey(), img: lg, a: num(o.logo.a, 0.02, 50) || 1 };
+  if (stampHas(d, 'count')) d.count = { pad: num(o.count?.pad, 1, 6) || 1, each: yes(o.count?.each) };
+  const first = d.rows[0].p; d.main = first.filter((p) => typeof p === 'string').join('').trim() || PART_NAMES[first.find((p) => p.k).k];
+  return JSON.parse(JSON.stringify(d));             // (without the empty ones)
+}
+$('#sn-share').onclick = async () => {
+  if (!creating.pic && !snWritten()) { $('#sn-err').textContent = 'Type the stamp wording first.'; return; }
+  const { id, sigId, withSig, next, h, ...c } = creating, d = cleanStamp({ ...c, h: snSizeSet ? snH() : undefined }); if (!d) return;
+  delete d.pic; if (d.logo) delete d.logo.key;
+  const name = ((d.main || designName(creating)).replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').trim().slice(0, 40) || 'Stamp') + STAMP_EXT;
+  const got = await saveBlob(new Blob([JSON.stringify({ pdfuStamp: 1, stamp: d })], { type: 'application/octet-stream' }), name, 'pdFU stamp', 'application/octet-stream', STAMP_EXT);
+  if (got) $('#sn-share-note').textContent = 'Saved. Whoever gets it drops it on pdFU, or uses Stamp ▾ → Add a shared stamp';
+};
+async function addSharedStamp(file) {
+  let d = null; try { const o = file.size < 8e6 && JSON.parse(await file.text()); if (o?.pdfuStamp) d = cleanStamp(o.stamp); } catch (e) { /* not one */ }
+  if (!d) { alert('This is not a pdFU stamp, or it is damaged.'); return; }
+  d.id = 's' + Date.now().toString(36); S.stamps.push(d);
+  if (!saveStamps()) { S.stamps.pop(); alert(`There is no room left in ${SHELL ? 'the app' : 'this browser'}'s storage for this stamp.`); return; }
+  if (d.img) S.images[d.pic] = d.img; if (d.logo) S.images[d.logo.key] = d.logo.img;
+  setCurStamp(d.id); backupNudge('stamp'); if (S.pdf) setTool('stamp');
+  status(`Stamp "${designName(d)}" is added to your stamps.${S.pdf ? ' Click where it goes.' : ''}`, 6000);
+}
+$('#stamp-file').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) addSharedStamp(f); };
 $('#sn-rot-num').addEventListener('change', (e) => { e.target.value = $('#sn-rot').value; });
 $('#sn-rot-0').onclick = () => { delete creating.rot; $('#sn-rot-num').value = 0; snShow(); };
 for (const id of ['#sn-colors', '#sn-colors2']) $(id).onclick = (e) => { const b = e.target.closest('[data-c]'); if (b) { creating.color = b.dataset.c; snShow(); } };
@@ -3858,15 +3982,20 @@ $('#stamp-new-form').addEventListener('submit', (e) => {
     c.rows = c.rows.map((r) => ({ ...r, p: r.p.filter((p) => typeof p !== 'string' || p) })).filter((r) => r.p.some((p) => typeof p !== 'string' || p.trim()));
     if (!ROUNDISH.has(c.shape)) { delete c.arcT; delete c.arcB; }
     c.main = c.rows[0].p.filter((p) => typeof p === 'string').join('').trim() || PART_NAMES[c.rows[0].p.find((p) => p.k).k];
-  } else { c.main = ''; delete c.rows; }
+    if (!stampHas(c, 'count')) delete c.count;
+    if (!stampHas(c, 'logo')) delete c.logo;
+  } else { c.main = ''; delete c.rows; delete c.count; delete c.logo; }
+  const next = c.next, counts = !!c.count;
   if (snSizeSet) c.h = +stampHFor(stampFromDesign(c, false), snSize).toFixed(1); else delete c.h;
-  const i = S.stamps.findIndex((d) => d.id === c.id), was = S.stamps[i];
+  delete c.next; const i = S.stamps.findIndex((d) => d.id === c.id), was = S.stamps[i];
   if (i >= 0) S.stamps[i] = c; else S.stamps.push(c);
   if (!saveStamps()) {                            // no room left in this browser's storage
     if (i >= 0) S.stamps[i] = was; else S.stamps.pop();
     if (!c.rows) c.rows = [{ p: [''], f: 1 }];
+    c.next = next;
     stop(`There is no room left in ${SHELL ? 'the app' : 'this browser'}'s storage for this stamp. Use a smaller picture, or delete stamps or signatures you no longer use.`); return;
   }
+  if (counts && next !== stampState(c.id).n) { setStampState(c.id, { n: next }); numsUsed.length = 0; }
   setCurStamp(c.id); backupNudge('stamp');
   if (S.pdf) { setTool('stamp'); viewer.focus(); status('Click where the stamp goes. To change it later, open the Stamp menu and click its pencil.', 5000); }
 });
@@ -4534,6 +4663,7 @@ function itemOps(it, ctx) {
       for (const q of P_.borders) stroke(q);
       if (P_.on) { if (it.ink) ops.push(P.setGraphicsState(ctx.plainState())); ops.push(P.setStrokingRgbColor(...hexRgb(P_.on))); }      // on a filled stamp: the letters' colour, not mixed into the fill
       for (const q of P_.rings) stroke(q);
+      for (const q of P_.logos) ops.push(P.pushGraphicsState(), P.concatTransformationMatrix(q.w, 0, 0, -q.h, q.x, q.y + q.h), P.drawObject(ctx.imageName(it.logo)), P.popGraphicsState());
       for (const q of P_.boxes) { if (q.color) ops.push(P.setStrokingRgbColor(...hexRgb(q.color))); stroke(q); if (q.color) ops.push(P.setStrokingRgbColor(...(P_.on ? hexRgb(P_.on) : [r, g, b]))); }
       if (P_.rule) {
         ops.push(P.setLineWidth(P_.rule.sw), P.setLineCap(P.LineCapStyle.Butt));
@@ -4886,7 +5016,7 @@ async function buildPdf({ redacted = false, notes = true, of: S = APP } = {}) {
     wmSet = new Set(wmFont.getCharacterSet());
   }
   const usedImages = {}, embedded = {};
-  for (const it of S.items) if (it.img && S.images[it.img] && !redactPages.has(it.page)) usedImages[it.img] = S.images[it.img];
+  for (const it of S.items) for (const k of [it.img, it.kind === 'stamp' && it.logo]) if (k && S.images[k] && !redactPages.has(it.page)) usedImages[k] = S.images[k];
   if (hfPages.size) for (const slot of HF_SLOTS) { const p = hfPic(hf, slot); if (p) usedImages[p.img] = S.images[p.img]; }
   if (wmPages.size && wm.kind === 'image') usedImages[wm.img] = S.images[wm.img];
   for (const [key, url] of Object.entries(usedImages)) embedded[key] = await doc.embedPng(dataUrlBytes(url));
@@ -6508,6 +6638,7 @@ window.addEventListener('drop', async (e) => {
   if (document.querySelector('dialog[open]')) return;
   const items = [...(e.dataTransfer?.items || [])].filter((i) => i.kind === 'file');
   if (!items.length) return;
+  const st = items.length === 1 && items[0].getAsFile(); if (st && isStampName(st.name)) { addSharedStamp(st); return; }
   if (ORG.on) { orgInsertFiles(items.map((i) => i.getAsFile()).filter(Boolean), orgGapAt(e.clientX, e.clientY)[0]); return; }
   // read every handle before awaiting anything: the drop data is gone after the first await
   const pending = items.map((item) => [item.getAsFileSystemHandle ? item.getAsFileSystemHandle().catch(() => null) : Promise.resolve(null), item.getAsFile()]);
@@ -12860,7 +12991,7 @@ applyTheme();
 // (recent files, quick saving folders, drafts, window layout).
 const BACKUP_KEY = 'quickpdf.backup.v1', BACKUP_REMIND_KEY = 'quickpdf.backupRemind.v1', BACKUP_APP = 'pdFU backup', BACKUP_ROUNDS = 600000;
 const BACKUP_KEYS = [PAPER_KEY, SIG_KEY, STAMPS_KEY, STAMP_CUR_KEY, STAMP_SIZE_KEY, STAMP_SCOPE_KEY, HF_KEY, HF_PRESETS_KEY, WM_KEY, TEXT_STYLE_KEY, RADIUS_KEY, MARK_SIZE_KEY, HLW_KEY, FINDCOL_KEY,
-  THEME_KEY, RECENT_PREF_KEY, KEEP_ON_LEAVE_KEY, FOLDERS_NEVER_KEY, REDACT_OCR_KEY, SCRIPTS_KEY, DATE_FMT_KEY, AUTHOR_KEY, AUTHOR_ASKED_KEY, PRINT_NOTES_KEY, BACKUP_REMIND_KEY];
+  THEME_KEY, RECENT_PREF_KEY, KEEP_ON_LEAVE_KEY, FOLDERS_NEVER_KEY, REDACT_OCR_KEY, SCRIPTS_KEY, DATE_FMT_KEY, AUTHOR_KEY, AUTHOR_ASKED_KEY, PRINT_NOTES_KEY, BACKUP_REMIND_KEY, STAMP_STATE_KEY];
 const BACKUP_PLAIN = new Set([STAMP_CUR_KEY, STAMP_SIZE_KEY, THEME_KEY]);       // kept as plain text, the rest as JSON
 const b64 = (u) => { let s = ''; for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode(...u.subarray(i, i + 8192)); return btoa(s); };
 const unb64 = (t) => Uint8Array.from(atob(t), (c) => c.charCodeAt(0));
