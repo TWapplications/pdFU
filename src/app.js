@@ -5909,16 +5909,62 @@ async function imagesToPdf(files, title) {
   return doc.save({ useObjectStreams: false });
 }
 // File ▾ → New blank PDF: one empty page, to paste pictures on and arrange. Named and saved when you say so
-async function newBlank() {
+const PAPERS = [['Letter', 612, 792, '8.5 × 11 in'], ['Legal', 612, 1008, '8.5 × 14 in'], ['Tabloid', 792, 1224, '11 × 17 in'], ['A4', 595.28, 841.89, '210 × 297 mm'], ['A3', 841.89, 1190.55, '297 × 420 mm']];
+const PAPER_KEY = 'quickpdf.blankPaper.v1';     // { name, land, w, h (custom, in points), unit }: what was picked last
+const paperUnit = () => loadJson(PAPER_KEY, {}).unit || (paperSize()[0] === 612 ? 'in' : 'mm');
+const inUnit = (pt, u) => +(u === 'mm' ? pt * 25.4 / 72 : pt / 72).toFixed(u === 'mm' ? 0 : 2);
+const sizeIn = (w, h, u = paperUnit()) => `${inUnit(w, u)} × ${inUnit(h, u)} ${u}`;
+const paperName = (w, h) => PAPERS.find(([, a, b]) => Math.abs(Math.min(w, h) - a) < 2 && Math.abs(Math.max(w, h) - b) < 2)?.[0] || sizeIn(w, h);
+// width × height typed by hand: get() → [w, h] in points, or null when it isn't a size a PDF page can have
+function customSize(host, start, changed) {
+  let unit = paperUnit();
+  host.innerHTML = `<input type="text" inputmode="decimal" maxlength="6" aria-label="Width"> × <input type="text" inputmode="decimal" maxlength="6" aria-label="Height"> <select aria-label="Unit"><option value="in">inches</option><option value="mm">mm</option></select>`;
+  const [a, b] = host.querySelectorAll('input'), u = host.querySelector('select');
+  const pts = (el) => { const v = parseFloat(el.value.replace(',', '.')) * (unit === 'mm' ? 72 / 25.4 : 72); return v >= 36 && v <= 14400 ? v : 0; };
+  const put = (p) => { a.value = inUnit(p[0], unit); b.value = inUnit(p[1], unit); };
+  u.value = unit; put(start); a.oninput = b.oninput = changed;
+  u.onchange = () => { const p = [pts(a) || 612, pts(b) || 792]; unit = u.value; put(p); saveJson(PAPER_KEY, { ...loadJson(PAPER_KEY, {}), unit }); changed(); };
+  return () => { const w = pts(a), h = pts(b); return w && h ? [w, h] : null; };
+}
+let blankSize = () => null;
+function openBlank() {
+  const d = $('#dlg-blank'), was = loadJson(PAPER_KEY, {}), home = paperSize()[0] === 612 ? 'Letter' : 'A4';
+  const pick = was.name === 'Custom' || PAPERS.some(([n]) => n === was.name) ? was.name : home;
+  $('#bl-sizes').innerHTML = [...PAPERS, ['Custom', 0, 0, 'your own']].map(([n, w, h, t]) => `<label><input type="radio" name="bl-size" value="${n}"${n === pick ? ' checked' : ''}><span class="bl-card"><span class="bl-pv">${w ? `<i data-w="${w}" data-h="${h}"></i>` : '<i class="own"></i>'}</span><b>${n}</b><small>${t}</small></span></label>`).join('');
+  $(was.land ? '#bl-land' : '#bl-port').checked = true;
+  const own = customSize($('#bl-own'), [was.w || 612, was.h || 792], () => show());
+  const name = () => d.querySelector('[name=bl-size]:checked').value, land = () => $('#bl-land').checked;
+  blankSize = () => {
+    if (name() === 'Custom') return own();
+    const [, w, h] = PAPERS.find(([n]) => n === name()); return land() ? [h, w] : [w, h];
+  };
+  const show = () => {
+    const c = name() === 'Custom';
+    $('#bl-own').hidden = !c; $('#bl-dir').hidden = c;
+    for (const i of d.querySelectorAll('.bl-pv i[data-w]')) { const p = [i.dataset.w / 72 * 4.3, i.dataset.h / 72 * 4.3]; if (land()) p.reverse(); i.style.width = p[0] + 'px'; i.style.height = p[1] + 'px'; }
+    $('#bl-ok').disabled = !blankSize();
+  };
+  $('#bl-form').onchange = show; show();
+  $('#bl-form').onsubmit = (e) => {
+    e.preventDefault();
+    const size = blankSize(); if (!size) return;
+    const own2 = own() || [was.w || 612, was.h || 792];
+    saveJson(PAPER_KEY, { ...loadJson(PAPER_KEY, {}), name: name(), land: land(), w: own2[0], h: own2[1] });
+    d.close(); newBlank(size);
+  };
+  d.showModal(); d.querySelector('[name=bl-size]:checked').focus();
+}
+$('#bl-cancel').onclick = () => $('#dlg-blank').close();
+async function newBlank(size) {
   await libsReady;
   const doc = await PDFLib.PDFDocument.create();
-  doc.addPage(paperSize()); doc.setProducer('pdFU'); doc.setCreator('pdFU');
+  doc.addPage(size); doc.setProducer('pdFU'); doc.setCreator('pdFU');
   let name = 'New document.pdf';
   for (let n = 2; S.list.some((e) => e.name === name); n++) name = `New document ${n}.pdf`;
   await addEntries([{ file: new File([await doc.save({ useObjectStreams: false })], name, { type: 'application/pdf' }), name, blank: true }], true);
   if (S.fileName === name) status('A blank page: Ctrl+V pastes a picture you copied (or several). Drag to arrange them. Pages adds more pages.', 15000);
 }
-$('#b-blank').onclick = newBlank;
+$('#b-blank').onclick = openBlank;
 const picName = (name) => name.replace(IMG_RE, '') + '.pdf';
 // files about to be opened: pictures are turned into PDFs first (several at once: one PDF, or one each)
 async function picturesToPdfs(entries) {
@@ -6254,7 +6300,7 @@ window.addEventListener('blur', closeShapesMenu);
 const ORG = { on: false, list: [], start: '', sel: new Set(), anchor: null, undo: [], redo: [], ext: new Map(), size: 220, drag: null, thumbs: new Map(), queue: [], busy: false, obs: null };
 const ORG_SIZE_KEY = 'quickpdf.orgSize.v2';   // v2: the range grew to 140–520, so an old saved size starts fresh
 let orgUid = 1;
-const orgSig = (l) => JSON.stringify(l.map((e) => [e.src, e.i, e.ext, e.w, e.h, e.rot || 0]));
+const orgSig = (l) => JSON.stringify(l.map((e) => [e.src, e.i, e.ext, e.w, e.h, e.rot || 0, e.fit || 0]));
 const orgEl = () => $('#organizer');
 function openOrganizer() {
   if (FORM.on) return;
@@ -6276,7 +6322,7 @@ function openOrganizer() {
   status('Drag pages to put them in order. Click to select (Ctrl or Shift for several), Del removes, Done applies.', 8000);
 }
 function closeOrganizer() {
-  closeOrgIns();
+  closeOrgIns(); closeCrop();
   ORG.on = false; ORG.drag = null;
   ORG.obs?.disconnect(); ORG.queue = [];
   orgEl().classList.remove('on');
@@ -6299,9 +6345,10 @@ function orgUndo(redo = false) {
   ORG.sel = new Set([...ORG.sel].filter((id) => ORG.list.some((e) => e.id === id)));
   renderOrg();
 }
-const orgKey = (e) => (e.src === 'doc' ? 'd' + e.i : e.src === 'ext' ? `x${e.ext}:${e.i}` : `b${e.w}x${e.h}`) + 'r' + (e.rot || 0);
+const orgKey = (e) => (e.src === 'doc' ? 'd' + e.i : e.src === 'ext' ? `x${e.ext}:${e.i}` : `b${e.w}x${e.h}`) + 'r' + (e.rot || 0) + (e.fit ? JSON.stringify(e.fit) : '');
 // old page point -> the page turned q quarter turns clockwise (W × H before turning), as an SVG matrix
-const turnMatrix = (q, W, H) => ['', `matrix(0 1 -1 0 ${H} 0)`, `matrix(-1 0 0 -1 ${W} ${H})`, `matrix(0 -1 1 0 0 ${W})`][q];
+const turnNums = (q, W, H) => [[1, 0, 0, 1, 0, 0], [0, 1, -1, 0, H, 0], [-1, 0, 0, -1, W, H], [0, -1, 1, 0, 0, W]][q];
+const turnMatrix = (q, W, H) => `matrix(${turnNums(q, W, H).join(' ')})`;
 function orgRotate(dir) {
   if (!ORG.sel.size) { status('Click a page first (Ctrl+A selects them all), then turn it.', 4000); return; }
   orgSnap();
@@ -6363,6 +6410,7 @@ async function orgSaveSelected() {
       let src = full;
       if (e.src === 'ext') { if (!ext.has(e.ext)) ext.set(e.ext, await P.PDFDocument.load(ORG.ext.get(e.ext).bytes, { updateMetadata: false })); src = ext.get(e.ext); }
       const [pg] = await out.copyPages(src, [e.i]);
+      if (e.fit) fitPage(pg, e.fit);
       if (e.rot) pg.setRotation(P.degrees((pg.getRotation().angle + 90 * e.rot) % 360));
       out.addPage(pg);
     }
@@ -6375,6 +6423,35 @@ async function orgSaveSelected() {
   if (!where) return;
   status(`Saved page${nums.length === 1 ? '' : 's'} ${pageRanges(nums)} as ${where}. This file is unchanged.`, 8000);
   toast('✓ Saved', where);
+}
+// an entry's page as it will be (turned, resized, cropped), wpx pixels wide → canvas, or null; and its markups, to lay over it
+async function orgPicture(e, wpx) {
+  const c = document.createElement('canvas'), g = c.getContext('2d');
+  const white = () => { c.width = wpx; c.height = Math.max(1, Math.round(wpx * e.h / e.w)); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); };
+  if (e.src === 'blank') { white(); return c; }
+  const proxy = e.src === 'doc' ? S.pages[e.i]?.proxy : await ORG.ext.get(e.ext)?.pdf.getPage(e.i + 1);
+  if (!proxy) return null;
+  const f = e.fit, k = wpx / e.w;
+  try {
+    if (!f) {
+      const vp = proxy.getViewport({ scale: k, rotation: (proxy.rotate + 90 * (e.rot || 0)) % 360 });
+      c.width = Math.max(1, Math.floor(vp.width)); c.height = Math.max(1, Math.floor(vp.height));
+      await proxy.render({ canvasContext: g, viewport: vp, annotationMode: AM() }).promise;
+    } else {
+      white();
+      const m = new DOMMatrix([k, 0, 0, k, 0, 0]).multiply(new DOMMatrix(turnNums(e.rot || 0, f.w, f.h))), at = m.translate(f.x, f.y), [a, b, x, y] = f.v.map((v) => v * f.s);
+      await proxy.render({ canvasContext: g, viewport: proxy.getViewport({ scale: k * f.s }), transform: [at.a / k, at.b / k, at.c / k, at.d / k, at.e, at.f], annotationMode: AM() }).promise;
+      g.setTransform(at); g.fillStyle = '#fff'; g.beginPath(); g.rect(-1e5, -1e5, 2e5, 2e5); g.rect(a, b, x - a, y - b); g.fill('evenodd'); g.setTransform(1, 0, 0, 1, 0, 0);
+    }
+  } catch (err) { return null; }
+  return c;
+}
+function orgMarks(e) {
+  const its = e.src === 'doc' ? S.items.filter((it) => it.page === e.i) : [], pg = S.pages[e.i], f = e.fit;
+  if (!its.length) return '';
+  return `<svg viewBox="0 0 ${e.w} ${e.h}" preserveAspectRatio="none"><g transform="${turnMatrix(e.rot || 0, f ? f.w : pg.w, f ? f.h : pg.h)}${f ? ` translate(${f.x} ${f.y}) scale(${f.s})` : ''}">` +
+    its.filter((it) => it.kind === 'highlight' || it.hl).map((it) => itemSvg(it, 1, true)).join('') +
+    its.filter((it) => !(it.kind === 'highlight' || it.hl)).map((it) => itemSvg(it, 1, true)).join('') + '</g></svg>';
 }
 // page pictures, a few at a time, with the annotations drawn on top
 async function pumpOrg() {
@@ -6389,28 +6466,15 @@ async function pumpOrg() {
       const dpr = window.devicePixelRatio || 1, wpx = Math.round(ORG.size * dpr), key = orgKey(e) + '@' + wpx;
       let src = ORG.thumbs.get(key);
       if (!src) {
-        src = document.createElement('canvas');
-        if (e.src === 'blank') { src.width = wpx; src.height = Math.round(wpx * e.h / e.w); const g = src.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, src.width, src.height); }
-        else {
-          const proxy = e.src === 'doc' ? S.pages[e.i]?.proxy : await ORG.ext.get(e.ext)?.pdf.getPage(e.i + 1);
-          if (!proxy) continue;
-          const vp = proxy.getViewport({ scale: wpx / e.w, rotation: (proxy.rotate + 90 * (e.rot || 0)) % 360 });
-          src.width = Math.max(1, Math.floor(vp.width)); src.height = Math.max(1, Math.floor(vp.height));
-          try { await proxy.render({ canvasContext: src.getContext('2d'), viewport: vp, annotationMode: AM() }).promise; } catch (err) { continue; }
-        }
+        src = await orgPicture(e, wpx);
+        if (!src) continue;
         ORG.thumbs.set(key, src);
       }
       if (!ORG.on || !card.isConnected) continue;
       const c = document.createElement('canvas');                    // a copy: one page can be shown twice
       c.width = src.width; c.height = src.height; c.getContext('2d').drawImage(src, 0, 0);
       pv.prepend(c);
-      if (e.src === 'doc') {
-        const its = S.items.filter((it) => it.page === e.i);
-        const q = e.rot || 0, pg = S.pages[e.i];
-        if (its.length) pv.insertAdjacentHTML('beforeend', `<svg viewBox="0 0 ${e.w} ${e.h}" preserveAspectRatio="none"><g transform="${turnMatrix(q, pg.w, pg.h)}">` +
-          its.filter((it) => it.kind === 'highlight' || it.hl).map((it) => itemSvg(it, 1, true)).join('') +
-          its.filter((it) => !(it.kind === 'highlight' || it.hl)).map((it) => itemSvg(it, 1, true)).join('') + '</g></svg>');
-      }
+      pv.insertAdjacentHTML('beforeend', orgMarks(e));
       await sleep(0);
     }
   } finally { ORG.busy = false; }
@@ -6598,6 +6662,7 @@ function wireOrganizer() {
   $('#org-insert').onclick = () => orgPickFiles();
   $('#org-dup').onclick = orgDuplicate;
   $('#org-del').onclick = orgDelete;
+  $('#org-fit').onclick = (e) => openOrgIns(e.currentTarget);
   $('#org-rl').onclick = () => orgRotate(-1);
   $('#org-rr').onclick = () => orgRotate(1);
   $('#org-undo').onclick = () => orgUndo();
@@ -6611,26 +6676,29 @@ function wireOrganizer() {
 }
 // the + between two pages: a blank page or pages from other PDFs, right there
 function openOrgIns(btn) {
-  const m = $('#org-ins-menu'), at = +btn.dataset.ins, r = btn.getBoundingClientRect();
+  const m = $('#org-ins-menu'), size = btn.id === 'org-fit', at = size ? 'fit' : +btn.dataset.ins, r = btn.getBoundingClientRect();
   if (m.classList.contains('open') && m.dataset.at === String(at)) { closeOrgIns(); return; }
   m.dataset.at = at;
   m.innerHTML = `<button data-k="blank"><span class="name">Blank page</span></button><button data-k="pdf"><span class="name">Pages from PDF…</span></button>`;
+  if (size) m.innerHTML = '<button data-k="size"><span class="name">Page size…<span class="sub">Letter, A4 and more, content scaled to fit</span></span></button><button data-k="crop"><span class="name">Crop…<span class="sub">Trim the edges off pages</span></span></button>';
+  m.classList.toggle('size', size);
   m.classList.add('open');
   const w = m.offsetWidth, hgt = m.offsetHeight;
   m.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2)) + 'px';
   m.style.top = (r.bottom + 6 + hgt > innerHeight - 8 ? r.top - 6 - hgt : r.bottom + 6) + 'px';
   btn.classList.add('open');
 }
-function closeOrgIns() { $('#org-ins-menu').classList.remove('open'); document.querySelectorAll('.org-ins.open').forEach((b) => b.classList.remove('open')); }
+function closeOrgIns() { $('#org-ins-menu').classList.remove('open'); document.querySelectorAll('.org-ins.open, #org-fit.open').forEach((b) => b.classList.remove('open')); }
 $('#org-ins-menu').onclick = (e) => {
   const b = e.target.closest('[data-k]'), at = +$('#org-ins-menu').dataset.at;
   if (!b) return;
   closeOrgIns();
-  if (b.dataset.k === 'blank') orgAddBlank(at); else orgPickFiles(at);
+  if (b.dataset.k === 'size') openPageSize(); else if (b.dataset.k === 'crop') openCrop(); else if (b.dataset.k === 'blank') orgAddBlank(at); else orgPickFiles(at);
 };
-document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#org-ins-menu, .org-ins')) closeOrgIns(); }, true);
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#org-ins-menu, .org-ins, #org-fit')) closeOrgIns(); }, true);
 function organizerKey(e) {                     // keys while the Pages view is open
   const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+  if (CROP.on) { cropKey(e); return; }
   if (document.querySelector('dialog[open]') || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) && e.target.id !== 'org-size') return;
   if (mod && k === 'z') { e.preventDefault(); orgUndo(e.shiftKey); return; }
   if (mod && k === 'y') { e.preventDefault(); orgUndo(true); return; }
@@ -6651,9 +6719,236 @@ function organizerKey(e) {                     // keys while the Pages view is o
     ORG.anchor = ORG.list[n].id; ORG.sel = new Set([ORG.anchor]); markOrgSel(); orgScrollTo(ORG.anchor);
   }
 }
+/* ---------- page size and crop ---------- */
+// An entry whose page changed size has fit: { s, x, y, w, h, v, sized }: a point of the page as it was (before any turning
+// done here) goes to s × it + (x, y) on a page w × h; v is the part of the old page that shows [left, top, right, bottom]
+const fitOf = (e) => { if (e.fit) return e.fit; const [w, h] = e.rot % 2 ? [e.h, e.w] : [e.w, e.h]; return { s: 1, x: 0, y: 0, w, h, v: [0, 0, w, h], sized: false }; };
+function withFit(e, f) { const q = (e.rot || 0) % 2; return { ...e, fit: f, w: q ? f.h : f.w, h: q ? f.w : f.h }; }
+function sizedEntry(e, W, H, keep) {             // the page on paper W × H, as shown: scaled to fit, or at its own size in the middle
+  if (Math.abs(e.w - W) < 0.5 && Math.abs(e.h - H) < 0.5) return e;
+  if (e.src === 'blank') return { ...e, w: W, h: H };
+  const f = fitOf(e), [w, h] = e.rot % 2 ? [H, W] : [W, H], k = keep ? 1 : Math.min(w / f.w, h / f.h);
+  return withFit(e, { s: f.s * k, x: f.x * k + (w - f.w * k) / 2, y: f.y * k + (h - f.h * k) / 2, w, h, v: f.v, sized: true });
+}
+function croppedEntry(e, m) {                    // m: how much comes off, as shown [left, top, right, bottom]
+  m = m.map((v) => Math.max(0, v));
+  for (const [a, b, size] of [[0, 2, e.w], [1, 3, e.h]]) { const most = Math.max(0, size - 36), all = m[a] + m[b]; if (all > most) { m[a] *= most / all; m[b] *= most / all; } }
+  if (m.every((v) => v < 0.05)) return e;
+  if (e.src === 'blank') return { ...e, w: e.w - m[0] - m[2], h: e.h - m[1] - m[3] };
+  for (let q = e.rot || 0; q > 0; q--) m = [m[1], m[2], m[3], m[0]];
+  const f = fitOf(e), x = f.x - m[0], y = f.y - m[1], w = f.w - m[0] - m[2], h = f.h - m[1] - m[3], [l, t, r, b] = f.v;
+  return withFit(e, { ...f, x, y, w, h, v: [Math.max(l, -x / f.s), Math.max(t, -y / f.s), Math.min(r, (w - x) / f.s), Math.min(b, (h - y) / f.s)] });
+}
+// the same done to the page in the file. Cropping only sets the page's crop box: nothing else in the file changes
+function fitPage(page, f) {
+  const P = PDFLib, N = (n) => P.PDFName.of(n), ctx = page.doc.context, node = page.node, s = f.s, norm = (b) => [Math.min(b.x, b.x + b.width), Math.min(b.y, b.y + b.height), Math.max(b.x, b.x + b.width), Math.max(b.y, b.y + b.height)];
+  const M = norm(page.getMediaBox()), C = norm(page.getCropBox()), I = [Math.max(M[0], C[0]), Math.max(M[1], C[1]), Math.min(M[2], C[2]), Math.min(M[3], C[3])];
+  const [x0, y0, x1, y1] = I[2] > I[0] && I[3] > I[1] ? I : M, R = ((page.getRotation().angle % 360) + 360) % 360, uu = node.lookup(N('UserUnit')), u = uu instanceof P.PDFNumber && uu.asNumber() > 0 ? uu.asNumber() : 1;
+  const pt = (x, y) => { x /= u; y /= u; return R === 90 ? [x0 + y, y0 + x] : R === 180 ? [x1 - x, y0 + y] : R === 270 ? [x1 - y, y1 - x] : [x0 + x, y1 - y]; };
+  const box = (l, t, r, b) => { const [a, c] = [pt(l, t), pt(r, b)]; return [Math.min(a[0], c[0]), Math.min(a[1], c[1]), Math.max(a[0], c[0]), Math.max(a[1], c[1])]; };
+  const B = box(-f.x / s, -f.y / s, (f.w - f.x) / s, (f.h - f.y) / s), V = box(...f.v), num = (v) => +v.toFixed(4), arr = (b) => ctx.obj(b.map((v) => num(v * s)));
+  const more = B[0] < V[0] - 0.02 || B[1] < V[1] - 0.02 || B[2] > V[2] + 0.02 || B[3] > V[3] + 0.02;     // paper beyond the old page: what was hidden there stays hidden
+  if (s !== 1 || more) {
+    const put = (t) => ctx.register(ctx.flateStream(t)), old = node.get(N('Contents')), list = ctx.lookup(old);
+    const refs = list instanceof P.PDFArray ? list.asArray() : list ? [old] : [];
+    if (refs.length) node.set(N('Contents'), ctx.obj([put(`q ${num(s) === s ? s : s.toFixed(8)} 0 0 ${num(s) === s ? s : s.toFixed(8)} 0 0 cm\n${more ? `${num(V[0])} ${num(V[1])} ${num(V[2] - V[0])} ${num(V[3] - V[1])} re W n\n` : ''}q\n`), ...refs, put('\nQ Q\n')]));
+  }
+  if (s !== 1) {
+    const res = node.Resources(), pats = res?.lookup(N('Pattern'));
+    if (pats instanceof P.PDFDict) {                // patterns are placed on the page itself, whatever the drawing is scaled by
+      const own = res.clone(ctx), np = ctx.obj({});
+      for (const [k] of pats.entries()) {
+        const p = pats.lookup(k), d = p instanceof P.PDFDict ? p : p?.dict; if (!d) continue;
+        const nd = d.clone(ctx), m = d.lookup(N('Matrix'))?.asArray?.().map((v) => ctx.lookup(v)?.asNumber?.() ?? 0) || [1, 0, 0, 1, 0, 0];
+        nd.set(N('Matrix'), ctx.obj(m.map((v) => +(v * s).toFixed(8))));
+        np.set(k, ctx.register(p === d ? nd : P.PDFRawStream.of(nd, p.getContents())));
+      }
+      own.set(N('Pattern'), np); node.set(N('Resources'), own);
+    }
+    const annots = node.Annots(), form = page.doc.catalog.lookup(N('AcroForm'));
+    for (let i = 0; i < (annots?.size() || 0); i++) {
+      const a = ctx.lookup(annots.get(i)); if (!(a instanceof P.PDFDict)) continue;
+      const scaled = (v) => { v = ctx.lookup(v); return v instanceof P.PDFNumber ? P.PDFNumber.of(num(v.asNumber() * s)) : v instanceof P.PDFArray ? ctx.obj(v.asArray().map(scaled)) : v; };
+      for (const k of ['Rect', 'QuadPoints', 'InkList', 'L', 'Vertices', 'CL', 'RD', 'LL', 'LLE', 'LLO']) if (a.get(N(k))) a.set(N(k), scaled(a.get(N(k))));
+      const bs = a.lookup(N('BS')), bw = bs instanceof P.PDFDict && bs.get(N('W'));
+      if (bw) { const nb = bs.clone(ctx); nb.set(N('W'), scaled(bw)); a.set(N('BS'), nb); }
+      const da = (d) => { for (let k = 0; d instanceof P.PDFDict && k < 32; k++) { const v = d.lookup(N('DA')); if (v) return v; d = d.lookup(N('Parent')); } return form instanceof P.PDFDict ? form.lookup(N('DA')) : null; };
+      const t = (a.get(N('Subtype')) === N('Widget') || a.get(N('DA'))) && da(a);
+      if (t?.decodeText) a.set(N('DA'), P.PDFString.of(t.decodeText().replace(/([\d.]+)(\s+Tf)/, (m, v, r) => num(v * s) + r)));     // (0 = fits itself)
+    }
+  }
+  if (f.sized) { node.set(N('MediaBox'), arr(B)); node.delete(N('CropBox')); if (node.getInheritableAttribute(N('CropBox'))) node.set(N('CropBox'), arr(B)); }
+  else { node.set(N('MediaBox'), arr(M)); node.set(N('CropBox'), arr(B)); }
+  for (const k of ['TrimBox', 'BleedBox', 'ArtBox']) node.delete(N(k));
+}
+function fitItem(it, f) {                        // a markup goes where its page went
+  const s = f.s, X = (v) => v * s + f.x, Y = (v) => v * s + f.y;
+  if (it.kind === 'note') {                      // a comment's symbol keeps its size, and stays on the page
+    it.x = clamp(X(it.x + it.w / 2) - it.w / 2, 0, Math.max(0, f.w - it.w)); it.y = clamp(Y(it.y + it.h / 2) - it.h / 2, 0, Math.max(0, f.h - it.h));
+    return;
+  }
+  for (const k of ['x', 'x1', 'x2', 'tx']) if (it[k] !== undefined) it[k] = X(it[k]);
+  for (const k of ['y', 'y1', 'y2', 'ty']) if (it[k] !== undefined) it[k] = Y(it[k]);
+  for (const k of ['w', 'h', 'width', 'size', 'radius']) if (typeof it[k] === 'number') it[k] *= s;
+  if (it.points) it.points = it.points.map(([x, y]) => [X(x), Y(y)]);
+  if (it.pc) it.pc = [X(it.pc[0]), Y(it.pc[1])];
+  if (it.cover) it.cover = { ...it.cover, x: X(it.cover.x), y: Y(it.cover.y), w: it.cover.w * s, h: it.cover.h * s };
+  if (it.look?.size) it.look = { ...it.look, size: it.look.size * s };
+  if (it.src) { const [x, y] = it.src.split(',').map(Number); if (isFinite(x) && isFinite(y)) it.src = `${X(x).toFixed(1)},${Y(y).toFixed(1)}`; }
+}
+// draw an entry in a box on the page: its picture with the markups on top
+async function orgShow(el, e, w, h) {
+  el.style.width = w + 'px'; el.style.height = h + 'px';
+  const t = el._t = {}, c = await orgPicture(e, Math.round(w * (window.devicePixelRatio || 1)));
+  if (el._t !== t) return;
+  el.innerHTML = orgMarks(e); if (c) el.prepend(c);
+}
+const orgMany = () => ORG.sel.size > 1 && ORG.sel.size < ORG.list.length;
+function openPageSize() {
+  const d = $('#dlg-psize'), n = ORG.list.length, s = ORG.sel.size, count = new Map();
+  for (const e of ORG.list) { const k = paperName(e.w, e.h); count.set(k, (count.get(k) || 0) + 1); }
+  const kinds = [...count].sort((a, b) => b[1] - a[1]);
+  $('#ps-now').textContent = kinds.length === 1 ? `${n === 1 ? 'The page is' : `All ${n} pages are`} ${kinds[0][0]} now.`
+    : `This PDF has pages of different sizes: ${kinds.slice(0, 4).map(([k, c]) => `${c} ${k}`).join(', ')}${kinds.length > 4 ? ' and more' : ''}.`;
+  $('#ps-size').innerHTML = PAPERS.map(([k, , , t]) => `<option value="${k}">${k}, ${t}</option>`).join('') + '<option value="Custom">Custom size…</option>';
+  const known = kinds.find(([k]) => PAPERS.some(([p]) => p === k))?.[0];
+  $('#ps-size').value = kinds.length > 1 && known ? known : paperSize()[0] === 612 ? 'Letter' : 'A4';
+  const own = customSize($('#ps-own'), [612, 792], () => show());
+  $('#ps-all-lbl').textContent = n === 1 ? 'The page' : `All ${n} pages`;
+  $('#ps-sel-lbl').textContent = s === 1 ? `Page ${ORG.list.findIndex((e) => ORG.sel.has(e.id)) + 1}, the selected one` : `The ${s} selected pages`;
+  $('#ps-sel-l').hidden = !s || n === 1; $(orgMany() ? '#ps-sel' : '#ps-all').checked = true; $('#ps-dir-auto').checked = $('#ps-fit').checked = true;
+  const plan = () => {
+    const name = $('#ps-size').value, p = name === 'Custom' ? own() : PAPERS.find(([k]) => k === name).slice(1, 3); if (!p) return null;
+    const dir = d.querySelector('[name=ps-dir]:checked').value, all = $('#ps-all').checked, keep = $('#ps-keep').checked, short = Math.min(...p), long = Math.max(...p);
+    return ORG.list.map((e) => { if (!all && !ORG.sel.has(e.id)) return e; const land = dir === 'auto' ? e.w > e.h : dir === 'land'; return sizedEntry(e, land ? long : short, land ? short : long, keep); });
+  };
+  const show = () => {
+    $('#ps-own').hidden = $('#ps-size').value !== 'Custom';
+    const next = plan(), ch = next ? next.map((e, i) => i).filter((i) => next[i] !== ORG.list[i]) : [], i = ch[0];
+    $('#ps-ok').disabled = !ch.length; $('#ps-pv').classList.toggle('same', !ch.length);
+    $('#ps-same').textContent = next ? 'Already that size' : 'Type a width and height';
+    if (!ch.length) return;
+    const a = ORG.list[i], b = next[i], k = Math.min(128 / Math.max(a.w, b.w), 180 / Math.max(a.h, b.h));
+    orgShow($('#ps-a'), a, Math.max(4, a.w * k), Math.max(4, a.h * k)); orgShow($('#ps-b'), b, Math.max(4, b.w * k), Math.max(4, b.h * k));
+    $('#ps-a-t').innerHTML = `<b>Page ${i + 1} now</b><br>${esc(paperName(a.w, a.h))}`; $('#ps-b-t').innerHTML = `<b>After</b><br>${esc(paperName(b.w, b.h))}`;
+  };
+  $('#ps-form').onchange = show; show();
+  $('#ps-form').onsubmit = (ev) => {
+    ev.preventDefault();
+    const next = plan(); if (!next) return;
+    const c = next.filter((e, i) => e !== ORG.list[i]).length; if (!c) return;
+    orgSnap(); ORG.list = next; d.close(); renderOrg();
+    status(`${c} page${c === 1 ? '' : 's'} resized. Done applies it, Ctrl+Z undoes it.`, 7000);
+  };
+  d.showModal(); $('#ps-size').focus();
+}
+$('#ps-cancel').onclick = () => $('#dlg-psize').close();
+
+const CROP = { on: false, i: 0, m: [0, 0, 0, 0], k: 1, drag: null, busy: null };
+function openCrop() {
+  if (!ORG.list.length) return;
+  Object.assign(CROP, { on: true, i: Math.max(0, ORG.list.findIndex((e) => ORG.sel.has(e.id))), m: [0, 0, 0, 0], drag: null, busy: null });
+  const s = ORG.sel.size, n = ORG.list.length;
+  $('#cr-pages').innerHTML = (n > 1 ? `<option value="all">All ${n} pages</option>` : '') + (orgMany() ? `<option value="sel">The ${s} selected pages</option>` : '') + '<option value="this">This page only</option>';
+  $('#cr-pages').value = orgMany() ? 'sel' : n > 1 ? 'all' : 'this';
+  $('#crop').classList.add('on'); $('#cr-trim').disabled = false; $('#cr-ok').focus();
+  showCrop();
+}
+function closeCrop() { if (!CROP.on) return; CROP.on = false; CROP.busy = CROP.drag = null; $('#crop').classList.remove('on'); $('#cr-page').innerHTML = ''; }
+const cropTargets = () => { const v = $('#cr-pages').value; return ORG.list.filter((e, i) => (v === 'all' ? true : v === 'sel' ? ORG.sel.has(e.id) : i === CROP.i)); };
+function showCrop() {
+  const e = ORG.list[CROP.i], st = $('#cr-stage'), n = ORG.list.length;
+  CROP.k = Math.max(0.02, Math.min((st.clientWidth - 40) / e.w, (st.clientHeight - 128) / e.h));
+  orgShow($('#cr-page'), e, e.w * CROP.k, e.h * CROP.k);
+  $('#cr-wrap').style.width = e.w * CROP.k + 'px'; $('#cr-wrap').style.height = e.h * CROP.k + 'px';
+  $('#cr-nav').hidden = n < 2; $('#cr-num').textContent = `${CROP.i + 1} of ${n}`; $('#cr-prev').disabled = !CROP.i; $('#cr-next').disabled = CROP.i === n - 1;
+  drawCrop();
+}
+function drawCrop() {
+  const e = ORG.list[CROP.i], m = CROP.m, c = croppedEntry(e, m), over = [[0, 2, e.w], [1, 3, e.h]].map(([a, z, s]) => (m[a] + m[z] > s - 36 ? (s - 36) / (m[a] + m[z]) : 1));
+  for (const { style: b } of [$('#cr-box'), $('#cr-shade i')]) { b.left = m[0] * over[0] * CROP.k + 'px'; b.top = m[1] * over[1] * CROP.k + 'px'; b.width = c.w * CROP.k + 'px'; b.height = c.h * CROP.k + 'px'; }
+  $('#cr-dim').textContent = sizeIn(c.w, c.h);
+  $('#cr-ok').disabled = m.every((v) => v < 0.05);
+}
+function cropPage(i) { CROP.i = clamp(i, 0, ORG.list.length - 1); showCrop(); }
+function applyCrop() {
+  const t = new Set(cropTargets()); let c = 0;
+  const next = ORG.list.map((e) => { const x = t.has(e) ? croppedEntry(e, [...CROP.m]) : e; if (x !== e) c++; return x; });
+  if (!c) return;
+  const at = ORG.list[CROP.i].id;
+  orgSnap(); ORG.list = next; closeCrop(); renderOrg(); orgScrollTo(at);
+  status(`${c} page${c === 1 ? '' : 's'} cropped. Done applies it, Ctrl+Z undoes it.`, 7000);
+}
+// how much is empty round the edges of a page, as shown [left, top, right, bottom], or null when all of it is
+async function emptyEdges(e) {
+  const W = 600, c = await orgPicture(e, W); if (!c) return [0, 0, 0, 0];
+  const H = c.height, w = c.width, d = c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, w, H).data, cols = new Uint16Array(w), rows = new Uint16Array(H);
+  for (let y = 0, p = 0; y < H; y++) for (let x = 0; x < w; x++, p += 4) { const v = d[p] * 0.3 + d[p + 1] * 0.59 + d[p + 2] * 0.11, k = v < 200 ? 2 : v < 240 ? 1 : 0; if (k) { cols[x] += k; rows[y] += k; } }
+  const first = (a) => a.findIndex((v) => v > 1), last = (a) => a.findLastIndex((v) => v > 1), k = e.w / w;
+  let b = first(cols) < 0 || first(rows) < 0 ? null : [first(cols) * k, first(rows) * k, (last(cols) + 1) * k, (last(rows) + 1) * k];
+  c.width = c.height = 0;
+  if (e.src === 'doc') for (const it of S.items) if (it.page === e.i) {              // markups count too
+    const o = outerBox(it), f = fitOf(e), q = e.rot || 0, [x1, y1] = turnPagePt(o.x * f.s + f.x, o.y * f.s + f.y, q, f.w, f.h), [x2, y2] = turnPagePt((o.x + o.w) * f.s + f.x, (o.y + o.h) * f.s + f.y, q, f.w, f.h);
+    const r = [Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2)]; if (r[0] > e.w || r[1] > e.h || r[2] < 0 || r[3] < 0) continue;
+    b = b ? [Math.min(b[0], r[0]), Math.min(b[1], r[1]), Math.max(b[2], r[2]), Math.max(b[3], r[3])] : r;
+  }
+  return b && [b[0], b[1], e.w - b[2], e.h - b[3]].map((v) => Math.max(0, v - 9));           // an eighth of an inch is left
+}
+async function cropTrim() {                      // the same comes off every page chosen, so none of them loses anything
+  const list = cropTargets(), job = CROP.busy = {}, btn = $('#cr-trim'), was = btn.textContent; let m = null;
+  btn.disabled = true;
+  try {
+    for (let i = 0; i < list.length; i++) {
+      if (list.length > 6) btn.textContent = `Looking… ${i + 1} of ${list.length}`;
+      const e = await emptyEdges(list[i]);
+      if (CROP.busy !== job) return;
+      if (e) m = m ? m.map((v, k) => Math.min(v, e[k])) : e;
+      await sleep(0);
+    }
+  } finally { btn.textContent = was; btn.disabled = false; }
+  if (!m || m.every((v) => v < 1)) { toast(m ? 'No empty edges' : 'Nothing on the page', m ? 'Something is printed right up to the edge on at least one of these pages' : 'There is nothing to trim around', 4500, true); return; }
+  CROP.m = m; drawCrop();
+}
+function cropKey(e) {
+  if (document.querySelector('dialog[open]')) return;
+  const stop = () => e.preventDefault();
+  if (e.key === 'Escape') { stop(); closeCrop(); }
+  else if (e.key === 'Enter' && e.target.tagName !== 'BUTTON') { stop(); applyCrop(); }
+  else if (e.key === 'PageDown' || e.key === 'PageUp') { stop(); cropPage(CROP.i + (e.key === 'PageDown' ? 1 : -1)); }
+  else if ((e.ctrlKey || e.metaKey) && /^[sopz]$/i.test(e.key)) stop();
+}
+{ const wrap = $('#cr-wrap'), at = (e) => { const r = wrap.getBoundingClientRect(), p = ORG.list[CROP.i]; return [clamp((e.clientX - r.left) / CROP.k, 0, p.w), clamp((e.clientY - r.top) / CROP.k, 0, p.h)]; };
+  $('#cr-stage').addEventListener('pointerdown', (e) => {
+    if (e.button || !CROP.on) return;
+    const h = e.target.closest('[data-h]')?.dataset.h, p = ORG.list[CROP.i], [x, y] = at(e);
+    if (!h && !e.target.closest('#cr-wrap')) return;
+    e.preventDefault(); CROP.busy = null;
+    const full = CROP.m.every((v) => v < 0.05), inside = e.target.closest('#cr-box') && !full;
+    CROP.drag = { h: h || (inside ? 'move' : 'new'), x, y, m: [...CROP.m] }; $('#cr-stage').setPointerCapture(e.pointerId);
+    if (CROP.drag.h === 'new') CROP.drag.was = [...CROP.m];
+  });
+  $('#cr-stage').addEventListener('pointermove', (e) => {
+    const d = CROP.drag; if (!d || !CROP.on) return;
+    const p = ORG.list[CROP.i], [x, y] = at(e), m = [...d.m], room = 36;
+    if (d.h === 'new') { if (Math.hypot(x - d.x, y - d.y) * CROP.k < 5) return; m[0] = Math.min(x, d.x); m[1] = Math.min(y, d.y); m[2] = p.w - Math.max(x, d.x); m[3] = p.h - Math.max(y, d.y); }
+    else if (d.h === 'move') { const dx = clamp(x - d.x, -m[0], m[2]), dy = clamp(y - d.y, -m[1], m[3]); m[0] += dx; m[2] -= dx; m[1] += dy; m[3] -= dy; }
+    else {
+      if (d.h.includes('w')) m[0] = clamp(m[0] + x - d.x, 0, p.w - m[2] - room); if (d.h.includes('e')) m[2] = clamp(m[2] - x + d.x, 0, p.w - m[0] - room);
+      if (d.h.includes('n')) m[1] = clamp(m[1] + y - d.y, 0, p.h - m[3] - room); if (d.h.includes('s')) m[3] = clamp(m[3] - y + d.y, 0, p.h - m[1] - room);
+    }
+    if (p.w - m[0] - m[2] >= room - 0.01 && p.h - m[1] - m[3] >= room - 0.01) { CROP.m = m; drawCrop(); }
+  });
+  for (const t of ['pointerup', 'pointercancel']) $('#cr-stage').addEventListener(t, () => { CROP.drag = null; });
+  $('#cr-stage').addEventListener('wheel', (e) => { if (CROP.on && !CROP.drag && Math.abs(e.deltaY) > 3) { e.preventDefault(); cropPage(CROP.i + (e.deltaY > 0 ? 1 : -1)); } }, { passive: false });
+  $('#cr-prev').onclick = () => cropPage(CROP.i - 1); $('#cr-next').onclick = () => cropPage(CROP.i + 1);
+  $('#cr-trim').onclick = cropTrim; $('#cr-cancel').onclick = closeCrop; $('#cr-ok').onclick = applyCrop;
+  $('#cr-pages').onchange = () => { CROP.busy = null; };
+  window.addEventListener('resize', () => { if (CROP.on) showCrop(); });
+}
 // Done: build the new page order into a fresh copy of the PDF; the annotations move with their pages
 async function applyOrganizer() {
   if (!ORG.on) return true;
+  if (CROP.on) { status('Choose Crop or Cancel first.', 4000); return false; }
   if (orgSig(ORG.list) === ORG.start) { closeOrganizer(); return true; }
   const cur = ORG.list.findIndex((e) => ORG.sel.has(e.id));
   return rebuildPages(ORG.list, Math.max(0, cur), () => closeOrganizer());
@@ -6692,6 +6987,7 @@ async function rebuildPages(list, goTo, before = null, doneMsg = '') {
       let page;
       if (!seen.has(k)) { seen.add(k); page = firstCopy.get(k); }
       else page = (await out.copyPages(docs.get(skey), [e.i]))[0];
+      if (e.fit) fitPage(page, e.fit);
       if (e.rot) page.setRotation(P.degrees((page.getRotation().angle + 90 * e.rot) % 360));
       out.addPage(page);
     }
@@ -6710,7 +7006,8 @@ async function rebuildPages(list, goTo, before = null, doneMsg = '') {
       for (const it of old) if (it.page === e.i) {
         const c = again ? { ...JSON.parse(JSON.stringify(it)), id: S.nextId++ } : JSON.parse(JSON.stringify(it));
         c.page = n;
-        if (e.rot) turnItemWithPage(c, e.rot, S.pages[e.i].w, S.pages[e.i].h);    // annotations turn with their page
+        if (e.fit) fitItem(c, e.fit);
+        if (e.rot) turnItemWithPage(c, e.rot, e.fit?.w ?? S.pages[e.i].w, e.fit?.h ?? S.pages[e.i].h);    // annotations turn with their page
         items.push(c);
       }
     });
@@ -8396,7 +8693,9 @@ async function pageFindText(pi) {
   let t = FIND.texts.get(pi);
   if (t) return t;
   let items = [];
-  try { items = (await S.pages[pi].proxy.getTextContent()).items.filter((it) => typeof it.str === 'string'); } catch (e) { /* no text */ }
+  const [vx, vy, vX, vY] = S.pages[pi].proxy.view, inView = ({ transform: [a, b, , , x, y], width: w = 0 }) => {        // (words cropped off the page can't be shown)
+    const n = Math.hypot(a, b) || 1, x2 = x + a / n * w, y2 = y + b / n * w; return Math.max(x, x2) > vx && Math.min(x, x2) < vX && Math.max(y, y2) > vy - 1 && Math.min(y, y2) < vY; };
+  try { items = (await S.pages[pi].proxy.getTextContent()).items.filter((it) => typeof it.str === 'string' && inView(it)); } catch (e) { /* no text */ }
   let s = '';
   const ik = [], io = [];
   const add = (ch, k, o) => { s += ch; ik.push(k); io.push(o); };
@@ -11397,7 +11696,11 @@ function remapBookmarks(list) {
   const olds = [...map.keys()].sort((a, b) => a - b);
   for (const [b] of bmWalk()) {
     if (b.page == null) continue;
-    if (map.has(b.page)) { b.page = map.get(b.page); continue; }
+    if (map.has(b.page)) {
+      b.page = map.get(b.page);
+      const k = list[b.page].fit?.s || 1; if (b.y != null) b.y *= k; if (b.x != null) b.x *= k;      // (its place on a page that was scaled)
+      continue;
+    }
     const next = olds.find((o) => o > b.page) ?? olds.filter((o) => o < b.page).pop();
     b.page = next == null ? null : map.get(next); b.y = null; b.x = null;
   }
@@ -11953,7 +12256,7 @@ applyTheme();
 // user keeps; with a password its contents are AES-256 encrypted. Not in it: what belongs to this browser alone
 // (recent files, quick saving folders, drafts, window layout).
 const BACKUP_KEY = 'quickpdf.backup.v1', BACKUP_REMIND_KEY = 'quickpdf.backupRemind.v1', BACKUP_APP = 'pdFU backup', BACKUP_ROUNDS = 600000;
-const BACKUP_KEYS = [SIG_KEY, STAMPS_KEY, STAMP_CUR_KEY, STAMP_SIZE_KEY, STAMP_SCOPE_KEY, HF_KEY, HF_PRESETS_KEY, WM_KEY, TEXT_STYLE_KEY, RADIUS_KEY, MARK_SIZE_KEY, HLW_KEY, FINDCOL_KEY,
+const BACKUP_KEYS = [PAPER_KEY, SIG_KEY, STAMPS_KEY, STAMP_CUR_KEY, STAMP_SIZE_KEY, STAMP_SCOPE_KEY, HF_KEY, HF_PRESETS_KEY, WM_KEY, TEXT_STYLE_KEY, RADIUS_KEY, MARK_SIZE_KEY, HLW_KEY, FINDCOL_KEY,
   THEME_KEY, RECENT_PREF_KEY, KEEP_ON_LEAVE_KEY, FOLDERS_NEVER_KEY, REDACT_OCR_KEY, SCRIPTS_KEY, DATE_FMT_KEY, AUTHOR_KEY, AUTHOR_ASKED_KEY, PRINT_NOTES_KEY, BACKUP_REMIND_KEY];
 const BACKUP_PLAIN = new Set([STAMP_CUR_KEY, STAMP_SIZE_KEY, THEME_KEY]);       // kept as plain text, the rest as JSON
 const b64 = (u) => { let s = ''; for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode(...u.subarray(i, i + 8192)); return btoa(s); };
@@ -12545,4 +12848,4 @@ function hideSplash() { $('#empty').classList.remove('show'); }
   }
 })();
 // exposed for automated tests
-window.QuickPDF = { refreshSigs: () => refreshSigSelect(), forgetLastSig: () => { sigLast = null; }, SCRIPT, scanLines, pageLines, detectPageFields, tabOrderOf, tabMode, rebuildPages, addBookmark, readOutline, writeOutline, bmFind, bmMove, bmDelete, protect, unlockPdf, FORM, enterFormMode, applyFormMode, cancelFormMode, FIND, offerRecovery, writeDraft, leftDrafts, currentBytes, docParams, backupRead, menuItems, stampParts, stampLayout, S, APP_VERSION, openFile, buildPdf, changed, bbox, goToPage, setTool, setZoom, useFavourite, openFiles, nextFile, addLaunchedFiles: (hs) => addEntries(hs.map((h) => ({ handle: h, name: h.name }))), closeListFile, addFolder, loadFolders, save };
+window.QuickPDF = { refreshSigs: () => refreshSigSelect(), forgetLastSig: () => { sigLast = null; }, SCRIPT, scanLines, pageLines, detectPageFields, tabOrderOf, tabMode, rebuildPages, sizedEntry, croppedEntry, ORG, CROP, addBookmark, readOutline, writeOutline, bmFind, bmMove, bmDelete, protect, unlockPdf, FORM, enterFormMode, applyFormMode, cancelFormMode, FIND, offerRecovery, writeDraft, leftDrafts, currentBytes, docParams, backupRead, menuItems, stampParts, stampLayout, S, APP_VERSION, openFile, buildPdf, changed, bbox, goToPage, setTool, setZoom, useFavourite, openFiles, nextFile, addLaunchedFiles: (hs) => addEntries(hs.map((h) => ({ handle: h, name: h.name }))), closeListFile, addFolder, loadFolders, save };

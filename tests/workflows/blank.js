@@ -20,7 +20,7 @@ const fails = []; const check = (ok, what, d = '') => { console.log((ok ? '  ok 
     document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
   }, list);
   const items = () => p.evaluate(() => QuickPDF.S.items.map((i) => [Math.round(i.x), Math.round(i.y), Math.round(i.w), Math.round(i.h)]));
-  await p.click('#b-file'); await p.click('#b-blank'); await p.waitForFunction(() => QuickPDF.S.pages.length === 1 && QuickPDF.S.fileName, null, { timeout: 15000 });
+  await p.click('#b-file'); await p.click('#b-blank'); await p.click('#bl-ok'); await p.waitForFunction(() => QuickPDF.S.pages.length === 1 && QuickPDF.S.fileName, null, { timeout: 15000 });
   const pg = await p.evaluate(() => ({ n: QuickPDF.S.fileName, w: QuickPDF.S.pages[0].w, h: QuickPDF.S.pages[0].h, dirty: QuickPDF.S.dirty, tab: document.querySelector('.tab.cur .nm').textContent }));
   check(pg.n === 'New document.pdf' && pg.w === 612 && pg.h === 792 && !pg.dirty && pg.tab === 'New document', 'from the start screen: one empty Letter page, nothing unsaved', JSON.stringify(pg));
   await p.waitForTimeout(2500); check(!(await p.evaluate(() => document.querySelector('#toast').classList.contains('on') && /scan/.test(document.querySelector('#toast').textContent))), 'nothing about it being a scan');
@@ -39,7 +39,7 @@ const fails = []; const check = (ok, what, d = '') => { console.log((ok ? '  ok 
   check(d.suggestedFilename().startsWith('New document') && r === '1 3', 'Ctrl+S asks for a name; the PDF has the page and all three pictures', d.suggestedFilename() + ' ' + r);
   await p.setInputFiles('#file-input', SP + 'five.pdf'); await p.waitForFunction(() => QuickPDF.S.fileName === 'five.pdf'); await p.waitForTimeout(500);
   await paste([['four.png', '#fb8c00', 100, 100]]); await p.waitForFunction(() => QuickPDF.S.items.length === 1);
-  await p.click('#b-file'); await p.click('#b-blank'); await p.waitForFunction(() => /^New document/.test(QuickPDF.S.fileName)); await p.waitForTimeout(400);
+  await p.click('#b-file'); await p.click('#b-blank'); await p.click('#bl-ok'); await p.waitForFunction(() => /^New document/.test(QuickPDF.S.fileName)); await p.waitForTimeout(400);
   check(await p.evaluate(() => QuickPDF.S.list.length === 3 && !!QuickPDF.S.list[1].stash), 'with unsaved work open: a tab of its own, the work is kept');
   check(!errs.length, 'no page errors', errs.join(' | ')); await b.close();
   console.log(fails.length ? 'FAILED: ' + fails.join('; ') : 'ALL PASSED'); process.exit(fails.length ? 1 : 0);
