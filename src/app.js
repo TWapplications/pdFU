@@ -1566,7 +1566,7 @@ function renderAnnots(pi) {
   for (const it of S.items) {
     if (it.page !== pi) continue;
     if (it.kind === 'highlight' || it.hl) hl += itemSvg(it, S.zoom); else ann += itemSvg(it, S.zoom);
-    if (editsShown() && isEdit(it)) sel += editMark(it, S.zoom);
+    if (editMarked(it)) sel += editMark(it, S.zoom);
     if (S.selected.has(it.id)) sel += selectionSvg(it, S.zoom);
   }
   const ed = S.editor?.item;
@@ -11593,10 +11593,11 @@ $('#side-tabs').onclick = (e) => { const b = e.target.closest('[data-side]'); if
 
 /* ============================== Edits: everything added to the PDF, in a list, and marked on the pages ============================== */
 const EDIT_MARK_KEY = 'quickpdf.editMarks.v1';
-const EDITS = { mark: loadJson(EDIT_MARK_KEY, true) !== false, html: '', back: null, sel: '' };
+// mark: which are marked, all, sel (the selected ones) or off
+const EDITS = { mark: ((v) => (v === false ? 'off' : ['sel', 'off'].includes(v) ? v : 'all'))(loadJson(EDIT_MARK_KEY, 'all')), html: '', back: null, sel: '' };
 const isEdit = (it) => !isField(it);
 const editsOpen = () => sideTab() === 'edits' && thumbsShown() && !FORM.on;
-const editsShown = () => EDITS.mark && editsOpen();
+const editMarked = (it) => EDITS.mark !== 'off' && isEdit(it) && (EDITS.mark === 'all' || S.selected.has(it.id)) && editsOpen();
 function editMark(it, z) {
   const b = outerBox(it), p = 4 / z;
   return `<rect class="edit-mark" x="${b.x - p}" y="${b.y - p}" width="${b.w + 2 * p}" height="${b.h + 2 * p}" rx="${3 / z}" fill="#ff8a00" fill-opacity=".16" stroke="#f57c00" stroke-width="2" vector-effect="non-scaling-stroke" pointer-events="none"/>`;
@@ -11612,7 +11613,7 @@ function renderEdits() {
   b.hidden = !n && !editsOpen(); b.classList.toggle('on', editsOpen());
   b.querySelector('.n').textContent = n; b.querySelector('.w').textContent = n === 1 ? ' edit' : ' edits';
   if (sideTab() !== 'edits') { EDITS.html = ''; return; }
-  $('#ed-mark').checked = EDITS.mark;
+  $(`#ed-bar [value=${EDITS.mark}]`).checked = true;
   const sorted = list.map((it) => [it, outerBox(it)]).sort((p, q) => p[0].page - q[0].page || p[1].y - q[1].y || p[1].x - q[1].x);
   let html = '', last = -1, i = 0;
   if (S.hf || S.wm) html += '<div class="nl-page">Every page</div>' + (S.hf ? '<button class="nl-item ed-item" data-doc="hf"><span class="ed-pic">☰</span><b>Header &amp; footer</b></button>' : '') + (S.wm ? '<button class="nl-item ed-item" data-doc="wm"><span class="ed-pic">W</span><b>Watermark</b></button>' : '');
@@ -11648,7 +11649,7 @@ $('#ed-list').addEventListener('click', (e) => {
   if (e.detail) viewer.focus({ preventScroll: true });          // (a mouse click: Del and the arrow keys now work on it)
 });
 $('#ed-list').addEventListener('dblclick', (e) => { const it = S.items.find((i) => i.id === +e.target.closest('[data-id]')?.dataset.id); if (it) editItem(it); });
-$('#ed-mark').onchange = (e) => { EDITS.mark = e.target.checked; saveJson(EDIT_MARK_KEY, EDITS.mark); renderAllAnnots(); };
+$('#ed-bar').onchange = (e) => { EDITS.mark = e.target.value; saveJson(EDIT_MARK_KEY, EDITS.mark); renderAllAnnots(); };
 // the button in the bottom bar: the list and the marks on; again: back to how it was
 $('#b-edits').onclick = () => {
   if (S.editor) commitEditor();
