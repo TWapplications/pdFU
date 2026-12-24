@@ -12130,6 +12130,84 @@ function buildToolbar() {
   helpPane('keys');
 }
 
+/* ---------- Help: show me the button ---------- */
+// The blue names in the How to steps. in: the button whose menu or view it is in; pdf: needs an open PDF
+const SHOW = {
+  file: { at: '#b-file', where: 'Toolbar, first on the left' }, more: { at: '#b-more', where: 'Toolbar, on the left', pdf: 1 },
+  pages: { at: '#b-pages', where: 'Toolbar, on the left', pdf: 1 }, form: { at: '#b-form', where: 'Toolbar, on the left', pdf: 1 }, ocr: { at: '#b-ocr', where: 'Toolbar, on the left', pdf: 1 },
+  sign: { at: '#b-sign', where: 'Toolbar, towards the right', pdf: 1 }, hide: { at: '#b-hide', where: 'Toolbar, last of the tools', pdf: 1 },
+  save: { at: '#b-save', where: 'Top left: the disk', pdf: 1 }, settings: { at: '#b-settings', where: 'Toolbar, far right: the gear' }, password: { at: '#lock-badge', where: 'At the very bottom of the window', pdf: 1 },
+  blank: { in: 'file', at: '#b-blank' }, saveas: { in: 'file', at: '#b-saveas', pdf: 1 },
+  compress: { in: 'more', at: '#more-menu [data-act=shrink]', pdf: 1 }, noedit: { in: 'more', at: '#more-menu [data-act=lock]', pdf: 1 }, compare: { in: 'more', at: '#more-menu [data-act=compare]', pdf: 1 },
+  newsig: { in: 'sign', at: '#sig-menu [data-act=new]', name: '+ New signature…', pdf: 1 }, redacted: { in: 'hide', at: '#hide-menu [data-act=redacted]', name: 'Save redacted copy…', pdf: 1 },
+  insert: { in: 'pages', at: '#org-insert', pdf: 1 }, remove: { in: 'pages', at: '#org-del', pdf: 1 }, extract: { in: 'pages', at: '#org-extract', pdf: 1 }, findfields: { in: 'form', at: '#fp-auto', name: 'Find the fields for me', pdf: 1 },
+  setsaving: { in: 'settings', at: '#dlg-settings .set-tab[data-pane=saving]', pane: 'saving' }, folders: { in: 'settings', at: '#set-folders', pane: 'saving' },
+  setbackup: { in: 'settings', at: '#dlg-settings .set-tab[data-pane=backup]', pane: 'backup' }, backup: { in: 'settings', at: '#set-backup', pane: 'backup' }, restore: { in: 'settings', at: '#set-restore', pane: 'backup' },
+};
+const SHOW_MENUS = { file: ['#file-menu', toggleFileMenu], more: ['#more-menu', toggleMoreMenu], sign: ['#sig-menu', toggleSigMenu], hide: ['#hide-menu', toggleHideMenu] };
+const showIcon = (t) => $(t.at)?.querySelector('.ico svg, :scope > svg')?.outerHTML || '';
+{ const card = document.createElement('div'); card.id = 'bcard'; card.setAttribute('role', 'tooltip'); $('#help').append(card);
+  const words = Object.fromEntries([...document.querySelectorAll('#help .bw')].map((b) => [b.dataset.show, b.textContent]));
+  const name = (k) => SHOW[k].name || words[k] || $(SHOW[k].at)?.textContent.trim() || '';
+  const chip = (k, it) => `<span class="chip${it ? ' it' : ''}">${showIcon(SHOW[k])}<span>${esc(name(k).replace(/^⚙ /, ''))}</span></span>`;
+  const hide = () => card.classList.remove('on');
+  const hover = (b) => {
+    const t = SHOW[b.dataset.show], up = t.in, tab = t.pane && !/set-tab/.test(t.at) ? (t.pane === 'saving' ? 'setsaving' : 'setbackup') : '';
+    card.innerHTML = `<div class="pic">${up ? chip(up) + '<span>→</span>' : ''}${tab ? chip(tab) + '<span>→</span>' : ''}${chip(b.dataset.show, true)}</div><div class="tx">${esc(up ? (SHOW_MENUS[up] ? `In the menu under ${name(up).replace(' ▾', '')}` : `Inside ${name(up).replace('⚙ ', '')}`) + `. ${SHOW[up].where}` : t.where)}<em>Click to show me where</em></div>`;
+    card.classList.add('on');
+    const r = b.getClientRects()[0], w = card.offsetWidth, h = card.offsetHeight;
+    card.style.left = clamp(r.left - 14, 8, innerWidth - w - 8) + 'px'; card.style.top = (r.bottom + 9 + h < innerHeight - 6 ? r.bottom + 9 : r.top - 9 - h) + 'px';
+  };
+  let timer = 0;
+  $('#help').addEventListener('pointerover', (e) => { clearTimeout(timer); const b = e.target.closest('.bw'); if (b && e.pointerType !== 'touch') timer = setTimeout(() => b.matches(':hover') && hover(b), 120); else hide(); });
+  $('#help').addEventListener('focusin', (e) => { const b = e.target.closest('.bw'); if (b?.matches(':focus-visible')) hover(b); else hide(); });
+  $('#help').addEventListener('scroll', hide, true); $('#help').addEventListener('close', () => { clearTimeout(timer); hide(); });
+  $('#help').addEventListener('click', (e) => { const b = e.target.closest('.bw'); if (b) { $('#help').close(); showMe(b.dataset.show, name); } });
+  new MutationObserver((m, o) => {                // the buttons' own icons, once the toolbar is there
+    if (!$('#help').open) return; o.disconnect();
+    for (const b of document.querySelectorAll('#help .bw')) if (!SHOW[b.dataset.show].in && b.dataset.show !== 'settings') b.insertAdjacentHTML('afterbegin', showIcon(SHOW[b.dataset.show]));
+  }).observe($('#help'), { attributes: true, attributeFilter: ['open'] });
+}
+let showOff = () => {};
+async function showMe(k, name) {
+  showOff();
+  const t = SHOW[k], shown = (el) => (el && el.getClientRects().length ? el : null), label = name(k).replace(' ▾', '');
+  let el = null, note = '';
+  // where it can be seen: on the bar, or in More ▾ when the window is too narrow for it
+  const top = async (key) => {
+    const b = $(SHOW[key].at); if (shown(b)) return b;
+    if ($('#b-more').disabled) return $('#b-more');
+    if (!$('#more-menu').classList.contains('open')) toggleMoreMenu();
+    return shown($(`#more-menu [data-fold=${b?.id}]`)) || $('#b-more');
+  };
+  if (t.pdf && !S.pdf) {
+    const up = t.in || k, b = $(SHOW[up].at);
+    el = shown(b) || $('#b-more'); note = k === 'password' ? 'Open a PDF first: Add password is then at the bottom here.' : t.in ? `Open a PDF first. You'll find ${label} in here.` : 'Open a PDF first, then this works.';
+    if (k === 'password') el = $('#statusbar');
+  } else if (t.pane) {
+    await openSettings(); $(`#dlg-settings .set-tab[data-pane=${t.pane}]`).click(); await sleep(60);
+    el = shown($(t.at)); el?.scrollIntoView({ block: 'nearest' });
+  } else if (SHOW_MENUS[t.in]) {
+    const [m, open] = SHOW_MENUS[t.in]; if (!$(m).classList.contains('open')) open();
+    el = shown($(t.at));
+  } else if (t.in) {                              // in the Pages view, or the form maker: only there while that is open
+    el = (t.in === 'pages' ? ORG.on && !CROP.on : FORM.on) ? shown($(t.at)) : null;
+    if (!el) { el = await top(t.in); note = `Click ${name(t.in)} first, then you'll see ${label}`; }
+  } else el = await top(k);
+  if (!el) return;
+  const ring = document.createElement('div'), host = el.closest('dialog[open]') || document.body; ring.id = 'showring'; host.append(ring);
+  let tip = null; if (note) { tip = document.createElement('div'); tip.id = 'shownote'; tip.textContent = note; tip.setAttribute('role', 'status'); host.append(tip); }
+  const place = () => {
+    const r = el.getBoundingClientRect(); if (!r.width) { showOff(); return; }
+    const p = el.id === 'statusbar' ? 0 : 4; Object.assign(ring.style, { left: r.left - p + 'px', top: r.top - p + 'px', width: r.width + 2 * p + 'px', height: r.height + 2 * p + 'px' });
+    if (tip) { const below = r.bottom + 14 + tip.offsetHeight < innerHeight; tip.style.left = clamp(r.left + Math.min(r.width, 200) / 2 - tip.offsetWidth / 2, 8, innerWidth - tip.offsetWidth - 8) + 'px'; tip.style.top = (below ? r.bottom + 14 : r.top - 14 - tip.offsetHeight) + 'px'; }
+  };
+  const off = () => showOff(), timer = setTimeout(off, note ? 9000 : 6000), look = setInterval(place, 200);
+  showOff = () => { showOff = () => {}; clearTimeout(timer); clearInterval(look); ring.remove(); tip?.remove(); for (const ev of ['pointerdown', 'keydown', 'wheel']) removeEventListener(ev, off, true); };
+  for (const ev of ['pointerdown', 'keydown', 'wheel']) addEventListener(ev, off, true);
+  place();
+}
+
 
 /* ============================== the Windows app's window ============================== */
 if (SHELL) {
