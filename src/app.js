@@ -484,13 +484,23 @@ const stampLabel = (it) => stampLines(it)[0];
 const stampLines = (it) => (it.lines?.length ? it.lines : [it.label || 'COPY']);
 const STAMP_FONTS = { sans: ['Helvetica, Arial, sans-serif', 'Helvetica-Bold'], narrow: ["'QP Oswald', 'Arial Narrow', sans-serif", 'Oswald-Bold'], serif: ["'Times New Roman', Times, 'Liberation Serif', serif", 'Times-Bold'],
                       mono: ["'Courier New', Courier, 'Liberation Mono', monospace", 'Courier-Bold'] };
+const STAMP_THIN = { 'Helvetica-Bold': 'Helvetica', 'Times-Bold': 'Times-Roman', 'Courier-Bold': 'Courier' };      // lines that are not bold (the narrow font only comes in bold)
 const stampFontCss = (it) => (STAMP_FONTS[it?.font] || STAMP_FONTS.sans)[0];
-function stampUnits(label, it = null, ls = 0) {
-  measureCtx.font = `bold 100px ${stampFontCss(it)}`;
-  return measureCtx.measureText(label).width / 100 + ls * Math.max(0, [...label].length - 1);
+// A line's width at size 1. A tick box in it (BOX) is drawn, not written
+const BOX = '\uE000', BOX_W = 0.78;
+function stampUnits(label, it = null, ls = 0, thin = false) {
+  measureCtx.font = `${thin ? 'normal' : 'bold'} 100px ${stampFontCss(it)}`;
+  const parts = label.split(BOX);
+  return parts.reduce((w, t) => w + (t ? measureCtx.measureText(t).width / 100 : 0), 0) + BOX_W * (parts.length - 1) + ls * Math.max(0, [...label].length - 1);
 }
 const stampDated = (it, i) => i > 0 && (i === it.dateLine || i === it.timeLine);
-const stampLineF = (it, i) => (i === 0 ? 1 : stampDated(it, i) && it.bigDate ? 0.75 : ST.sub);
+// How big each line is, next to the main one. Stamps made with lines of their own say so (rs: [{ f, c: colour, n: not bold }])
+const stampLineF = (it, i) => (it.rs ? it.rs[i]?.f || 1 : i === 0 ? 1 : stampDated(it, i) && it.bigDate ? 0.75 : ST.sub);
+const stampThin = (it, i) => !!it.rs?.[i]?.n && it.font !== 'narrow';
+const stampLineW = (it, t, i) => stampUnits(t, it, i ? 0 : it.spacing || 0, stampThin(it, i)) * stampLineF(it, i);
+const ROUNDISH = new Set(['round', 'seal']), POINTED = new Set(['arrow', 'flag']);
+// A text's width in a PDF font at size 1, letter by letter: pdf-lib counts kerning in, but writes the letters without it
+const plainWidth = (font, t) => [...t].reduce((w, c) => w + font.widthOfTextAtSize(c, 1), 0);
 // Its size in units, and for an arrow or a round one the middle of the wording and the arrow's point:
 // wide enough that every line stays inside the outline
 function stampLayout(it) {
@@ -498,8 +508,8 @@ function stampLayout(it) {
   if (it.shape) return stampShapeLayout(it);
   const lines = stampLines(it);
   const [px, py] = stampPads(it);
-  let h = py + 1, w = stampUnits(lines[0], it, it.spacing || 0);
-  lines.slice(1).forEach((t, j) => { const f = stampLineF(it, j + 1); h += ST.gap + f; w = Math.max(w, stampUnits(t, it) * f); });
+  let h = py, w = 0;
+  lines.forEach((t, i) => { h += stampLineF(it, i) + (i ? ST.gap : 0); w = Math.max(w, stampLineW(it, t, i)); });
   if (it.sigLine) { w = Math.max(w, ST.sigMinW); h += ST.gap + sigRowH(it, w); }
   return { wu: w + 2 * px, hu: h + py };
 }
@@ -515,17 +525,49 @@ function sigRowH(it, innerW) {
 function stampShapeLayout(it) {
   const lines = stampLines(it), [px, py] = stampPads(it), rows = [];       // rows: [half its width, top, bottom] in units
   let y = 0, w = 0;
-  lines.forEach((t, i) => { const f = stampLineF(it, i), lw = stampUnits(t, it, i ? 0 : it.spacing || 0) * f; if (i) y += ST.gap; rows.push([lw / 2, y + 0.12 * f, y + 0.9 * f]); y += f; w = Math.max(w, lw); });
+  lines.forEach((t, i) => { const f = stampLineF(it, i), lw = stampLineW(it, t, i); if (i) y += ST.gap; rows.push([lw / 2, y + 0.12 * f, y + 0.9 * f]); y += f; w = Math.max(w, lw); });
   if (it.sigLine) { w = Math.max(w, ST.sigMinW); const h = sigRowH(it, w); y += ST.gap; rows.push([w / 2, y + h * 0.35, y + h]); y += h; }
   const far = ([, a, b]) => Math.max(Math.abs(a - y / 2), Math.abs(b - y / 2));
-  if (it.shape === 'round') { const R = Math.max(...rows.map((r) => Math.hypot(r[0], far(r)))) + (it.dbl ? 0.6 : 0.44); return { wu: 2 * R, hu: 2 * R, w, h: y, cx: R }; }
-  const hu = y + 2 * py, tip = Math.min(hu * 0.5, 1.7), cx = Math.max(...rows.map((r) => r[0] + tip * far(r) * 2 / hu)) + (it.dbl ? 0.68 : 0.5), wu = cx + w / 2 + px;
+  const pad = it.dbl ? 0.6 : 0.44, corner = Math.max(...rows.map((r) => Math.hypot(r[0], far(r))));
+  if (ROUNDISH.has(it.shape)) {
+    const arcs = it.arcT || it.arcB ? stampArcs(it, corner + 0.3) : null, wavy = it.shape === 'seal' ? 0.34 : 0;
+    const R = (arcs ? arcs.out + (it.dbl ? 0.42 : 0.28) : corner + pad) + wavy;
+    return { wu: 2 * R, hu: 2 * R, w, h: y, cx: R, arcs };
+  }
+  if (it.shape === 'oval') {                      // the smallest one round all lines, neither a sausage nor a ball
+    const k = clamp(Math.max(...rows.map((r) => r[0])) / Math.max(...rows.map(far)), 1.3, 2.2), b = Math.max(...rows.map((r) => Math.hypot(r[0] / k, far(r))));
+    return { wu: 2 * (b * k + pad), hu: 2 * (b + pad), w, h: y, cx: b * k + pad };
+  }
+  const hu = y + 2 * py;
+  if (it.shape === 'octagon') {                   // like a stop sign, stretched to the words
+    const c = hu * 0.29, half = Math.max(hu / 2, Math.max(...rows.map((r) => r[0] + Math.max(0, c - (hu / 2 - far(r))))) + pad);
+    return { wu: 2 * half, hu, w, h: y, cx: half, cut: c };
+  }
+  if (it.shape === 'flag') { const n = Math.min(hu * 0.32, 0.9), wu = w + 2 * px + n; return { wu, hu, w, h: y, cx: it.dir === 'right' ? n + px + w / 2 : px + w / 2, tip: n }; }
+  const tip = Math.min(hu * 0.5, 1.7), cx = Math.max(...rows.map((r) => r[0] + tip * far(r) * 2 / hu)) + (it.dbl ? 0.68 : 0.5), wu = cx + w / 2 + px;
   return { wu, hu, w, h: y, cx: it.dir === 'right' ? wu - cx : cx, tip };
+}
+// Words round the edge of a round stamp: the ring they stand in (from r0 to out) and every letter's middle, as an angle from
+// the top (or, along the bottom, from the bottom). The ring grows until both fit with room between them
+const ARC_F = 0.6;
+function stampArcs(it, r0) {
+  const f = ARC_F, wide = (t) => [...(t || '')].map((c) => (stampUnits(c, it) + 0.09) * f), top = wide(it.arcT), bot = wide(it.arcB), sum = (l) => l.reduce((a, b) => a + b, 0);
+  const at = (r) => [r + 0.32 * f, r + 0.7 * f];      // the letters' feet along the top; the middle of the letters along the bottom
+  while (sum(top) / at(r0)[0] + sum(bot) / at(r0)[1] > (top.length && bot.length ? 5.3 : 5.6)) r0 *= 1.03;
+  const [rt, rm] = at(r0), spread = (ws, r) => { let a = -sum(ws) / r / 2; return ws.map((w) => { const m = a + w / r / 2; a += w / r; return m; }); };
+  return { r0, out: r0 + 1.36 * f, f, rt, rb: r0 + 1.05 * f, top: spread(top, rt), bot: spread(bot, rm) };
 }
 // An outline as drawing steps, the same on the screen (svgSteps) and in the saved PDF: q.arrow { tip, right }, q.oval, or a box with round corners
 function stampOutline(q) {
   const { x, y, w, h, r } = q, X = x + w, Y = y + h;
   if (q.oval) { const k = 0.5523, a = w / 2, b = h / 2, cx = x + a, cy = y + b; return [['M', X, cy], ['C', X, cy + b * k, cx + a * k, Y, cx, Y], ['C', cx - a * k, Y, x, cy + b * k, x, cy], ['C', x, cy - b * k, cx - a * k, y, cx, y], ['C', cx + a * k, y, X, cy - b * k, X, cy], ['Z']]; }
+  if (q.cut) { const c = q.cut; return [['M', x + c, y], ['L', X - c, y], ['L', X, y + c], ['L', X, Y - c], ['L', X - c, Y], ['L', x + c, Y], ['L', x, Y - c], ['L', x, y + c], ['Z']]; }
+  if (q.seal) {                                 // a wavy edge: n bumps between the inner radius and the outer one
+    const { n, amp } = q.seal, cx = x + w / 2, cy = y + h / 2, R = w / 2, v = R - amp, step = Math.PI * 2 / n, c = 2 * R - v * Math.cos(step / 2), out = [['M', cx, cy - v]];
+    for (let i = 1; i <= n; i++) { const m = (i - 0.5) * step, a = i * step; out.push(['Q', cx + c * Math.sin(m), cy - c * Math.cos(m), cx + v * Math.sin(a), cy - v * Math.cos(a)]); }
+    return [...out, ['Z']];
+  }
+  if (q.flag) { const n = q.flag.tip, f = q.flag.left ? (v) => x + X - v : (v) => v; return [['M', f(x + r), y], ['L', f(X), y], ['L', f(X - n), y + h / 2], ['L', f(X), Y], ['L', f(x + r), Y], ['Q', f(x), Y, f(x), Y - r], ['L', f(x), y + r], ['Q', f(x), y, f(x + r), y], ['Z']]; }
   if (q.arrow) { const t = q.arrow.tip, f = q.arrow.right ? (v) => x + X - v : (v) => v; return [['M', f(x), y + h / 2], ['L', f(x + t), y], ['L', f(X - r), y], ['Q', f(X), y, f(X), y + r], ['L', f(X), Y - r], ['Q', f(X), Y, f(X - r), Y], ['L', f(x + t), Y], ['Z']]; }
   return [['M', x + r, y], ['L', X - r, y], ['Q', X, y, X, y + r], ['L', X, Y - r], ['Q', X, Y, X - r, Y], ['L', x + r, Y], ['Q', x, Y, x, Y - r], ['L', x, y + r], ['Q', x, y, x + r, y], ['Z']];
 }
@@ -533,7 +575,7 @@ function stampOutline(q) {
 // paper. Every stamp placed has its own (it.tex), and it stays the same on the screen, in print and in the saved PDF.
 const WEAR = new Map();
 function stampWear(it) {
-  const L = stampLayout(it), key = [it.tex, L.wu.toFixed(2), L.hu.toFixed(2)].join();
+  const L = stampLayout(it), much = (it.wear || 50) / 50, key = [it.tex, much, L.wu.toFixed(2), L.hu.toFixed(2)].join();
   let specks = WEAR.get(key);
   if (!specks) {
     let n = it.tex >>> 0; const rnd = () => { n = (n + 0x6d2b79f5) | 0; let t = Math.imul(n ^ (n >>> 15), 1 | n); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
@@ -542,8 +584,8 @@ function stampWear(it) {
     specks = [];
     const near = Array.from({ length: nx * ny }, () => []);
     for (let tries = nx * ny; tries--;) {
-      const cx = rnd() * L.wu, cy = rnd() * L.hu, w = worn(cx, cy), hit = rnd(), size = rnd(), turn = rnd() * 6.28, r = step * (0.1 + 0.36 * size * size * (0.5 + w * 0.7));
-      if (hit > 0.1 + 0.9 * Math.max(0, (w - 0.35) / 0.65)) continue;
+      const cx = rnd() * L.wu, cy = rnd() * L.hu, w = worn(cx, cy), hit = rnd(), size = rnd(), turn = rnd() * 6.28, r = step * Math.min(0.55, (0.1 + 0.36 * size * size * (0.5 + w * 0.7)) * (0.7 + 0.3 * much));
+      if (hit > (0.1 + 0.9 * Math.max(0, (w - 0.35) / 0.65)) * much) continue;
       const i = Math.floor(cx / step), j = Math.floor(cy / step); let free = true;                    // none overlap: two gaps on each other would be ink again
       for (let b = Math.max(0, j - 1); b <= Math.min(ny - 1, j + 1); b++) for (let a = Math.max(0, i - 1); a <= Math.min(nx - 1, i + 1); a++) for (const [x, y, q] of near[b * nx + a]) if (Math.hypot(x - cx, y - cy) < q + r) free = false;
       if (!free) continue;
@@ -566,34 +608,57 @@ const stampSizeOf = (it) => it.h * STAMP_H1 / stampLayout(it).hu;
 // Two colours that can't be read on each other (a blue date on a red stamp): the date is then in the wording's colour
 function tooClose(a, b) { const L = (c) => { const [r, g, h] = hexRgb(c).map((v) => (v <= 0.04 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * h + 0.05; }, p = L(a), q = L(b); return Math.max(p, q) / Math.min(p, q) < 3; }
 function stampParts(it) {
-  if (it.pic) return { borders: [], texts: [], rule: null, sig: null, fill: null };
+  if (it.pic) return { borders: [], texts: [], rings: [], boxes: [], rule: null, sig: null, fill: null };
   const L = stampLayout(it), u = it.h / L.hu, sx = it.w / (L.wu * u), lines = stampLines(it);
   const bw = STAMP_H1 * u * (it.border === 'thin' ? 0.035 : 0.08), rr = it.square ? 0 : STAMP_H1 * u * 0.14, borders = [];
   const at = (d) => {                            // the outline, d further in
     const q = { x: it.x + d, y: it.y + d, w: it.w - 2 * d, h: it.h - 2 * d, r: Math.max(0, rr - d) };
-    if (it.shape === 'round') q.oval = true;
+    if (it.shape === 'round' || it.shape === 'oval') q.oval = true;
+    if (it.shape === 'octagon') q.cut = L.cut * u - d * 0.586;
+    if (it.shape === 'seal') q.seal = { n: Math.round(Math.PI * L.wu / 0.62), amp: 0.17 * u };
+    if (it.shape === 'flag') { const n = L.tip * u * sx, m = it.h / 2, k = d * (n + Math.hypot(n, m)) / m, left = it.dir === 'right'; q.w = it.w - d - k; q.x = it.x + (left ? k : d); q.flag = { tip: n * (m - d) / m, left }; }
     if (it.shape === 'arrow') { const tip = L.tip * u * sx, m = it.h / 2, k = d * Math.hypot(tip, m) / m, right = it.dir === 'right'; q.w = it.w - d - k; q.x = it.x + (right ? d : k); q.arrow = { tip: tip * (m - d) / m, right }; }
     return q;
   };
   let fill = null;
-  if (it.shape || it.fill) {
+  const dash = it.border === 'dash' ? [2.6 * bw, 1.7 * bw] : it.border === 'dot' ? [0, 1.75 * bw] : null;
+  if (it.shape || it.fill || it.tint || dash) {
     if (it.dbl) borders.push({ ...at(bw * 0.28), sw: bw * 0.55 });
-    if (it.fill) fill = at(it.dbl ? bw * 1.35 : 0);
+    if (it.fill || it.tint) fill = at(it.dbl ? bw * (it.fill ? 1.35 : 1.5) : 0);
+    if (it.fill) { /* solid: no border needed */ }
     else if (it.dbl) borders.push({ ...at(bw * 1.5), sw: bw * 0.55 });
-    else if (it.border !== 'none') borders.push({ ...at(bw / 2), sw: bw });
+    else if (it.border !== 'none') borders.push({ ...at(bw / 2), sw: dash && it.border === 'dash' ? bw * 0.8 : bw, dash: it.shape === 'seal' ? null : dash });
   } else if (it.dbl) {
     const t = bw * 0.55, g = bw * 1.5;
     borders.push({ x: it.x + t / 2, y: it.y + t / 2, w: it.w - t, h: it.h - t, r: rr, sw: t });
     borders.push({ x: it.x + g, y: it.y + g, w: it.w - 2 * g, h: it.h - 2 * g, r: Math.max(0, rr - g * 0.7), sw: t });
   } else if (it.border !== 'none') borders.push({ x: it.x + bw / 2, y: it.y + bw / 2, w: it.w - bw, h: it.h - bw, r: rr, sw: bw });
   const cx = it.shape ? it.x + L.cx * u * sx : it.x + it.w / 2, texts = [], on = it.fill ? contrastOn(it.color) : null;      // on: the wording's colour on a filled stamp
-  const [px, py] = stampPads(it);
+  const [px, py] = stampPads(it), boxes = [], rings = [];
+  if (ROUNDISH.has(it.shape)) {                 // the ring inside, and the words round the edge
+    const my = it.y + it.h / 2, ring = (r, more) => rings.push({ x: cx - r, y: my - r, w: 2 * r, h: 2 * r, r: 0, oval: true, sw: STAMP_H1 * u * 0.03, ...more });
+    if (L.arcs && it.border !== 'none') ring(L.arcs.r0 * u);
+    if (it.shape === 'seal' && it.border !== 'none') ring(it.w / 2 - (it.dbl ? 0.42 : dash ? 0.36 : 0.31) * u, dash && { dash, sw: bw * 0.8 });      // dashed or dotted: this ring, the wavy edge stays whole
+    if (L.arcs) {
+      const { f, rt, rb, top, bot } = L.arcs, put = (t, a, up) => { const w = stampUnits(t, it) * f * u, r = (up ? rt : rb) * u, turn = up ? a : -a; if (t.trim()) texts.push({ t, f: f * u, a: turn, x: cx + r * Math.sin(a) - w / 2 * Math.cos(turn), y: my + (up ? -1 : 1) * r * Math.cos(a) - w / 2 * Math.sin(turn), w, ls: 0, color: on }); };
+      [...(it.arcT || '')].forEach((t, i) => put(t, top[i], true)); [...(it.arcB || '')].forEach((t, i) => put(t, bot[i], false));
+    }
+  }
   let cur = it.shape ? it.y + (L.hu - L.h) / 2 * u : it.y + py * u;
   lines.forEach((t, i) => {
     const f = stampLineF(it, i) * u;
     if (i) cur += ST.gap * u;
-    const ls = i === 0 ? it.spacing || 0 : 0, w = Math.max(f * 0.2, stampUnits(t, it, ls) * f * sx);
-    texts.push({ t, f, x: cx - w / 2, y: cur + 0.86 * f, w, ls, color: (stampDated(it, i) && it.dateColor && !(on && tooClose(it.dateColor, it.color)) ? it.dateColor : null) || on, outline: i === 0 && it.outline });
+    const ls = i === 0 ? it.spacing || 0 : 0, thin = stampThin(it, i), k = f * sx, w = Math.max(f * 0.2, stampLineW(it, t, i) * u * sx), own = it.rs ? it.rs[i]?.c : stampDated(it, i) ? it.dateColor : null;
+    const color = (own && !(on && tooClose(own, it.color)) ? own : null) || on, line = { f, y: cur + 0.86 * f, ls, thin, color, outline: i === 0 && it.outline }, bits = t.split(BOX);
+    let x = cx - w / 2;
+    if (bits.length === 1) texts.push({ t, x, w, ...line });
+    else bits.forEach((bit, j) => {              // words and tick boxes in turn; a space at an end only takes room
+      if (j) { const s = 0.62 * f; boxes.push({ x: x + 0.08 * k, y: line.y - 0.68 * f, w: s * sx, h: s, r: 0, sw: 0.075 * f, color }); x += (BOX_W + ls) * k; }
+      if (!bit) return;
+      const lead = stampUnits(bit.slice(0, bit.length - bit.trimStart().length), it, 0, thin) * k, words = bit.trim();
+      if (words) texts.push({ t: words, x: x + lead, w: stampUnits(words, it, ls, thin) * k, ...line });
+      x += stampUnits(bit, it, ls, thin) * k + (ls ? ls * k : 0);
+    });
     cur += f;
   });
   let rule = null, sig = null;
@@ -619,7 +684,7 @@ function stampParts(it) {
       }
     }
   }
-  return { borders, texts, rule, sig, fill, on };
+  return { borders, texts, rings, boxes, rule, sig, fill, on };
 }
 // ---- saved stamp designs (Stamp ▾ menu and the stamp creator) ----
 const STAMPS_KEY = 'quickpdf.stamps.v1', STAMP_CUR_KEY = 'quickpdf.stampCur.v1', STAMP_WORD_KEY = 'quickpdf.stampWord.v1', STAMP_HERE_KEY = 'quickpdf.stampHere.v1';
@@ -665,26 +730,70 @@ function saveStamps() { try { localStorage.setItem(STAMPS_KEY, JSON.stringify(S.
 const curStamp = () => S.stamps.find((s) => s.id === localStorage.getItem(STAMP_CUR_KEY)) || S.stamps[0];
 function setCurStamp(id) { try { localStorage.setItem(STAMP_CUR_KEY, id); } catch (e) { /* ignore */ } updateStampButton(); }
 // A design -> the fields of a stamp item. The date is today's, written in as plain text.
+const stampWorn = (d) => (d.worn ? { tex: stampTex(), ...(d.worn !== true && d.worn !== 50 ? { wear: d.worn } : {}) } : {});
 const stampTex = () => Math.floor((stampTilt + 1) * 5e5) + 1;       // another print each time, like the tilt
-function stampFromDesign(d, withSigData = true) {
+// ---- lines: rows [{ p: [words or a part that fills itself in], f: size, c: colour, n: not bold, lc: as typed }] ----
+// Parts: { k: 'date' | 'time', f: format }, name, file, page, pages, line (a blank to write on), box (a tick box)
+const PART_NAMES = { date: 'Date', time: 'Time', name: 'My name', file: 'File name', page: 'Page', pages: 'Total pages', line: 'Blank line', box: 'Tick box' };
+const isPaged = (p) => p.k === 'page' || p.k === 'pages';
+function stampPart(p, page = 0) {
+  if (p.k === 'date') return fmtDate(p.f || 'MMM D, YYYY');
+  if (p.k === 'time') return fmtTime(p.f);
+  if (p.k === 'name') return noteAuthor();
+  if (p.k === 'file') return (S.fileName || 'File name').replace(/\.pdf$/i, '');
+  if (p.k === 'page') return String(page + 1);
+  if (p.k === 'pages') return String(S.pages.length || 1);
+  return p.k === 'line' ? '_'.repeat(12) : p.k === 'box' ? BOX : '';
+}
+const stampRowText = (row, lower, page) => row.p.map((p) => { const t = typeof p === 'string' ? p : stampPart(p, page); return lower || row.lc || p.k === 'date' ? t : t.toUpperCase(); }).join('').replace(/\s+/g, ' ').trim();
+// A design's lines, also for the ones made before stamps had any number of them
+function stampRows(d) {
+  if (d.rows) return structuredClone(d.rows);
+  const rows = [{ p: [d.main || ''], f: 1 }], when = { f: d.bigDate ? 0.75 : ST.sub, ...(d.dateColor ? { c: d.dateColor } : {}) };
+  const date = d.date && { k: 'date', f: d.date }, time = d.time && { k: 'time', f: d.time };
+  if (date && time && d.shape === 'round') rows.push({ p: [date], ...when }, { p: [time], ...when });
+  else if (date || time) rows.push({ p: date && time ? [date, ' ', time] : [date || time], ...when });
+  if (d.extra) rows.push({ p: [d.extra], f: ST.sub, ...(d.extraLower && !d.lower ? { lc: true } : {}) });
+  return rows;
+}
+const stampHas = (d, k) => !!(k === 'date' ? d.date : k === 'time' ? d.time : '') || !!d.rows?.some((r) => r.p.some((p) => p.k === k));
+// The same stamp on another page: its page number is that page's (lines changed by hand stay as they are)
+function stampOnPage(it, page) {
+  const g = { ...it, page, lines: it.lines && [...it.lines] };
+  if (!it.tpl) return g;
+  it.tpl.forEach((row, i) => { if (row) g.lines[i] = stampRowText(row, it.lower, page); });
+  g.label = g.lines[0]; const cx = it.x + it.w / 2; g.w = g.h * stampAspect(g); g.x = cx - g.w / 2;
+  return g;
+}
+function stampFromDesign(d, withSigData = true, page = S.pages.length ? currentPage() : 0) {
   if (d.pic) {
-    const out = { label: 'Picture', pic: true, img: d.pic, picA: d.picA || 1, design: d.id, ...(d.worn ? { tex: stampTex() } : {}) }, turn = (d.rot || 0) + (d.tilt ? stampTilt * d.tilt : 0);
+    const out = { label: 'Picture', pic: true, img: d.pic, picA: d.picA || 1, design: d.id, ...stampWorn(d) }, turn = (d.rot || 0) + (d.tilt ? stampTilt * d.tilt : 0);
     if (d.ink && d.ink < 1) out.ink = d.ink;
     if (turn) out.rot = +turn.toFixed(1);
     return out;
   }
   // each line in capitals (the default) or as typed; the date's case comes with its format
-  const lines = [d.lower ? d.main || 'COPY' : (d.main || 'COPY').toUpperCase()];
+  let lines, own = null;
   const time = d.time && TIME_FMTS.includes(d.time) ? fmtTime(d.time) : '', apart = d.shape === 'round' && d.date && time;      // round: the time on a line of its own
-  if (d.date || time) lines.push(apart ? fmtDate(d.date) : [d.date && fmtDate(d.date), time].filter(Boolean).join(' '));
-  if (apart) lines.push(time);
-  if (d.extra) lines.push(d.extraLower ? d.extra : d.extra.toUpperCase());
-  const out = { label: lines[0], lines, sigLine: !!d.sigLine, dbl: d.border === 'double' || !!d.dbl };
+  if (d.rows) {
+    const l = d.rows.map((row) => ({ row, t: stampRowText(row, d.lower, page) })).filter((r) => r.t);
+    if (!l.length) l.push({ row: { p: ['COPY'], f: 1 }, t: 'COPY' });
+    lines = l.map((r) => r.t);
+    own = { rs: l.map(({ row }) => ({ f: row.f || 1, ...(row.c ? { c: row.c } : {}), ...(row.n ? { n: true } : {}) })) };
+    if (l.some((r) => r.row.p.some(isPaged))) own.tpl = l.map(({ row }) => (row.p.some(isPaged) ? structuredClone(row) : null));
+  } else {
+    lines = [d.lower ? d.main || 'COPY' : (d.main || 'COPY').toUpperCase()];
+    if (d.date || time) lines.push(apart ? fmtDate(d.date) : [d.date && fmtDate(d.date), time].filter(Boolean).join(' '));
+    if (apart) lines.push(time);
+    if (d.extra) lines.push(d.extraLower ? d.extra : d.extra.toUpperCase());
+  }
+  const out = { label: lines[0], lines, sigLine: !!d.sigLine, dbl: d.border === 'double' || !!d.dbl, ...own };
   if (d.color) out.color = d.color;
-  if (d.shape) { out.shape = d.shape; if (d.shape === 'arrow' && d.dir === 'right') out.dir = 'right'; }
-  if (d.fill) out.fill = true;
-  if (d.date || time) { out.dateLine = 1; if (apart) out.timeLine = 2; if (d.bigDate) out.bigDate = true; if (d.dateColor) out.dateColor = d.dateColor; }
-  if (d.border === 'thin' || d.border === 'none') out.border = d.border;
+  if (d.shape) { out.shape = d.shape; if (POINTED.has(d.shape) && d.dir === 'right') out.dir = 'right'; }
+  if (ROUNDISH.has(d.shape)) for (const k of ['arcT', 'arcB']) if (d[k]) out[k] = d.lower ? d[k] : d[k].toUpperCase();
+  if (d.fill) out.fill = true; else if (d.tint) out.tint = true;
+  if (!own && (d.date || time)) { out.dateLine = 1; if (apart) out.timeLine = 2; if (d.bigDate) out.bigDate = true; if (d.dateColor) out.dateColor = d.dateColor; }
+  if (['thin', 'none', 'dash', 'dot'].includes(d.border)) out.border = d.border;
   if (d.square) out.square = true;
   if (d.outline) out.outline = true;
   if (d.sigLine && d.lineStyle && d.lineStyle !== 'x') out.lineStyle = d.lineStyle;
@@ -694,7 +803,7 @@ function stampFromDesign(d, withSigData = true) {
   if (d.font && d.font !== 'sans') out.font = d.font;
   if (d.spacing) out.spacing = d.spacing;
   if (d.ink && d.ink < 1) out.ink = d.ink;
-  if (d.worn) out.tex = stampTex();
+  Object.assign(out, stampWorn(d));
   const rot = (d.rot || 0) + (d.tilt ? stampTilt * d.tilt : 0);      // a slightly different tilt each time, like a hand stamp
   if (rot) out.rot = +rot.toFixed(1);
   const sig = d.sigLine && d.withSig && withSigData ? (sigById(d.sigId) || sigById(S.sigs.fav) || S.sigs.items[0]) : null;
@@ -708,7 +817,8 @@ function stampFromDesign(d, withSigData = true) {
   return out;
 }
 let stampTilt = Math.random() * 2 - 1;                // -1..1, picked again after each stamp
-const designName = (d) => d.pic ? 'Picture' : [d.main, d.date && 'date', d.time && 'time', d.extra && d.extra.toLowerCase(), d.sigLine && (d.withSig ? 'signed' : 'signature line')].filter(Boolean).join(' + ');
+const stampRowsName = (d) => [...d.rows.map((r) => r.p.map((p) => (typeof p === 'string' ? p : PART_NAMES[p.k].toLowerCase())).join('').trim()), d.arcT, d.arcB, d.sigLine && (d.withSig ? 'signed' : 'signature line')].filter(Boolean).join(' + ');
+const designName = (d) => d.pic ? 'Picture' : d.rows ? stampRowsName(d) : [d.main, d.date && 'date', d.time && 'time', d.extra && d.extra.toLowerCase(), d.sigLine && (d.withSig ? 'signed' : 'signature line')].filter(Boolean).join(' + ');
 const designH = (d) => d.h || stampHFor(stampFromDesign(d, false), stampDefaultH());   // each stamp has its own height (points)
 const stampSizeFor = (kind) => (kind === 'stamp' ? designH(curStamp()) : S.markSize?.[kind] || STAMP_SIZE[kind]);
 const sizeText = (pt) => `${(pt / 72).toFixed(2)} in · ${Math.round(pt * 25.4 / 72)} mm`;
@@ -739,11 +849,10 @@ function stampDialog(it, isNew) {
     try { ({ scope = 'this', list = '' } = JSON.parse(localStorage.getItem(STAMP_SCOPE_KEY)) || {}); } catch (e) { /* ignore */ }
   } else if (onPages.length === n && n > 1) scope = 'all';
   else if (onPages.length > 1) { scope = 'some'; list = onPages.map((p) => p + 1).join(', '); }
-  $('#st-label').value = stampLabel(it);
+  $('#st-label').value = stampLabel(it).replaceAll(BOX, '☐');
   dlg.classList.toggle('lower', !!it.lower);
-  const hasDate = it.dateLine && it.lines?.[it.dateLine] !== undefined;
-  $('#st-date-line').style.display = hasDate ? '' : 'none';
-  $('#st-dateline').value = hasDate ? [it.lines[it.dateLine], it.timeLine && it.lines[it.timeLine]].filter(Boolean).join(' ') : '';
+  $('#st-more').innerHTML = [...(it.lines || []).slice(1).map((t, i) => [`Line ${i + 2}`, t, 'line', i + 1]), ...['arcT', 'arcB'].filter((k) => it[k]).map((k) => [k === 'arcT' ? 'Round the top' : 'Round the bottom', it[k], k, ''])]
+    .map(([n, t, k, i]) => `<label class="st-lbl"><span>${n}</span><input data-k="${k}" data-i="${i}" maxlength="80" autocomplete="off" spellcheck="false" value="${esc(t.replaceAll(BOX, '☐'))}"></label>`).join('');
   dlg.classList.toggle('pic', !!it.pic);
   stampDialog.size = null;                          // a size button only changes the size when clicked
   markStampSize(isNew ? stampDefaultH() : stampSizeOf(it));
@@ -768,7 +877,7 @@ $('#st-cancel').onclick = () => $('#dlg-stamp').close();
 $('#stamp-form').addEventListener('submit', (e) => {
   const it = stampDialog.it, dlg = $('#dlg-stamp'), n = S.pages.length;
   const cap = (t) => (it.lower ? t : t.toUpperCase());
-  const label = it.pic ? 'Picture' : cap($('#st-label').value.trim()).slice(0, 30) || 'COPY';
+  const label = it.pic ? 'Picture' : cap($('#st-label').value.trim()).slice(0, 60).replaceAll('☐', BOX) || 'COPY';
   const scope = dlg.querySelector('input[name="st-scope"]:checked')?.value || 'this';
   let pages = new Set([it.page]);
   if (n > 1 && scope === 'all') pages = new Set(S.pages.map((p) => p.index));
@@ -777,34 +886,40 @@ $('#stamp-form').addEventListener('submit', (e) => {
     if (typeof r === 'string') { e.preventDefault(); $('#st-err').textContent = r; $('#st-list').focus(); return; }
     pages = r;
   }
-  if (it.dateLine && it.lines?.[it.dateLine] !== undefined) {
-    const v = $('#st-dateline').value.trim().slice(0, 40), t = it.timeLine && v.match(/^(.*?)\s+(\d{1,2}:\d\d.*)$/);
-    if (t) { it.lines[it.dateLine] = t[1]; it.lines[it.timeLine] = t[2]; }
-    else if (v) { it.lines[it.dateLine] = v; if (it.timeLine) { it.lines.splice(it.timeLine, 1); delete it.timeLine; } }
+  const typed = [];                              // the other lines, where they were changed: [line or 'arcT' / 'arcB', words]
+  for (const el of $('#st-more').querySelectorAll('input')) {
+    const v = el.value.trim().replaceAll('☐', BOX), k = el.dataset.k, was = k === 'line' ? it.lines[+el.dataset.i] : it[k];
+    if (v && v !== was) typed.push([k === 'line' ? +el.dataset.i : k, k === 'line' ? v : cap(v)]);
   }
   if (dlg.dataset.isNew) try { localStorage.setItem(STAMP_SCOPE_KEY, JSON.stringify({ scope, list: $('#st-list').value })); } catch (err) { /* ignore */ }
-  applyStamp(it, label, pages, !dlg.dataset.isNew, stampDialog.size);
+  applyStamp(it, label, pages, !dlg.dataset.isNew, stampDialog.size, typed);
 });
-function applyStamp(it, label, pages, takeSnapshot, newH = null) {
+function applyStamp(it, label, pages, takeSnapshot, newH = null, typed = []) {
   if (takeSnapshot) snapshot();               // a new stamp: undo already removes it and its copies in one go
   const group = stampGroup(it);
   it.group ||= 'st' + it.id;
   const cx = it.x + it.w / 2, cy = it.y + it.h / 2;
   const size = newH || stampSizeOf(it);
+  if (it.lines?.length) {
+    const hand = new Set(typed.map(([k]) => k)); if (label !== it.lines[0]) hand.add(0);
+    it.lines = [label, ...it.lines.slice(1)];
+    for (const [k, v] of typed) if (typeof k === 'number') it.lines[k] = v; else it[k] = v;
+    if (it.tpl) { it.tpl = it.tpl.map((r, i) => (hand.has(i) ? null : r)); if (!it.tpl.some(Boolean)) it.tpl = null; }
+  }
   it.label = label;
-  if (it.lines?.length) it.lines = [label, ...it.lines.slice(1)];
   it.h = stampHFor(it, size); it.y = cy - it.h / 2;
   it.w = it.h * stampAspect(it); it.x = cx - it.w / 2;
   for (const g of group) if (g !== it) {         // copies on other pages: same look, each stays where it is
     const c = g.x + g.w / 2, cy2 = g.y + g.h / 2;
-    if (!it.timeLine) delete g.timeLine; Object.assign(g, { ...it, id: g.id, page: g.page, lines: it.lines && [...it.lines] }); g.x = c - g.w / 2; g.y = cy2 - g.h / 2;
+    Object.assign(g, stampOnPage(it, g.page), { id: g.id }); g.x = c - g.w / 2; g.y = cy2 - g.h / 2;
   }
   const have = new Map(group.map((g) => [g.page, g]));
   for (const p of pages) {
     if (have.has(p)) continue;
     const pg = S.pages[p];
-    const x = clamp(it.x, 0, Math.max(0, pg.w - it.w)), y = clamp(it.y, 0, Math.max(0, pg.h - it.h));   // same spot, kept on the page
-    S.items.push({ ...it, id: S.nextId++, page: p, x, y, lines: it.lines && [...it.lines] });
+    const g = stampOnPage(it, p);
+    g.x = clamp(g.x, 0, Math.max(0, pg.w - g.w)); g.y = clamp(g.y, 0, Math.max(0, pg.h - g.h));   // same spot, kept on the page
+    S.items.push(Object.assign(g, { id: S.nextId++ }));
   }
   const drop = new Set(group.filter((g) => !pages.has(g.page)).map((g) => g.id));
   if (drop.size) { S.items = S.items.filter((i) => !drop.has(i.id)); drop.forEach((id) => S.selected.delete(id)); }
@@ -1594,10 +1709,12 @@ function itemSvg(it, z, inline = false) {
       const P_ = stampParts(it), ruleC = P_.on || c, inked = (o) => (it.ink ? `<g opacity="${it.ink}" style="mix-blend-mode:multiply">${o}</g>` : o);      // ink: see-through, darkens what's under it
       const wear = (o) => { if (!it.tex) return o; const id = 'wear' + ++wearId; return `<clipPath id="${id}"><path clip-rule="evenodd" d="${svgSteps(stampWear(it))}"/></clipPath><g clip-path="url(#${id})">${o}</g>`; };
       if (it.pic) { const p = `<image href="${inline ? S.images[it.img] : imgHref(it.img)}" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" preserveAspectRatio="none"/>`; return wear(inked(p)); }
-      let out = (P_.fill ? `<path d="${svgSteps(stampOutline(P_.fill))}" fill="${c}"/>` : '') + P_.borders.map((r) => `<path d="${svgSteps(stampOutline(r))}" fill="none" stroke="${c}" stroke-width="${r.sw}"${r.arrow ? ' stroke-linejoin="round"' : ''}/>`).join('');
+      const stroke = (q, col) => `<path d="${svgSteps(stampOutline(q))}" fill="none" stroke="${col}" stroke-width="${q.sw}"${q.arrow || q.flag || q.cut || q.seal ? ' stroke-linejoin="round"' : ''}${q.dash ? ` stroke-dasharray="${q.dash.join(' ')}" stroke-linecap="${q.dash[0] ? 'butt' : 'round'}"` : ''}/>`;
+      let out = (P_.fill ? `<path d="${svgSteps(stampOutline(P_.fill))}" fill="${c}"${it.fill ? '' : ' fill-opacity="0.13" style="mix-blend-mode:multiply"'}/>` : '') + P_.borders.map((r) => stroke(r, c)).join('');
       const base = P_.on ? inked(out) : '';            // filled in: the letters are not part of the see-through ink
       if (P_.on) out = '';
-      for (const t of P_.texts) out += `<text x="${t.x}" y="${t.y}" font-family="${esc(stampFontCss(it))}" font-weight="bold" font-size="${t.f}" ` +
+      out += P_.rings.map((q) => stroke(q, ruleC)).join('') + P_.boxes.map((q) => stroke(q, q.color || c)).join('');
+      for (const t of P_.texts) out += `<text x="${t.x}" y="${t.y}" font-family="${esc(stampFontCss(it))}" font-weight="${t.thin ? 'normal' : 'bold'}" font-size="${t.f}" style="font-kerning:none" ${t.a ? `transform="rotate(${t.a * 180 / Math.PI} ${t.x} ${t.y})" ` : ''}` +
         `textLength="${t.w}" lengthAdjust="${t.ls ? 'spacing' : 'spacingAndGlyphs'}" ${t.outline ? `fill="none" stroke="${P_.on || c}" stroke-width="${t.f * 0.035}"` : `fill="${t.color || c}"`}>${esc(t.t)}</text>`;
       if (P_.rule) out += `<line x1="${P_.rule.x1}" y1="${P_.rule.y}" x2="${P_.rule.x2}" y2="${P_.rule.y}" stroke="${ruleC}" stroke-width="${P_.rule.sw}"${P_.rule.dash ? ` stroke-dasharray="${P_.rule.dash.join(' ')}"` : ''}/>`;
       const g = P_.sig;
@@ -2099,7 +2216,7 @@ viewer.addEventListener('pointerup', (e) => {
     snapshot();
     const it = { id: S.nextId++, page: pg.index, kind: d.kind, x, y, w: s * a, h: s, color: S.colors[d.kind], width: 2 };
     if (d.kind === 'marker') it.n = nextMarkerNumber();
-    if (d.kind === 'stamp') { Object.assign(it, stampFromDesign(curStamp())); stampTilt = Math.random() * 2 - 1; }
+    if (d.kind === 'stamp') { Object.assign(it, stampFromDesign(curStamp(), true, pg.index)); stampTilt = Math.random() * 2 - 1; }
     S.items.push(it);
     changed();
     if (d.kind === 'stamp' && S.pages.length > 1) { S.drag = null; stampDialog(it, true); }
@@ -2332,7 +2449,7 @@ function updateGhost(pg, e) {
   if (pg && STAMP_KINDS.has(S.tool)) {
     const [x, y] = toPage(pg, e), s = stampSizeFor(S.tool), w = s * stampKindAspect(S.tool);
     const tmp = { kind: S.tool, x: x - w / 2, y: y - s / 2, w, h: s, color: S.colors[S.tool], n: nextMarkerNumber() };
-    if (S.tool === 'stamp') Object.assign(tmp, stampFromDesign(curStamp()));
+    if (S.tool === 'stamp') Object.assign(tmp, stampFromDesign(curStamp(), true, pg.index));
     pg.ghost = `<g opacity="0.45">${itemSvg(tmp, S.zoom)}</g>`;
     renderAnnots(pg.index);
     return;
@@ -3340,13 +3457,13 @@ function renderStampMenu() {
   const m = $('#stamp-menu'), cur = curStamp(), item = stampFromDesign(cur, false), h = designH(cur);
   m.innerHTML = S.stamps.map((d) =>
     `<div class="st-item" draggable="true" data-drag="${esc(d.id)}"><span class="grip" title="Drag to reorder">⋮⋮</span>` +
-    `<button data-id="${esc(d.id)}" class="pick${d === cur ? ' on' : ''}" title="${esc(designName(d))}">${stampPreviewSvg(d, 160, d.sigLine || d.shape === 'round' ? 46 : d.pic ? 34 : 22)}</button>` +
+    `<button data-id="${esc(d.id)}" class="pick${d === cur ? ' on' : ''}" title="${esc(designName(d))}">${stampPreviewSvg(d, 160, d.sigLine || ['round', 'seal', 'oval', 'octagon'].includes(d.shape) || d.rows?.length > 1 ? 46 : d.pic ? 34 : 22)}</button>` +
     `<button class="edit" data-edit="${esc(d.id)}" title="Change this stamp">✎</button></div>`).join('') +
     '<button data-act="new" class="wide"><span class="name">+ New stamp…</span></button>' +
-    `<div class="sep"></div><div class="st-size-cap">Size of ${esc(cur.pic ? 'the picture' : cur.main || 'this stamp')}${cur.date || cur.time || cur.sigLine || cur.extra ? ' (with extras)' : ''}: ${sizeText(h)} tall</div><div class="st-size-row">` +
+    `<div class="sep"></div><div class="st-size-cap">Size of ${esc(cur.pic ? 'the picture' : cur.main || 'this stamp')}${cur.date || cur.time || cur.sigLine || cur.extra || cur.rows?.length > 1 ? ' (with extras)' : ''}: ${sizeText(h)} tall</div><div class="st-size-row">` +
     STAMP_SIZES.map(([n, s1]) => { const v = stampHFor(item, s1); return `<button data-h="${v.toFixed(1)}" class="${Math.abs(v - h) < 0.6 ? 'on' : ''}" title="${n}">${n === 'Extra large' ? 'XL' : n[0]}</button>`; }).join('') +
     (STAMP_SIZES.some(([, s1]) => Math.abs(stampHFor(item, s1) - h) < 0.6) ? '' : '<span class="custom-size on" title="Set with the Size slider in ✎">Custom</span>') + '</div>' +
-    (S.stamps.some((d) => d.date) ? `<div class="sep"></div><div class="st-date-row${S.stampDate && S.stampDate !== todayISO() ? ' other' : ''}"><span>Date on stamps</span>` +
+    (S.stamps.some((d) => stampHas(d, 'date')) ? `<div class="sep"></div><div class="st-date-row${S.stampDate && S.stampDate !== todayISO() ? ' other' : ''}"><span>Date on stamps</span>` +
       `<input type="date" id="st-date" value="${S.stampDate || todayISO()}" title="Change to back-date or post-date stamps (until pdFU closes)">` +
       (S.stampDate && S.stampDate !== todayISO() ? '<button data-act="today" title="Back to today">Today</button>' : '') + '</div>' : '');
 }
@@ -3397,58 +3514,170 @@ document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#stamp-
 window.addEventListener('blur', () => { if (!stampDragId) closeStampMenu(); });
 
 // ---- stamp creator ----
-let creating = null;                         // the design being made or changed
-function fillDateFormats() {
-  const other = S.stampDate && S.stampDate !== todayISO();
-  $('#sn-date').innerHTML = '<option value="">No date</option>' + stampDateFmts().map((f) => `<option value="${f}">${other ? 'Stamp date' : "Today's date"}: ${fmtDate(f)}</option>`).join('');
-}
-fillDateFormats();
-const customSwatch = (id) => `<label class="swatch custom" title="Any colour"><input type="color" id="${id}"><span>+</span></label>`;
-$('#sn-colors').innerHTML = STAMP_COLORS.map((c) => `<button type="button" class="swatch" data-c="${c}" style="background:${c}" title="${c}"></button>`).join('') + customSwatch('sn-color-any');
+// `creating` is the design being made: its lines are always rows here. The controls change it, snShow() shows it.
+let creating = null, snSize = 0, snSizeSet = false, snOn = 0, snPic = null, snBmp = null;      // snSize: the height a one-line stamp of this size has; snOn: the line in use; snPic: the picture as kept { key, img, a }, snBmp: the one just picked, as it was
+const customSwatch = (id) => `<label class="swatch custom" title="Any colour"><input type="color" id="${id}" aria-label="Any colour"><span>+</span></label>`;
+const snSwatches = (id) => STAMP_COLORS.map((c) => `<button type="button" class="swatch" data-c="${c}" style="background:${c}" title="${c}"></button>`).join('') + customSwatch(id);
+$('#sn-colors').innerHTML = snSwatches('sn-color-any'); $('#sn-colors2').innerHTML = snSwatches('sn-color-any2');
+const snTimeFmt = () => { try { return new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions().hour12 ? 'h:mm A' : 'HH:mm'; } catch (e) { return 'h:mm A'; } };      // as this computer writes it
+const snRadio = (name, v) => { const f = $('#stamp-new-form'); if (v !== undefined) { const el = f.querySelector(`input[name="${name}"][value="${v}"]`); if (el) el.checked = true; return v; } return f.querySelector(`input[name="${name}"]:checked`)?.value; };
+const SN_SIZES = [['Extra large', 1.4], ['Large', 1], ['Medium', 0.75], ['Small', 0.5], ['Tiny', 0.36]];
+// Ready-made looks: what each one sets; everything else about the stamp stays
+const LOOK_KEYS = ['shape', 'dir', 'fill', 'tint', 'border', 'square', 'outline', 'font', 'spacing'];
+const LOOKS = [['Plain', {}], ['Double border', { border: 'double' }], ['Solid', { fill: true }], ['Round', { shape: 'round', border: 'double' }], ['Oval', { shape: 'oval', border: 'double' }],
+  ['Arrow', { shape: 'arrow', fill: true }], ['Stop sign', { shape: 'octagon', fill: true }], ['Classic', { border: 'double', font: 'serif', spacing: 0.12 }], ['Outline', { border: 'thin', square: true, outline: true }]];
+const lookVal = (d, k) => (k === 'border' ? d.border || 'single' : k === 'font' ? d.font || 'sans' : k === 'dir' ? '' : d[k] || (k === 'shape' ? 'box' : false));
+const hasLook = (d, look) => !d.pic && LOOK_KEYS.every((k) => lookVal(d, k) === lookVal(look, k));
 function openStampCreator(d) {
-  creating = d ? { ...d } : { id: 's' + Date.now().toString(36), main: '', date: '', extra: '', sigLine: false, withSig: false, color: STAMP_COLORS[0] };
-  if (creating.dbl && !creating.border) creating.border = 'double';
-  fillDateFormats();
-  $('#sn-time').innerHTML = TIME_FMTS.map((f) => `<option value="${f}">${fmtTime(f)}</option>`).join('');
+  creating = d ? structuredClone(d) : { id: 's' + Date.now().toString(36), main: '', sigLine: false, withSig: false, color: STAMP_COLORS[0] };
+  const c = creating;
+  if (c.dbl && !c.border) c.border = 'double';
+  c.rows = c.pic ? [{ p: [''], f: 1 }] : stampRows(c);
+  for (const k of ['dbl', 'date', 'time', 'bigDate', 'dateColor', 'extra', 'extraLower']) delete c[k];      // they are rows now
+  snPic = c.pic ? { key: c.pic, img: c.img, a: c.picA || 1 } : null; snBmp = null; snOn = 0; snSaved = null;
+  snSizeSet = !!c.h;
+  snSize = c.h ? c.h * STAMP_H1 / stampLayout(stampFromDesign(d, false)).hu : stampDefaultH();
   $('#sn-title').textContent = d ? 'Change stamp' : 'New stamp';
-  $('#sn-main').value = creating.main || '';
-  snRadio('sn-made', creating.pic ? 'pic' : 'words'); snRadio('sn-shape', creating.shape || 'box'); snRadio('sn-dir', creating.dir || 'left');
-  $('#sn-fill').checked = !!creating.fill; $('#sn-timeon').checked = !!creating.time; $('#sn-time').value = creating.time || snTimeFmt();
-  snPic = creating.pic ? { key: creating.pic, img: creating.img, a: creating.picA || 1 } : null; snBmp = null;
-  $('#sn-date').value = creating.date || '';
-  $('#sn-extra').value = creating.extra || '';
-  $('#sn-sigline').checked = !!creating.sigLine;
   $('#sn-sig').innerHTML = '<option value="">Nothing (sign on paper)</option>' +
     S.sigs.items.map((g) => `<option value="${esc(g.id)}">My signature: ${esc(g.name)}${g.id === S.sigs.fav ? ' ★' : ''}</option>`).join('');
-  $('#sn-sig').value = creating.withSig ? (sigById(creating.sigId) || sigById(S.sigs.fav) || S.sigs.items[0] || {}).id || '' : '';
-  $('#stamp-new-form').querySelector(`input[name="sn-border"][value="${creating.border || 'single'}"]`).checked = true;
-  $('#sn-corners').value = creating.square ? 'square' : 'round';
-  $('#sn-letters').value = creating.outline ? 'outline' : 'solid';
-  $('#sn-bigdate').checked = !!creating.bigDate;
-  $('#sn-linestyle').value = creating.lineStyle || 'x';
-  $('#sn-sigsize').value = Math.round((creating.sigScale || 1) * 100);
-  $('#sn-size').value = Math.round(designH(creating));
-  $('#sn-rot').value = creating.rot || 0;
-  $('#sn-tilt').value = String(creating.tilt || 0); $('#sn-worn').checked = !!creating.worn;
-  $('#sn-font').value = creating.font || 'sans';
-  $('#sn-caps').checked = !creating.lower;
-  $('#sn-extracaps').checked = !creating.extraLower;
-  $('#sn-spacing').value = Math.round((creating.spacing || 0) * 100);
-  $('#sn-ink').value = Math.round((creating.ink || 1) * 100);
+  $('#sn-sig').value = c.withSig ? (sigById(c.sigId) || sigById(S.sigs.fav) || S.sigs.items[0] || {}).id || '' : '';
   $('#sn-del').style.display = d && S.stamps.length > 1 ? '' : 'none';
   $('#sn-err').textContent = '';
-  snSizeTouched = !!creating.h;
-  // sections fold away; any that is in use opens by itself, so nothing set is ever hidden
-  $('#sn-f-date').open = !!(creating.date || creating.time || creating.extra);
-  $('#sn-f-sig').open = !!creating.sigLine;
-  $('#sn-f-look').open = !!((creating.font && creating.font !== 'sans') || creating.outline || creating.spacing || (creating.ink && creating.ink < 1) || creating.rot || creating.tilt || creating.worn);
-  stampCreatorUpdate();
+  // simple enough for the Simple tab: a word, maybe a date under it, one of the looks
+  const plain = c.pic || (!c.sigLine && !c.arcT && !c.arcB && !c.rot && !c.tilt && !(c.ink < 1) && c.rows.length < 3 && c.rows[0].p.every((p) => typeof p === 'string') && (!c.rows[1] || snJustDate(c.rows[1])) && LOOKS.some(([, l]) => hasLook(c, l)));
+  snTab(plain ? 'simple' : 'adv'); snPane(c.pic ? 'finish' : 'lines');
+  snDrawMain(); snDrawRows(); $('#sn-f-sig').open = !!c.sigLine;
+  for (const k of ['arcT', 'arcB']) $('#sn-' + k).value = c[k] || '';
+  $('#sn-rot-num').value = c.rot || 0;
+  snShow();
   $('#dlg-stampnew').showModal();
-  if (!creating.pic) $('#sn-main').focus();
+  if (!c.pic) snFocus(plain ? $('#sn-main') : $('#sn-rows .sn-ed'));
 }
-const snRadio = (name, v) => { const f = $('#stamp-new-form'); if (v !== undefined) f.querySelector(`input[name="${name}"][value="${v}"]`).checked = true; return f.querySelector(`input[name="${name}"]:checked`).value; };
-const snTimeFmt = () => { try { return new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions().hour12 ? 'h:mm A' : 'HH:mm'; } catch (e) { return 'h:mm A'; } };      // as this computer writes it
-let snPic = null, snBmp = null;                   // the picture as kept { key, img, a }, and the one just picked, as it was
+const snJustDate = (row) => row.p.length === 1 && row.p[0].k === 'date';
+function snTab(t) { snRadio('sn-tab', t); $('#dlg-stampnew').classList.toggle('adv', t === 'adv'); snPop(null); }
+function snPane(t) { snRadio('sn-pane', t); for (const p of $('#dlg-stampnew').querySelectorAll('.sn-pane')) p.hidden = p.dataset.pane !== t; snPop(null); }
+const snItem = () => stampFromDesign(creating, false);
+const snH = () => stampHFor(snItem(), snSize);
+
+// ---- typing a line: words, with the parts that fill themselves in as blue chips ----
+function snDraw(ed, row) {
+  ed.replaceChildren(...row.p.flatMap((p) => {
+    if (typeof p === 'string') return p ? [document.createTextNode(p)] : [];
+    const b = document.createElement('span'); b.className = 'chip'; b.contentEditable = 'false'; b.dataset.p = JSON.stringify(p); b.textContent = snChip(p); b.title = 'Click to change or remove'; b.setAttribute('role', 'button');
+    return [document.createTextNode('\u200b'), b, document.createTextNode('\u200b')];      // (somewhere for the cursor to stand)
+  }));
+}
+const snChip = (p) => (p.k === 'date' ? fmtDate(p.f) : p.k === 'time' ? fmtTime(p.f) : p.k === 'name' ? noteAuthor() || 'My name' : p.k === 'page' ? 'Page no.' : PART_NAMES[p.k]);
+function snRead(ed) {
+  const out = [];
+  const walk = (n) => { for (const x of n.childNodes) {
+    if (x.dataset?.p) out.push(JSON.parse(x.dataset.p));
+    else if (x.nodeType === 3) { const t = x.data.replace(/\u200b/g, '').replace(/[\s\u00a0]+/g, ' '); if (t) { if (typeof out.at(-1) === 'string') out[out.length - 1] += t; else out.push(t); } }
+    else walk(x);
+  } };
+  walk(ed);
+  let room = 80; return out.map((p) => { if (typeof p !== 'string') return p; const t = p.slice(0, room); room -= t.length; return t; }).filter((p) => p !== '');
+}
+function snFocus(ed) { if (!ed) return; ed.focus({ preventScroll: true }); const s = getSelection(); s.selectAllChildren(ed); s.collapseToEnd(); }
+const snEdRow = (ed) => (ed.id === 'sn-main' ? 0 : +ed.closest('.sn-line').dataset.i);
+const snDrawMain = () => snDraw($('#sn-main'), creating.rows[0]);
+function snDrawRows() {
+  const one = creating.rows.length < 2;
+  $('#sn-rows').innerHTML = creating.rows.map((r, i) => `<div class="sn-line" data-i="${i}"><span class="grip" title="Drag to reorder (or Alt + ↑ ↓)">⠿</span><div class="sn-ed" contenteditable="plaintext-only" role="textbox" aria-label="Line ${i + 1}" spellcheck="false" data-hint="${i ? 'Type here' : 'e.g. RECEIVED'}"></div>` +
+    `<select aria-label="Size of line ${i + 1}" title="Size">${(SN_SIZES.some(([, f]) => f === (r.f || 1)) ? SN_SIZES : [...SN_SIZES, ['Own', r.f]]).map(([n, f]) => `<option value="${f}"${f === (r.f || 1) ? ' selected' : ''}>${n}</option>`).join('')}</select>` +
+    `<button type="button" class="dot" data-act="col" title="Colour of this line" aria-label="Colour of line ${i + 1}"></button><button type="button" class="B" data-act="bold" title="Bold" aria-label="Line ${i + 1} bold">B</button><button type="button" class="rm" data-act="rm" title="Remove this line" aria-label="Remove line ${i + 1}"${one ? ' disabled' : ''}>✕</button></div>`).join('');
+  $('#sn-rows').querySelectorAll('.sn-ed').forEach((ed, i) => snDraw(ed, creating.rows[i]));
+}
+// what was typed goes into the design; the same line in the other tab follows
+$('#stamp-new-form').addEventListener('input', (e) => {
+  const ed = e.target.closest?.('.sn-ed'); if (!ed) return;
+  const i = snEdRow(ed); creating.rows[i].p = snRead(ed); $('#sn-err').textContent = '';
+  if (ed.id === 'sn-main') { const o = $('#sn-rows .sn-ed'); if (o) snDraw(o, creating.rows[0]); } else if (!i) snDrawMain();
+  snShow();
+});
+$('#stamp-new-form').addEventListener('focusin', (e) => { const l = e.target.closest?.('.sn-line'); if (l) { snOn = +l.dataset.i; snMark(); } });
+$('#stamp-new-form').addEventListener('keydown', (e) => {
+  const ed = e.target.closest?.('.sn-ed'); if (!ed || e.isComposing) return;
+  if (e.key === 'Enter') { e.preventDefault(); if (ed.id === 'sn-main') $('#sn-ok').click(); else snAddRow(snEdRow(ed) + 1); return; }
+  if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && ed.id !== 'sn-main') { const i = snEdRow(ed), to = i + (e.key === 'ArrowUp' ? -1 : 1); e.preventDefault(); if (creating.rows[to]) { snMoveRow(i, to); snFocus($('#sn-rows').querySelectorAll('.sn-ed')[to]); } }
+  if ((e.ctrlKey || e.metaKey) && /^[biu]$/i.test(e.key)) { e.preventDefault(); if (e.key.toLowerCase() === 'b' && ed.id !== 'sn-main') snBold(snEdRow(ed)); }
+});
+// where the cursor was in a line, for "Add to this line" (clicking a button takes it away)
+let snSaved = null;
+document.addEventListener('selectionchange', () => { const s = getSelection(), ed = s.rangeCount && s.anchorNode && (s.anchorNode.nodeType === 1 ? s.anchorNode : s.anchorNode.parentElement)?.closest?.('#sn-rows .sn-ed'); if (ed) snSaved = { ed, r: s.getRangeAt(0).cloneRange() }; });
+function snAddRow(at = creating.rows.length, p = ['']) {
+  if (creating.rows.length >= 12) { $('#sn-err').textContent = 'Twelve lines is the most a stamp can have.'; return; }
+  creating.rows.splice(at, 0, { p, f: at ? 0.5 : 1 }); snOn = at; snDrawMain(); snDrawRows(); snShow(); snFocus($('#sn-rows').querySelectorAll('.sn-ed')[at]);
+}
+function snMoveRow(from, to) { const [r] = creating.rows.splice(from, 1); creating.rows.splice(to, 0, r); snOn = to; snSaved = null; snDrawMain(); snDrawRows(); snShow(); }
+function snBold(i) { const r = creating.rows[i]; if (r.n) delete r.n; else r.n = true; snShow(); }
+$('#sn-add').onclick = () => snAddRow();
+$('#sn-rows').addEventListener('change', (e) => { const l = e.target.closest('.sn-line'); if (l && e.target.matches('select')) { creating.rows[+l.dataset.i].f = +e.target.value; snShow(); } });
+$('#sn-rows').addEventListener('click', (e) => {
+  const chip = e.target.closest('.chip'), b = e.target.closest('[data-act]'), l = e.target.closest('.sn-line'); if (!l) return;
+  const i = +l.dataset.i; snOn = i; snMark();
+  if (chip) { snChipMenu(chip); return; }
+  if (b?.dataset.act === 'bold') snBold(i);
+  if (b?.dataset.act === 'rm' && creating.rows.length > 1) { creating.rows.splice(i, 1); snOn = Math.max(0, i - 1); snSaved = null; snDrawMain(); snDrawRows(); snShow(); snFocus($('#sn-rows').querySelectorAll('.sn-ed')[snOn]); }
+  if (b?.dataset.act === 'col') {
+    const m = snPop(b, `<div class="sw"><button type="button" class="same" data-c="">Same as the stamp</button>${snSwatches('sn-line-any')}</div>`); if (!m) return;
+    const set = (c) => { if (c) creating.rows[i].c = c; else delete creating.rows[i].c; snShow(); };
+    m.onclick = (ev) => { const q = ev.target.closest('[data-c]'); if (q) { set(q.dataset.c); snPop(null); } };
+    m.querySelector('input').oninput = (ev) => { ev.stopPropagation(); set(ev.target.value); };
+  }
+});
+$('#sn-main').addEventListener('click', (e) => { const c = e.target.closest('.chip'); if (c) { snOn = 0; snChipMenu(c); } });
+// drag a line by its dots
+$('#sn-rows').addEventListener('pointerdown', (e) => {
+  const g = e.target.closest('.grip'); if (!g || e.button) return;
+  e.preventDefault(); const l = g.closest('.sn-line'), box = $('#sn-rows'); l.classList.add('dragging'); snPop(null);
+  const move = (ev) => { for (const o of box.querySelectorAll('.sn-line:not(.dragging)')) { const r = o.getBoundingClientRect(), before = l.compareDocumentPosition(o) & 2; if (before && ev.clientY < r.top + r.height / 2) { box.insertBefore(l, o); return; } if (!before && ev.clientY > r.top + r.height / 2) { box.insertBefore(l, o.nextSibling); return; } } };
+  const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); const to = [...box.children].indexOf(l), from = +l.dataset.i; if (to !== from) snMoveRow(from, to); else l.classList.remove('dragging'); };
+  addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up);
+});
+// ---- the small menus: what to add, a chip's own choices, a line's colour ----
+function snPop(by, html = '') {
+  const m = $('#sn-pop'), same = m.by === by && !m.hidden; m.hidden = true; m.onclick = null; m.by = null;
+  if (!by || same) return null;
+  m.innerHTML = html; m.hidden = false; m.by = by;
+  const r = by.getBoundingClientRect(), w = m.offsetWidth, h = m.offsetHeight;
+  m.style.left = clamp(r.left, 8, innerWidth - w - 8) + 'px'; m.style.top = Math.max(8, r.bottom + 6 + h > innerHeight - 8 && r.top - h - 6 > 8 ? r.top - h - 6 : Math.min(r.bottom + 6, innerHeight - h - 8)) + 'px';
+  return m;
+}
+$('#dlg-stampnew').addEventListener('pointerdown', (e) => { const m = $('#sn-pop'); if (!m.hidden && !m.contains(e.target) && !m.by?.contains(e.target)) snPop(null); });
+$('#dlg-stampnew').addEventListener('scroll', () => snPop(null), true);
+$('#dlg-stampnew').addEventListener('cancel', (e) => { if (!$('#sn-pop').hidden) { e.preventDefault(); snPop(null); } });
+const snIco = (d) => `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const SN_PARTS = [['date', 'Date', 'The day you stamp', '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8 3v4M16 3v4"/>'], ['time', 'Time', 'When you stamp', '<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/>'],
+  ['name', 'My name', '', '<circle cx="12" cy="8" r="4"/><path d="M4 21c1-5 4-7 8-7s7 2 8 7"/>'], ['file', 'File name', '', '<path d="M6 3h8l4 4v14H6zM14 3v4h4"/>'], ['page', 'Page number', 'Of the page the stamp is on', '<path d="M9 4L7 20M17 4l-2 16M4 9h16M4 15h16"/>'], ['pages', 'Total pages', '', '<path d="M8 3h11v14H8zM5 7v14h11"/>'],
+  ['line', 'Blank line', 'To write on', '<path d="M4 18h16"/>'], ['box', 'Tick box', '', '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12l3 3 5-6"/>']];
+$('#sn-addto').onclick = (e) => {
+  const m = snPop(e.currentTarget, SN_PARTS.map(([k, n, d, i]) => `<button type="button" class="it" data-k="${k}">${snIco(i)}<span>${n}${d ? `<small>${d}</small>` : ''}</span></button>`).join('')); if (!m) return;
+  m.onclick = (ev) => { const b = ev.target.closest('[data-k]'); if (b) { snPop(null); snInsert({ k: b.dataset.k, ...(b.dataset.k === 'date' ? { f: 'MMM D, YYYY' } : b.dataset.k === 'time' ? { f: snTimeFmt() } : {}) }); } };
+};
+function snInsert(p) {
+  const ed = $('#sn-rows').querySelectorAll('.sn-ed')[snOn] || $('#sn-rows .sn-ed'), i = snEdRow(ed); if (!ed) return;
+  const mark = '\u0001', at = snSaved?.ed === ed && ed.contains(snSaved.r.startContainer) ? snSaved.r : null;      // the place in the line, else its end
+  if (at) { at.deleteContents(); at.insertNode(document.createTextNode(mark)); } else ed.append(mark);
+  const out = [];
+  for (const q of snRead(ed)) { if (typeof q !== 'string' || !q.includes(mark)) { out.push(q); continue; } const [a, b] = q.split(mark); if (a) out.push(/[\p{L}\p{N}:,]$/u.test(a) ? a + ' ' : a); else if (typeof out.at(-1) === 'object') out.push(' '); out.push(p); if (b) out.push(/^[\p{L}\p{N}]/u.test(b) ? ' ' + b : b); }
+  creating.rows[i].p = out; snDraw(ed, creating.rows[i]); if (!i) snDrawMain();
+  snShow(); snFocus(ed);
+  if (p.k === 'name' && !noteAuthor()) snChipMenu([...ed.querySelectorAll('.chip')].find((x) => JSON.parse(x.dataset.p).k === 'name'));
+}
+function snChipMenu(chip) {
+  const ed = chip.closest('.sn-ed'), i = snEdRow(ed), p = JSON.parse(chip.dataset.p), fmts = p.k === 'date' ? stampDateFmts().map((f) => [f, fmtDate(f)]) : p.k === 'time' ? TIME_FMTS.map((f) => [f, fmtTime(f)]) : [];
+  const m = snPop(chip, (p.k === 'name' ? `<label class="nm">My name <input type="text" id="sn-name" maxlength="60" autocomplete="off" value="${esc(noteAuthor())}"></label>` : '') + fmts.map(([f, t]) => `<button type="button" class="it${f === p.f ? ' on' : ''}" data-f="${f}">${t}</button>`).join('') + '<button type="button" class="it rm" data-rm="1">Remove</button>'); if (!m) return;
+  const redraw = () => { creating.rows[i].p = snRead(ed); snDrawMain(); snDrawRows(); snShow(); };
+  m.onclick = (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.rm) chip.remove(); else chip.dataset.p = JSON.stringify({ ...p, f: b.dataset.f });
+    snPop(null); redraw();
+  };
+  const nm = m.querySelector('#sn-name');
+  if (nm) { nm.focus(); nm.select(); nm.oninput = (e) => { e.stopPropagation(); saveJson(AUTHOR_KEY, nm.value.trim()); saveJson(AUTHOR_ASKED_KEY, true); for (const c of $('#dlg-stampnew').querySelectorAll('.chip')) c.textContent = snChip(JSON.parse(c.dataset.p)); snShow(); }; nm.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); snPop(null); snFocus(ed.isConnected ? ed : $('#sn-rows .sn-ed')); } }; }
+}
+// ---- pictures ----
 // A picture for a stamp: small enough to keep, the white paper round and in it see-through if wanted
 function snMakePic() {
   if (!snBmp) return;
@@ -3471,80 +3700,77 @@ function snMakePic() {
 async function snUsePicture(file) {
   if (!file) return;
   try { snBmp = await createImageBitmap(file); } catch (e) { $('#sn-err').textContent = 'That picture could not be read. Use a PNG or JPG.'; return; }
-  snRadio('sn-made', 'pic'); snMakePic(); stampCreatorUpdate();
+  snMakePic(); snSetPic(true);
+}
+function snSetPic(on) {                            // on: a picture stamp; off: words again
+  const c = creating;
+  if (on && snPic) Object.assign(c, { pic: snPic.key, img: snPic.img, picA: snPic.a }); else { delete c.pic; delete c.img; delete c.picA; }
+  if (c.pic && $('#dlg-stampnew').classList.contains('adv')) snPane('finish');
+  snShow();
 }
 $('#sn-pick').onclick = () => $('#sn-file').click();
+$('#sn-words').onclick = () => { snSetPic(false); snPane('lines'); snFocus($('#sn-main')); };
 $('#sn-file').onchange = (e) => { snUsePicture(e.target.files[0]); e.target.value = ''; };
 $('#dlg-stampnew').addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); e.stopPropagation(); } });
 $('#dlg-stampnew').addEventListener('drop', (e) => { const f = e.dataTransfer?.files[0]; if (!f) return; e.preventDefault(); e.stopPropagation(); if (/^image\//.test(f.type)) snUsePicture(f); else $('#sn-err').textContent = 'Drop a picture here (PNG or JPG).'; });
 $('#dlg-stampnew').addEventListener('paste', (e) => { const f = [...(e.clipboardData?.files || [])].find((x) => /^image\//.test(x.type)); if (f) { e.preventDefault(); e.stopPropagation(); snUsePicture(f); } });
-$('#sn-white').onchange = () => { snMakePic(); stampCreatorUpdate(); };
-function stampCreatorUpdate() {
-  const c = creating, pic = snRadio('sn-made') === 'pic';
-  $('#dlg-stampnew').classList.toggle('is-pic', pic);
-  if (pic && snPic) Object.assign(c, { pic: snPic.key, img: snPic.img, picA: snPic.a }); else { delete c.pic; delete c.img; delete c.picA; }
-  $('#sn-pick').textContent = snPic ? 'Choose another…' : 'Choose a picture…'; $('#sn-white-row').classList.toggle('off', !snBmp);
-  { const v = snRadio('sn-shape'); if (v === 'box') delete c.shape; else c.shape = v; }
-  if (c.shape === 'arrow' && snRadio('sn-dir') === 'right') c.dir = 'right'; else delete c.dir;
-  $('#sn-dir-row').classList.toggle('gone', c.shape !== 'arrow');
-  if ($('#sn-fill').checked) c.fill = true; else delete c.fill;
-  $('#sn-time').hidden = !$('#sn-timeon').checked;
-  if ($('#sn-timeon').checked) c.time = $('#sn-time').value; else delete c.time;
-  c.main = $('#sn-main').value.trim().slice(0, 30);            // kept as typed; stamps show it in capitals unless All capitals is off
-  if ($('#sn-caps').checked) delete c.lower; else c.lower = true;
-  if ($('#sn-extracaps').checked) delete c.extraLower; else c.extraLower = true;
-  $('#sn-main').classList.toggle('as-typed', !!c.lower); $('#sn-extra').classList.toggle('as-typed', !!c.extraLower);
-  c.date = $('#sn-date').value;
-  c.extra = $('#sn-extra').value.trim().slice(0, 40);
-  c.sigLine = $('#sn-sigline').checked;
-  c.sigId = $('#sn-sig').value || undefined;
-  c.withSig = c.sigLine && !!c.sigId;
-  c.border = $('#stamp-new-form').querySelector('input[name="sn-border"]:checked').value; delete c.dbl;
-  c.square = $('#sn-corners').value === 'square';
-  $('#sn-corners').disabled = c.shape === 'round' || (c.border === 'none' && !c.fill);
-  c.outline = $('#sn-letters').value === 'outline';
-  c.bigDate = $('#sn-bigdate').checked;
-  c.lineStyle = $('#sn-linestyle').value;
-  c.sigScale = +$('#sn-sigsize').value / 100;
-  c.rot = +$('#sn-rot').value; c.tilt = +$('#sn-tilt').value; if ($('#sn-worn').checked) c.worn = true; else delete c.worn; c.font = $('#sn-font').value;
-  c.spacing = +$('#sn-spacing').value / 100; c.ink = +$('#sn-ink').value / 100;
-  if (document.activeElement !== $('#sn-rot-num')) $('#sn-rot-num').value = c.rot;
-  $('#sn-spacing-val').textContent = c.spacing ? '+' + Math.round(c.spacing * 100) + '%' : 'Normal';
-  $('#sn-ink-val').textContent = c.ink >= 1 ? 'Solid' : Math.round(c.ink * 100) + '%';
-  $('#sn-sigsize-row').classList.toggle('off', !c.sigLine);
-  $('#sn-sigsize-val').textContent = $('#sn-sigsize').value + '%';
-  $('#sn-sigmove').classList.toggle('off', !c.withSig);
-  $('#sn-sigmove-lbl').classList.toggle('off', !c.withSig);
-  $('#sn-sig-reset').disabled = !(c.sigDx || c.sigDy);
-  $('#sn-preview').tabIndex = c.withSig ? 0 : -1;
-  if (snSizeTouched) c.h = +$('#sn-size').value; else $('#sn-size').value = Math.round(designH(c));
-  $('#sn-size-val').textContent = sizeText(designH(c)) + ' tall';
-  $('#sn-date-opts').classList.toggle('off', !c.date && !c.time);
-  $('#sn-linestyle').disabled = !c.sigLine;
-  const hasSig = S.sigs.items.length > 0;
-  $('#sn-sig').disabled = !c.sigLine || !hasSig;
-  $('#sn-withsig-row').classList.toggle('off', !c.sigLine || !hasSig);
-  $('#sn-signote').textContent = !hasSig ? 'No signature saved yet: add one with Sign ▾ or ⚙ Settings.'
-    : c.withSig ? 'Your signature goes on the line each time you stamp.' : 'Leaves the line blank, to sign by hand on paper.';
-  $('#sn-colors').querySelectorAll('[data-c]').forEach((b) => b.classList.toggle('on', b.dataset.c === c.color));
-  $('#sn-dcolors').querySelectorAll('[data-c]').forEach((b) => b.classList.toggle('on', b.dataset.c === (c.dateColor || '')));
-  const markAny = (id, col, presets) => {             // the + swatch shows a picked colour that isn't one of the four
-    const lab = $('#' + id).parentElement, other = col && !presets.includes(col);
-    lab.classList.toggle('on', !!other); lab.style.background = other ? col : ''; if (other) $('#' + id).value = col;
-  };
-  markAny('sn-color-any', c.color, STAMP_COLORS); markAny('sn-dcolor-any', c.dateColor, STAMP_COLORS);
-  // what a folded section holds, in a few words
-  $('#sn-sum-date').textContent = [[c.date && fmtDate(c.date), c.time && fmtTime(c.time)].filter(Boolean).join(' ') + (c.bigDate && (c.date || c.time) ? ' (big)' : ''), c.extra].filter(Boolean).join(' · ') || 'None';
+$('#sn-white').onchange = () => { snMakePic(); snSetPic(true); };
+
+// ---- showing the design in every control, the looks and the preview ----
+function snMark() { $('#sn-rows').querySelectorAll('.sn-line').forEach((l, i) => l.classList.toggle('on', i === snOn && creating.rows.length > 1)); }
+function snShow() {
+  const c = creating, pic = !!c.pic, dlg = $('#dlg-stampnew'); if (!c) return;
+  dlg.classList.toggle('is-pic', pic); dlg.classList.toggle('lower', !!c.lower);
+  $('#sn-white-row').classList.toggle('off', !snBmp);
+  $('#sn-caps').checked = $('#sn-caps2').checked = !c.lower;
+  const day = c.rows.findIndex(snJustDate); $('#sn-today').checked = day > 0;
+  const more = c.rows.length - 1 - (day > 0 ? 1 : 0) + (c.sigLine ? 1 : 0) + (c.arcT ? 1 : 0) + (c.arcB ? 1 : 0);
+  $('#sn-note').innerHTML = more > 0 && !pic ? `This stamp also has ${more === 1 ? 'a line' : more + ' lines'} made in <button type="button" class="lk" data-adv="1">Advanced</button>` : 'More lines, curved words, other shapes? <button type="button" class="lk" data-adv="1">Go to Advanced</button>';
+  const wear = c.worn === true ? 50 : c.worn || 0; $('#sn-worn').checked = wear > 0; $('#sn-wear').value = wear; $('#sn-wear-val').textContent = !wear ? 'None' : wear < 35 ? 'A little' : wear < 70 ? 'Some' : 'A lot';
+  // lines
+  $('#sn-rows').querySelectorAll('.sn-line').forEach((l, i) => { const r = c.rows[i]; if (!r) return; l.querySelector('.dot').style.background = r.c || c.color || STAMP_COLORS[0]; const b = l.querySelector('.B'); b.classList.toggle('on', !r.n || c.font === 'narrow'); b.setAttribute('aria-pressed', !r.n); b.disabled = c.font === 'narrow'; l.classList.toggle('typed', !!r.lc); });
+  snMark();
+  // shape
+  const shape = c.shape || 'box'; snRadio('sn-shape', shape); snRadio('sn-dir', c.dir || 'left'); snRadio('sn-border', c.border || 'single'); snRadio('sn-fill', c.fill ? 'solid' : c.tint ? 'tint' : 'no');
+  dlg.querySelectorAll('.sn-dir').forEach((e) => e.classList.toggle('gone', !POINTED.has(shape))); dlg.querySelectorAll('.sn-arc').forEach((e) => e.classList.toggle('gone', !ROUNDISH.has(shape)));
+  dlg.querySelectorAll('.sn-corner').forEach((e) => e.classList.toggle('gone', ['round', 'oval', 'octagon', 'seal'].includes(shape))); snRadio('sn-corners', c.square ? 'square' : 'round');
+  $('#sn-borders').classList.toggle('off', !!c.fill && c.border !== 'double');
+  // finish
+  $('#sn-font').value = c.font || 'sans'; $('#sn-letters').value = c.outline ? 'outline' : 'solid'; $('#sn-spacing').value = Math.round((c.spacing || 0) * 100); $('#sn-ink').value = Math.round((c.ink || 1) * 100);
+  $('#sn-spacing-val').textContent = c.spacing ? '+' + Math.round(c.spacing * 100) + '%' : 'Normal'; $('#sn-ink-val').textContent = (c.ink || 1) >= 1 ? 'Solid' : Math.round(c.ink * 100) + '%';
+  $('#sn-rot').value = c.rot || 0; if (document.activeElement !== $('#sn-rot-num')) $('#sn-rot-num').value = c.rot || 0; $('#sn-tilt').value = String(c.tilt || 0);
+  // signature line
+  const hasSig = S.sigs.items.length > 0; c.withSig = !!c.sigLine && !!c.sigId && hasSig;
+  $('#sn-sigline').checked = !!c.sigLine; $('#sn-linestyle').value = c.lineStyle || 'x'; $('#sn-linestyle').disabled = !c.sigLine; $('#sn-sig').disabled = !c.sigLine || !hasSig; $('#sn-sigsize').value = Math.round((c.sigScale || 1) * 100); $('#sn-sigsize-val').textContent = $('#sn-sigsize').value + '%';
+  $('#sn-f-sig').querySelectorAll('.sn-has').forEach((e) => e.classList.toggle('gone', !c.sigLine)); $('#sn-f-sig').querySelectorAll('.sn-own').forEach((e) => e.classList.toggle('gone', !c.withSig));
+  $('#sn-sig-reset').disabled = !(c.sigDx || c.sigDy); $('#sn-preview').tabIndex = c.withSig ? 0 : -1;
+  $('#sn-signote').textContent = !hasSig ? 'No signature saved yet: add one with Sign ▾ or ⚙ Settings.' : c.withSig ? 'Your signature goes on the line each time you stamp.' : 'Leaves the line blank, to sign by hand on paper.';
   $('#sn-sum-sig').textContent = !c.sigLine ? 'None' : c.withSig ? 'Your signature on the line' : 'Blank line to sign on paper';
-  $('#sn-sum-look').textContent = [$('#sn-font').selectedOptions[0].text.replace(/ \(.*/, ''), c.outline && 'outline', c.spacing && 'spaced', c.ink < 1 && 'faded ink',
-    c.rot && c.rot + '°', c.tilt && 'random tilt', c.worn && 'worn ink'].filter(Boolean).join(' · ');
-  if (pic && !c.pic) { $('#sn-preview').innerHTML = '<span class="sn-nopic">Choose a picture, paste one, or drop it here</span>'; return; }
-  $('#sn-preview').innerHTML = stampPreviewSvg({ ...c, main: c.main || 'WORDING' }, 0, 0, true, designH(c) * 4 / 3);   // true size: 1 pt = 4/3 screen px
+  // colours
+  for (const [box, any] of [['#sn-colors', '#sn-color-any'], ['#sn-colors2', '#sn-color-any2']]) {
+    $(box).querySelectorAll('[data-c]').forEach((b) => b.classList.toggle('on', b.dataset.c === c.color));
+    const lab = $(any).parentElement, other = c.color && !STAMP_COLORS.includes(c.color); lab.classList.toggle('on', !!other); lab.style.background = other ? c.color : ''; if (other) $(any).value = c.color;      // the + shows a colour that isn't one of the four
+  }
+  // size, looks, preview
+  const h = snH(); $('#sn-size').value = Math.round(h); $('#sn-size-val').textContent = sizeText(h) + ' tall'; snRadio('sn-ssize', 'none'); for (const el of $('#stamp-new-form').querySelectorAll('[name=sn-ssize]')) el.checked = Math.abs(+el.value - snSize) < 0.6;
+  const word = { ...c, rows: c.rows.slice(0, 1), arcT: '', arcB: '', sigLine: false, rot: 0, tilt: 0, pic: undefined }; if (!stampRowText(word.rows[0], c.lower)) word.rows = [{ p: ['WORDING'], f: 1 }];
+  if (!dlg.classList.contains('adv')) $('#sn-looks').innerHTML = LOOKS.map(([n, l], i) => { const d = { ...word }; for (const k of LOOK_KEYS) delete d[k]; return `<button type="button" class="look${hasLook(c, l) ? ' on' : ''}" data-look="${i}" title="${n}" aria-label="${n}" aria-pressed="${hasLook(c, l)}">${stampPreviewSvg({ ...d, ...l }, 118, 50)}</button>`; }).join('') +
+    `<button type="button" class="look pic${pic ? ' on' : ''}" data-look="pic" title="Your logo, or a scan of a real stamp">${snPic ? `<img src="${snPic.img}" alt="Your picture">` : snIco('<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="M4 18l6-5 4 3 3-3 4 4"/>') + '<span>Logo or picture</span>'}</button>`;
+  const empty = !pic && !snWritten(); $('#sn-preview').innerHTML = stampPreviewSvg(empty ? { ...c, rows: [{ p: ['WORDING'], f: 1 }] } : c, 0, 0, true, (empty ? stampHFor(stampFromDesign({ ...c, rows: [{ p: ['WORDING'], f: 1 }] }, false), snSize) : h) * 4 / 3);   // true size: 1 pt = 4/3 screen px
 }
-let snSizeTouched = false;
+const snWritten = () => creating.rows.some((r) => r.p.some((p) => typeof p !== 'string' || p.trim()));
+$('#sn-looks').onclick = (e) => {
+  const b = e.target.closest('[data-look]'); if (!b) return;
+  if (b.dataset.look === 'pic') { if (snPic && !creating.pic) snSetPic(true); else $('#sn-file').click(); return; }
+  for (const k of LOOK_KEYS) delete creating[k];
+  Object.assign(creating, LOOKS[+b.dataset.look][1]); snSetPic(false);
+  $('#sn-looks').querySelector(`[data-look="${b.dataset.look}"]`)?.focus();
+};
+$('#sn-note').onclick = (e) => { if (e.target.closest('[data-adv]')) { snTab('adv'); snShow(); if (!creating.pic) snFocus($('#sn-rows .sn-ed')); } };
+
 // Moving the signature: drag it in the preview, or click the preview and use the arrow keys.
 // The offset is in stamp units (the main wording's size), so it stays right when the stamp is made bigger or smaller.
-const snUnitPx = () => designH(creating) * 4 / 3 / stampLayout(stampFromDesign(creating)).hu;
+const snUnitPx = () => snH() * 4 / 3 / stampLayout(stampFromDesign(creating)).hu;
 function snMoveSig(dxPx, dyPx, from) {              // screen pixels, turned back by the stamp's angle
   const r = ((stampFromDesign(creating, false).rot || 0) * Math.PI) / 180, k = snUnitPx();
   const ux = (dxPx * Math.cos(r) + dyPx * Math.sin(r)) / k, uy = (-dxPx * Math.sin(r) + dyPx * Math.cos(r)) / k;
@@ -3552,7 +3778,7 @@ function snMoveSig(dxPx, dyPx, from) {              // screen pixels, turned bac
   creating.sigDy = +clamp((from?.[1] ?? creating.sigDy ?? 0) + uy, -10, 10).toFixed(3);
   if (Math.abs(creating.sigDx) < 0.01) delete creating.sigDx;
   if (Math.abs(creating.sigDy) < 0.01) delete creating.sigDy;
-  stampCreatorUpdate();
+  snShow();
 }
 function snOverSig(e) {
   const g = creating?.withSig && $('#sn-preview .st-sig');
@@ -3581,36 +3807,67 @@ $('#sn-preview').addEventListener('keydown', (e) => {
   const step = e.shiftKey ? 5 : 1;                 // a screen pixel at a time, five with Shift
   snMoveSig(d[0] * step, d[1] * step);
 });
-$('#sn-sig-reset').onclick = () => { delete creating.sigDx; delete creating.sigDy; stampCreatorUpdate(); };
+$('#sn-sig-reset').onclick = () => { delete creating.sigDx; delete creating.sigDy; snShow(); };
+const snOr = (k, v) => { if (v) creating[k] = v; else delete creating[k]; };
 $('#stamp-new-form').addEventListener('input', (e) => {
-  if (e.target.id === 'sn-size') snSizeTouched = true;
-  if (e.target.id === 'sn-rot-num') { const v = Math.round(+e.target.value); if (!Number.isFinite(v) || e.target.value === '') return; $('#sn-rot').value = clamp(v, -180, 180); }
-  stampCreatorUpdate();
+  const t = e.target, c = creating, v = t.value; if (t.closest('.sn-ed, .sn-line, #sn-pop')) return;
+  if (t.name === 'sn-tab') { snTab(v); snShow(); return; }
+  if (t.name === 'sn-pane') { snPane(v); return; }
+  if (t.name === 'sn-ssize') { snSize = +v; snSizeSet = true; }
+  else if (t.name === 'sn-shape') snOr('shape', v === 'box' ? '' : v);
+  else if (t.name === 'sn-dir') snOr('dir', v === 'right' && v);
+  else if (t.name === 'sn-border') c.border = v;
+  else if (t.name === 'sn-corners') snOr('square', v === 'square');
+  else if (t.name === 'sn-fill') { snOr('fill', v === 'solid'); snOr('tint', v === 'tint'); }
+  else if (t.id === 'sn-arcT' || t.id === 'sn-arcB') snOr(t.id.slice(3), v.replace(/\s+/g, ' ').trim());
+  else if (t.id === 'sn-caps' || t.id === 'sn-caps2') { snOr('lower', !t.checked); for (const r of c.rows) delete r.lc; }
+  else if (t.id === 'sn-today') { const i = c.rows.findIndex(snJustDate); if (t.checked) c.rows.splice(1, 0, { p: [{ k: 'date', f: 'MMM D, YYYY' }], f: 0.5 }); else if (i > 0) c.rows.splice(i, 1); snOn = 0; snDrawRows(); }
+  else if (t.id === 'sn-worn') snOr('worn', t.checked && 50);
+  else if (t.id === 'sn-wear') snOr('worn', +v);
+  else if (t.id === 'sn-color-any' || t.id === 'sn-color-any2') c.color = v;
+  else if (t.id === 'sn-font') snOr('font', v !== 'sans' && v);
+  else if (t.id === 'sn-letters') snOr('outline', v === 'outline');
+  else if (t.id === 'sn-spacing') snOr('spacing', +v / 100);
+  else if (t.id === 'sn-ink') snOr('ink', +v < 100 && +v / 100);
+  else if (t.id === 'sn-rot') snOr('rot', +v);
+  else if (t.id === 'sn-rot-num') { const n = Math.round(+v); if (!Number.isFinite(n) || v === '') return; snOr('rot', clamp(n, -180, 180)); }
+  else if (t.id === 'sn-tilt') snOr('tilt', +v);
+  else if (t.id === 'sn-sigline') c.sigLine = t.checked;
+  else if (t.id === 'sn-linestyle') snOr('lineStyle', v !== 'x' && v);
+  else if (t.id === 'sn-sig') snOr('sigId', v);
+  else if (t.id === 'sn-sigsize') snOr('sigScale', +v !== 100 && +v / 100);
+  else if (t.id === 'sn-size') { snSize = +v * STAMP_H1 / stampLayout(snItem()).hu; snSizeSet = true; }
+  else return;
+  snShow();
 });
 $('#sn-rot-num').addEventListener('change', (e) => { e.target.value = $('#sn-rot').value; });
-$('#sn-rot-0').onclick = () => { $('#sn-rot').value = 0; $('#sn-rot-num').value = 0; stampCreatorUpdate(); };
-$('#sn-colors').onclick = (e) => { const b = e.target.closest('[data-c]'); if (b) { creating.color = b.dataset.c; stampCreatorUpdate(); } };
-$('#sn-dcolors').innerHTML = '<button type="button" class="same" data-c="" title="Same colour as the stamp">Same</button>' +
-  STAMP_COLORS.map((c) => `<button type="button" class="swatch" data-c="${c}" style="background:${c}" title="${c}"></button>`).join('') + customSwatch('sn-dcolor-any');
-$('#sn-color-any').addEventListener('input', (e) => { creating.color = e.target.value; stampCreatorUpdate(); });
-$('#sn-dcolor-any').addEventListener('input', (e) => { creating.dateColor = e.target.value; stampCreatorUpdate(); });
-$('#sn-dcolors').onclick = (e) => { const b = e.target.closest('[data-c]'); if (b) { creating.dateColor = b.dataset.c || undefined; stampCreatorUpdate(); } };
-$('#sn-cancel').onclick = () => $('#dlg-stampnew').close();
+$('#sn-rot-0').onclick = () => { delete creating.rot; $('#sn-rot-num').value = 0; snShow(); };
+for (const id of ['#sn-colors', '#sn-colors2']) $(id).onclick = (e) => { const b = e.target.closest('[data-c]'); if (b) { creating.color = b.dataset.c; snShow(); } };
+$('#sn-cancel').onclick = $('#sn-close').onclick = () => $('#dlg-stampnew').close();
+$('#dlg-stampnew').addEventListener('close', () => snPop(null));
 $('#sn-del').onclick = async () => {
   if (!(await ask(`Delete the stamp "${designName(creating)}"?\n\nStamps already on your PDFs stay.`, { ok: 'Delete' }))) return;
   S.stamps = S.stamps.filter((d) => d.id !== creating.id); saveStamps(); updateStampButton();
   $('#dlg-stampnew').close();
 };
 $('#stamp-new-form').addEventListener('submit', (e) => {
-  stampCreatorUpdate();
-  if (snRadio('sn-made') === 'pic') { if (!creating.pic) { e.preventDefault(); $('#sn-err').textContent = 'Choose a picture first'; return; } creating.main = ''; }
-  else if (!creating.main) { e.preventDefault(); $('#sn-err').textContent = 'Type the stamp wording, e.g. RECEIVED'; $('#sn-main').focus(); return; }
-  const i = S.stamps.findIndex((d) => d.id === creating.id), was = S.stamps[i];
-  if (i >= 0) S.stamps[i] = creating; else S.stamps.push(creating);
+  const c = creating, stop = (t, el) => { e.preventDefault(); $('#sn-err').textContent = t; el?.focus(); };
+  if (!c.pic) {
+    if (!snWritten()) { stop('Type the stamp wording, e.g. RECEIVED', $('#dlg-stampnew').classList.contains('adv') ? $('#sn-rows .sn-ed') : $('#sn-main')); return; }
+    if (stampHas(c, 'name') && !noteAuthor()) { snTab('adv'); snPane('lines'); stop('Type your name first: click My name'); const chip = [...$('#sn-rows').querySelectorAll('.chip')].find((x) => JSON.parse(x.dataset.p).k === 'name'); if (chip) snChipMenu(chip); return; }
+    c.rows = c.rows.map((r) => ({ ...r, p: r.p.filter((p) => typeof p !== 'string' || p) })).filter((r) => r.p.some((p) => typeof p !== 'string' || p.trim()));
+    if (!ROUNDISH.has(c.shape)) { delete c.arcT; delete c.arcB; }
+    c.main = c.rows[0].p.filter((p) => typeof p === 'string').join('').trim() || PART_NAMES[c.rows[0].p.find((p) => p.k).k];
+  } else { c.main = ''; delete c.rows; }
+  if (snSizeSet) c.h = +stampHFor(stampFromDesign(c, false), snSize).toFixed(1); else delete c.h;
+  const i = S.stamps.findIndex((d) => d.id === c.id), was = S.stamps[i];
+  if (i >= 0) S.stamps[i] = c; else S.stamps.push(c);
   if (!saveStamps()) {                            // no room left in this browser's storage
     if (i >= 0) S.stamps[i] = was; else S.stamps.pop();
-    e.preventDefault(); $('#sn-err').textContent = `There is no room left in ${SHELL ? 'the app' : 'this browser'}'s storage for this stamp. Use a smaller picture, or delete stamps or signatures you no longer use.`; return;
-  } setCurStamp(creating.id); backupNudge('stamp');
+    if (!c.rows) c.rows = [{ p: [''], f: 1 }];
+    stop(`There is no room left in ${SHELL ? 'the app' : 'this browser'}'s storage for this stamp. Use a smaller picture, or delete stamps or signatures you no longer use.`); return;
+  }
+  setCurStamp(c.id); backupNudge('stamp');
   if (S.pdf) { setTool('stamp'); viewer.focus(); status('Click where the stamp goes. To change it later, open the Stamp menu and click its pencil.', 5000); }
 });
 function openSigManager() { TURN.clear(); renderSigList(S.sigs.fav); $('#dlg-sigs').showModal(); }
@@ -4265,31 +4522,41 @@ function itemOps(it, ctx) {
       break;
     }
     case 'stamp': {
-      const P_ = stampParts(it), [sfName, sFont, sSet] = ctx.stampFont(it);
+      const P_ = stampParts(it);
+      const stroke = (q) => { ops.push(P.setLineWidth(q.sw)); if (q.dash) ops.push(P.setDashPattern(q.dash, 0), P.setLineCap(q.dash[0] ? P.LineCapStyle.Butt : P.LineCapStyle.Round)); ops.push(...pdfSteps(stampOutline(q)), P.stroke()); if (q.dash) ops.push(P.setDashPattern([], 0), P.setLineCap(P.LineCapStyle.Round)); };
       if (it.tex) ops.push(...pdfSteps(stampWear(it)), P.clipEvenOdd(), P.endPath());
       if (it.ink) ops.push(P.setGraphicsState(ctx.inkState(it.ink)));
       ops.push(P.setStrokingRgbColor(r, g, b));
       if (it.pic) { ops.push(P.pushGraphicsState(), P.concatTransformationMatrix(it.w, 0, 0, -it.h, it.x, it.y + it.h), P.drawObject(ctx.imageName(it.img)), P.popGraphicsState()); break; }
+      if (P_.fill && !it.fill) ops.push(P.pushGraphicsState(), P.setGraphicsState(ctx.inkState(+(0.13 * (it.ink || 1)).toFixed(3))));      // a light tint
       if (P_.fill) ops.push(P.setFillingRgbColor(r, g, b), ...pdfSteps(stampOutline(P_.fill)), P.fill());
-      for (const q of P_.borders) ops.push(P.setLineWidth(q.sw), ...pdfSteps(stampOutline(q)), P.stroke());
+      if (P_.fill && !it.fill) ops.push(P.popGraphicsState());
+      for (const q of P_.borders) stroke(q);
       if (P_.on) { if (it.ink) ops.push(P.setGraphicsState(ctx.plainState())); ops.push(P.setStrokingRgbColor(...hexRgb(P_.on))); }      // on a filled stamp: the letters' colour, not mixed into the fill
+      for (const q of P_.rings) stroke(q);
+      for (const q of P_.boxes) { if (q.color) ops.push(P.setStrokingRgbColor(...hexRgb(q.color))); stroke(q); if (q.color) ops.push(P.setStrokingRgbColor(...(P_.on ? hexRgb(P_.on) : [r, g, b]))); }
       if (P_.rule) {
         ops.push(P.setLineWidth(P_.rule.sw), P.setLineCap(P.LineCapStyle.Butt));
         if (P_.rule.dash) ops.push(P.setDashPattern(P_.rule.dash, 0));
         ops.push(P.moveTo(P_.rule.x1, P_.rule.y), P.lineTo(P_.rule.x2, P_.rule.y), P.stroke(), P.setDashPattern([], 0), P.setLineCap(P.LineCapStyle.Round));
       }
       for (const t of P_.texts) {
-        const label = plainChars(t.t);
+        const label = plainChars(t.t), [sfName, sFont, sSet] = ctx.stampFont(it, t.thin);
         if (!label) continue;
+        const co = Math.cos(t.a || 0), si = Math.sin(t.a || 0);
+        if (t.a && !hasAll(sSet, label)) {
+          ops.push(P.pushGraphicsState(), P.concatTransformationMatrix(co, si, -si, co, t.x, t.y), ...ctx.extra.ops({ t: label, b: true, set: sSet, whole: true, css: stampFontCss(it), color: t.color || it.color }, 0, 0, t.f, ctx.pg, t.w), P.popGraphicsState());
+          continue;
+        }
         if (!hasAll(sSet, label)) {                  // letters its font doesn't have: the whole line as the screen draws it
-          ops.push(...ctx.extra.ops({ t: label, b: true, set: sSet, whole: true, css: stampFontCss(it), color: t.color || it.color, ls: t.ls || 0, outline: t.outline }, t.x, t.y, t.f, ctx.pg, t.w));
+          ops.push(...ctx.extra.ops({ t: label, b: !t.thin, set: sSet, whole: true, css: stampFontCss(it), color: t.color || it.color, ls: t.ls || 0, outline: t.outline }, t.x, t.y, t.f, ctx.pg, t.w));
           continue;
         }
         const tc = (t.ls || 0) * t.f, n = [...label].length;
-        const squeeze = (t.w / (sFont.widthOfTextAtSize(label, 1) * t.f + tc * (n - 1))) * 100;     // stretch to the same width as on screen
+        const squeeze = (t.w / (plainWidth(sFont, label) * t.f + tc * (n - 1))) * 100;     // stretch to the same width as on screen
         ops.push(P.setFillingRgbColor(...(t.color ? hexRgb(t.color) : [r, g, b])), P.beginText(), P.setFontAndSize(sfName, t.f), P.setCharacterSqueeze(squeeze), P.setCharacterSpacing(tc));
         if (t.outline) ops.push(P.setLineWidth(t.f * 0.035), P.setTextRenderingMode(P.TextRenderingMode.Outline));
-        ops.push(P.setTextMatrix(1, 0, 0, -1, t.x, t.y), P.showText(sFont.encodeText(label)));
+        ops.push(P.setTextMatrix(co, si, si, -co, t.x, t.y), P.showText(sFont.encodeText(label)));
         if (t.outline) ops.push(P.setTextRenderingMode(P.TextRenderingMode.Fill));
         ops.push(P.endText());
       }
@@ -4567,7 +4834,9 @@ async function buildPdf({ redacted = false, notes = true, of: S = APP } = {}) {
   }
   const stampFonts = {}, stampSets = {};               // bold Times / Courier for stamps that use them
   for (const it of S.items) {
-    const face = it.kind === 'stamp' && STAMP_FONTS[it.font]?.[1];
+    const main = it.kind === 'stamp' && !it.pic && (STAMP_FONTS[it.font] || STAMP_FONTS.sans)[1], thin = main && it.rs?.some((x) => x.n) && STAMP_THIN[main];
+    if (thin && !stampFonts[thin]) { stampFonts[thin] = await doc.embedFont(thin); stampSets[thin] = new Set(stampFonts[thin].getCharacterSet()); }
+    const face = main;
     if (!face || face === 'Helvetica-Bold' || stampFonts[face]) continue;
     if (face === 'Oswald-Bold') { await loadFontkit(); doc.registerFontkit(window.fontkit); stampFonts[face] = await doc.embedFont(await resource('stampfont/oswald-700.woff'), { subset: true }); }
     else stampFonts[face] = await doc.embedFont(face);
@@ -4643,8 +4912,8 @@ async function buildPdf({ redacted = false, notes = true, of: S = APP } = {}) {
       boldName: () => (boldName ||= page.node.newFontDictionary('QPHelvB', bold.ref)),
       imageName: (key) => (imgNames[key] ||= page.node.newXObject('QPImg', embedded[key].ref)),
       fontName: () => (fontName ||= page.node.newFontDictionary('QPHelv', font.ref)),
-      stampFont: (it) => {
-        const face = (STAMP_FONTS[it.font] || STAMP_FONTS.sans)[1], f = stampFonts[face];
+      stampFont: (it, thin = false) => {
+        const main = (STAMP_FONTS[it.font] || STAMP_FONTS.sans)[1], face = (thin && STAMP_THIN[main]) || main, f = stampFonts[face];
         if (face === 'Helvetica-Bold' || !f) return [ctx.boldName(), bold, boldChars];
         return [(ctx.fnames['B:' + face] ||= page.node.newFontDictionary('QPSF', f.ref)), f, stampSets[face]];
       },
@@ -8758,7 +9027,7 @@ function wmOps(wm, i, n, W, H, f) {
     if (label && !hasAll(f.set, label)) {
       ops.push(...f.extra.ops({ t: label, b: true, set: f.set, whole: true, css: stampFontCss(wm), color: wm.color || '#808080' }, cx - L.w / 2, cy + L.h / 2, L.fs, f.pg, L.w));
     } else if (label) {
-      const squeeze = (L.w / (f.font.widthOfTextAtSize(label, L.fs) || 1)) * 100;     // the same width as on screen
+      const squeeze = (L.w / (plainWidth(f.font, label) * L.fs || 1)) * 100;     // the same width as on screen
       ops.push(P.setFillingRgbColor(...hexRgb(wm.color || '#808080')), P.beginText(), P.setFontAndSize(f.name(), L.fs), P.setCharacterSqueeze(squeeze),
                P.setTextMatrix(1, 0, 0, -1, cx - L.w / 2, cy + L.h / 2), P.showText(f.font.encodeText(label)), P.endText());
     }
