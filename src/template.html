@@ -927,7 +927,10 @@ html.dark #dlg-stampnew .look:not(.pic) { background: #f4f5f7; border-color: #f4
 #sn-preview.over-sig, #sn-preview.dragging { cursor: move; }
 #sn-preview:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 #sn-preview { min-height: 160px; max-height: 360px; overflow: auto; display: flex; align-items: center; justify-content: safe center; background: #f4f5f7; border: 1px solid #e3e7ee; border-radius: 8px; padding: 10px; }
-#dlg-stamplib { width: min(1060px, 95vw); height: min(740px, 92vh); max-height: none; box-sizing: border-box; padding: 0; overflow: hidden; } #dlg-stamplib[open] { display: flex; flex-direction: column; }
+#dlg-stamplib { width: min(1060px, 95vw); height: min(740px, 92vh); max-height: none; box-sizing: border-box; padding: 0; overflow: hidden; } #lb-art { position: absolute; left: 0; right: 0; bottom: 0; pointer-events: none; overflow: hidden; color: #2b3a55; opacity: .19; -webkit-mask-image: linear-gradient(transparent, #000 26%); mask-image: linear-gradient(transparent, #000 26%); } #lb-art[hidden] { display: none; } html.dark #lb-art { color: #dfe6f2; opacity: .17; }
+#lb-art svg { overflow: visible; } #lb-art .tool * { stroke: currentColor; stroke-width: 3; stroke-linejoin: round; stroke-linecap: round; fill: none; } #lb-art .tool .f { fill: #dcdfe5; } #lb-art .tool .d { fill: #a3abb9; } html.dark #lb-art .tool .f { fill: #59606b; } html.dark #lb-art .tool .d { fill: #8b929e; } #lb-art .ink { fill: currentColor; } #lb-art .hit { fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; }
+.lb-body { position: relative; z-index: 1; }
+#dlg-stamplib[open] { display: flex; flex-direction: column; }
 .lb-head { display: flex; align-items: center; gap: 14px; padding: 17px 20px 13px; } .lb-head h2 { margin: 0; font-size: 18px; white-space: nowrap; } .lb-head p { margin: 0; flex: 1; color: #666; font-size: 13px; } .lb-head .dlg-x { margin: 0; flex: none; }
 .lb-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 182px minmax(0, 1fr); } #lb-nav { display: flex; flex-direction: column; gap: 2px; padding: 4px 8px 16px 14px; overflow: auto; } #lb-list { overflow: auto; padding: 4px 20px 22px 8px; }
 #lb-nav button { display: flex; justify-content: space-between; gap: 8px; border: 0; background: none; padding: 8px 11px; border-radius: 8px; font-size: 13.5px; text-align: left; white-space: nowrap; } #lb-nav button:hover { background: #eef1f6; } #lb-nav i { font-style: normal; font-size: 12px; opacity: .6; } #lb-nav .on, #lb-nav .on:hover { background: var(--accent); color: #fff; } #lb-nav .on i { opacity: .9; }
@@ -1543,7 +1546,7 @@ html.light #viewer, html.light #thumbs, html.light #bm-tree, html.light #notes-l
 </dialog>
 <dialog id="dlg-stamplib" aria-labelledby="lb-title">
   <div class="lb-head"><h2 id="lb-title">Ready-made stamps</h2><p>Use one as it is, or open it to change it and see how it was made.</p><button type="button" class="dlg-x" id="lib-close" title="Close (Esc)" aria-label="Close"><svg viewBox="0 0 12 12" width="12" height="12"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></div>
-  <div class="lb-body"><nav id="lb-nav" aria-label="Types of stamps"></nav><div id="lb-list"></div></div>
+  <div class="lb-body"><nav id="lb-nav" aria-label="Types of stamps"></nav><div id="lb-list"></div></div><div id="lb-art" aria-hidden="true" hidden></div>
 </dialog>
 <input type="file" id="stamp-file" accept=".pdfu-stamp" hidden>
 <dialog id="dlg-stamp">

@@ -3677,14 +3677,50 @@ function libPicture(i, j) {
   for (const row of d.rows) row.p = row.p.map((p) => (p.k === 'ask' ? LIB_SAMPLE[p.q] || p.q : p.k === 'name' ? noteAuthor() || 'Your name' : p));
   return stampPreviewSvg(d, 224, n > 3 || ['round', 'seal'].includes(d.shape) ? 128 : n > 1 ? 96 : 42);
 }
-function openStampLib() { drawStampLib(); if (!$('#dlg-stamplib').open) $('#dlg-stamplib').showModal(); $('#lb-nav .on').focus(); }
+// The faded collage in the room below the last cards: hand stamps, old and new, and the prints they made
+const LIB_TOOLS = [      // [width, height, drawing]; f: the body, d: the darker parts
+  [120, 150, '<path class="f" d="M60 8c17 0 26 11 26 24 0 12-8 18-12 26-3 7-3 14 1 22 3 6 9 9 9 16H36c0-7 6-10 9-16 4-8 4-15 1-22-4-8-12-14-12-26C34 19 43 8 60 8z"/><path class="f" d="M12 96h96v26H12z"/><path class="d" d="M12 122h96v9H12z"/><path d="M45 60h30M43 84h34M46 20c4-5 9-6 13-6M12 109h96"/>'],
+  [120, 150, '<path class="f" d="M30 14q0-8 8-8h44q8 0 8 8v34H30z"/><path class="f" d="M22 48h76v18H22z"/><path class="f" d="M14 66h92v66H88V92H32v40H14z"/><path class="d" d="M38 96h44v20H38z"/><path d="M40 18h40v18H40zM14 122h18M88 122h18M44 106h32"/>'],
+  [110, 160, '<circle class="f" cx="55" cy="16" r="11"/><path class="f" d="M55 27c20 4 26 18 17 30-5 7-3 11 4 15 8 5 6 14-2 17-7 3-9 8-8 16H44c1-8-1-13-8-16-8-3-10-12-2-17 7-4 9-8 4-15-9-12-3-26 17-30z"/><path class="f" d="M34 105h42l8 14H26z"/><path class="d" d="M20 119h70v14q-35 12-70 0z"/><path d="M55 33c-9 6-9 16 0 23 9-7 9-17 0-23zM42 66q13 8 26 0M38 80q17 9 34 0M55 88v13M48 12q3-4 8-4M32 126q23 6 46 0"/>'],
+  [130, 150, '<path class="f" d="M65 6c13 0 18 9 17 20l-4 26H52l-4-26C47 15 52 6 65 6z"/><path class="f" d="M44 52h42v14H44z"/><path class="f" d="M24 66h82v44H24z"/><path class="d" d="M18 110h94v12H18z"/><circle class="d" cx="16" cy="88" r="9"/><circle class="d" cx="114" cy="88" r="9"/><path d="M38 66v44M52 66v44M66 66v44M80 66v44M94 66v44M24 80h82M24 96h82"/>'],
+  [110, 130, '<circle class="f" cx="55" cy="30" r="24"/><path class="f" d="M46 52h18l3 26H43z"/><path class="f" d="M18 78h74v18q0 6-6 6H24q-6 0-6-6z"/><path class="d" d="M22 102h66v8H22z"/><path d="M40 26q3-12 14-13M43 64h24M18 88h74"/>'],
+  [170, 130, '<path class="f" d="M20 104h130v14H20z"/><path class="f" d="M34 104V60q0-22 24-24l84-20q12-2 13 7 0 7-10 10L78 52v52z"/><path class="d" d="M88 84h36v8H88zM94 66h24v18H94z"/><circle cx="56" cy="62" r="9"/><path d="M106 66V48M46 104V84M62 104V84M130 22l5 14"/>'],
+  [150, 110, '<circle class="f" cx="75" cy="16" r="11"/><path class="f" d="M69 26h12v14H69z"/><path class="f" d="M14 40h122v14H14z"/><path class="d" d="M18 54h114q-10 44-57 44T18 54z"/><path d="M34 62q8 24 41 26 33-2 41-26M14 47h122"/>'],
+  [80, 160, '<path class="f" d="M40 6l10 10-10 12-10-12z"/><path class="f" d="M34 27h12c-3 8 10 12 8 26-1 10-8 14-6 26l4 22H28l4-22c2-12-5-16-6-26-2-14 11-18 8-26z"/><path class="f" d="M22 101h36v10H22z"/><path class="d" d="M16 111h48v18H16z"/><path d="M30 44q10 8 20 0M30 58q10 6 20 0M32 78h16M40 84v14M22 120h36"/>'],
+  [150, 90, '<path class="f" d="M14 46h122v30q0 6-6 6H20q-6 0-6-6z"/><path class="f" d="M26 8h118l-8 34H18z"/><path class="d" d="M26 50h98v14H26z"/><path d="M36 16h96l-4 18H30zM14 70h122"/>'],
+  [100, 140, '<path class="f" d="M28 20q0-14 22-14t22 14v48H28z"/><path class="f" d="M20 68h60v14H20z"/><path class="f" d="M12 82h76v30q0 8-8 8H20q-8 0-8-8z"/><path class="d" d="M20 120h60v8H20z"/><path d="M38 24v34M50 22v36M62 24v34M26 92h48v16H26z"/>']];
+const LIB_PRINTS = [['pdFU', { shape: 'seal', arcT: 'Fast. Free.', arcB: 'For U.' }], ['Approved', { shape: 'octagon', border: 'double', font: 'narrow', spacing: 0.05 }], ['VOID', { border: 'double', spacing: 0.3 }], ['Top secret', { border: 'thin', square: true, outline: true }], ['Fragile', {}],
+  ['Done', { shape: 'round', border: 'double', arcT: 'Checked twice', arcB: 'No paper' }], ['Urgent', { border: 'dash' }], ['Filed', { shape: 'flag' }], ['With care', { shape: 'oval', border: 'double' }], ['Rush', { shape: 'arrow', dir: 'right' }]];
+const LIB_ART = [        // [print or tool, which one, middle x, middle y, height, turned]
+  ['print', 0, 158, 100, 164, -12], ['print', 2, 322, 42, 48, 5], ['print', 3, 362, 190, 38, -5], ['print', 1, 575, 106, 116, -8], ['print', 4, 764, 32, 40, 5], ['print', 6, 728, 192, 40, -4], ['print', 5, 868, 118, 154, 13], ['print', 8, 1000, 38, 56, -7], ['print', 7, 1004, 196, 42, 5], ['print', 9, 44, 196, 42, -10],
+  ['ink', 0, 262, 82, 1.1, 20], ['ink', 0, 664, 152, 0.9, 140], ['ink', 0, 934, 26, 0.8, 60], ['ink', 0, 462, 24, 0.8, 200],
+  ['tool', 0, 42, 90, 122, -10], ['tool', 2, 262, 160, 112, 6], ['tool', 1, 403, 108, 100, -14], ['tool', 8, 494, 205, 56, -5], ['tool', 4, 624, 192, 84, 4], ['tool', 3, 748, 118, 90, 10], ['tool', 7, 962, 118, 112, -8], ['tool', 9, 1030, 118, 98, 9], ['tool', 5, 322, 118, 68, -4],
+  ['hit', 0, 32, 22, 1.4, -10]];
+function drawLibArt() {
+  const el = $('#lb-art'), list = $('#lb-list'), last = list.lastElementChild, room = last ? list.getBoundingClientRect().bottom - last.getBoundingClientRect().bottom : 0;
+  el.hidden = room < 130 || list.clientWidth < 600; if (el.hidden) return;
+  el.style.height = room - 8 + 'px';
+  if (el.firstChild) return;
+  const svg = (x, y, r, w, h, inner, box, cls) => `<g transform="translate(${x} ${y}) rotate(${r})"><svg class="${cls}" x="${-w / 2}" y="${-h / 2}" width="${w}" height="${h}" viewBox="${box}">${inner}</svg></g>`;
+  let out = '';
+  for (const [kind, i, x, y, h, r] of LIB_ART) {
+    if (kind === 'tool') { const [w0, h0, g] = LIB_TOOLS[i]; out += svg(x, y, r, h * w0 / h0, h, g, `0 0 ${w0} ${h0}`, 'tool'); continue; }
+    if (kind === 'ink') { out += `<path class="ink" transform="translate(${x} ${y}) rotate(${r}) scale(${h})" d="M0-9c4-3 7 1 6 4 4-1 9 1 7 5-1 4-6 2-7 4 1 5-3 8-6 5-2-2-1-4-4-3-5 2-9-2-7-6 1-3 5-1 6-4 0-3 2-4 5-5zM15-10a2 2 0 1 0 .1 0zM19 5a1.400 1.400 0 1 0 .1 0zM-13 10a1.700 1.700 0 1 0 .1 0zM10 16a1.200 1.200 0 1 0 .1 0z"/>`; continue; }
+    if (kind === 'hit') { out += `<path class="hit" transform="translate(${x} ${y}) rotate(${r}) scale(${h})" d="M-9 0l-7-3M-7-7l-5-6M9 0l7-3M7-7l5-6"/>`; continue; }
+    const [t, o] = LIB_PRINTS[i], it = { kind: 'stamp', x: 0, y: 0, ...stampFromDesign({ id: 'art', main: t, rows: [{ p: [t], f: 1 }], lower: t === 'pdFU', worn: 45, ...o, color: '#123456' }), tex: 7 + i }; it.h = 100; it.w = 100 * stampAspect(it);
+    out += svg(x, y, r, h * it.w / 100, h, itemSvg(it, 1, true).replaceAll('#123456', 'currentColor'), `0 0 ${it.w} 100`, 'print');
+  }
+  el.innerHTML = `<svg viewBox="0 0 1060 220" preserveAspectRatio="xMidYMin slice" width="100%" height="100%">${out}</svg>`;
+}
+addEventListener('resize', () => { if ($('#dlg-stamplib').open) drawLibArt(); });
+function openStampLib() { drawStampLib(); if (!$('#dlg-stamplib').open) $('#dlg-stamplib').showModal(); drawLibArt(); $('#lb-nav .on').focus(); }
 function drawStampLib() {
   const nav = (t, n, count) => `<button type="button" data-t="${esc(t)}" class="${t === libType ? 'on' : ''}"${t === libType ? ' aria-current="true"' : ''}>${esc(n)}<i>${count}</i></button>`;
   $('#lb-nav').innerHTML = nav('', 'All', STAMP_LIB.reduce((a, [, l]) => a + l.length, 0)) + STAMP_LIB.map(([t, l]) => nav(t, t, l.length)).join('');
   $('#lb-list').innerHTML = STAMP_LIB.map(([t, l], i) => (libType && t !== libType ? '' : `<h3>${esc(t)}</h3><div class="lb-grid">` + l.map(([name, note], j) =>
     `<div class="lb-card" data-i="${i}" data-j="${j}"><button type="button" class="pv" data-act="open" title="Open in editor" aria-label="Open ${esc(name)} in the editor">${libPicture(i, j)}</button><div class="tx"><b>${esc(name)}</b><span>${esc(note || 'Just the words')}</span></div>` +
     '<div class="bt"><button type="button" class="primary" data-act="use">Use it</button><button type="button" data-act="open">Open in editor</button></div></div>').join('') + '</div>')).join('');
-  $('#lb-list').scrollTop = 0;
+  $('#lb-list').scrollTop = 0; if ($('#dlg-stamplib').open) drawLibArt();
 }
 $('#lb-nav').onclick = (e) => { const b = e.target.closest('[data-t]'); if (b) { libType = b.dataset.t; drawStampLib(); $('#lb-nav .on').focus(); } };
 $('#lib-close').onclick = () => $('#dlg-stamplib').close();
