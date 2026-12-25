@@ -1918,7 +1918,7 @@ function redo() {
   if (FORM.on) renderFormPanel(true);
 }
 // Save / Save as / Print while the Pages view is open: apply the page changes first
-for (const id of ['#b-save', '#b-saveas', '#b-print']) {
+for (const id of ['#b-save', '#b-saveas', '#b-saveas2', '#b-print']) {
   document.querySelector(id)?.addEventListener('click', async (e) => {
     if (FORM.on) { e.stopImmediatePropagation(); if (await applyFormMode()) $(id).click(); return; }
     if (!ORG.on) return;
@@ -1929,7 +1929,7 @@ for (const id of ['#b-save', '#b-saveas', '#b-print']) {
 function updateButtons() {
   $('#b-undo').disabled = !S.undo.length; $('#b-redo').disabled = !S.redo.length;
   const has = !!S.pdf;
-  ['#b-save', '#b-saveas', '#b-noedit', '#b-print', '#b-quickprint', '#b-redacted', '#b-pages', '#b-form', '#b-ocr', '#b-more', '#b-loupe', '#nav-find'].forEach((s) => ($(s).disabled = !has));
+  ['#b-save', '#b-saveas', '#b-saveas2', '#b-noedit', '#b-print', '#b-quickprint', '#b-redacted', '#b-pages', '#b-form', '#b-ocr', '#b-more', '#b-loupe', '#nav-find'].forEach((s) => ($(s).disabled = !has));
   document.body.classList.toggle('nofile', !has);     // the tools and style bar look switched off (still hover cards, and a click says to open a PDF)
 }
 function updateTitle() {
@@ -12819,7 +12819,7 @@ function fitToolbar() {
 // pdFU's own hover card, in place of the browser's slow plain tooltip: the name (with the button's icon) on top,
 // what it does underneath, and its shortcut as little keys in the corner. Toolbar buttons show it at once,
 // everything else after a short pause. Inside an open dialog the card goes into the dialog, so it shows on top.
-const TIP_NAMES = { 'b-toolmore': 'More tools', 'b-undo': 'Undo', 'b-redo': 'Redo', 'b-quickprint': 'Quick print', 'sty-grip': 'Move this bar', 'find-grip': 'Move the search box', 'b-open': 'Open', 'b-save': 'Save', 'b-print': 'Print', 'b-loupe': 'Magnifier', 'b-settings': 'Settings', 'b-help': 'Help',
+const TIP_NAMES = { 'b-toolmore': 'More tools', 'b-undo': 'Undo', 'b-redo': 'Redo', 'b-quickprint': 'Quick print', 'sty-grip': 'Move this bar', 'find-grip': 'Move the search box', 'b-open': 'Open', 'b-save': 'Save', 'b-saveas2': 'Save as', 'b-print': 'Print', 'b-loupe': 'Magnifier', 'b-settings': 'Settings', 'b-help': 'Help',
   'nav-find': 'Find', 'b-zout': 'Zoom out', 'b-zin': 'Zoom in', 'zoom-label': 'Zoom', 'nav-rl': 'Turn left', 'nav-rr': 'Turn right', 'nav-prev': 'Previous page',
   'nav-next': 'Next page', 'nav-thumbs': 'Side panel', 'lb-out': 'Weaker', 'lb-in': 'Stronger', 'lb-close': 'Close the magnifier', 'sw-cur': 'Colour', 'tab-add': 'Open more files' };
 const ttip = document.createElement('div');
@@ -12984,7 +12984,7 @@ function buildToolbar() {
   $('#i-size').onchange = (e) => { S.fontSize = clamp(+e.target.value || 12, 5, 96); e.target.value = S.fontSize; applyStyleToSelection(); };
   $('#b-open').onclick = $('#b-open2').onclick = openDialog;
   $('#b-save').onclick = save;
-  $('#b-saveas').onclick = () => saveAs(); $('#b-noedit').onclick = saveLocked;
+  $('#b-saveas').onclick = $('#b-saveas2').onclick = () => saveAs(); $('#b-noedit').onclick = saveLocked;
   $('#b-print').onclick = printDoc; $('#b-quickprint').onclick = quickPrint;
   $('#b-redacted').onclick = () => {
     if (!S.items.some((i) => i.kind === 'whiteout' || i.kind === 'redact' || i.cover)) { alert('Nothing is covered yet\n\nCover something with Redact or Whiteout first (both are in Hide ▾), or change some text with Edit text. Then a redacted copy leaves out what was underneath.'); return; }
