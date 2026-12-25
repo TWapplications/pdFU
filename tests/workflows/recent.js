@@ -21,6 +21,12 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
   const rows = () => p.$$eval('#recent .rc-name', (r) => r.map((x) => x.textContent).join(' | '));
   check(await rows() === 'Report B | Report A | Gone', 'listed newest first, no repeats', await rows());
   await p.screenshot({ path: process.env.QP_SHOT || '/dev/null' }).catch(() => {});
+  // a very long name ends in … and leaves the card as wide as it was
+  const wide = () => p.evaluate(() => { const c = document.querySelector('#empty .card').getBoundingClientRect(), r = document.querySelector('#recent').getBoundingClientRect(), n = document.querySelector('#recent .rc-name'); return { card: c.width, inside: r.left >= c.left && r.right <= c.right, cut: n.scrollWidth > n.clientWidth, dots: getComputedStyle(n).textOverflow }; });
+  const w0 = await wide(), was = await p.$eval('#recent .rc-name', (e) => { const t = e.textContent; e.textContent = 'sdkljhsdfkjhsdfkjh_'.repeat(8); return t; }), w1 = await wide();
+  check(w0.card === w1.card && w1.inside && w1.cut && w1.dots === 'ellipsis', 'a long name ends in … and the card keeps its width', JSON.stringify([w0, w1]));
+  if (process.env.QP_LONG) await p.screenshot({ path: process.env.QP_LONG });
+  await p.$eval('#recent .rc-name', (e, t) => { e.textContent = t; }, was);
   // Settings → Start screen: how many (1 to 10, a drop-down), and off hides the list
   await p.click('#b-settings'); await p.waitForTimeout(300);
   check(await p.$eval('#set-recent-n', (s) => [...s.options].map((o) => o.value).join(',')) === '1,2,3,4,5,6,7,8,9,10' && await p.isChecked('#set-recent-on') && await p.inputValue('#set-recent-n') === '6',

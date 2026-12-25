@@ -680,6 +680,7 @@ body.tool-draw .page { cursor: crosshair; }
 #empty .big { background: var(--accent); color: #fff; border: 0; border-radius: 8px; padding: 11px 26px; font-size: 15px; cursor: pointer; }
 #empty .hint { font-size: 12px; color: #888; margin-top: 16px; }
 #recent { text-align: left; margin-top: 4px; }
+#recent { width: 0; min-width: 100%; }        /* as wide as the card, never wider: long names end in … */
 #recent .rc-head { display: flex; align-items: baseline; justify-content: space-between; margin: 18px 2px 6px; font-size: 12px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; color: #6b7280; }
 #recent .rc-clear { background: none; border: 0; color: #6b7280; font-size: 12px; cursor: pointer; text-transform: none; letter-spacing: 0; padding: 0; }
 #recent .rc-clear:hover { color: var(--accent); text-decoration: underline; }
@@ -692,7 +693,7 @@ body.tool-draw .page { cursor: crosshair; }
 #recent .rc-row:hover .rc-x { visibility: visible; }
 #recent .rc-x:hover { background: #dde3ec; color: #111; }
 #recent .rc-folders { display: flex; flex-wrap: wrap; gap: 6px; }
-#recent .rc-folder { border: 1px solid #d3d8df; background: #f7f8fa; color: #1f2937; border-radius: 7px; padding: 5px 10px; font: inherit; font-size: 13px; cursor: pointer; }
+#recent .rc-folder { border: 1px solid #d3d8df; background: #f7f8fa; color: #1f2937; border-radius: 7px; padding: 5px 10px; font: inherit; font-size: 13px; cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #recent .rc-folder:hover { border-color: var(--accent); background: #eceef1; }
 body.dragover #viewer::after { content: "Drop the PDF to open it"; position: absolute; inset: 10px; border: 3px dashed #fff;
    border-radius: 14px; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 22px; background: #0004; }
