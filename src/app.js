@@ -5377,7 +5377,9 @@ async function buildPdf({ redacted = false, notes = true, of: S = APP } = {}) {
   const out = await P.PDFDocument.create();
   const keep = [];
   for (let i = 0; i < pages.length; i++) if (!redactPages.has(i)) keep.push(i);
-  const copied = await out.copyPages(doc, keep);
+  emptyPages(doc, redactPages);
+  for (const i of keep) { try { trimResources(doc, pages[i].node); } catch (e) { console.warn('page ' + (i + 1), e); } }   // unreadable drawing code: left as it is
+  const copied = await out.copyPages(doc, keep), fresh = new Map();
   let k = 0;
   for (let i = 0; i < pages.length; i++) {
     if (!redactPages.has(i)) { out.addPage(copied[k++]); continue; }
@@ -5385,9 +5387,86 @@ async function buildPdf({ redacted = false, notes = true, of: S = APP } = {}) {
     const png = await rasterPage(i);
     const img = await out.embedPng(png);
     const pg = S.pages[i];
-    out.addPage([pg.w, pg.h]).drawImage(img, { x: 0, y: 0, width: pg.w, height: pg.h });
+    const np = out.addPage([pg.w, pg.h]); np.drawImage(img, { x: 0, y: 0, width: pg.w, height: pg.h }); fresh.set('/:' + i, np.ref);
   }
+  dropEmptied(out, fresh);
   return out.save();
+}
+
+// Copying a page also copies whatever it points to: a link to a page that is left out (or a form field with a part on it)
+// would bring that whole page along, unseen but readable. So the pages left out are emptied first (gone: their numbers;
+// doc is a loaded copy, nothing on disk; tag: which file, when there are several). Every page gets a label, too …
+function emptyPages(doc, gone, tag = '') {
+  const P = PDFLib, N = (n) => P.PDFName.of(n), ctx = doc.context, pages = doc.getPages();
+  const wipe = (d) => { for (const k of [...d.keys()]) d.delete(k); };
+  const out = new Set(gone), shared = new Set();             // the same mark can be listed on a page that stays
+  pages.forEach((p, i) => { const a = out.has(i) ? null : ctx.lookup(p.node.get(N('Annots'))); if (a instanceof P.PDFArray) for (let k = 0; k < a.size(); k++) shared.add(a.get(k)); });
+  pages.forEach((p, i) => p.node.set(N('QPPage'), N(tag + ':' + i)));
+  for (const i of gone) {
+    const node = pages[i].node, an = ctx.lookup(node.get(N('Annots')));
+    for (let a = 0; an instanceof P.PDFArray && a < an.size(); a++) {
+      let ref = an.get(a), d = ctx.lookup(ref);
+      if (!(d instanceof P.PDFDict) || shared.has(ref)) continue;
+      for (let k = 0; k < 32 && d instanceof P.PDFDict; k++) {   // out of its form field; a field with nothing left goes too
+        const up = d.get(N('Parent')), par = ctx.lookup(up), kids = par instanceof P.PDFDict ? ctx.lookup(par.get(N('Kids'))) : null;
+        wipe(d);
+        if (!(kids instanceof P.PDFArray)) break;
+        for (let n = kids.size() - 1; n >= 0; n--) if (kids.get(n) === ref) kids.remove(n);
+        if (kids.size()) break;
+        ref = up; d = par;
+      }
+    }
+    wipe(node);
+    node.set(N('Type'), N('Page')); node.set(N('QPPage'), N(tag + ':' + i));
+  }
+}
+// … because a link also copies a page that stays, a second time. Afterwards every link goes to the page itself, or to the one
+// made in its place (to: label → page), or nowhere if there is none; the spare copies go.
+function dropEmptied(out, to = new Map()) {
+  const P = PDFLib, N = (n) => P.PDFName.of(n), ctx = out.context, gone = new Map(), KEY = N('QPPage'), real = new Set();
+  for (const p of out.getPages()) { const l = p.node.get(KEY); real.add(p.ref); if (l) { if (!to.has(String(l))) to.set(String(l), p.ref); p.node.delete(KEY); } }
+  const all = ctx.enumerateIndirectObjects();
+  for (const [ref, o] of all) if (!real.has(ref) && o instanceof P.PDFDict && o.get(KEY)) gone.set(ref, to.get(String(o.get(KEY))) || null);
+  if (!gone.size) return;
+  const dead = (v) => { const a = v instanceof P.PDFRef ? ctx.lookup(v) : v; return a instanceof P.PDFArray && a.size() > 0 && gone.has(a.get(0)) && !gone.get(a.get(0)); };
+  const walk = (o) => {
+    if (o instanceof P.PDFStream) o = o.dict;
+    if (o instanceof P.PDFDict) {
+      if (dead(o.get(N('Dest')))) o.delete(N('Dest'));
+      const act = ctx.lookup(o.get(N('A'))); if (act instanceof P.PDFDict && dead(act.get(N('D')))) o.delete(N('A'));
+      for (const [k, v] of o.entries()) if (gone.has(v)) { if (gone.get(v)) o.set(k, gone.get(v)); else o.delete(k); } else if (!(v instanceof P.PDFRef)) walk(v);
+    } else if (o instanceof P.PDFArray) {
+      for (let i = 0; i < o.size(); i++) { const v = o.get(i); if (gone.has(v)) o.set(i, gone.get(v) || P.PDFNull); else if (!(v instanceof P.PDFRef)) walk(v); }
+    }
+  };
+  for (const [ref, o] of all) if (!gone.has(ref)) walk(o);
+  for (const ref of gone.keys()) ctx.delete(ref);
+  pruneUnreferenced(out);
+}
+// Pages often share one list of pictures: a page that is kept must not bring along a picture only a redacted page shows.
+function trimResources(doc, node) {
+  const P = PDFLib, N = (n) => P.PDFName.of(n), ctx = doc.context, seen = new Set(), latin = new TextDecoder('latin1');
+  const read = (o) => { o = ctx.lookup(o); return o instanceof P.PDFRawStream ? latin.decode(P.decodePDFRawStream(o).decode()) : o?.getUnencodedContents ? latin.decode(o.getUnencodedContents()) : o instanceof P.PDFArray ? o.asArray().map(read).join('\n') : ''; };
+  const names = (t) => (t.match(/\/[^\s()<>[\]{}\/%]+/g) || []).map((n) => N(n.slice(1)));
+  const trim = (holder, res, text) => {                       // holder: the page or form that uses them
+    if (!(res instanceof P.PDFDict)) return;
+    const used = new Set(names(text)), xo = ctx.lookup(res.get(N('XObject')));
+    const formsOf = (list) => list.map((k) => xo instanceof P.PDFDict && ctx.lookup(xo.get(k))).filter((f) => f instanceof P.PDFStream && f.dict.get(N('Subtype')) === N('Form'));
+    const looked = new Set();
+    for (let again = true; again;) {                          // forms without a list of their own use this one
+      again = false;
+      for (const f of formsOf([...used])) if (!looked.has(f)) { looked.add(f); if (!f.dict.get(N('Resources'))) { names(read(f)).forEach((n) => used.add(n)); again = true; } }
+    }
+    const mine = res.clone(ctx);
+    for (const kind of ['XObject', 'Pattern', 'Properties']) {
+      const d = ctx.lookup(res.get(N(kind))); if (!(d instanceof P.PDFDict)) continue;
+      const c = d.clone(ctx); for (const k of c.keys()) if (!used.has(k)) c.delete(k);
+      mine.set(N(kind), c);
+    }
+    holder.set(N('Resources'), mine);
+    for (const f of looked) if (f.dict.get(N('Resources')) && !seen.has(f)) { seen.add(f); trim(f.dict, ctx.lookup(f.dict.get(N('Resources'))), read(f)); }
+  };
+  trim(node, node.Resources(), read(node.get(N('Contents'))));
 }
 
 async function rasterPage(i) {        // page + its annotations as one flat image: 400 dpi, sharper than a 300 dpi print
@@ -7247,15 +7326,18 @@ async function orgSaveSelected() {
   busy(true, 'Making the new PDF…');
   try {
     const full = await P.PDFDocument.load(await buildPdf(), { updateMetadata: false }), out = await P.PDFDocument.create({ updateMetadata: false }), ext = new Map();
+    const others = (doc, of, tag) => { const on = new Set(picked.filter(of).map((e) => e.i)); emptyPages(doc, doc.getPageIndices().filter((i) => !on.has(i)), tag); };
+    others(full, (e) => e.src === 'doc', 'doc');
     for (const e of picked) {
       if (e.src === 'blank') { out.addPage([e.w, e.h]); continue; }
       let src = full;
-      if (e.src === 'ext') { if (!ext.has(e.ext)) { const x = ORG.ext.get(e.ext); ext.set(e.ext, await P.PDFDocument.load(x.items.length ? await buildPdf({ of: { ...S, baseBytes: x.bytes, items: x.items, pages: x.pages, hf: null, wm: null, bmTouched: false } }) : x.bytes, { updateMetadata: false })); } src = ext.get(e.ext); }
+      if (e.src === 'ext') { if (!ext.has(e.ext)) { const x = ORG.ext.get(e.ext); ext.set(e.ext, await P.PDFDocument.load(x.items.length ? await buildPdf({ of: { ...S, baseBytes: x.bytes, items: x.items, pages: x.pages, hf: null, wm: null, bmTouched: false } }) : x.bytes, { updateMetadata: false })); others(ext.get(e.ext), (o) => o.src === 'ext' && o.ext === e.ext, 'x' + e.ext); } src = ext.get(e.ext); }
       const [pg] = await out.copyPages(src, [e.i]);
       if (e.fit) fitPage(pg, e.fit);
       if (e.rot) pg.setRotation(P.degrees((pg.getRotation().angle + 90 * e.rot) % 360));
       out.addPage(pg);
     }
+    dropEmptied(out);
     keepForm(full, out);
     try { const t = full.getTitle(); if (t) out.setTitle(t); } catch (e) { /* ignore */ }
     bytes = await out.save({ useObjectStreams: false });
@@ -7858,6 +7940,7 @@ async function rebuildPages(list, goTo, before = null, doneMsg = '') {
     const firstCopy = new Map(), seen = new Set();
     for (const [skey, doc] of docs) {
       const idx = [...new Set(list.filter((e) => (e.src === 'doc' ? 'doc' : 'x' + e.ext) === skey && e.src !== 'blank').map((e) => e.i))];
+      emptyPages(doc, doc.getPageIndices().filter((i) => !idx.includes(i)), skey);   // a deleted page doesn't stay behind, hidden
       const pages = await out.copyPages(doc, idx);
       idx.forEach((i, n) => firstCopy.set(skey + ':' + i, pages[n]));
     }
@@ -7871,6 +7954,7 @@ async function rebuildPages(list, goTo, before = null, doneMsg = '') {
       if (e.rot) page.setRotation(P.degrees((page.getRotation().angle + 90 * e.rot) % 360));
       out.addPage(page);
     }
+    dropEmptied(out);
     keepForm(base, out);
     for (const [get, set] of [['getTitle', 'setTitle'], ['getAuthor', 'setAuthor'], ['getSubject', 'setSubject'], ['getCreator', 'setCreator']]) {
       try { const v = base[get](); if (v) out[set](v); } catch (e) { /* ignore */ }
