@@ -246,6 +246,7 @@ select.sig { background: #1d2026; color: var(--bar-fg); border: 1px solid var(--
 #dlg-msg.k-warn .m-ico { background: #fff1d6; color: #b7791f; }
 #dlg-msg.k-error .m-ico, #dlg-msg.k-danger .m-ico { background: #fde7e7; color: #d33a3a; }
 #dlg-msg h2 { margin: 0; font-size: 16px; font-weight: 650; line-height: 1.3; color: #1d2128; }
+#dlg-msg #msg-title { min-width: 0; overflow-wrap: anywhere; }
 #dlg-msg .m-text { margin: 12px 0 0; font-size: 14px; line-height: 1.5; color: #4a5160; overflow-wrap: anywhere; }
 #dlg-msg .m-text:empty { display: none; }
 #dlg-msg .m-text p { margin: 0 0 8px; }
@@ -836,7 +837,7 @@ body.organizing .grp.tools, body.organizing #tb-edit :is(#b-undo, #b-redo, #b-op
 body.organizing #b-pages { background: var(--tacc) !important; color: var(--ton); }
 
 /* ---------- dialogs ---------- */
-dialog { border: 0; border-radius: 12px; padding: 18px 20px; box-shadow: 0 10px 40px #0007; }
+dialog { border: 0; border-radius: 12px; padding: 18px 20px; box-shadow: 0 10px 40px #0007; overflow-wrap: break-word; }        /* a long file name goes on to the next line, never out of the window */
 /* a slim rounded scrollbar that stops short of the corners, so a long dialog keeps its round corners */
 dialog::-webkit-scrollbar { width: 12px; }
 dialog::-webkit-scrollbar-track { background: transparent; margin: 12px 0; }
@@ -981,8 +982,10 @@ dialog .hint { color: #666; margin: 4px 0 6px; }
 dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; border-radius: 6px; }
 #sig-pad[hidden] { display: none !important; }
 #sig-pad { display: block; border: 1px solid #ccd3de; border-radius: 8px; background: #fff; touch-action: none; cursor: crosshair; }
-#sig-list { list-style: none; margin: 0; padding: 0; max-height: min(330px, calc(100vh - 430px)); overflow: auto; border: 1px solid #ccd3de; border-radius: 8px; min-width: 440px; }
+#sig-list { list-style: none; margin: 0; padding: 0; max-height: min(330px, calc(100vh - 430px)); overflow: auto; border: 1px solid #ccd3de; border-radius: 8px; width: 0; min-width: 100%; }   /* (as wide as the window, never wider) */
+#dlg-sigs { min-width: min(480px, 92vw); box-sizing: border-box; }
 #sig-list li { display: flex; align-items: center; gap: 12px; padding: 6px 10px; cursor: pointer; border-bottom: 1px solid #eef1f6; }
+#sig-list li > * { flex: none; } #sig-list li > :last-child:not(:first-child) { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
 #sig-list li.sel { background: #e7efff; }
 #sig-list li canvas { background: #fff; border: 1px solid #e3e7ee; border-radius: 4px; }
 #sig-list .star { color: #e0a800; width: 14px; }
@@ -1219,6 +1222,7 @@ html.dark :is(#dlg-settings, #help) .set-tab-about { background: #323945; } html
 #dlg-folders .hint { color: #666; font-size: 12.5px; }
 #folder-list { list-style: none; margin: 10px 0 0; padding: 0; border: 1px solid #e1e5eb; border-radius: 8px; max-height: 200px; overflow: auto; }
 #folder-list li { display: flex; align-items: center; justify-content: space-between; padding: 7px 10px; border-bottom: 1px solid #eef0f4; }
+#folder-list li span { display: flex; align-items: center; gap: 2px; min-width: 0; overflow-wrap: anywhere; } #folder-list li span > * { flex: none; } #folder-list li button { flex: none; margin-left: 10px; }
 #folder-list li:last-child { border-bottom: 0; }
 #folder-list li.empty { color: #888; }
 #folder-list button { padding: 3px 10px; }
