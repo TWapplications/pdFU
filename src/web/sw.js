@@ -28,6 +28,7 @@ self.addEventListener('fetch', (event) => {
     if (new URL(req.url).pathname.endsWith('manifest.webmanifest')) {
       try { return await fetch(req, { cache: 'no-store' }); } catch (e) { return (await cache.match(req, { ignoreSearch: true })) || Response.error(); }
     }
+    if (/\/privacy(\.html)?$/.test(new URL(req.url).pathname)) return fetch(req);      // a page of its own, not the app
     const hit = req.mode === 'navigate' ? await cache.match('./') : await cache.match(req, { ignoreSearch: true });
     return hit || fetch(req);
   })());

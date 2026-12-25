@@ -104,6 +104,16 @@ const br = BR === 'Your browser' ? 'your browser' : BR;
 document.querySelectorAll('.bname').forEach((e) => (e.textContent = e.classList.contains('cap') ? BR : br));
 function loadJson(key, dflt) { try { const v = JSON.parse(localStorage.getItem(key)); return v ?? dflt; } catch (e) { return dflt; } }
 function saveJson(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch (e) { /* ignore */ } }
+// Settings → Privacy → Clear my data: which of the stored names belong to what; every other one is a setting
+const CLEAR_KEYS = { sigs: ['quickpdf.signatures.v1', 'quickpdf.lastSig.v1'], folders: ['quickpdf-folders-never', 'quickpdf.splashFolders.v1'],
+  stamps: ['stamps.v1', 'stampCur.v1', 'stampWord.v1', 'stampHere.v1', 'stampState.v1', 'stampScope.v1', 'stampSize.v1', 'hf.v1', 'hfPresets.v1', 'wm.v1'].map((k) => 'quickpdf.' + k) };
+function clearKeys(what) {
+  const of = (k) => (k.startsWith('quickpdf.left.') ? 'drafts' : Object.keys(CLEAR_KEYS).find((g) => CLEAR_KEYS[g].includes(k)) || 'settings');
+  for (const k of Object.keys(localStorage)) if (/^quickpdf[.-]/.test(k) && what.includes(of(k))) localStorage.removeItem(k);
+}
+// (once more at the start, before anything is read: the window noted things while it closed)
+let justCleared = null;
+try { justCleared = JSON.parse(sessionStorage.getItem('quickpdf.cleared')); sessionStorage.removeItem('quickpdf.cleared'); if (justCleared) clearKeys(justCleared); } catch (e) { /* no storage */ }
 // Text and speech bubbles turned with their page (Pages view → Rotate): it.prot, a quarter turn
 // (90 / 180 / 270, clockwise) around the centre of the item as it would be unturned.
 const PROT_KINDS = new Set(['text', 'bubble']);
@@ -178,7 +188,7 @@ const pageRead = (async () => {
   }
   const at = text.lastIndexOf('<!--page-rest-->');
   if (at < 0) throw new Error('the page was not read to the end');
-  document.querySelectorAll('script[data-res], #third-party-licences').forEach((e) => e.remove());   // the last one may be cut short
+  document.querySelectorAll('script[data-res], #credits-data').forEach((e) => e.remove());   // the last one may be cut short
   document.body.insertAdjacentHTML('beforeend', text.slice(at, text.lastIndexOf('</body>')));
 })();
 pageRead.catch(() => {});
@@ -13364,6 +13374,54 @@ $('#set-theme').onclick = (e) => {
   applyTheme();
 };
 applyTheme();
+
+/* ============================== privacy, credits, clear my data ============================== */
+async function openInfo(which) {
+  const d = $('#dlg-info');
+  d.querySelector('h2').textContent = which === 'credits' ? 'Credits' : 'Privacy';
+  $('#info-privacy').hidden = which === 'credits'; $('#info-credits').hidden = which !== 'credits';
+  if (which === 'credits' && !$('#cr-list').firstChild) {
+    await pageRead;
+    const list = JSON.parse($('#credits-data').textContent);
+    $('#cr-list').innerHTML = list.map((c) => `<details><summary title="Show the licence"><b>${esc(c.name)}</b><span class="cr-lic">${esc(c.lic)}</span><span class="cr-does">${esc(c.does)}. By ${esc(c.by)}.</span></summary><pre tabindex="0"></pre></details>`).join('');
+    $('#cr-list').querySelectorAll('pre').forEach((p, i) => { p.textContent = list[i].text; });
+  }
+  d.showModal(); d.querySelector('.in-body').scrollTop = 0; d.querySelector('.in-body').focus();
+}
+for (const b of document.querySelectorAll('[data-info]')) b.onclick = () => openInfo(b.dataset.info);
+$('#info-x').onclick = () => $('#dlg-info').close();
+const clrBoxes = () => [...document.querySelectorAll('#clr-list input')], clrState = () => {
+  const on = clrBoxes().filter((b) => b.checked).length, all = $('#clr-all');
+  all.checked = on === clrBoxes().length; all.indeterminate = on > 0 && !all.checked; $('#clr-go').disabled = !on;
+};
+$('#clr-all').onchange = (e) => { clrBoxes().forEach((b) => { b.checked = e.target.checked; }); clrState(); };
+$('#clr-list').onchange = clrState;
+$('#clr-go').onclick = async () => {
+  const on = clrBoxes().filter((b) => b.checked), what = on.map((b) => b.dataset.clr);
+  let held = [];
+  try { held = (await navigator.locks.query()).held.map((l) => l.name).filter((n) => n.startsWith('quickpdf-') && n !== 'quickpdf-' + SESSION); } catch (e) { /* older browser */ }
+  if (held.length) { alert('Close the other pdFU windows first\n\nAnother pdFU window is open. It would write some of this back.'); return; }
+  const r = await msgBox({ kind: 'danger', ok: 'Clear', cancel: 'Cancel',
+    text: 'Clear this for good?\n\n' + on.map((b) => '• ' + b.parentNode.firstChild.nextSibling.textContent.trim()).join('\n') +
+      `\n\nThis can't be undone.${what.some((w) => w === 'sigs' || w === 'stamps' || w === 'settings') ? ' To keep a copy, cancel and use Backup first.' : ''} pdFU then starts again${S.list.length ? ', and open files close' : ''}.` });
+  if (!r.ok) return;
+  if (anyUnsaved()) {
+    const names = unsavedTabs().map((i) => (S.list[i] || i).name || S.fileName), go = await askUnsaved(names.length ? names : [S.fileName || 'This file'], 'Clear');
+    if (go === 'save') await (S.list.length ? saveAll() : save());
+    if (!go || (go === 'save' && anyUnsaved())) return;
+  }
+  try {
+    clearTimeout(DRAFT.timer); await recentChain;
+    const own = [draftKey(), ...S.list.filter((e) => e.stash).map(draftKey)];       // unsaved work just given up goes in any case
+    const wipe = [...(what.includes('drafts') ? [DRAFT_STORE, DRAFT_BYTES] : []), ...(what.includes('recent') ? ['recent'] : []), ...(what.includes('folders') ? [IDB_STORE] : [])];
+    if (wipe.length) await idbTx(wipe, 'readwrite', (tx) => wipe.forEach((n) => tx.objectStore(n).clear()));
+    for (const k of own) await dropDraft(k);
+    if (what.includes('sigs')) await lastSigDb('readwrite', (st) => st.clear());
+    clearKeys(what); sessionStorage.setItem('quickpdf.cleared', JSON.stringify(what));
+  } catch (e) { console.error(e); alert('Could not clear everything\n\n' + (e.message || e)); return; }
+  S.restarting = true; location.reload();
+};
+if (justCleared) setTimeout(() => toast('✓ Cleared', 'pdFU no longer has it on this computer', 5000), 600);
 
 /* ============================== backup ============================== */
 // Signatures, stamps, presets and settings live only in this browser's storage. A backup is one file (.pdfu, JSON) the

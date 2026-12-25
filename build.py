@@ -9,6 +9,8 @@ The light and dark themes are made from the stylesheet by themes.py."""
 import base64
 import themes
 import gzip
+import json
+import re
 import io
 import os
 import shutil
@@ -105,26 +107,41 @@ for f in sorted((PDFJS / "cmaps").iterdir()):
     if f.suffix == ".bcmap":
         resources["cmaps/" + f.name] = f.read_bytes()
 
-licences = []
-for lic in [PDFJS / "LICENSE", PDFLIB / "LICENSE.md", PDFJS / "standard_fonts" / "LICENSE_FOXIT",
-            PDFJS / "standard_fonts" / "LICENSE_LIBERATION"] + sorted((PDFJS / "wasm").glob("LICENSE_*")) + \
-           [LIBS / "fonts" / f / "package" / "LICENSE" for f in SIG_FONTS + ("oswald",)]:
-    licences.append(f"===== {lic.relative_to(LIBS)} =====\n{lic.read_text(errors='replace')}")
+# The free parts pdFU is made of, with their licences: the Credits window (About)
+def licence(*names):
+    return "\n\n".join((HERE / "src" / "licences" / n[4:] if n.startswith("src:") else LIBS / n).read_text(errors="replace").strip() for n in names)
+
+
+APACHE = "pdfjs/package/LICENSE"
+credits_list = [
+    ("PDF.js", "Mozilla and contributors", "Shows PDF pages, and runs forms' own scripts", "Apache 2.0", licence(APACHE)),
+    ("pdf-lib", "Andrew Dillon", "Writes your changes into the PDF", "MIT", licence("pdflib/package/LICENSE.md")),
+    ("fontkit", "Devon Govett and the pdf-lib project", "Keeps the original fonts when you edit text", "MIT", licence("src:fontkit.txt")),
+    ("qpdf", "Jay Berkenbilt, Manfred Holger and contributors", "Opens and saves PDFs with a password", "Apache 2.0",
+     licence("src:qpdf-notice.txt", APACHE)),
+    ("qpdf-wasm", "neslinesli93", "Lets qpdf run inside pdFU", "ISC", licence("qpdf/package/LICENSE")),
+    ("zlib", "Jean-loup Gailly and Mark Adler", "Packs and unpacks data for qpdf", "zlib", licence("src:zlib.txt")),
+    ("libjpeg-turbo", "The libjpeg-turbo Project and the Independent JPEG Group", "Reads JPEG pictures for qpdf", "IJG and BSD",
+     "This software is based in part on the work of the Independent JPEG Group.\n\n" + licence("src:libjpeg-turbo.txt")),
+    ("Tesseract OCR", "Ray Smith, Google and contributors", "Reads the words on scanned pages, with its English data", "Apache 2.0", licence(APACHE)),
+    ("tesseract.js-core", "The Tesseract.js project", "Lets Tesseract run inside pdFU", "Apache 2.0", licence("tesseract/package/LICENSE")),
+    ("Leptonica", "Dan Bloomberg", "Prepares pictures for Tesseract", "BSD", licence("src:leptonica.txt")),
+    ("OpenJPEG", "UCLouvain and contributors", "Reads JPEG 2000 pictures", "BSD", licence("pdfjs/package/wasm/LICENSE_OPENJPEG", "pdfjs/package/wasm/LICENSE_PDFJS_OPENJPEG")),
+    ("PDFium JBIG2", "The PDFium authors", "Reads black and white scans", "BSD and Apache 2.0", licence("pdfjs/package/wasm/LICENSE_JBIG2", "pdfjs/package/wasm/LICENSE_PDFJS_JBIG2")),
+    ("qcms", "Mozilla and contributors", "Shows colours the way they were meant", "MIT", licence("pdfjs/package/wasm/LICENSE_QCMS", "pdfjs/package/wasm/LICENSE_PDFJS_QCMS")),
+    ("QuickJS", "Fabrice Bellard, Charlie Gordon and contributors", "Runs forms' own scripts, sealed off", "MIT", licence("pdfjs/package/wasm/LICENSE_QUICKJS", "pdfjs/package/wasm/LICENSE_PDFJS_QUICKJS")),
+    ("Adobe CMap files", "Adobe", "Reads Chinese, Japanese and Korean text", "BSD", licence("pdfjs/package/cmaps/LICENSE")),
+    ("Foxit fonts", "The PDFium authors", "Stand in for common PDF fonts", "BSD", licence("pdfjs/package/standard_fonts/LICENSE_FOXIT")),
+    ("Liberation fonts", "Red Hat and Google", "Stand in for common PDF fonts", "Open Font License", licence("pdfjs/package/standard_fonts/LICENSE_LIBERATION")),
+] + [(f.replace("-", " ").title(), "Its authors, through Fontsource", "The narrow font on stamps" if f == "oswald" else "Handwriting for typed signatures", "Open Font License",
+      licence(f"fonts/{f}/package/LICENSE")) for f in SIG_FONTS + ("oswald",)]
+credits_json = json.dumps([dict(zip(("name", "by", "does", "lic", "text"), c)) for c in credits_list], ensure_ascii=False).replace("<", "\\u003c")
+DRAFT_DAYS = re.search(r"\bDRAFT_DAYS = (\d+)", (HERE / "src" / "app.js").read_text()).group(1)
+privacy = (HERE / "src" / "privacy.html").read_text().replace("{{DRAFT_DAYS}}", DRAFT_DAYS)
 
 res_html = "\n".join(f'<script type="application/x-quickpdf" data-res="{k}">{pack(v)}</script>'
                      for k, v in resources.items())
-licences.append("===== fontkit/package (@pdf-lib/fontkit 1.1.1) =====\nMIT License. A fork by the pdf-lib project of fontkit by Devon Govett, "
-                "both published under the MIT License (see package.json in the npm package).")
-licences.append("===== qpdf/package (@neslinesli93/qpdf-wasm 0.3.1) =====\n" + (LIBS / "qpdf" / "package" / "LICENSE").read_text() +
-                "\nIt contains qpdf 12.2.0 (https://qpdf.sourceforge.io), copyright Jay Berkenbilt and contributors, under the "
-                "Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0), built with zlib (zlib License) and "
-                "libjpeg-turbo (IJG and BSD-style licences).")
-licences.append("===== tesseract/package (tesseract.js-core 7.0.0) =====\n" + (LIBS / "tesseract" / "package" / "LICENSE").read_text() +
-                "\nIt contains Tesseract OCR (https://github.com/tesseract-ocr/tesseract) and Leptonica, under the Apache License 2.0 "
-                "and the Leptonica licence (BSD-style). The English data (eng.traineddata, tessdata_best integer version) is from the "
-                "Tesseract project, under the Apache License 2.0.")
-lic_text = "\n\n".join(licences).replace("</", "<\\/")
-res_html += f'\n<script type="text/plain" id="third-party-licences">\npdFU bundles the following open-source components.\n\n{lic_text}\n</script>'
+res_html += f'\n<script type="application/json" id="credits-data">{credits_json}</script>'
 
 icon_b64 = base64.b64encode((HERE / "src" / "icon.png").read_bytes()).decode()
 logo_b64 = base64.b64encode((HERE / "src" / "icon-192.png").read_bytes()).decode()   # the start screen's logo: sharp on any screen
@@ -132,7 +149,7 @@ app_js = (HERE / "src" / "app.js").read_text()
 assert "</script" not in app_js
 template = (HERE / "src" / "template.html").read_text()
 template, n_theme = themes.build(template)          # light / dark themes from the one stylesheet
-template = (template.replace("{{RESOURCES}}", res_html).replace("{{APP_JS}}", app_js)
+template = (template.replace("{{PRIVACY}}", privacy).replace("{{RESOURCES}}", res_html).replace("{{APP_JS}}", app_js)
             .replace("{{ICON_B64}}", icon_b64).replace("{{LOGO_B64}}", logo_b64).replace("{{VERSION}}", VERSION)
             .replace("{{RELEASE}}", RELEASE).replace("{{BUILD}}", f" (build {BUILD})" if BUILD else ""))
 
@@ -154,5 +171,6 @@ pwa_head = ('<link rel="manifest" href="manifest.webmanifest">\n'
 shutil.copy(HERE / "src" / "web" / "manifest.webmanifest", site)
 for name in ("icon-192.png", "icon-512.png", "icon-maskable-512.png"):
     shutil.copy(HERE / "src" / name, site)
+(site / "privacy.html").write_text((HERE / "src" / "web" / "privacy-page.html").read_text().replace("{{PRIVACY}}", privacy), encoding="utf-8")
 (site / ".nojekyll").write_text("")
 print(f"wrote {site}/ (version {VERSION})")
