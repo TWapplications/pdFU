@@ -5,7 +5,7 @@ const fails = [], check = (ok, what, d = '') => { console.log((ok ? '  ok   ' : 
 (async () => {
   const b = await chromium.launch(), errs = [];
   const open = async (o = {}, f = SP + 'five.pdf') => { const c = await b.newContext({ viewport: { width: 1200, height: 860 }, locale: 'en-US', ...o }), p = await c.newPage(); p.on('pageerror', (e) => errs.push(e.message)); await p.goto(BASE); await p.waitForFunction(() => window.QuickPDF); if (f) { await p.setInputFiles('#file-input', f); await p.waitForSelector('.page canvas'); } return p; };
-  const p = await open(), lib = async () => { await p.click('#b-stamp'); await p.click('#stamp-menu [data-act=lib]'); }, card = (n) => p.locator('.lb-card').filter({ has: p.locator('b', { hasText: new RegExp('^' + n + '$') }) }), act = async (n, a) => { await card(n).hover(); await card(n).locator(`.bt [data-act=${a}]`).click(); };
+  const p = await open(), lib = async () => { await p.click('#b-stamp'); await p.click('#stamp-menu [data-act=new]'); await p.click('#sn-lib'); }, card = (n) => p.locator('.lb-card').filter({ has: p.locator('b', { hasText: new RegExp('^' + n + '$') }) }), act = async (n, a) => { await card(n).hover(); await card(n).locator(`.bt [data-act=${a}]`).click(); };
   const cur = () => p.evaluate(() => curStamp()), count = () => p.evaluate(() => QuickPDF.S.stamps.length), n0 = await count();
   // the window
   await lib(); const all = await p.evaluate(() => STAMP_LIB.reduce((a, [, l]) => a + l.length, 0));

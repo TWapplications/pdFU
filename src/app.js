@@ -1841,6 +1841,25 @@ function selectionSvg(it, z) {
   }
   return out;
 }
+// Most office printers can't reach the outer quarter inch of the sheet: while something is being moved, resized or placed
+// past that line, the line shows on the sides it crosses. Only a hint: it stops nothing, and is never saved or printed
+const PRINT_EDGE = 18, GUIDE = { pg: null, svg: '' }, NOT_PRINTED = new Set(['note', 'highlight', 'whiteout', 'redact']);      // (points; marks that belong to the page's own words don't count)
+function printGuide(pg, items) {
+  const was = GUIDE.pg; GUIDE.pg = null;
+  if (!pg || Math.min(pg.w, pg.h) < 360) return;       // (a label or a card isn't a sheet of office paper)
+  let l = 1e9, t = 1e9, r = -1e9, b = -1e9;
+  for (const it of items) {
+    if (NOT_PRINTED.has(it.kind) || it.hl || it.cover) continue;
+    const o = bbox(it), P = [[o.x, o.y], [o.x + o.w, o.y], [o.x, o.y + o.h], [o.x + o.w, o.y + o.h]].map(([x, y]) => (it.rot && ROT_KINDS.has(it.kind) ? rotPt(it, x, y) : [x, y]));
+    for (const [x, y] of P) { l = Math.min(l, x); r = Math.max(r, x); t = Math.min(t, y); b = Math.max(b, y); }
+  }
+  if (r < l) return;
+  const e = PRINT_EDGE, w = pg.w, h = pg.h, d = (l < e ? `M${e} 0V${h}` : '') + (r > w - e ? `M${w - e} 0V${h}` : '') + (t < e ? `M0 ${e}H${w}` : '') + (b > h - e ? `M0 ${h - e}H${w}` : '');
+  if (!d) return;
+  GUIDE.pg = pg; GUIDE.svg = `<path class="print-guide" d="${d}" fill="none" stroke="#f08c00" stroke-width="1.5" stroke-dasharray="6 4" vector-effect="non-scaling-stroke" pointer-events="none"/>`;
+  if (was !== pg) status('Past the dashed line, many printers cut things off (the outer ¼ inch).', 5000);
+}
+function guideOff() { const pg = GUIDE.pg; GUIDE.pg = null; if (pg) renderAnnots(pg.index); }
 function renderAnnots(pi) {
   const pg = S.pages[pi];
   if (!pg) return;
@@ -1856,7 +1875,7 @@ function renderAnnots(pi) {
   const ed = S.editor?.item;
   if (ed?.cover && ed.page === pi && !S.items.includes(ed)) ann = itemSvg(ed, S.zoom) + ann;   // a new edit: cover the original while typing
   pg.hl.innerHTML = wmSvg(S.wm, pi, S.pages.length, pg.w, pg.h) + hl;
-  pg.ann.innerHTML = hfSvg(S.hf, pi, S.pages.length, pg.w, pg.h) + ann + sel + (pg.ghost || '') + (pg.preview || '');
+  pg.ann.innerHTML = hfSvg(S.hf, pi, S.pages.length, pg.w, pg.h) + ann + sel + (pg.ghost || '') + (pg.preview || '') + (GUIDE.pg === pg ? GUIDE.svg : '');
   if (LOUPE.on && LOUPE.pg === pg) { LOUPE.dirty = true; drawLoupe(); }
   dotsSoon();
 }
@@ -2242,9 +2261,11 @@ viewer.addEventListener('pointermove', (e) => {
     if (d.clickEdit && !d.moved && Math.hypot(x - d.x, y - d.y) < 3 / S.zoom) return;     // still a click
     d.moved = true;
     for (const [it, o] of d.items) moveItem(it, o, x - d.x, y - d.y);
+    printGuide(pg, d.items.map((m) => m[0]));
     renderAnnots(pg.index);
   } else if (d.type === 'resize') {
     dragHandle(d.it, d.i, x, y, e.shiftKey, d.orig);
+    printGuide(pg, [d.it]);
     renderAnnots(d.it.page);
   } else if (d.type === 'sig') {
     d.cx = x; d.cy = y;
@@ -2257,6 +2278,7 @@ viewer.addEventListener('pointermove', (e) => {
 viewer.addEventListener('pointerup', (e) => {
   const d = S.drag;
   S.drag = null;
+  guideOff();
   document.body.classList.remove('panning');
   if (!d) return;
   if (d.type === 'draw' && d.it.kind === 'pen') {
@@ -2513,6 +2535,7 @@ function hover(e) {
   if (S.tool === 'signature' || STAMP_KINDS.has(S.tool)) updateGhost(pg, e);
 }
 function updateGhost(pg, e) {
+  if (GUIDE.pg !== pg) guideOff();
   if (lastGhostPage && lastGhostPage !== pg) { lastGhostPage.ghost = ''; renderAnnots(lastGhostPage.index); }
   lastGhostPage = pg;
   if (pg && STAMP_KINDS.has(S.tool)) {
@@ -2520,6 +2543,7 @@ function updateGhost(pg, e) {
     const tmp = { kind: S.tool, x: x - w / 2, y: y - s / 2, w, h: s, color: S.colors[S.tool], n: nextMarkerNumber() };
     if (S.tool === 'stamp') Object.assign(tmp, stampFromDesign(curStamp(), true, pg.index));
     pg.ghost = `<g opacity="0.45">${itemSvg(tmp, S.zoom)}</g>`;
+    printGuide(pg, [tmp]);
     renderAnnots(pg.index);
     return;
   }
@@ -2530,9 +2554,11 @@ function updateGhost(pg, e) {
   pg.ghost = sig.img
     ? `<image href="${imgHref(sig.imgKey)}" x="${x - w / 2}" y="${y - h * sigAt(sig)}" width="${w}" height="${h}" opacity="0.5" preserveAspectRatio="none"/>`
     : `<path d="${sigPath(sig.strokes, x - w / 2, y - h * sigAt(sig), w, h)}" fill="none" stroke="${S.colors.signature}" stroke-opacity="0.45" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>`;
+  printGuide(pg, [{ kind: 'signature', x: x - w / 2, y: y - h * sigAt(sig), w, h }]);
   renderAnnots(pg.index);
 }
 function clearGhost() {
+  guideOff();
   S.pages.forEach((pg) => { if (pg.ghost) { pg.ghost = ''; renderAnnots(pg.index); } });
   lastGhostPage = null;
 }
@@ -3534,7 +3560,7 @@ function renderStampMenu() {
     `<div class="st-item" draggable="true" data-drag="${esc(d.id)}"><span class="grip" title="Drag to reorder">⋮⋮</span>` +
     `<button data-id="${esc(d.id)}" class="pick${d === cur ? ' on' : ''}" title="${esc(designName(d))}">${stampPreviewSvg(d, 160, d.sigLine || ['round', 'seal', 'oval', 'octagon'].includes(d.shape) || d.rows?.length > 1 ? 46 : d.pic ? 34 : 22)}</button>` +
     `<button class="edit" data-edit="${esc(d.id)}" title="Change this stamp">✎</button></div>`).join('') +
-    '<button data-act="new" class="wide"><span class="name">+ New stamp…</span></button><button data-act="lib" class="wide"><span class="name">Ready-made stamps…</span></button><button data-act="shared" class="wide" title="A stamp somebody shared with you as a file"><span class="name">Add a shared stamp…</span></button>' +
+    '<button data-act="new" class="wide"><span class="name">+ New stamp…</span></button>' +
     `<div class="sep"></div><div class="st-size-cap">Size of ${esc(cur.pic ? 'the picture' : cur.main || 'this stamp')}${cur.date || cur.time || cur.sigLine || cur.extra || cur.rows?.length > 1 ? ' (with extras)' : ''}: ${sizeText(h)} tall</div><div class="st-size-row">` +
     STAMP_SIZES.map(([n, s1]) => { const v = stampHFor(item, s1); return `<button data-h="${v.toFixed(1)}" class="${Math.abs(v - h) < 0.6 ? 'on' : ''}" title="${n}">${n === 'Extra large' ? 'XL' : n[0]}</button>`; }).join('') +
     (STAMP_SIZES.some(([, s1]) => Math.abs(stampHFor(item, s1) - h) < 0.6) ? '' : '<span class="custom-size on" title="Set with the Size slider in ✎">Custom</span>') + '</div>' +
@@ -3554,8 +3580,6 @@ $('#stamp-menu').onclick = (e) => {
   }
   closeStampMenu();
   if (b.dataset.act === 'new') { openStampCreator(null); return; }
-  if (b.dataset.act === 'lib') { openStampLib(); return; }
-  if (b.dataset.act === 'shared') { $('#stamp-file').click(); return; }
   if (b.dataset.edit) { openStampCreator(S.stamps.find((d) => d.id === b.dataset.edit)); return; }
   setCurStamp(b.dataset.id);
   if (S.pdf) { setTool('stamp'); viewer.focus(); } else status('Open a PDF first.', 3000);
@@ -3771,7 +3795,7 @@ function openStampCreator(d, fresh = false) {       // fresh: d is a ready-made 
   snPic = c.pic ? { key: c.pic, img: c.img, a: c.picA || 1 } : null; snBmp = null; snOn = 0; snSaved = null;
   snSizeSet = !!c.h;
   snSize = c.h ? c.h * STAMP_H1 / stampLayout(stampFromDesign(d, false)).hu : stampDefaultH();
-  $('#sn-title').textContent = d && !fresh ? 'Change stamp' : 'New stamp'; $('#sn-lib').hidden = d && !fresh; $('#sn-lib span').textContent = fresh ? 'Back to ready-made stamps' : 'Ready-made stamps';
+  $('#sn-title').textContent = d && !fresh ? 'Change stamp' : 'New stamp'; $('#sn-lib').hidden = d && !fresh; $('#sn-shared').hidden = !!d; $('#sn-lib span').textContent = fresh ? 'Back to ready-made stamps' : 'Ready-made stamps';
   $('#sn-sig').innerHTML = '<option value="">Nothing (sign on paper)</option>' +
     S.sigs.items.map((g) => `<option value="${esc(g.id)}">My signature: ${esc(g.name)}${g.id === S.sigs.fav ? ' ★' : ''}</option>`).join('');
   $('#sn-sig').value = c.withSig ? (sigById(c.sigId) || sigById(S.sigs.fav) || S.sigs.items[0] || {}).id || '' : '';
@@ -4172,11 +4196,12 @@ $('#sn-share').onclick = async () => {
   delete d.pic; if (d.logo) delete d.logo.key;
   const name = ((d.main || designName(creating)).replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').trim().slice(0, 40) || 'Stamp') + STAMP_EXT;
   const got = await saveBlob(new Blob([JSON.stringify({ pdfuStamp: 1, stamp: d })], { type: 'application/octet-stream' }), name, 'pdFU stamp', 'application/octet-stream', STAMP_EXT);
-  if (got) $('#sn-share-note').textContent = 'Saved. Whoever gets it drops it on pdFU, or uses Stamp ▾ → Add a shared stamp';
+  if (got) $('#sn-share-note').textContent = 'Saved. Whoever gets it drops it on pdFU, or uses Stamp ▾ → New stamp → Import stamp file';
 };
 async function addSharedStamp(file) {
   let d = null; try { const o = file.size < 8e6 && JSON.parse(await file.text()); if (o?.pdfuStamp) d = cleanStamp(o.stamp); } catch (e) { /* not one */ }
   if (!d) { alert('This is not a pdFU stamp, or it is damaged.'); return; }
+  if ($('#dlg-stampnew').open) $('#dlg-stampnew').close();
   if (addStamp(d)) status(`Stamp "${designName(d)}" is added to your stamps.${S.pdf ? ' Click where it goes.' : ''}`, 6000);
 }
 function addStamp(d) {
@@ -4191,6 +4216,7 @@ $('#sn-rot-num').addEventListener('change', (e) => { e.target.value = $('#sn-rot
 $('#sn-rot-0').onclick = () => { delete creating.rot; $('#sn-rot-num').value = 0; snShow(); };
 for (const id of ['#sn-colors', '#sn-colors2']) $(id).onclick = (e) => { const b = e.target.closest('[data-c]'); if (b) { creating.color = b.dataset.c; snShow(); } };
 $('#sn-lib').onclick = () => { snPop(null); openStampLib(); };
+$('#sn-shared').onclick = () => { snPop(null); $('#stamp-file').click(); };
 $('#sn-cancel').onclick = $('#sn-close').onclick = () => $('#dlg-stampnew').close();
 $('#dlg-stampnew').addEventListener('close', () => snPop(null));
 $('#sn-del').onclick = async () => {
