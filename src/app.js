@@ -3169,6 +3169,7 @@ function openSelMenu(sel) {
   const h = SEL_MENU.offsetHeight, w = SEL_MENU.offsetWidth;
   SEL_MENU.style.left = Math.max(6, Math.min(r.left, innerWidth - w - 6)) + 'px';
   SEL_MENU.style.top = (r.bottom + 4 + h > innerHeight - 6 ? Math.max(6, r.top - 4 - h) : r.bottom + 4) + 'px';
+  const at = besideStyle(sel, w, h); if (at) { SEL_MENU.style.left = at.left + 'px'; SEL_MENU.style.top = at.top + 'px'; }
   selOpen = { sel, items, kb: Math.max(0, items.indexOf(sel.value)) };
   SEL_MENU.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
 }
@@ -3236,6 +3237,7 @@ function radiusPreview() {
   const at = inp.getBoundingClientRect();
   pop.style.left = clamp(at.left + at.width / 2 - 84, 6, innerWidth - 174) + 'px'; pop.style.top = at.bottom + 9 + 'px';
   if (at.bottom + 15 + pop.offsetHeight > innerHeight) pop.style.top = at.top - 9 - pop.offsetHeight + 'px';     // the bar was moved low down
+  const by = besideStyle(inp, pop.offsetWidth, pop.offsetHeight); if (by) { pop.style.left = by.left + 'px'; pop.style.top = by.top + 'px'; }
   pop.classList.add('on');
   clearTimeout(radTimer); radTimer = setTimeout(hideRadius, 2000);
 }
@@ -3333,32 +3335,44 @@ function markSwatch(c) {             // ring around the colour the current tool 
   const chip = $('#sw-cur i'); if (chip) chip.style.background = c || $('#cur-color').value;   // the colour button of a narrow window
 }
 // The bars that float over the page (the style bar, the search box) have dots at their left end that move them out of the
-// way, wherever you like over the page; a double-click puts them back. Remembered on this computer
-function floatBar(bar, grip, KEY, from, fit) {    // from(): where along the window it is measured from, so it keeps its place as the window changes
+// way, wherever you like over the page; a double-click puts them back. Remembered on this computer. The style bar (sides)
+// stands up when it is pulled all the way to the left or right of the page, and lies down when it is pulled away again
+function floatBar(bar, grip, KEY, from, fit, sides = false) {    // from(): where along the window it is measured from, so it keeps its place as the window changes
   const F = { at: loadJson(KEY, null) }; let d = null;
-  if (!Number.isFinite(F.at?.x) || !Number.isFinite(F.at?.y)) F.at = null;
+  if (!Number.isFinite(F.at?.y) || !(Number.isFinite(F.at.x) || (sides && /^[lr]$/.test(F.at.side)))) F.at = null;
   const top = (y) => clamp(y, 4, Math.max(4, viewer.clientHeight - bar.offsetHeight - 4)), left = (x) => clamp(x, 4, Math.max(4, viewer.clientWidth - bar.offsetWidth - 4));
   F.put = () => { bar.style.left = Math.round(left(from() + F.at.x)) + 'px'; bar.style.top = Math.round(top(F.at.y)) + 'px'; };       // never off the edge, however small the window gets
   grip.addEventListener('pointerdown', (e) => {
     e.preventDefault();                            // (keeps typing in the text box)
     if (e.button) return;
-    d = { x: e.clientX, y: e.clientY, l: bar.offsetLeft, t: bar.offsetTop, moved: false };
+    d = { x: e.clientX, y: e.clientY, l: bar.offsetLeft, t: bar.offsetTop, moved: false, side: F.at?.side || '', free: !!F.at?.side, up: bar.classList.contains('side') };
     grip.setPointerCapture(e.pointerId);
   });
   grip.addEventListener('pointermove', (e) => {
     if (!d || (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 4)) return;
     d.moved = true; bar.classList.add('barmove'); closeSwatches(); $('#find-cols').classList.remove('open');
+    if (sides) {
+      const v = viewer.getBoundingClientRect(), x = e.clientX - v.left, w = viewer.clientWidth, was = d.side;
+      if (!was && !d.w) d.w = bar.offsetWidth;                                 // how long it is lying down
+      if (was) d.side = was === 'l' ? (x > 70 ? '' : 'l') : (d.free ? x < w - 90 : d.l + e.clientX - d.x + d.w <= w) ? '' : 'r';
+      else d.side = x < 16 ? 'l' : (d.free ? x > w - 40 : d.l + e.clientX - d.x + d.w > w + 20) ? 'r' : '';
+      if (d.side) { F.at = { side: d.side, y: Math.round(e.clientY - v.top - 14) }; fit(true); return; }
+      if (was) {                                                               // away from the side: it lies down, its dots under the mouse
+        F.at = null; fit(true); d.w = bar.offsetWidth;
+        if (d.up) Object.assign(d, { x: e.clientX, y: e.clientY, l: x - 14, t: e.clientY - v.top - bar.offsetHeight / 2, up: false });
+      }
+    }
     bar.style.right = 'auto'; bar.style.left = left(d.l + e.clientX - d.x) + 'px'; bar.style.top = top(d.t + e.clientY - d.y) + 'px';
   });
   const drop = () => {
-    if (d?.moved) { F.at = { x: bar.offsetLeft - from(), y: bar.offsetTop }; saveJson(KEY, F.at); }
+    if (d?.moved) { F.at = d.side ? { side: d.side, y: bar.offsetTop } : { x: bar.offsetLeft - from(), y: bar.offsetTop }; saveJson(KEY, F.at); }
     d = null; bar.classList.remove('barmove'); fit();
   };
   grip.addEventListener('pointerup', drop); grip.addEventListener('pointercancel', drop);
   grip.addEventListener('dblclick', () => { F.at = null; localStorage.removeItem(KEY); fit(); });
   return F;
 }
-const STYBAR = floatBar($('#g-style'), $('#sty-grip'), 'quickpdf.styleBar.v1', () => (viewer.clientWidth - $('#g-style').offsetWidth) / 2, () => fitStyle());
+const STYBAR = floatBar($('#g-style'), $('#sty-grip'), 'quickpdf.styleBar.v1', () => (viewer.clientWidth - $('#g-style').offsetWidth) / 2, (dragging) => fitStyle(dragging), true);
 const FINDBAR = floatBar($('#find'), $('#find-grip'), 'quickpdf.findBar.v1', () => viewer.clientWidth - $('#find').offsetWidth, () => fitStyle());
 function fitFind() {
   const b = $('#find');
@@ -3368,17 +3382,21 @@ function fitFind() {
 }
 // The style bar floats over the top of the page, centred over it and clear of the search box and the
 // magnifier's pill. Too narrow for one line: its swatches fold into one colour button
-function fitStyle() {
+function fitStyle(dragging = false) {
   const g = $('#g-style'), shown = () => g.offsetWidth > 0;
-  fitFind();
-  g.classList.remove('swfold'); closeSwatches();
+  if (!dragging) fitFind();
+  g.classList.remove('swfold', 'side'); closeSwatches();
   const put = STYBAR.at;                         // where it was dragged to: from the middle, and from the top
-  styleRoom(shown() && (!put || put.y < STYLE_ROOM));
+  if (!dragging) styleRoom(shown() && (!put || (!put.side && put.y < STYLE_ROOM)));
   if (!shown()) return;
+  if (put?.side && sideStyle(g, put)) return;
   const room = viewer.clientWidth - 16;
   g.style.setProperty('--room', room + 'px');
   if (g.scrollWidth > g.clientWidth + 1) g.classList.add('swfold');
   const v = viewer.getBoundingClientRect(), w = g.offsetWidth;
+  if (put?.side) {                               // too low a window to stand up: it lies down at that side for now
+    g.style.left = put.side === 'l' ? '4px' : Math.max(4, viewer.clientWidth - w - 4) + 'px'; g.style.top = clamp(put.y, 4, Math.max(4, viewer.clientHeight - g.offsetHeight - 4)) + 'px'; return;
+  }
   if (put) { STYBAR.put(); return; }
   let right = 8 + room, top = 8;
   for (const o of [$('#find'), $('#loupebar')]) {
@@ -3389,6 +3407,25 @@ function fitStyle() {
   }
   g.style.left = Math.round(clamp((viewer.clientWidth - w) / 2, 8, Math.max(8, right - w))) + 'px';
   g.style.top = Math.round(top) + 'px';
+}
+// Standing at the left or right of the page. Its colours fold into one button when the window is low; false: still no room
+function sideStyle(g, at) {
+  const H = viewer.clientHeight - 8, v = viewer.getBoundingClientRect();
+  g.classList.add('side');
+  if (g.offsetHeight > H) g.classList.add('swfold');
+  if (g.offsetHeight > H) { g.classList.remove('side', 'swfold'); return false; }
+  let min = 4;                                    // clear of the search box and the magnifier's pill
+  if (at.side === 'r') for (const o of [$('#find'), $('#loupebar')]) { const r = o.getBoundingClientRect(); if (r.width && r.right - v.left > viewer.clientWidth - g.offsetWidth - 12 && r.top - v.top < at.y + g.offsetHeight) min = Math.max(min, r.bottom - v.top + 6); }
+  const most = viewer.clientHeight - g.offsetHeight - 4;
+  g.style.left = (at.side === 'l' ? 8 : viewer.clientWidth - g.offsetWidth - 8) + 'px';
+  g.style.top = Math.round(clamp(at.y, Math.min(min, most), most)) + 'px';
+  return true;
+}
+// Where a pop-up of the standing bar goes: beside it, towards the page. null while the bar lies down
+function besideStyle(el, w, h) {
+  const g = $('#g-style'); if (!g.classList.contains('side') || !g.contains(el)) return null;
+  const b = g.getBoundingClientRect(), r = el.getBoundingClientRect();
+  return { left: b.left > innerWidth / 2 ? b.left - w - 8 : b.right + 8, top: clamp(r.top, 6, Math.max(6, innerHeight - h - 6)) };
 }
 // While it shows, the pages can be scrolled down that much further, so it never keeps the top of page 1 covered.
 // The page itself stays where it is when the bar comes and goes
@@ -3414,6 +3451,7 @@ $('#sw-cur').onclick = () => {
   const r = $('#sw-cur').getBoundingClientRect();
   w.style.left = Math.max(6, Math.min(r.left, innerWidth - 170)) + 'px'; w.classList.add('open');
   w.style.top = (r.bottom + 6 + w.offsetHeight > innerHeight - 6 ? r.top - 6 - w.offsetHeight : r.bottom + 6) + 'px';
+  const at = besideStyle($('#sw-cur'), w.offsetWidth, w.offsetHeight); if (at) { w.style.left = at.left + 'px'; w.style.top = at.top + 'px'; }
 };
 document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#sw-wrap, #sw-cur')) closeSwatches(); }, true);
 function applyStyleToSelection() {
@@ -12831,6 +12869,8 @@ function showTip(el) {
   ttip.style.left = left + 'px';
   ttip.style.top = (below ? r.bottom + 9 : r.top - 9 - h) + 'px';
   ttip.style.setProperty('--ax', clamp(r.left + r.width / 2 - left, 14, w - 14) + 'px');
+  const at = besideStyle(el, w, h); ttip.classList.toggle('beside', !!at);
+  if (at) { ttip.style.left = at.left + 'px'; ttip.style.top = at.top + 'px'; }      // the standing style bar: next to it, not over its other buttons
 }
 document.addEventListener('pointerover', (e) => {
   const el = e.target.closest?.('[title]:not(dialog):not(input[type=text]):not(textarea):not(.page)');

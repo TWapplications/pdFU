@@ -60,12 +60,12 @@ let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' :
       const drag = async (dx, dy) => { const g = await p.locator('#sty-grip').boundingBox(); await p.mouse.move(g.x + 9, g.y + 10); await p.mouse.down(); await p.mouse.move(g.x + 9 + dx, g.y + 10 + dy, { steps: 5 }); await p.mouse.up(); await p.waitForTimeout(150); };
       const box = await p.locator('.page').first().boundingBox(), vt = await p.evaluate(() => document.querySelector('#viewer').getBoundingClientRect().top);
       await p.evaluate(() => QuickPDF.setTool('text')); await p.waitForTimeout(150); await p.mouse.click(box.x + 120, vt + 330); await p.keyboard.type('Hello');
-      await p.hover('#sty-grip'); await p.waitForTimeout(250); check(await p.evaluate(() => { const d = document.querySelector('#ttip.on .d'); return d?.innerText === 'Drag to move\nDouble-click to reset position' && d.getBoundingClientRect().height < 45 && document.querySelector('#ttip b')?.textContent === 'Move this bar' && !!document.querySelector('#ttip b svg'); }), `${w}: its hover card: icon and title, then a line each`);
+      await p.hover('#sty-grip'); await p.waitForTimeout(250); check(await p.evaluate(() => { const d = document.querySelector('#ttip.on .d'); return d?.innerText === 'Drag to move\nDrag to the left or right side to stand it up\nDouble-click to reset position' && d.getBoundingClientRect().height < 64 && document.querySelector('#ttip b')?.textContent === 'Move this bar' && !!document.querySelector('#ttip b svg'); }), `${w}: its hover card: icon and title, then a line each`);
       const a = await at(); await drag(-60, 200); const b1 = await at();
       check(Math.abs(b1.t - a.t - 200) < 3 && b1.l < a.l && b1.page === a.page, `${w}: its dots move it, the page stays`, JSON.stringify([a, b1]));
       await p.keyboard.type(' you'); check(await p.evaluate(() => QuickPDF.S.editor && /Hello you/.test(QuickPDF.S.editor.ta.value ?? QuickPDF.S.editor.ta.textContent)), `${w}: and typing carries on`); await p.keyboard.press('Escape');
       await p.evaluate(() => QuickPDF.setTool('hand')); await p.evaluate(() => QuickPDF.setTool('rect')); await p.waitForTimeout(150); const c1 = await at(); check(c1.t === b1.t && c1.page === a.page, `${w}: it stays there with another tool`, JSON.stringify([b1, c1]));
-      await drag(3000, 3000); check((await at()).in, `${w}: never off the edge`);
+      await drag(0, 3000); check((await at()).in, `${w}: never off the edge`);
       if (await p.isVisible('#sw-cur')) { await p.click('#sw-cur'); check(await p.evaluate(() => document.querySelector('#sw-wrap').getBoundingClientRect().bottom <= innerHeight), `${w}: its colours open upwards there`); await p.click('#sw-cur'); }
       const far = await at();
       for (const [W, H] of [[w - 60, 480], [420, 320], [w, 280], [420, 700]]) {      // from the corner to a tiny window

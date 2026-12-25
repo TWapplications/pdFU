@@ -105,7 +105,7 @@ body.nofile #tools .btn.on .ico { color: inherit; }
 #g-style.off, body.nofile #g-style, body.organizing #g-style, body.form-mode #g-style { display: none; }
 .bargrip { flex: none; display: grid; place-items: center; align-self: stretch; width: 20px; margin: -4px 1px -4px -8px; border-radius: 7px; color: var(--tdim); opacity: .75; cursor: grab; touch-action: none; }
 .bargrip:hover, .barmove .bargrip { opacity: 1; background: var(--thov); } .barmove, .barmove * { cursor: grabbing !important; }
-#g-style.swfold { flex-wrap: wrap; row-gap: 6px; }
+#g-style.swfold { flex-wrap: wrap; row-gap: 6px; } #g-style.swfold .sty { max-width: calc(100% - 6px); } #g-style.swfold #i-dash { min-width: 0; }
 #g-style .label { color: var(--ttx); opacity: .85; margin: 0 2px 0 6px; } #g-style .label.two { font-size: 10.5px; line-height: 10.5px; text-align: right; }
 #g-style select, #g-style .num, #g-style .fmt, #g-style #mark-minus { height: 22px; box-sizing: border-box; padding-top: 0; padding-bottom: 0; }          
 .sty { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; }
@@ -1320,6 +1320,18 @@ html.light #sel-menu .sm-head:not(:first-child) { border-top-color: #e3e6ea; }
 html.light .bm-row.cur:not(.sel), html.light .bm-row.drop-inside:not(.sel) { background: #dbe7fc; }
 html.light #form-panel .fp-tabs .fp-chk:has(input:checked) { background: #e6eefc; } html.light #form-panel .fp-chip.bad { background: #fde8e8; color: #b42318; }
 html.light #viewer, html.light #thumbs, html.light #bm-tree, html.light #notes-list, html.light #form-panel, html.light #org-scroll { color-scheme: light; }
+/* standing at the left or right side of the page: one narrow column (sideStyle) */
+#g-style.side { flex-direction: column; flex-wrap: nowrap; width: 50px; padding: 5px 0 9px; gap: 7px; animation: none; }
+#g-style.side .bargrip { width: 34px; height: 18px; margin: 0; align-self: center; } #g-style.side .bargrip svg { transform: rotate(90deg); }
+#g-style.side:not(.swfold) #swatches { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 4px 0 3px; } #g-style.side:not(.swfold) #cur-color { width: 30px; margin: 0; }
+#g-style.side .sty { flex-direction: column; margin: 0; gap: 4px; padding-top: 8px; border-top: 1px solid var(--tln); width: 34px; }
+#g-style.side .sty > * { width: 34px; box-sizing: border-box; } #g-style.side .num { padding: 0; text-align: center; appearance: textfield; } #g-style.side .num::-webkit-inner-spin-button { display: none; }
+#g-style.side .label, #g-style.side .label.two { width: 48px; margin: 0; font-size: 10px; line-height: 12px; text-align: center; }
+#g-style.side #sty-line .label { font-size: 0; } #g-style.side #sty-line .label::after { content: 'Line'; font-size: 10px; }
+#g-style.side #i-font, #g-style.side #i-dash { appearance: none; color: transparent; padding: 0; background-repeat: no-repeat; background-position: center; }
+html:not(.light) #g-style.side #i-font { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='20'%3E%3Ctext x='3' y='15' font-family='Georgia,serif' font-size='13.5' fill='%23e6e9ee'%3EAa%3C/text%3E%3Cpath d='M23 9l3 3.500 3-3.500z' fill='%23e6e9ee'/%3E%3C/svg%3E"); } html.light #g-style.side #i-font { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='20'%3E%3Ctext x='3' y='15' font-family='Georgia,serif' font-size='13.5' fill='%231b1e23'%3EAa%3C/text%3E%3Cpath d='M23 9l3 3.500 3-3.500z' fill='%231b1e23'/%3E%3C/svg%3E"); }
+html:not(.light) #g-style.side #i-dash { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='20'%3E%3Cpath d='M4 7h15' stroke='%23e6e9ee' stroke-width='2'/%3E%3Cpath d='M4 13h15' stroke='%23e6e9ee' stroke-width='2' stroke-dasharray='4 2.500'/%3E%3Cpath d='M23 9l3 3.500 3-3.500z' fill='%23e6e9ee'/%3E%3C/svg%3E"); } html.light #g-style.side #i-dash { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='20'%3E%3Cpath d='M4 7h15' stroke='%231b1e23' stroke-width='2'/%3E%3Cpath d='M4 13h15' stroke='%231b1e23' stroke-width='2' stroke-dasharray='4 2.500'/%3E%3Cpath d='M23 9l3 3.500 3-3.500z' fill='%231b1e23'/%3E%3C/svg%3E"); }
+#ttip.beside::before { display: none; }
 </style>
 </head>
 <body class="tool-select">
@@ -1377,7 +1389,7 @@ html.light #viewer, html.light #thumbs, html.light #bm-tree, html.light #notes-l
 </div>
 <div id="main">
   <div id="g-style" class="grp">
-    <span id="sty-grip" class="bargrip" title="Drag to move&#10;Double-click to reset position"><svg viewBox="0 0 10 16" width="10" height="16" fill="currentColor" aria-hidden="true"><circle cx="2.5" cy="3" r="1.25"/><circle cx="2.5" cy="8" r="1.25"/><circle cx="2.5" cy="13" r="1.25"/><circle cx="7.5" cy="3" r="1.25"/><circle cx="7.5" cy="8" r="1.25"/><circle cx="7.5" cy="13" r="1.25"/></svg></span>
+    <span id="sty-grip" class="bargrip" title="Drag to move&#10;Drag to the left or right side to stand it up&#10;Double-click to reset position"><svg viewBox="0 0 10 16" width="10" height="16" fill="currentColor" aria-hidden="true"><circle cx="2.5" cy="3" r="1.25"/><circle cx="2.5" cy="8" r="1.25"/><circle cx="2.5" cy="13" r="1.25"/><circle cx="7.5" cy="3" r="1.25"/><circle cx="7.5" cy="8" r="1.25"/><circle cx="7.5" cy="13" r="1.25"/></svg></span>
     <button type="button" id="sw-cur" title="Colour: click for the standard colours and any other"><i></i><span class="caret">▾</span></button>
     <span id="sw-wrap"><span id="swatches"></span>
     <span id="sw-any">Any colour</span><input type="color" id="cur-color" title="Custom colour for the current tool"></span>
