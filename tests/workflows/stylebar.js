@@ -46,6 +46,9 @@ let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' :
       await p.evaluate(() => QuickPDF.setTool('rect')); await p.mouse.move(box.x + 60, box.y + 60); await p.mouse.down(); await p.mouse.move(box.x + 200, box.y + 140, { steps: 4 }); await p.mouse.up();
       await p.evaluate(() => QuickPDF.setTool('select')); await p.waitForTimeout(150);
       const off = await look(); await p.mouse.click(box.x + 60, box.y + 100); await p.waitForTimeout(200); const picked = await look();
+      const own = () => p.evaluate(() => { const c = document.querySelector('#cur-color'), it = QuickPDF.S.items.at(-1); return [getComputedStyle(c).visibility, c.value === it.color.toLowerCase(), it.color, document.querySelector('#swatches .swatch.on')?.dataset.c || '']; });
+      const o1 = await own(); await p.evaluate(() => { const c = document.querySelector('#cur-color'); c.value = '#12ab9f'; c.dispatchEvent(new Event('input', { bubbles: true })); c.dispatchEvent(new Event('change', { bubbles: true })); }); await p.waitForTimeout(100); const o2 = await own();
+      check(o1[0] === 'visible' && o1[1] && o2[0] === 'visible' && o2[1] && o2[2] === '#12ab9f' && !o2[3], `${w}: any colour works for it too, starting from its own`, JSON.stringify([o1, o2]));
       if (await p.isVisible('#sw-cur')) await p.click('#sw-cur'); await p.click('#swatches .swatch:nth-child(4)'); await p.waitForTimeout(150);
       const col = await p.evaluate(() => QuickPDF.S.items.at(-1).color);
       const still = await look(); await p.keyboard.press('Escape'); await p.mouse.click(box.x + 330, box.y + 330); await p.waitForTimeout(200); const gone = await look();

@@ -3054,6 +3054,12 @@ function updateStyleBar() {
   const ln = targets.find((i) => LINE_STYLE_KINDS.has(i.kind));
   $('#i-width').value = ln ? ln.width : t === 'hlpen' ? S.hlWidth : S.width;
   $('#i-dash').value = ln ? ln.dash || '' : S.dash || '';
+  if (!S.colors[HIDE_SEL[t] || t] && !S.editor) {      // Select: the colours show what the picked item has, any colour included
+    const own = targets.find((i) => i.color && !i.pic);
+    $('#cur-color').style.visibility = own || t === 'edittext' ? 'visible' : 'hidden';
+    if (own) $('#cur-color').value = own.color;
+    markSwatch(own?.color);
+  }
   const on = textOn || lineOn || cornerOn || MARK_KINDS.has(t) || !!S.colors[HIDE_SEL[t] || t] || targets.some((i) => i.color && !i.pic);
   $('#g-style').classList.toggle('off', !on);          // nothing to colour: it goes away
   fitStyle();
