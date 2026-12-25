@@ -6138,16 +6138,14 @@ async function openSettings() {
 }
 $('#b-settings').onclick = openSettings;
 $('#set-close').onclick = () => $('#dlg-settings').close();
-// Settings: a page per section; the last one you looked at opens next time
-const SET_PANE_KEY = 'quickpdf.settingsPane.v1';
+// Settings: a page per section; it stays on the one you looked at until the app is closed, then starts at the top again (as Help does)
 function showSetPane(k) {
   if (!document.querySelector(`#dlg-settings .set-pane[data-pane="${k}"]`)) k = 'general';
   for (const el of document.querySelectorAll('#dlg-settings [data-pane]')) el.classList.toggle('on', el.dataset.pane === k);
   $('#dlg-settings .set-main').scrollTop = 0;
-  try { localStorage.setItem(SET_PANE_KEY, k); } catch (e) { /* ignore */ }
 }
 $('#dlg-settings .set-nav').addEventListener('click', (e) => { const t = e.target.closest('.set-tab'); if (t) showSetPane(t.dataset.pane); });
-showSetPane(localStorage.getItem(SET_PANE_KEY) || 'general');
+showSetPane('general'); localStorage.removeItem('quickpdf.settingsPane.v1');      // (older versions kept it)
 // the X at the top of a long dialog does what its Close button at the bottom does
 for (const x of document.querySelectorAll('.dlg-x[data-same]')) x.onclick = () => document.getElementById(x.dataset.same)?.click();
 $('#set-author').addEventListener('input', (e) => { saveJson(AUTHOR_KEY, e.target.value.trim()); saveJson(AUTHOR_ASKED_KEY, true); });

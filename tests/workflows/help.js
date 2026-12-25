@@ -51,6 +51,10 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
   // Settings has one too
   await p.evaluate(() => { document.querySelectorAll('dialog[open]').forEach((d) => d.close()); openSettings(); }); await p.waitForTimeout(100);
   check(await p.evaluate(() => { const n = document.querySelector('#dlg-settings .set-nav'), r = document.querySelector('#st-art').getBoundingClientRect(), tabs = [...n.querySelectorAll('.set-tab')], ab = tabs.at(-1).getBoundingClientRect(); return n.scrollHeight <= n.clientHeight && Math.abs(r.bottom - n.getBoundingClientRect().bottom) < 4 && r.top >= tabs.at(-2).getBoundingClientRect().bottom && tabs.at(-1).contains(document.elementFromPoint(ab.left + ab.width / 2, ab.top + ab.height / 2)); }), 'the collage in Settings');
+  // after a restart both open on their first page; before that they stay where they were
+  { const on = () => p.evaluate(() => ['help', 'dlg-settings'].map((d) => { const t = [...document.querySelectorAll(`#${d} .set-tab`)]; return t.findIndex((x) => x.classList.contains('on')); }).join());
+    await p.evaluate(() => { document.querySelectorAll('dialog[open]').forEach((x) => x.close()); for (const d of ['help', 'dlg-settings']) document.querySelectorAll(`#${d} .set-tab`)[2].click(); });
+    const a = await on(); await p.reload(); await p.waitForFunction(() => window.QuickPDF); const z = await on(); check(a === '2,2' && z === '0,0', 'after a restart, Help and Settings start on their first page', a + ' ' + z); }
   check(!errs.length, 'no page errors', errs.join(' | '));
   await b.close();
   console.log(fails.length ? 'FAILED: ' + fails.join('; ') : 'ALL PASSED');
