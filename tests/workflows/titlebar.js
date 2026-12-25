@@ -69,7 +69,7 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
     await ctx.addInitScript((t) => {
       localStorage.setItem('quickpdf-theme', t);
       const mm = window.matchMedia.bind(window); window.matchMedia = (q) => (/display-mode: standalone/.test(q) && !window.name ? { matches: true, addEventListener() {} } : mm(q));
-      const w = { visible: false, addEventListener(n, f) { window.barMoved = f; }, getTitlebarAreaRect: () => new DOMRect(0, 0, innerWidth - 140, 33) };
+      const w = { visible: false, addEventListener(n, f) { const g = window.barMoved; window.barMoved = () => { g?.(); f(); }; }, getTitlebarAreaRect: () => new DOMRect(0, 0, innerWidth - 140, 33) };
       Object.defineProperty(navigator, 'windowControlsOverlay', { value: w });
     }, theme);
     const p = await ctx.newPage(); p.on('pageerror', (e) => errs.push(e.message)); await require('./qpmsg')(p);
@@ -82,6 +82,16 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
     await p.reload(); await p.waitForFunction(() => window.QuickPDF); await p.waitForTimeout(3300); check(!(await on()), 'and it never comes back');
     await ctx.close();
   }
+  // installed while the page is open: Chrome moves it into the app's window without loading it again
+  { const ctx = await b.newContext(); await ctx.addInitScript(() => {
+      const mm = window.matchMedia.bind(window); window.moved = []; window.app = sessionStorage.app === '1'; window.matchMedia = (q) => (/^\(display-mode: standalone\)$/.test(q) ? { get matches() { return window.app; }, addEventListener(n, f) { window.moved.push(f); } } : mm(q));
+      Object.defineProperty(navigator, 'windowControlsOverlay', { value: { visible: false, addEventListener() {}, getTitlebarAreaRect: () => new DOMRect() } });
+      if (!sessionStorage.app) localStorage.setItem('quickpdf.titleBarTip.v1', 'true'); });       // (seen in an earlier installation)
+    const p = await ctx.newPage(), on = () => p.evaluate(() => getComputedStyle(document.querySelector('#tb-tip')).visibility === 'visible'); p.on('pageerror', (e) => errs.push(e.message));
+    await p.goto(BASE + '/'); await p.waitForFunction(() => window.QuickPDF); await p.waitForTimeout(3000); const a = await on();
+    await p.evaluate(() => { sessionStorage.app = '1'; window.dispatchEvent(new Event('appinstalled')); window.app = true; window.moved.forEach((f) => f()); }); await p.waitForTimeout(3000); check(!a && await on(), 'just installed: the tip shows without a restart');
+    const more = []; for (let i = 0; i < 3; i++) { await p.reload(); await p.waitForFunction(() => window.QuickPDF); await p.waitForTimeout(3000); more.push(await on()); } check(more.join() === 'true,true,false', 'not answered: again at the next starts, three times in all', more.join());
+    await ctx.close(); }
   { const ctx = await b.newContext(), p = await ctx.newPage(); await p.goto(BASE + '/'); await p.waitForFunction(() => window.QuickPDF); await p.waitForTimeout(3300);
     check(await p.evaluate(() => getComputedStyle(document.querySelector('#tb-tip')).visibility) === 'hidden', 'no tip in a browser tab'); await ctx.close(); }
   check(!errs.length, 'no page errors', errs.join(' | '));

@@ -13392,23 +13392,29 @@ function titleBarMode() {
   const wco = navigator.windowControlsOverlay;
   document.body.classList.toggle('wco', !!(wco && wco.visible));
 }
-navigator.windowControlsOverlay?.addEventListener('geometrychange', () => { titleBarMode(); if (navigator.windowControlsOverlay.visible) $('#tb-tip').classList.remove('on'); });
+navigator.windowControlsOverlay?.addEventListener('geometrychange', titleBarMode);
 titleBarMode();
-// Installed, with the browser's own title bar still showing (only the person can hide it): say once what its ^ does
+// Installed, with the browser's own title bar still showing (only the person can hide it): say what its ^ does. Installing
+// moves the open page into the app's window without loading it again, so that moment is watched for too. Got it, or the ^
+// itself, ends it for good; when it goes away by itself it shows again at the next start, three times in all
 const TBTIP_KEY = 'quickpdf.titleBarTip.v1';
-(function titleBarTip() {
-  const wco = navigator.windowControlsOverlay, tip = $('#tb-tip');
-  if (!wco || wco.visible || !matchMedia('(display-mode: standalone)').matches || loadJson(TBTIP_KEY, false)) return;
+{
+  const wco = navigator.windowControlsOverlay, tip = $('#tb-tip'), inApp = matchMedia('(display-mode: standalone)');
+  let timer = 0;
+  const seen = () => { const v = loadJson(TBTIP_KEY, 0); return v === true ? 3 : +v || 0; }, wanted = () => wco && !wco.visible && inApp.matches && seen() < 3;
   const look = () => {
-    if (wco.visible) return;
-    if (S.launching || document.hidden || document.querySelector('dialog[open]') || $('#busy').classList.contains('on')) return void setTimeout(look, 1500);
-    saveJson(TBTIP_KEY, true);
-    tip.classList.add('on');
-    const off = () => tip.classList.remove('on');
-    $('#tb-tip button').onclick = off; setTimeout(off, 20000);
+    if (!wanted() || tip.classList.contains('on')) return;
+    if (S.launching || document.hidden || document.querySelector('dialog[open]') || $('#busy').classList.contains('on')) { timer = setTimeout(look, 1500); return; }
+    saveJson(TBTIP_KEY, seen() + 1);
+    tip.classList.add('on'); timer = setTimeout(() => tip.classList.remove('on'), 20000);
   };
-  setTimeout(look, 2500);
-})();
+  const soon = () => { if (wanted() && !tip.classList.contains('on')) { clearTimeout(timer); timer = setTimeout(look, 2500); } };
+  $('#tb-tip button').onclick = () => { tip.classList.remove('on'); saveJson(TBTIP_KEY, 3); };
+  wco?.addEventListener('geometrychange', () => { if (wco.visible) { if (tip.classList.contains('on')) saveJson(TBTIP_KEY, 3); tip.classList.remove('on'); } });
+  inApp.addEventListener?.('change', soon);
+  window.addEventListener('appinstalled', () => { localStorage.removeItem(TBTIP_KEY); soon(); });      // installed (again): from the start
+  soon();
+}
 
 /* ============================== installed app (web address only) ============================== */
 // Only runs when pdFU is served from its web address; the single-file version skips all of this.
