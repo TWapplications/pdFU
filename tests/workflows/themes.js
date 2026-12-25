@@ -42,6 +42,11 @@ const lum = (c) => { const m = c.match(/\d+(\.\d+)?/g).map(Number); return (0.21
   check(lum(await p.evaluate(() => getComputedStyle(document.querySelector('#dlg-settings')).backgroundColor)) > 0.9, 'dialogs are light');
   check(/^#/.test(s.meta) || !s.meta, 'the installed window frame takes the toolbar colour', s.meta);
 
+  // the tinted rows in the side panels: a light tint in the light theme, a dark one in the dark theme
+  for (const t of ['light', 'dark']) { const c = await p.evaluate((t) => { const h = document.documentElement, was = h.className; h.classList.remove('light', 'dark'); h.classList.add(t);
+      const d = document.createElement('div'); d.innerHTML = '<div class="bm-row cur">x</div><div class="bm-row drop-inside">x</div>'; document.body.append(d); const f = document.createElement('div'); f.innerHTML = '<div class="fp-tabs"><label class="fp-chk"><input type="radio" checked></label></div><span class="fp-chip bad">x</span>'; document.querySelector('#form-panel').append(f);
+      const v = [...d.children, f.querySelector('.fp-chk'), f.querySelector('.fp-chip')].map((e) => getComputedStyle(e).backgroundColor); d.remove(); f.remove(); h.className = was; return v; }, t);
+    check(c.every((x) => (t === 'light' ? lum(x) > 0.75 : lum(x) < 0.3)), `${t}: the current bookmark and the chosen rows fit the theme`, c.join(' ')); }
   check(!errs.length, 'no page errors', errs.join(' | '));
   await b.close();
   console.log(fails.length ? 'FAILED: ' + fails.join('; ') : 'ALL PASSED');
