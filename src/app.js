@@ -1064,7 +1064,7 @@ async function openFile(file, handle = null) {
     S.nextId = items.reduce((m, it) => Math.max(m, it.id || 0), 0) + 1;
     await buildPages();
     buildThumbs();                   // before zooming: the preview panel changes the width available
-    $('#empty').style.display = 'none'; $('#empty').classList.remove('spill', 'cross', 'hi');
+    $('#empty').style.display = 'none'; $('#empty').classList.remove('hi');
     openZoom();
     clearTimeout(renderTimer); renderLoop();       // draw it now: the short wait is for zooming, where more steps may follow
     viewer.scrollTop = 0;
@@ -12925,6 +12925,11 @@ function buildToolbar() {
   buildZoomMenu();
   $('#b-loupe').onclick = () => setLoupe(!LOUPE.on);
   $('#dlg-settings .ab-art').innerHTML = $('#help .ab-art').innerHTML;      // the same drawing on both About pages
+  for (const d of [$('#help'), $('#dlg-settings')]) {       // its mug falls over when clicked, and stays down until the window is closed
+    const art = d.querySelector('.ab-art'), c = art.classList;
+    art.addEventListener('click', (e) => { if (!e.target.closest('.tip') || c.contains('spill')) return; c.add('spill'); setTimeout(() => c.toggle('cross', c.contains('spill')), 380); setTimeout(() => c.remove('cross'), 4300); });
+    d.addEventListener('close', () => c.remove('spill', 'cross'));
+  }
   $('#b-help').onclick = () => $('#help').showModal(); $('#help-close').onclick = () => $('#help').close();
   // Help: a page each for Shortcuts, How to and Features; the search box looks through all of them
   const helpPane = (k) => { for (const el of document.querySelectorAll('#help [data-pane]')) el.classList.toggle('on', el.dataset.pane === k); $('#help .set-main').scrollTop = 0; };
@@ -13765,19 +13770,12 @@ function markListSaved() {                  // called after a save: tick it off,
 }
 
 function showSplash() { if (!S.pdf && !S.launching) { $('#empty').classList.add('show'); renderRecent(); } }
-// The start screen's drawing: the desk needs a wide window, the page looking over the card needs room above it
+// The little page in the bottom left corner: only where the card is clear of him
 function startRoom() {
   const e = $('#empty'), c = $('#empty .card'); if (!e.clientWidth) return;
-  e.classList.toggle('nodesk', e.clientWidth < 960 || e.clientHeight < 400);
-  const room = (e.clientHeight - c.offsetHeight) / 2;
-  e.classList.toggle('nopeek', room < 88); e.style.setProperty('--up', clamp(room - 86, 0, 34) + 'px');
+  e.classList.toggle('nopeek', e.clientHeight < 240 || ((e.clientWidth - c.offsetWidth) / 2 < 250 && (e.clientHeight - c.offsetHeight) / 2 < 112));
 }
-$('#empty .pal').onclick = () => { const e = $('#empty'); if (e.matches('.hi, .cross')) return; e.classList.add('hi'); setTimeout(() => e.classList.remove('hi'), 1900); };
-$('#empty .em-in').onclick = (e) => {               // (the desk is behind this scroller: its mug is found by where the click was)
-  const r = $('#empty .cof .tip').getBoundingClientRect(); if (e.target.closest('.card, .peek') || !r.width || e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return;
-  const c = $('#empty').classList; if (c.contains('spill') || c.contains('cross')) return;
-  c.remove('hi'); c.add('spill'); setTimeout(() => c.add('cross'), 380); setTimeout(() => c.remove('cross'), 4300);      // (the mug stays down until a file is opened)
-};
+$('#empty .pal').onclick = () => { const c = $('#empty').classList; if (c.contains('hi')) return; c.add('hi'); setTimeout(() => c.remove('hi'), 1900); };
 { const o = new ResizeObserver(startRoom); o.observe($('#empty')); o.observe($('#empty .card')); }
 function hideSplash() { $('#empty').classList.remove('show'); }
 
