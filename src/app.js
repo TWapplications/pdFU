@@ -334,7 +334,7 @@ window.alert = (m) => say(m);
 const hexRgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
 let statusTimer = null;
 function status(msg, ms = 0) {
-  $('#status').textContent = msg;
+  $('#status').textContent = $('#status').title = msg;
   clearTimeout(statusTimer);
   if (ms) statusTimer = setTimeout(() => ($('#status').textContent = TOOL_TIPS[S.tool] || ''), ms);
 }
@@ -354,7 +354,9 @@ function toast(msg, sub = '', ms = 2200, warn = false) {   // short banner that 
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.remove('on'), ms);
 }
-function busy(on, text = 'Working…') { $('#busy').classList.toggle('on', on); $('#busy-text').textContent = text; }
+// stop: [words on a button, what it does], for the part of a job that can be left out
+function busy(on, text = 'Working…', stop = null) { $('#busy').classList.toggle('on', on); $('#busy-text').textContent = text; const b = $('#busy-stop'); b.hidden = !stop; if (stop) { b.textContent = stop[0]; b.onclick = () => { b.hidden = true; stop[1](); }; } }
+const skipReading = ['Skip reading', () => { OCR.cancel = true; ocrStop(); }];
 // while it is on, the keyboard waits like the mouse does (Undo in the middle of a save would change what is being saved)
 const isBusy = () => $('#busy').classList.contains('on') && !document.querySelector('dialog[open]');
 for (const ev of ['keydown', 'keyup', 'paste']) window.addEventListener(ev, (e) => { if (isBusy()) { e.stopImmediatePropagation(); if (ev !== 'keyup' && !/^F\d+$/.test(e.key || '')) e.preventDefault(); } }, true);
@@ -1127,7 +1129,7 @@ async function readMarks(pdf, bytes) {
     const imp = await importComments(pdf, bytes);
     if (imp.bytes) { closeDoc(pdf); bytes = imp.bytes; pdf = await S.pdfjs.getDocument(docParams(bytes.slice())).promise; }
     let id = items.reduce((m, it) => Math.max(m, it.id || 0), 0);
-    for (const n of imp.notes) n.id = ++id;
+    for (const n of imp.notes) { n.id = ++id; if (!n.nm?.startsWith('qp-')) n.was = noteSig(n); }
     items = items.concat(imp.notes); others = imp.others;
   } catch (e) { console.warn('Could not read the comments', e); }
   return { pdf, bytes, items, hf, wm, others };
@@ -1315,11 +1317,12 @@ function closeZoomMenu() {
   $('#zoom-menu').classList.remove('open'); $('#zoom-label').classList.remove('open');
   if (document.activeElement?.closest?.('#pagenav')) $('#viewer').focus({ preventScroll: true });   // keys go back to the page
 }
+// the widest page there is, leaving out ones far wider than the page showing (one big drawing would make the others tiny)
+const usualWidth = (cur) => Math.max(...S.pages.map((p) => p.w).filter((w) => w <= S.pages[cur].w * 1.6));
 function fitWidth(keep = true) {
   if (!S.pages.length) return;
   const cur = currentPage();
-  const w = Math.max(...S.pages.map((p) => p.w));
-  setZoom((viewer.clientWidth - 64) / w);
+  setZoom((viewer.clientWidth - 64) / usualWidth(cur));
   rememberZoom('width');
   if (keep) goToPage(cur);
 }
@@ -1347,11 +1350,10 @@ function openZoom() {
     else if (pref === 'page') { fitPage(); }
     else if (typeof pref === 'number' && pref > 0) setZoom(pref);
     else {
-      const w = Math.max(...S.pages.map((p) => p.w));
-      setZoom(Math.min((viewer.clientWidth - 64) / w, 1.5));
+      setZoom(Math.min((viewer.clientWidth - 64) / usualWidth(0), 1.5));
     }
   } finally { zoomRemembering = true; }
-  viewer.scrollTop = 0;
+  viewer.scrollTop = 0; viewer.scrollLeft = (viewer.scrollWidth - viewer.clientWidth) / 2;       // the pages sit in the middle, beside a wider one too
 }
 function currentPage() {
   const vr = viewer.getBoundingClientRect(), cy = vr.top + vr.height / 2;
@@ -5960,7 +5962,7 @@ async function openProtect() {
     $('#pr-cancel').onclick = () => { d.onclose = null; d.close(); ok(null); };
     d.onclose = () => { if (!d.open) ok(null); };
     d.showModal();
-    ($('#pr-on').checked && !locked() ? $('#pr-pw') : $('#pr-ok')).focus();
+    ($('#pr-on').checked && !locked() ? $('#pr-pw') : $('#pr-ok')).focus({ preventScroll: true }); d.scrollTop = 0;
   });
   if (!res || (res.user === L.user && JSON.stringify(res.perms) === JSON.stringify(L.perms) && res.owner === L.owner)) return;
   const limitsNew = JSON.stringify(res.perms) !== JSON.stringify(L.perms);
@@ -6477,7 +6479,7 @@ async function openSettings() {
   $('#set-datefmt').value = DATE_FORMATS.includes(loadJson(DATE_FMT_KEY, '')) ? loadJson(DATE_FMT_KEY, '') : '';
   $('#set-keep-leave').checked = !!loadJson(KEEP_ON_LEAVE_KEY, false);
   const n = (await loadFolders().catch(() => [])).length;
-  $('#set-folders-info').textContent = n ? `${n} folder${n === 1 ? '' : 's'} save without asking` : `No folders yet: ${BR} asks before each save`;
+  $('#set-folders-info').textContent = n ? `${n} folder${n === 1 ? '' : 's'} save without asking` : `No folders yet: ${br} asks before each save`;
   renderRecentSetting(); renderBackupSetting(); await renderSplashSetting();
   $('#dlg-settings').showModal();
 }
@@ -6640,7 +6642,7 @@ async function shareFile(mail = false) {       // mail: a new message in your em
     try {
       bytes = await buildPdf({ redacted });
       if (redacted && loadJson(REDACT_OCR_KEY, true)) {
-        try { bytes = (await ocrRedacted(bytes, flatPages(), (k, pi) => busy(true, `Reading page ${pi + 1} for search…`))).bytes; }
+        try { bytes = (await ocrRedacted(bytes, flatPages(), (k, pi) => busy(true, `Reading page ${pi + 1} for search…`, skipReading))).bytes; }
         catch (e) { console.error(e); ocrStop(); }        // still a proper redacted copy, only not searchable
       }
       bytes = await protect(bytes);
@@ -6707,9 +6709,9 @@ async function saveAs(redacted = false) {
     let bytes = await buildPdf({ redacted, editable });
     if (ocr) {
       try {
-        ocrOut = await ocrRedacted(bytes, flat, (k, pi) => busy(true, `Reading page ${pi + 1} for search` + (flat.length > 1 ? ` (${k + 1} of ${flat.length})` : '') + '…'));
+        ocrOut = await ocrRedacted(bytes, flat, (k, pi) => busy(true, `Reading page ${pi + 1} for search` + (flat.length > 1 ? ` (${k + 1} of ${flat.length})` : '') + '…', skipReading));
         bytes = ocrOut.bytes;
-      } catch (e) { console.error(e); ocrErr = e; ocrStop(); }
+      } catch (e) { if (OCR.cancel) ocr = false; else { console.error(e); ocrErr = e; ocrStop(); } }
       busy(true, 'Saving…');
     }
     bytes = await protect(bytes);
@@ -7963,7 +7965,7 @@ function openPageSize() {
   for (const e of ORG.list) { const k = paperName(e.w, e.h); count.set(k, (count.get(k) || 0) + 1); }
   const kinds = [...count].sort((a, b) => b[1] - a[1]);
   $('#ps-now').textContent = kinds.length === 1 ? `${n === 1 ? 'The page is' : `All ${n} pages are`} ${kinds[0][0]} now.`
-    : `This PDF has pages of different sizes: ${kinds.slice(0, 4).map(([k, c]) => `${c} ${k}`).join(', ')}${kinds.length > 4 ? ' and more' : ''}.`;
+    : `This PDF has pages of different sizes: ${kinds.slice(0, 4).map(([k, c]) => `${k} (${c} page${c === 1 ? '' : 's'})`).join(', ')}${kinds.length > 4 ? ' and more' : ''}.`;
   $('#ps-size').innerHTML = PAPERS.map(([k, , , t]) => `<option value="${k}">${k}, ${t}</option>`).join('') + '<option value="Custom">Custom size…</option>';
   const known = kinds.find(([k]) => PAPERS.some(([p]) => p === k))?.[0];
   $('#ps-size').value = kinds.length > 1 && known ? known : paperSize()[0] === 612 ? 'Letter' : 'A4';
@@ -8578,6 +8580,7 @@ async function ocrRedacted(bytes, list, show) {
     await ocrWorker();
     const results = new Map();
     for (let k = 0; k < list.length; k++) {
+      if (OCR.cancel) throw new Error('cancelled');
       show(k, list[k]);
       const r = await ocrPage(await pdf.getPage(list[k] + 1));
       if (r) results.set(list[k], r);
@@ -8657,7 +8660,7 @@ async function runOcr(list, d) {
     S.undo.push(undoEntry); S.redo = [];
     goToPage(page);
     const n = results.size;
-    toast(`🔎 Text recognised on ${n} page${n === 1 ? '' : 's'}`, `${out.words} words · Find, select and copy now work${OCR.cancel ? ' (stopped early: the pages read so far)' : ''}`, 5000);
+    toast(`🔎 Text recognized on ${n} page${n === 1 ? '' : 's'}`, `${out.words} words · Find, select and copy now work${OCR.cancel ? ' (stopped early: the pages read so far)' : ''}`, 5000);
     status('OCR added the words as hidden text under the page pictures. Check names and numbers that matter: scans can be misread. Ctrl+Z takes it out; save to keep it.', 9000);
     if ($('#find').classList.contains('on') && $('#find-input').value) runFind($('#find-input').value);
   } catch (e) {
@@ -12557,7 +12560,7 @@ function addNoteAnnots(doc, pages, S = APP) {
     // (unturned) coordinates, so that corner goes where the icon's top-left is shown, even on a turned page.
     const page = pages[it.page], [px, py] = apply6(invert(S.pages[it.page].transform), it.x, it.y);
     const rect = [px, py - it.h, px + it.w, py];
-    let nm = it.nm || newNM();
+    let nm = it.nm || (it.was ? newNM().replace('qp-', 'c-') : newNM());
     if (seen.has(nm)) nm = newNM();
     seen.add(nm);
     const ref = doc.context.register(doc.context.obj({
@@ -12610,7 +12613,7 @@ function openNote(it, isNew = false, before = null) {
   pop.classList.add('open');
   placeNotePop();
   const ta = $('#np-text');
-  ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+  ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); ta.scrollTop = 0;      // a long comment is read from its start
   S.selected = new Set([it.id]);
   renderAllAnnots();
 }
@@ -12741,7 +12744,9 @@ $('#side-tabs').onclick = (e) => { const b = e.target.closest('[data-side]'); if
 const EDIT_MARK_KEY = 'quickpdf.editMarks.v1';
 // mark: which are marked, all, sel (the selected ones) or off
 const EDITS = { mark: ((v) => (v === false ? 'off' : ['sel', 'off'].includes(v) ? v : 'all'))(loadJson(EDIT_MARK_KEY, 'all')), html: '', back: null, sel: '' };
-const isEdit = (it) => !isField(it);
+// (a comment that came with the file is not an edit until something about it is changed)
+const noteSig = (it) => JSON.stringify([it.text, Math.round(it.x), Math.round(it.y), it.color, it.icon, it.replies?.length || 0]);
+const isEdit = (it) => !isField(it) && !(it.was && it.was === noteSig(it));
 const editsOpen = () => sideTab() === 'edits' && thumbsShown() && !FORM.on;
 const editMarked = (it) => EDITS.mark !== 'off' && isEdit(it) && (EDITS.mark === 'all' || S.selected.has(it.id)) && editsOpen();
 function editMark(it, z) {
@@ -13337,7 +13342,7 @@ const SHOW = {
   sign: { at: '#b-sign', where: 'Toolbar, towards the right', pdf: 1 }, hide: { at: '#b-hide', where: 'Toolbar, last of the tools', pdf: 1 },
   save: { at: '#b-save', where: 'Top left: the disk', pdf: 1 }, settings: { at: '#b-settings', where: 'Toolbar, far right: the gear' }, password: { at: '#lock-badge', where: 'At the very bottom of the window', pdf: 1 },
   blank: { in: 'file', at: '#b-blank' }, saveas: { in: 'file', at: '#b-saveas', pdf: 1 },
-  compress: { in: 'more', at: '#more-menu [data-act=shrink]', pdf: 1 }, noedit: { in: 'more', at: '#more-menu [data-act=lock]', pdf: 1 }, compare: { in: 'more', at: '#more-menu [data-act=compare]', pdf: 1 },
+  compress: { in: 'more', at: '#more-menu [data-act=shrink]', pdf: 1 }, noedit: { in: 'file', at: '#b-noedit', pdf: 1 }, compare: { in: 'more', at: '#more-menu [data-act=compare]', pdf: 1 },
   newsig: { in: 'sign', at: '#sig-menu [data-act=new]', name: '+ New signature…', pdf: 1 }, redacted: { in: 'hide', at: '#hide-menu [data-act=redacted]', name: 'Save redacted copy…', pdf: 1 },
   insert: { in: 'pages', at: '#org-insert', pdf: 1 }, remove: { in: 'pages', at: '#org-del', pdf: 1 }, extract: { in: 'pages', at: '#org-extract', pdf: 1 }, findfields: { in: 'form', at: '#fp-auto', name: 'Find the fields for me', pdf: 1 },
   setsaving: { in: 'settings', at: '#dlg-settings .set-tab[data-pane=saving]', pane: 'saving' }, folders: { in: 'settings', at: '#set-folders', pane: 'saving' },

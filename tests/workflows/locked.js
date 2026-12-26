@@ -1,4 +1,4 @@
-// More → Save a non-editable copy…: form answers and markups become part of the page. The copy has no fill-in fields
+// File → Non-editable copy…: form answers and markups become part of the page. The copy has no fill-in fields
 // and no editable markups (pdFU doesn't lift them back), yet shows the answers and the markups; comments are left
 // out unless kept; the working file stays as it was.
 const { chromium } = require('playwright');
@@ -18,7 +18,7 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
   await p.click('#fb-done'); await p.waitForTimeout(1500);
   await p.evaluate(() => { QuickPDF.S.items.push({ id: 990, page: 0, kind: 'rect', x: 300, y: 400, w: 120, h: 50, color: '#e53935', width: 3 },
                                                   { id: 991, page: 0, kind: 'note', x: 50, y: 50, text: 'internal remark', author: 'me' }); QuickPDF.changed(); });
-  await p.click('#b-more'); await p.click('#more-menu [data-act="lock"]'); await p.waitForTimeout(3000);
+  await p.click('#b-file'); await p.click('#b-noedit'); await p.waitForTimeout(3000);
   const name = await p.evaluate(() => window.__saved);
   check(name === 'filled_report (non-editable).pdf', 'named "(non-editable)"', name);
   check(await p.evaluate(() => QuickPDF.S.items.some((i) => i.id === 990) && QuickPDF.S.fields.size > 0), 'the working file is unchanged (markup and fields still there)');

@@ -56,15 +56,17 @@ def dark_sheet(h, role):             # light dialogs → dark dialogs
     (r, g, b), a = _rgb(h)
     if role == "fg" and not neutral(h):        # dark coloured text (navy, dark red) → the same colour, lighter
         l = colorsys.rgb_to_hls(r, g, b)[1]
-        return shift(h, lambda l: 1.0 - l * 0.9, 1) if l < 0.45 else None
+        return shift(h, lambda l: max(0.68, 1.0 - l * 0.9), 1) if l < 0.56 else None
     if a and max(r, g, b) < 0.05:
         return "#ffffff" + a         # see-through black (a hover on light) → see-through white
     if a and min(r, g, b) > 0.95:
         return None
     l = colorsys.rgb_to_hls(r, g, b)[1]
     if role == "fg":
-        return None if l > 0.6 else shift(h, lambda l: 1 - l * 0.9)
-    return None if l < 0.4 else shift(h, lambda l: 0.95 - 0.8 * l, 0.6)
+        return None if l > 0.64 else shift(h, lambda l: max(0.64, 1 - l * 0.9))
+    if l < 0.4:
+        return None
+    return _hex(colorsys.hls_to_rgb(0.6, 0.95 - 0.8 * l, 0.14), a) if neutral(h) else shift(h, lambda l: 0.95 - 0.8 * l, 0.6)   # greys with the panels' touch of blue
 
 
 def role_of(prop):
