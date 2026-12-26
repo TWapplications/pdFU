@@ -288,17 +288,18 @@ function msgParts(text) {
   }).join('');
   return { title, body };
 }
-function msgBox({ text, kind, ok = 'OK', cancel = null, input = null, check = null, other = null }) {
+function msgBox({ text, kind, ok = 'OK', cancel = null, input = null, check = null, check2 = null, other = null }) {
   const run = () => new Promise((done) => {
     const d = $('#dlg-msg'), { title, body } = msgParts(text);
     kind ||= msgKind(title);
-    d.className = 'k-' + kind + (cancel ? ' has-cancel' : '') + (input !== null ? ' has-input' : '') + (check ? ' has-check' : '') + (other ? ' has-other' : '');
+    d.className = 'k-' + kind + (cancel ? ' has-cancel' : '') + (input !== null ? ' has-input' : '') + (check ? ' has-check' : '') + (check2 ? ' has-check2' : '') + (other ? ' has-other' : '');
     d.querySelector('.m-ico').innerHTML = MSG_ICONS[kind] || 'i';
     $('#msg-title').textContent = title; $('#msg-text').innerHTML = body;
     $('#msg-ok').textContent = ok; $('#msg-cancel').textContent = cancel || 'Cancel'; $('#msg-other').textContent = other || '';
     const inp = $('#msg-input'); inp.value = input ?? '';
     $('#msg-check').checked = !!check?.on; $('#msg-check-text').innerHTML = check ? check.label : '';
-    const finish = (yes, second = false) => { d.onclose = null; d.oncancel = null; if (d.open) d.close(); done(yes ? { ok: true, value: inp.value, checked: $('#msg-check').checked } : { ok: false, value: null, other: second }); };
+    $('#msg-check2').checked = !!check2?.on; $('#msg-check2-text').innerHTML = check2 ? check2.label : '';
+    const finish = (yes, second = false) => { d.onclose = null; d.oncancel = null; if (d.open) d.close(); done(yes ? { ok: true, value: inp.value, checked: $('#msg-check').checked, checked2: check2 ? $('#msg-check2').checked : null } : { ok: false, value: null, other: second }); };
     $('#msg-ok').onclick = () => finish(true);
     $('#msg-cancel').onclick = () => finish(false);
     $('#msg-other').onclick = () => { finish(false, true); };
@@ -354,6 +355,9 @@ function toast(msg, sub = '', ms = 2200, warn = false) {   // short banner that 
   toastTimer = setTimeout(() => el.classList.remove('on'), ms);
 }
 function busy(on, text = 'Working…') { $('#busy').classList.toggle('on', on); $('#busy-text').textContent = text; }
+// while it is on, the keyboard waits like the mouse does (Undo in the middle of a save would change what is being saved)
+const isBusy = () => $('#busy').classList.contains('on') && !document.querySelector('dialog[open]');
+for (const ev of ['keydown', 'keyup', 'paste']) window.addEventListener(ev, (e) => { if (isBusy()) { e.stopImmediatePropagation(); if (ev !== 'keyup' && !/^F\d+$/.test(e.key || '')) e.preventDefault(); } }, true);
 const measureCtx = document.createElement('canvas').getContext('2d');
 measureCtx.fontKerning = 'none';          // widths as the PDF will have them (PDF text isn't kerned)
 // A text box's words as runs: { t, b, i, u, s } (bold, italic, underline, strikethrough). A box in one style has no
@@ -1042,6 +1046,7 @@ async function openFile(file, handle = null) {
   try {
     await libsReady;                             // a file opened in the first moment waits for the PDF engine
     let bytes = new Uint8Array(await file.arrayBuffer()), lock = null;
+    const disk = handle ? diskMark(file, bytes.slice()) : null;
     const unlock = async () => {                 // password or limits: work on a plain copy, protected again when saved
       const u = await unlockPdf(bytes, file.name);
       if (!u) return false;
@@ -1066,7 +1071,7 @@ async function openFile(file, handle = null) {
     if (NOTE) closeNote(true);
     rememberRecent(handle);
     Object.assign(S, { pdf, baseBytes: bytes, fileName: file.name, fileHandle: handle, items, hf, wm, others, undo: [], redo: [],
-                       dirty: false, selected: new Set(), lock: lock && { ...lock, plain: bytes }, bm, bmTouched: false });
+                       dirty: false, selected: new Set(), lock: lock && { ...lock, plain: bytes }, bm, bmTouched: false, disk });
     bmSel = bmCur = null;
     if (bm.length && outlineMode && sideTab() !== 'bm') setSideTab('bm');      // the file asks to open with its bookmarks showing
     renderBookmarks();
@@ -5218,11 +5223,15 @@ function unstripText(doc, refs, cut) {
 }
 const APP = S;
 // of: the document to write, the open one unless said ({ baseBytes, items, hf, wm, pages, images, … })
-async function buildPdf({ redacted = false, notes = true, of: S = APP } = {}) {
+// editable (a redacted copy only): the pages without boxes keep their markups, comments and bookmarks as they are here.
+// Making it can take a while: it is made from a copy of the work as it is now, whatever happens to it meanwhile
+async function buildPdf({ redacted = false, editable = false, notes = true, of: S = APP } = {}) {
   const P = PDFLib;
   commitNoteText();
+  const src = S === APP ? currentBytes() : S.baseBytes, own = (v) => (v ? JSON.parse(JSON.stringify(v)) : v);
+  S = { ...S, items: own(S.items), hf: own(S.hf), wm: own(S.wm), bm: own(S.bm), images: { ...S.images }, pages: [...S.pages] };
   let doc;
-  try { doc = await P.PDFDocument.load(S === APP ? await currentBytes() : S.baseBytes, { updateMetadata: false }); }
+  try { doc = await P.PDFDocument.load(await src, { updateMetadata: false }); }
   catch (e) {
     if (/encrypt/i.test(e.message)) throw new Error('This PDF is encrypted (password or permission protected). pdFU can view and mark it up, but cannot save it.');
     throw e;
@@ -5368,17 +5377,20 @@ async function buildPdf({ redacted = false, notes = true, of: S = APP } = {}) {
     page.pushOperators(...ops);
     layer[pi] = contentRefs(page.node).map(refKey).filter((k) => !before.includes(k));
   }
-  if (!redacted) {
+  const putList = (doc, layer, items, hf, wm) => {             // our own list of markups, read back on reopening
     const info = doc.getInfoDict();
     const keys = Object.keys(usedImages);
-    if ((S.items.some((it) => it.kind !== 'note') || S.hf || S.wm) && keys.length) {
+    // comments are real PDF annotations, read back from the page on reopening: not part of our own list
+    const mine = items.filter((it) => it.kind !== 'note');
+    if ((mine.length || hf || wm) && keys.length) {
       const dict = doc.context.obj({});
       for (const k of keys) dict.set(P.PDFName.of(k), doc.context.register(doc.context.stream(dataUrlBytes(usedImages[k]), { Type: 'QuickPDFImage' })));
       doc.catalog.set(P.PDFName.of(META_KEY + 'Images'), doc.context.register(dict));   // not in Info: viewers list Info entries
     }
-    // comments are real PDF annotations, read back from the page on reopening: not part of our own list
-    const mine = S.items.filter((it) => it.kind !== 'note');
-    if (mine.length || S.hf || S.wm) info.set(P.PDFName.of(META_KEY), P.PDFHexString.fromText(JSON.stringify({ v: 1, layer, ...(Object.keys(cut).length ? { cut } : {}), items: mine, ...(S.hf ? { hf: S.hf } : {}), ...(S.wm ? { wm: S.wm } : {}) })));
+    if (mine.length || hf || wm) info.set(P.PDFName.of(META_KEY), P.PDFHexString.fromText(JSON.stringify({ v: 1, layer, ...(Object.keys(cut).length ? { cut } : {}), items: mine, ...(hf ? { hf } : {}), ...(wm ? { wm } : {}) })));
+  };
+  if (!redacted) {
+    putList(doc, layer, S.items, S.hf, S.wm);
     if (notes) addNoteAnnots(doc, pages, S);
     if (S.bmTouched) writeOutline(doc, S.bm);
     return doc.save({ useObjectStreams: false });
@@ -5389,17 +5401,29 @@ async function buildPdf({ redacted = false, notes = true, of: S = APP } = {}) {
   for (let i = 0; i < pages.length; i++) if (!redactPages.has(i)) keep.push(i);
   emptyPages(doc, redactPages);
   for (const i of keep) { try { trimResources(doc, pages[i].node); } catch (e) { console.warn('page ' + (i + 1), e); } }   // unreadable drawing code: left as it is
-  const copied = await out.copyPages(doc, keep), fresh = new Map();
+  const made = new Map(), copied = await copyPagesTo(out, doc, keep, made), fresh = new Map();
   let k = 0;
   for (let i = 0; i < pages.length; i++) {
-    if (!redactPages.has(i)) { out.addPage(copied[k++]); continue; }
+    if (!redactPages.has(i)) { out.addPage(copied.pages[k++]); continue; }
     busy(true, `Redacting page ${i + 1}…`);
-    const png = await rasterPage(i);
+    const png = await rasterPage(i, S);
     const img = await out.embedPng(png);
     const pg = S.pages[i];
     const np = out.addPage([pg.w, pg.h]); np.drawImage(img, { x: 0, y: 0, width: pg.w, height: pg.h }); fresh.set('/:' + i, np.ref);
   }
   dropEmptied(out, fresh);
+  keepForm(doc, out, { fontsOnly: true });
+  keepLayers(doc, out, made);
+  if (editable) {
+    const there = {}, at = (key) => { const r = copied.map.get(P.PDFRef.of(...key.split(' ').map(Number))); return r && refKey(r); };
+    for (const [pi, keys] of Object.entries(layer)) there[pi] = keys.map(at);
+    const flat = [...redactPages], secret = await coveredWordList(S, flat), safe = (t) => !secret.size || !wordsIn(t).some((w) => secret.has(w));
+    const items = S.items.filter((it) => !redactPages.has(it.page)), skip = (v) => v && { ...v, skip: flat };       // (a flat page has its header and watermark in the picture)
+    putList(out, there, items, skip(S.hf), skip(S.wm));
+    addNoteAnnots(out, out.getPages(), { ...S, items: items.filter((it) => it.kind === 'note' && safe(noteWords(it))) });
+    const only = (list) => list.flatMap((b) => (safe(b.title) ? [{ ...b, kids: only(b.kids), ...(redactPages.has(b.page) ? { x: null, y: null } : {}) }] : only(b.kids)));
+    writeOutline(out, only(S.bm));
+  }
   return out.save();
 }
 
@@ -5453,6 +5477,126 @@ function dropEmptied(out, to = new Map()) {
   for (const ref of gone.keys()) ctx.delete(ref);
   pruneUnreferenced(out);
 }
+// Copy pages into another document (or a page a second time in its own), with what they use. made: what the pages and layers
+// copied earlier became, so a link or a layer leads to the one that is there, not to another copy of it
+function layerRefs(doc) {
+  const P = PDFLib, N = (n) => P.PDFName.of(n), oc = doc.context.lookup(doc.catalog.get(N('OCProperties')));
+  const l = oc instanceof P.PDFDict ? doc.context.lookup(oc.get(N('OCGs'))) : null;
+  return l instanceof P.PDFArray ? l.asArray().filter((r) => r instanceof P.PDFRef) : [];
+}
+async function copyPagesTo(out, doc, idx, made = new Map()) {
+  const P = PDFLib, N = (n) => P.PDFName.of(n);
+  await doc.flush();
+  const c = P.PDFObjectCopier.for(doc.context, out.context), map = c.traversedObjects, from = doc.getPages();
+  for (const [r, to] of made) map.set(r, to);
+  const refs = idx.map((i) => { const r = out.context.nextRef(); map.set(from[i].ref, r); return r; });
+  const pages = idx.map((i, n) => { const node = c.copy(from[i].node); out.context.assign(refs[n], node); return P.PDFPage.of(node, refs[n], out); });
+  const seen = new Set();                                       // fields leave their form: take along the font and place it gave them
+  const form = doc.context.lookup(doc.catalog.get(N('AcroForm')));
+  if (form instanceof P.PDFDict && doc !== out) for (const p of pages) eachWidget(p, (ref, d, root) => {
+    if (seen.has(root)) return; seen.add(root);
+    const top = out.context.lookup(root); for (const k of ['DA', 'Q']) if (!top.get(N(k)) && form.get(N(k))) top.set(N(k), c.copy(form.get(N(k))));
+  });
+  idx.forEach((i, n) => { if (!made.has(from[i].ref)) made.set(from[i].ref, refs[n]); });
+  for (const r of layerRefs(doc)) if (map.has(r)) made.set(r, map.get(r));
+  return { pages, map };
+}
+// every form field box on a page: its number, itself, and its field (the top one, when fields are in groups)
+function eachWidget(page, f) {
+  const P = PDFLib, N = (n) => P.PDFName.of(n), ctx = page.doc.context, annots = ctx.lookup(page.node.get(N('Annots')));
+  if (!(annots instanceof P.PDFArray)) return;
+  for (let i = 0; i < annots.size(); i++) {
+    let r = annots.get(i), d = ctx.lookup(r);
+    if (!(r instanceof P.PDFRef) || !(d instanceof P.PDFDict) || d.get(N('Subtype')) !== N('Widget')) continue;
+    const w = [r, d];
+    for (let k = 0; k < 32; k++) {                      // up to the top field (a field can have parts on several pages)
+      const par = d.get(N('Parent'));
+      if (!(par instanceof P.PDFRef) || !(ctx.lookup(par) instanceof P.PDFDict)) break;
+      r = par; d = ctx.lookup(par);
+    }
+    f(...w, r);
+  }
+}
+// The layers of the copied pages (made: which became which): hidden ones stay hidden, and a layer nothing uses stays behind
+function keepLayers(doc, out, made) {
+  const P = PDFLib, N = (n) => P.PDFName.of(n), sc = doc.context, oc = out.context;
+  if (doc === out) return;
+  const used = layerRefs(doc).filter((r) => made.has(r));
+  if (!used.length) return;
+  const src = sc.lookup(doc.catalog.get(N('OCProperties'))), D = sc.lookup(src.get(N('D'))), has = new Set(used);
+  let dst = oc.lookup(out.catalog.get(N('OCProperties')));
+  if (!(dst instanceof P.PDFDict)) { dst = oc.obj({}); out.catalog.set(N('OCProperties'), dst); }
+  let dd = oc.lookup(dst.get(N('D'))); if (!(dd instanceof P.PDFDict)) { dd = oc.obj({}); dst.set(N('D'), dd); }
+  const list = (d, k) => { let a = oc.lookup(d.get(N(k))); if (!(a instanceof P.PDFArray)) { a = oc.obj([]); d.set(N(k), a); } return a; };
+  const there = new Set(list(dst, 'OCGs').asArray());
+  const arr = (d, k) => { const a = d instanceof P.PDFDict ? sc.lookup(d.get(N(k))) : null; return a instanceof P.PDFArray ? a.asArray() : []; };
+  const on = new Set(arr(D, 'ON')), off = new Set(arr(D, 'OFF')), base = D instanceof P.PDFDict && D.get(N('BaseState')) === N('OFF');
+  for (const r of used) {
+    const to = made.get(r); if (there.has(to)) continue;
+    list(dst, 'OCGs').push(to);
+    list(dd, (base ? on.has(r) : !off.has(r)) ? 'ON' : 'OFF').push(to);
+  }
+  const pick = (a) => {                                         // the same list with only these layers in it, groups and their titles too
+    const res = oc.obj([]);
+    for (const v of a) {
+      if (v instanceof P.PDFRef && has.has(v)) { res.push(made.get(v)); continue; }
+      const x = sc.lookup(v);
+      if (x instanceof P.PDFArray) { const p = pick(x.asArray()); if (p.asArray().some((q) => q instanceof P.PDFRef || q instanceof P.PDFArray)) res.push(p); }
+      else if (x instanceof P.PDFString || x instanceof P.PDFHexString) res.push(x.clone());
+    }
+    return res;
+  };
+  for (const k of ['Order', 'Locked', 'RBGroups']) for (const v of pick(arr(D, k)).asArray()) list(dd, k).push(v);
+  for (const v of arr(D, 'AS')) {                               // switched by zoom, for printing …
+    const a = sc.lookup(v), g = pick(arr(a, 'OCGs')); if (!g.size()) continue;
+    const c = oc.obj({ OCGs: g }); for (const k of ['Event', 'Category']) if (a.get(N(k))) c.set(N(k), P.PDFObjectCopier.for(sc, oc).copy(a.get(N(k))));
+    list(dd, 'AS').push(c);
+  }
+}
+// The pages of a list, in order, into a document: out is base itself (its pages arranged: everything else in the file stays)
+// or a new one (pages taken out of it). docs: the files they come from ('doc': base, 'x' + number: added ones), loaded for this
+async function layPages(out, docs, list) {
+  const P = PDFLib, N = (n) => P.PDFName.of(n), base = docs.get('doc'), here = out === base, keyOf = (e) => (e.src === 'doc' ? 'doc' : 'x' + e.ext);
+  const first = new Map(), made = new Map(), from = new Map(), all = base.getPages();
+  for (const [skey, doc] of docs) {
+    const idx = [...new Set(list.filter((e) => e.src !== 'blank' && keyOf(e) === skey).map((e) => e.i))], m = new Map();
+    made.set(skey, m);
+    emptyPages(doc, doc.getPageIndices().filter((i) => !idx.includes(i)), skey);   // a deleted page doesn't stay behind, hidden
+    if (doc === out) { for (const p of all) m.set(p.ref, p.ref); for (const r of layerRefs(doc)) m.set(r, r); idx.forEach((i) => first.set(skey + ':' + i, all[i])); continue; }
+    const { pages } = await copyPagesTo(out, doc, idx, m);       // in one go: shared fonts and pictures stay shared
+    idx.forEach((i, n) => first.set(skey + ':' + i, pages[n]));
+  }
+  const pages = [], seen = new Set();
+  for (const e of list) {                                       // (repeats first, before a page is turned or resized)
+    if (e.src === 'blank') { const p = P.PDFPage.create(out); p.setSize(e.w, e.h); pages.push(p); continue; }
+    const skey = keyOf(e); let page = first.get(skey + ':' + e.i);
+    const again = seen.has(page.ref); if (again) page = (await copyPagesTo(out, docs.get(skey), [e.i], made.get(skey))).pages[0];
+    seen.add(page.ref); from.set(page.ref, { doc: docs.get(skey), again }); pages.push(page);
+  }
+  list.forEach((e, n) => {
+    if (e.src === 'blank') return;
+    if (e.fit) fitPage(pages[n], e.fit);
+    if (e.rot) pages[n].setRotation(P.degrees((((pages[n].getRotation().angle + 90 * e.rot) % 360) + 360) % 360));
+  });
+  if (here) {
+    const same = pages.length === all.length && pages.every((p, i) => p === all[i]), ctx = out.context, cat = out.catalog;
+    if (!same) {                                                // a new page tree; what belonged to the old order goes with it
+      const tree = P.PDFPageTree.withContext(ctx), ref = ctx.register(tree), kids = ctx.obj([]);
+      for (const p of pages) {
+        for (const k of ['Resources', 'MediaBox', 'CropBox', 'Rotate']) if (!p.node.get(N(k))) { const v = p.node.getInheritableAttribute?.(N(k)); if (v) p.node.set(N(k), v); }
+        p.node.set(N('Parent'), ref); kids.push(p.ref);
+      }
+      tree.set(N('Kids'), kids); tree.set(N('Count'), ctx.obj(pages.length)); cat.set(N('Pages'), ref);
+      out.pageCache.invalidate(); out.pageCount = undefined;
+      for (const k of ['StructTreeRoot', 'MarkInfo', 'PageLabels', 'Threads', 'PieceInfo']) cat.delete(N(k));
+    }
+    for (const k of ['Outlines', 'Perms', 'DSS']) cat.delete(N(k));       // the bookmarks are written from S.bm when saved; a signature no longer holds
+  } else for (const p of pages) out.addPage(p);
+  dropEmptied(out);
+  for (const [skey, doc] of docs) keepLayers(doc, out, made.get(skey));
+  keepForm(base, out, { from });
+  if (here) pruneUnreferenced(out);
+}
 // Pages often share one list of pictures: a page that is kept must not bring along a picture only a redacted page shows.
 function trimResources(doc, node) {
   const P = PDFLib, N = (n) => P.PDFName.of(n), ctx = doc.context, seen = new Set(), latin = new TextDecoder('latin1');
@@ -5479,7 +5623,24 @@ function trimResources(doc, node) {
   trim(node, node.Resources(), read(node.get(N('Contents'))));
 }
 
-async function rasterPage(i) {        // page + its annotations as one flat image: 400 dpi, sharper than a 300 dpi print
+const wordsIn = (t) => String(t || '').toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || [];
+const noteWords = (it) => JSON.stringify([it.text, it.author, it.replies]);
+// words that are only under the boxes: a comment or bookmark that repeats one is left out of a redacted copy
+async function coveredWordList(S, flat) {
+  const out = new Set();
+  for (const i of flat) {
+    try {
+      const inv = invert(S.pages[i].transform), boxes = S.items.filter((it) => it.page === i && (it.kind === 'redact' || it.kind === 'whiteout' || it.cover)).map((it) => {
+        const b = it.cover && it.kind === 'text' ? it.cover : bbox(it), p = [[b.x, b.y], [b.x + b.w, b.y], [b.x, b.y + b.h], [b.x + b.w, b.y + b.h]].map(([x, y]) => apply6(inv, x, y));
+        return [Math.min(...p.map((q) => q[0])), Math.min(...p.map((q) => q[1])), Math.max(...p.map((q) => q[0])), Math.max(...p.map((q) => q[1]))];
+      });
+      const seen = new Set(wordsIn(await pageText(S.pdf, i, boxes)));
+      for (const w of wordsIn(await pageText(S.pdf, i))) if (!seen.has(w)) out.add(w);
+    } catch (e) { console.warn('covered words', e); }
+  }
+  return out;
+}
+async function rasterPage(i, S = APP) {        // page + its annotations as one flat image: 400 dpi, sharper than a 300 dpi print
   // very large pages (drawings) are kept under about 70 million dots, which the browser can draw and save
   const pg = S.pages[i], scale = Math.min(400 / 72, Math.sqrt(70e6 / (pg.w * pg.h)));
   const vp = pg.proxy.getViewport({ scale });
@@ -5534,11 +5695,34 @@ async function save() {
     }
   }
   const handle = target || S.fileHandle;
+  if (await changedOnDisk(handle)) {
+    const r = await msgBox({ kind: 'warn', ok: 'Save a copy…', cancel: 'Cancel', other: 'Replace it',
+      text: `This file has changed\n\n${bold(S.fileName)} was saved by someone else, or by another program, after you opened it. Saving now would replace their version with yours.\n\n• ${bold('Save a copy')} keeps both: yours gets a new name\n• ${bold('Replace it')} keeps only yours` });
+    if (r.ok) return saveAs();
+    if (!r.other) return;
+  }
   await writeOut(async () => {
     const bytes = await protect(await buildPdf());
     await writeFile(handle, bytes);
+    S.disk = await diskMark(handle, bytes);
     return S.fileHandle.name;
   });
+}
+// Which version of the file is open: its time and size, and a fingerprint of what is in it (a synced folder can give a file a
+// new time without changing it). S.disk is a promise until the fingerprint is ready; null: not known, so nothing to compare
+const fingerprint = async (bytes) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((b) => b.toString(16).padStart(2, '0')).join('');
+async function diskMark(src, bytes) {           // src: the file as read, or the handle it was just written to
+  try { const [file, print] = await Promise.all([src.getFile ? src.getFile() : src, fingerprint(bytes)]); return { time: file.lastModified, size: bytes.length, print }; }
+  catch (e) { console.warn(e); return null; }
+}
+async function changedOnDisk(handle) {
+  const was = await S.disk;
+  if (!was) return false;
+  try {
+    const f = await handle.getFile();
+    if (f.lastModified === was.time && f.size === was.size) return false;
+    return f.size !== was.size || (await fingerprint(await f.arrayBuffer())) !== was.print;
+  } catch (e) { return false; }                 // gone (moved, deleted): there is nothing to lose
 }
 
 /* ---------- Password-protected PDFs ---------- */
@@ -6153,17 +6337,19 @@ async function writeDraft() {
   DRAFT.busy = true;
   try {
     const key = draftKey();
+    const disk = S.fileHandle ? await S.disk : null;
+    if (key !== draftKey()) return;
     let meta = { session: key, win: SESSION, name: S.fileName || 'document.pdf', time: Date.now(), items: JSON.stringify(S.items),
                  images: { ...S.images }, hf: S.hf ? JSON.stringify(S.hf) : null, wm: S.wm ? JSON.stringify(S.wm) : null, form: { ...S.formVals },
-                 handle: S.fileHandle || null, page: currentPage(), pages: S.pages.length, formMode: FORM.on ? { orig: FORM.orig, tabSig: FORM.tabSig } : null,
+                 handle: S.fileHandle || null, disk, page: currentPage(), pages: S.pages.length, formMode: FORM.on ? { orig: FORM.orig, tabSig: FORM.tabSig } : null,
                  bm: S.bmTouched ? JSON.stringify(S.bm) : null };
     const u = historyTail(S.undo), r = historyTail(S.redo);   // so Undo and Redo carry on after a crash
     Object.assign(meta, { undo: u.list, redo: r.list, formUndoLen: FORM.on ? Math.max(0, FORM.undoLen - u.dropped) : null });
     const plain = S.baseBytes;
     let bytes = DRAFT.bytes !== plain ? plain : null;
     if (S.lock?.user) {                         // password-protected: the file and the changes are kept encrypted
-      const { session, win, name, time, handle, page, pages, ...rest } = meta;
-      meta = { session, win, name, time, handle, page, pages, sealed: await seal(rest, S.lock.user) };
+      const { session, win, name, time, handle, disk, page, pages, ...rest } = meta;
+      meta = { session, win, name, time, handle, disk, page, pages, sealed: await seal(rest, S.lock.user) };
       if (bytes) bytes = await protect(bytes, { ...S.lock, perms: null, owner: null });
     }
     const put = (m) => idbTx([DRAFT_STORE, DRAFT_BYTES], 'readwrite', (tx) => {
@@ -6251,7 +6437,7 @@ async function recoverDraft(session) {
   if (meta.bm) { S.bm = JSON.parse(meta.bm); S.bmTouched = true; bmUid = Math.max(bmUid, ...[...bmWalk()].map(([b]) => b.id)); renderBookmarks(); }
   S.nextId = S.items.reduce((m, it) => Math.max(m, it.id || 0), 0) + 1;
   S.undo = []; S.redo = []; S.selected = new Set();
-  if (meta.handle) S.fileHandle = meta.handle;
+  if (meta.handle) { S.fileHandle = meta.handle; S.disk = meta.disk || null; }
   await loadFormFields(meta.form || null);
   const hist = Array.isArray(meta.undo) ? meta.undo : [];
   S.undo = hist.slice();
@@ -6496,16 +6682,19 @@ async function saveAs(redacted = false) {
   if (S.editor) commitEditor();
   if (!redacted && !(await redactGate())) return;
   const flat = redacted ? flatPages() : [];
-  let ocr = false, ocrOut = null, ocrErr = null;
+  let ocr = false, ocrOut = null, ocrErr = null, editable = false, disk = null;
+  const rest = flat.length < S.pages.length;
   if (redacted) {
     const one = flat.length === 1, nums = flat.map((i) => i + 1), pages = one ? 'Page ' + nums[0] : 'Pages ' + nums.slice(0, -1).join(', ') + ' and ' + nums.at(-1);
     const r = await msgBox({ kind: 'info', ok: 'Save copy', cancel: 'Cancel',
       text: `Save redacted copy\n\nA separate copy with everything under the boxes gone for good. Your working file stays as it is.\n\n` +
         (flat.length === S.pages.length ? `• ${one ? 'The page becomes a flat picture, so its' : 'All pages become flat pictures, so their'} words can't be selected or edited`
-          : `• ${pages} ${one ? 'becomes a flat picture' : 'become flat pictures'}, so ${one ? 'its' : 'their'} words can't be selected or edited\n• Other pages keep their real text`),
+          : `• ${pages} ${one ? 'becomes a flat picture' : 'become flat pictures'}, so ${one ? 'its' : 'their'} words can't be selected or edited\n• Other pages keep their real text and form fields`),
+      check2: rest && (S.bm.length || S.hf || S.wm || S.items.some((i) => !flat.includes(i.page))) ? { on: loadJson(REDACT_KEEP_KEY, false), label: `<b>Keep the other pages editable</b><span>Markups, comments and bookmarks there can still be changed. Leave it off for a copy you're sending to someone</span>` } : null,
       check: { on: loadJson(REDACT_OCR_KEY, true), label: `<b>Make ${one ? 'the flat page' : 'the flat pages'} searchable (OCR)</b><span>Reads the words you can see, so Find and copy work again. What's under the boxes is already removed</span>` } });
     if (!r.ok) return;
     ocr = r.checked; localStorage.setItem(REDACT_OCR_KEY, JSON.stringify(ocr));
+    if (r.checked2 != null) { editable = r.checked2; localStorage.setItem(REDACT_KEEP_KEY, JSON.stringify(editable)); }
   }
   if (!(await lockAllows('save'))) return;
   let handle = null;
@@ -6515,7 +6704,7 @@ async function saveAs(redacted = false) {
     } catch (e) { if (e.name === 'AbortError') return; handle = null; }
   }
   const ok = await writeOut(async () => {
-    let bytes = await buildPdf({ redacted });
+    let bytes = await buildPdf({ redacted, editable });
     if (ocr) {
       try {
         ocrOut = await ocrRedacted(bytes, flat, (k, pi) => busy(true, `Reading page ${pi + 1} for search` + (flat.length > 1 ? ` (${k + 1} of ${flat.length})` : '') + '…'));
@@ -6524,12 +6713,12 @@ async function saveAs(redacted = false) {
       busy(true, 'Saving…');
     }
     bytes = await protect(bytes);
-    if (handle) { await writeFile(handle, bytes); return handle.name; }
+    if (handle) { await writeFile(handle, bytes); if (!redacted) disk = await diskMark(handle, bytes); return handle.name; }
     download(bytes, suggested);
     return suggested + ' (to your Downloads folder)';
   }, !redacted);
   if (ok && handle) rememberRecent(handle);
-  if (ok && handle && !redacted) { S.fileHandle = handle; S.fileName = handle.name; S.signedOk = true; updateTitle(); markListSaved(); }   // the copy's signature is already broken: don't ask again
+  if (ok && handle && !redacted) { S.disk = disk; S.fileHandle = handle; S.fileName = handle.name; S.signedOk = true; updateTitle(); markListSaved(); }   // the copy's signature is already broken: don't ask again
   if (ok && redacted) {
     const pg = flat.map((i) => i + 1), one = pg.length === 1;
     const words = !ocr ? `${one ? 'Its' : 'Their'} words can't be selected or edited. Run OCR on the copy to make them searchable again`
@@ -6539,8 +6728,8 @@ async function saveAs(redacted = false) {
     say(`Redacted copy saved\n\nWhatever was under the boxes is gone for good. It can't be searched, copied or uncovered, in pdFU or anywhere else.\n\n` +
       `• ${pg.length === 1 ? 'Page ' + pg[0] + ' is' : 'Pages ' + pg.slice(0, -1).join(', ') + ' and ' + pg.at(-1) + ' are'} now a flat picture: the page, your markups and the boxes merged into one layer\n` +
       `• ${words}\n` +
-      (pg.length < S.pages.length ? `• Other pages keep their real text\n` : '') +
-      `• Comments (sticky notes) are left out, and your working file is unchanged`, 'ok');
+      (rest ? `• Other pages keep their real text and form fields${editable ? ', and your markups there can still be changed' : ''}\n` : '') +
+      (editable ? `• Comments and bookmarks on the other pages are kept, except any that repeat a covered word\n• Your working file is unchanged` : `• Comments and bookmarks are left out, and your working file is unchanged`), 'ok');
   }
 }
 async function writeOut(fn, marksClean = true) {
@@ -7028,6 +7217,7 @@ window.addEventListener('drop', async (e) => {
     entries.push(handle && handle.kind === 'file' ? { handle, name } : { file, name });
   }
   if (!entries.length) { alert('Please drop a PDF or a picture (PNG, JPG).'); return; }
+  while (isBusy()) await new Promise((r) => setTimeout(r, 200));       // dropped during a save: after it
   addEntries(entries);
 });
 window.addEventListener('beforeunload', (e) => { if (anyUnsaved() && !S.restarting) { e.preventDefault(); e.returnValue = ''; leaveAsked = Date.now(); } });
@@ -7335,28 +7525,20 @@ async function orgSaveSelected() {
   let bytes;
   busy(true, 'Making the new PDF…');
   try {
-    const full = await P.PDFDocument.load(await buildPdf(), { updateMetadata: false }), out = await P.PDFDocument.create({ updateMetadata: false }), ext = new Map();
-    const others = (doc, of, tag) => { const on = new Set(picked.filter(of).map((e) => e.i)); emptyPages(doc, doc.getPageIndices().filter((i) => !on.has(i)), tag); };
-    others(full, (e) => e.src === 'doc', 'doc');
-    for (const e of picked) {
-      if (e.src === 'blank') { out.addPage([e.w, e.h]); continue; }
-      let src = full;
-      if (e.src === 'ext') { if (!ext.has(e.ext)) { const x = ORG.ext.get(e.ext); ext.set(e.ext, await P.PDFDocument.load(x.items.length ? await buildPdf({ of: { ...S, baseBytes: x.bytes, items: x.items, pages: x.pages, hf: null, wm: null, bmTouched: false } }) : x.bytes, { updateMetadata: false })); others(ext.get(e.ext), (o) => o.src === 'ext' && o.ext === e.ext, 'x' + e.ext); } src = ext.get(e.ext); }
-      const [pg] = await out.copyPages(src, [e.i]);
-      if (e.fit) fitPage(pg, e.fit);
-      if (e.rot) pg.setRotation(P.degrees((pg.getRotation().angle + 90 * e.rot) % 360));
-      out.addPage(pg);
+    const full = await P.PDFDocument.load(await buildPdf(), { updateMetadata: false }), out = await P.PDFDocument.create({ updateMetadata: false }), docs = new Map([['doc', full]]);
+    for (const e of picked) if (e.src === 'ext' && !docs.has('x' + e.ext)) {
+      const x = ORG.ext.get(e.ext);
+      docs.set('x' + e.ext, await P.PDFDocument.load(x.items.length ? await buildPdf({ of: { ...S, baseBytes: x.bytes, items: x.items, pages: x.pages, hf: null, wm: null, bmTouched: false } }) : x.bytes, { updateMetadata: false }));
     }
-    dropEmptied(out);
-    keepForm(full, out);
+    await layPages(out, docs, picked);
     try { const t = full.getTitle(); if (t) out.setTitle(t); } catch (e) { /* ignore */ }
-    bytes = await out.save({ useObjectStreams: false });
+    bytes = await protect(await out.save({ useObjectStreams: false }));       // from a protected file: the same password and limits
   } catch (e) { console.error(e); busy(false); alert('Could not make the new PDF: ' + (e.message || e)); return; }
   busy(false);
   const where = await saveBlob(new Blob([bytes], { type: 'application/pdf' }), name, 'PDF', 'application/pdf', '.pdf');
   if (!where) return;
-  status(`Saved page${nums.length === 1 ? '' : 's'} ${pageRanges(nums)} as ${where}. This file is unchanged.`, 8000);
-  toast('✓ Saved', where);
+  status(`Saved page${nums.length === 1 ? '' : 's'} ${pageRanges(nums)} as ${where}${S.lock?.user ? ', with the same password' : ''}. This file is unchanged.`, 8000);
+  toast('✓ Saved', where + (S.lock?.user ? '  ·  same password as this file' : ''));
 }
 // an entry's page as it will be (turned, resized, cropped), wpx pixels wide → canvas, or null; and its markups, to lay over it
 async function orgPicture(e, wpx) {
@@ -7943,36 +8125,12 @@ async function rebuildPages(list, goTo, before = null, doneMsg = '') {
     const src = await currentBytes();             // with the form answers written in
     try { base = await P.PDFDocument.load(src, { updateMetadata: false }); }
     catch (e) { throw new Error(/encrypt/i.test(e.message) ? 'This PDF is protected (encrypted), so its pages can\'t be rearranged.' : e.message); }
-    const out = await P.PDFDocument.create({ updateMetadata: false });
     const docs = new Map([['doc', base]]);
     for (const e of list) if (e.src === 'ext' && !docs.has('x' + e.ext)) docs.set('x' + e.ext, await P.PDFDocument.load(ORG.ext.get(e.ext).bytes, { updateMetadata: false, ignoreEncryption: false }));
-    // copy each source's pages once in one go (shared fonts and pictures stay shared); repeats are copied separately
-    const firstCopy = new Map(), seen = new Set();
-    for (const [skey, doc] of docs) {
-      const idx = [...new Set(list.filter((e) => (e.src === 'doc' ? 'doc' : 'x' + e.ext) === skey && e.src !== 'blank').map((e) => e.i))];
-      emptyPages(doc, doc.getPageIndices().filter((i) => !idx.includes(i)), skey);   // a deleted page doesn't stay behind, hidden
-      const pages = await out.copyPages(doc, idx);
-      idx.forEach((i, n) => firstCopy.set(skey + ':' + i, pages[n]));
-    }
-    for (const e of list) {
-      if (e.src === 'blank') { out.addPage([e.w, e.h]); continue; }
-      const skey = e.src === 'doc' ? 'doc' : 'x' + e.ext, k = skey + ':' + e.i;
-      let page;
-      if (!seen.has(k)) { seen.add(k); page = firstCopy.get(k); }
-      else page = (await out.copyPages(docs.get(skey), [e.i]))[0];
-      if (e.fit) fitPage(page, e.fit);
-      if (e.rot) page.setRotation(P.degrees((page.getRotation().angle + 90 * e.rot) % 360));
-      out.addPage(page);
-    }
-    dropEmptied(out);
-    keepForm(base, out);
-    for (const [get, set] of [['getTitle', 'setTitle'], ['getAuthor', 'setAuthor'], ['getSubject', 'setSubject'], ['getCreator', 'setCreator']]) {
-      try { const v = base[get](); if (v) out[set](v); } catch (e) { /* ignore */ }
-    }
-    try { const kw = base.getKeywords(); if (kw) out.setKeywords([kw]); } catch (e) { /* ignore */ }
-    const bytes = await out.save({ useObjectStreams: false });
+    await layPages(base, docs, list);
+    const bytes = await base.save({ useObjectStreams: false, updateFieldAppearances: false });
     // annotations follow their page; a duplicated page gets its own copy
-    const undoEntry = { doc: src, items: JSON.stringify(S.items), bm: JSON.stringify(S.bm), bmT: S.bmTouched };
+    const undoEntry = { doc: src, items: JSON.stringify(S.items), bm: JSON.stringify(S.bm), bmT: S.bmTouched, skip: [S.hf?.skip, S.wm?.skip] };
     const old = JSON.parse(undoEntry.items), items = [], used = new Set();
     list.forEach((e, n) => {
       if (e.src === 'blank') return;
@@ -7988,6 +8146,7 @@ async function rebuildPages(list, goTo, before = null, doneMsg = '') {
     });
     const n = list.length, gone = old.length - old.filter((it) => used.has(it.page)).length;
     before?.();
+    for (const v of [S.hf, S.wm]) if (v?.skip) v.skip = list.flatMap((e, n) => (e.src === 'doc' && v.skip.includes(e.i) ? [n] : []));
     remapBookmarks(list);                          // the new file has no outline of its own: written from S.bm when saved
     await loadBaseBytes(bytes, items);
     renderBookmarks();
@@ -8004,56 +8163,100 @@ async function rebuildPages(list, goTo, before = null, doneMsg = '') {
   } finally { busy(false); }
 }
 // Copying pages copies their form fields but not the form they belong to, which leaves them dead in other
-// programs. Gather the copied fields into a form again, with the original's fonts and text settings.
-function keepForm(base, out) {
-  const P = PDFLib, ctx = out.context, N = (n) => P.PDFName.of(n);
-  const roots = new Map();
+// programs. Gather the fields into a form again, with the original's fonts and text settings. from: which file each page
+// came from, and whether it is a page's second copy. Two fields with one name are one field to every program (type in one
+// and the other changes), so the fields of an added file or a copied page get a name of their own when theirs is taken.
+function keepForm(base, out, { from = new Map(), fontsOnly = false } = {}) {
+  const P = PDFLib, ctx = out.context, N = (n) => P.PDFName.of(n), here = base === out;
+  const roots = new Map(), onPage = new Set(), text = (v) => { v = ctx.lookup(v); return v?.decodeText ? v.decodeText() : null; };
   for (const page of out.getPages()) {
-    const annots = page.node.Annots();
-    if (!annots) continue;
-    for (let i = 0; i < annots.size(); i++) {
-      let r = annots.get(i), d = ctx.lookup(r);
-      if (!(r instanceof P.PDFRef) || !(d instanceof P.PDFDict) || d.get(N('Subtype')) !== N('Widget')) continue;
+    const o = from.get(page.ref);
+    eachWidget(page, (r, d, root) => {
       d.set(N('P'), page.ref);                            // the widget's own page: the copy still names the page it came from
-      for (let k = 0; k < 32; k++) {                      // up to the top field (a field can have parts on several pages)
-        const par = d.get(N('Parent'));
-        if (!(par instanceof P.PDFRef) || !(ctx.lookup(par) instanceof P.PDFDict)) break;
-        r = par; d = ctx.lookup(par);
-      }
-      roots.set(r.tag, r);
-    }
+      onPage.add(r);
+      if (!roots.has(root)) roots.set(root, { doc: o?.doc || base, page: page.ref, again: !!o?.again });
+    });
   }
-  if (!roots.size) return;
-  const form = ctx.obj({ Fields: [...roots.values()] });
-  const old = base.catalog.lookupMaybe(N('AcroForm'), P.PDFDict);
-  if (old) {
-    const copier = P.PDFObjectCopier.for(base.context, ctx);
-    for (const k of ['DA', 'DR', 'Q', 'NeedAppearances']) { const v = old.get(N(k)); if (v) form.set(N(k), copier.copy(v)); }
+  const old = base.context.lookup(base.catalog.get(N('AcroForm'))), form = ctx.obj({}), fields = ctx.obj([]);
+  if (here && old instanceof P.PDFDict) {                 // fields without a box on any page (a form's own notes and sums)
+    const l = ctx.lookup(old.get(N('Fields')));
+    for (const r of l instanceof P.PDFArray ? l.asArray() : []) { const d = ctx.lookup(r); if (r instanceof P.PDFRef && !roots.has(r) && d instanceof P.PDFDict && d.get(N('T')) && d.get(N('Subtype')) !== N('Widget') && !ctx.lookup(d.get(N('Kids')))?.size?.()) roots.set(r, { doc: base, page: null, again: false }); }
+  }
+  if (!roots.size) { if (here) out.catalog.delete(N('AcroForm')); return; }
+  const kidsOf = (d) => { const k = ctx.lookup(d.get(N('Kids'))); return k instanceof P.PDFArray ? k.asArray() : []; };
+  const each = (r, f, pre = '', depth = 0) => {           // a field and everything under it, with its full name
+    const d = ctx.lookup(r); if (!(d instanceof P.PDFDict) || depth > 32) return;
+    const t = text(d.get(N('T'))), name = t == null ? pre : pre ? pre + '.' + t : t;
+    f(d, r, name, t != null); for (const k of kidsOf(d)) each(k, f, name, depth + 1);
+  };
+  // a page's second copy brings the whole field: its boxes on other pages aren't on any page here
+  for (const [r, o] of roots) if (o.again) each(r, (d) => { const k = ctx.lookup(d.get(N('Kids'))); if (k instanceof P.PDFArray && !d.get(N('Opt'))) for (let i = k.size() - 1; i >= 0; i--) { const x = ctx.lookup(k.get(i)); if (x instanceof P.PDFDict && x.get(N('Subtype')) === N('Widget') && !onPage.has(k.get(i))) k.remove(i); } });
+  const orders = new Map();                               // each lot of fields by the names they had: for the order totals are worked out in
+  const lot = (o) => { const k = o.again ? o.page : o.doc; if (!orders.has(k)) orders.set(k, { doc: o.doc, by: new Map() }); return orders.get(k).by; };
+  const taken = new Set(), late = [];
+  for (const [r, o] of roots) {
+    each(r, (d, q, name, own) => { if (own) lot(o).set(name, q); });
+    const t = text(ctx.lookup(r).get(N('T')));
+    if (o.doc === base && !o.again) { if (t != null) taken.add(t); } else late.push([r, o, t]);
+  }
+  const renamed = new Map();                              // per lot, so the boxes of one field stay one field
+  for (const [r, o, t] of late) {
+    if (t == null) continue;
+    const by = lot(o); let names = renamed.get(by); if (!names) renamed.set(by, (names = { top: new Map(), full: new Map() }));
+    let to = names.top.get(t);
+    if (!to) { to = t; for (let k = 2; taken.has(to); k++) to = `${t}_${k}`; taken.add(to); names.top.set(t, to); }
+    if (to === t) continue;
+    each(r, (d, q, name) => names.full.set(name, to + name.slice(t.length)));
+    ctx.lookup(r).set(N('T'), P.PDFHexString.fromText(to));
+  }
+  for (const [r, o] of late) {                            // their sums and scripts name other fields: by the new names
+    const full = renamed.get(lot(o))?.full; if (!full?.size) continue;
+    const fix = (v, k = 0) => {
+      v = ctx.lookup(v); if (k > 8 || !(v instanceof P.PDFDict)) return;
+      const js = v.get(N('JS')), t = text(js);
+      if (t != null) { const n = t.replace(/(["'])((?:(?!\1)[^\\\n])+)\1/g, (m, q, w) => (full.has(w) ? q + full.get(w) + q : m)); if (n !== t) v.set(N('JS'), P.PDFHexString.fromText(n)); }
+      for (const [key, x] of v.entries()) if (key !== N('Parent') && key !== N('P') && key !== N('JS')) { const y = ctx.lookup(x); if (y instanceof P.PDFDict && (k > 0 || key === N('AA') || key === N('A'))) fix(y, k + 1); }
+    };
+    each(r, (d) => fix(d));
+  }
+  for (const r of roots.keys()) fields.push(r);
+  form.set(N('Fields'), fields);
+  const docs = new Set([base, ...[...roots.values()].map((o) => o.doc)]), order = [];
+  for (const doc of docs) {
+    const af = doc.context.lookup(doc.catalog.get(N('AcroForm'))); if (!(af instanceof P.PDFDict)) continue;
+    const copier = doc === out ? null : P.PDFObjectCopier.for(doc.context, ctx), copy = (v) => (copier ? copier.copy(v) : v);
+    if (doc === base) for (const k of ['DA', 'Q']) { const v = af.get(N(k)); if (v) form.set(N(k), copy(v)); }
+    if (String(doc.context.lookup(af.get(N('NeedAppearances')))) === 'true') form.set(N('NeedAppearances'), P.PDFBool.True);
+    let dr = doc.context.lookup(af.get(N('DR')));
+    if (dr instanceof P.PDFDict) {
+      if (fontsOnly) { const c = dr.clone(doc.context); for (const k of c.keys()) if (k !== N('Font') && k !== N('Encoding')) c.delete(k); dr = c; }
+      if (doc === base) form.set(N('DR'), copy(dr));
+      else {                                              // the added file's own fonts, under another name when that is taken
+        let mine = ctx.lookup(form.get(N('DR'))); if (!(mine instanceof P.PDFDict)) form.set(N('DR'), (mine = ctx.obj({})));
+        let mf = ctx.lookup(mine.get(N('Font'))); if (!(mf instanceof P.PDFDict)) mine.set(N('Font'), (mf = ctx.obj({})));
+        const fonts = doc.context.lookup(dr.get(N('Font'))), other = new Map(), face = (c, v) => { const d = c.lookup(v); return d instanceof P.PDFDict ? String(c.lookup(d.get(N('BaseFont')))) : ''; };
+        if (fonts instanceof P.PDFDict) for (const [key, v] of fonts.entries()) {
+          if (!mf.has(key)) { mf.set(key, copy(v)); continue; }
+          if (face(ctx, mf.get(key)) === face(doc.context, v)) continue;
+          const n0 = key.asString().replace(/^\//, ''); let k = 2; while (mf.has(N(n0 + '_' + k))) k++;
+          mf.set(N(n0 + '_' + k), copy(v)); other.set('/' + n0, '/' + n0 + '_' + k);
+        }
+        if (other.size) for (const [r, o] of roots) if (o.doc === doc) each(r, (d) => { const t = text(d.get(N('DA'))); if (t) d.set(N('DA'), P.PDFString.of(t.replace(/\/[^\s/]+/g, (m) => other.get(m) || m))); });
+      }
+    }
     // the order totals are worked out in (Acrobat and the script sandbox only recalculate fields listed here):
     // the copies are new objects, so find each listed field again by its full name
-    const co = old.lookupMaybe(N('CO'), P.PDFArray);
-    if (co) {
-      const fullName = (c, d) => {
-        const parts = [];
-        for (let k = 0; d instanceof P.PDFDict && k < 32; k++) {
-          const t = d.lookup(N('T')); if (t) parts.unshift(t.decodeText ? t.decodeText() : String(t));
-          d = c.lookup(d.get(N('Parent')));
-        }
-        return parts.join('.');
-      };
-      const byName = new Map();
-      const walk = (r, k = 0) => {                            // every field under the copied top fields
-        const d = ctx.lookup(r); if (!(d instanceof P.PDFDict) || k > 32) return;
-        if (d.get(N('T'))) byName.set(fullName(ctx, d), r);
-        const kids = d.lookupMaybe(N('Kids'), P.PDFArray);
-        if (kids) for (let i = 0; i < kids.size(); i++) walk(kids.get(i), k + 1);
-      };
-      for (const r of roots.values()) walk(r);
-      const order = [];
-      for (let i = 0; i < co.size(); i++) { const r = byName.get(fullName(base.context, base.context.lookup(co.get(i)))); if (r) order.push(r); }
-      if (order.length) form.set(N('CO'), ctx.obj(order));
-    }
+    const co = doc.context.lookup(af.get(N('CO')));
+    if (!(co instanceof P.PDFArray)) continue;
+    const c = doc.context, fullName = (d) => {
+      const parts = [];
+      for (let k = 0; d instanceof P.PDFDict && k < 32; k++) { const t = c.lookup(d.get(N('T'))); if (t) parts.unshift(t.decodeText ? t.decodeText() : String(t)); d = c.lookup(d.get(N('Parent'))); }
+      return parts.join('.');
+    };
+    const names = co.asArray().map((r) => fullName(c.lookup(r)));
+    for (const o of orders.values()) if (o.doc === doc) for (const n of names) if (o.by.has(n)) order.push(o.by.get(n));
   }
+  if (order.length) form.set(N('CO'), ctx.obj(order));
   out.catalog.set(N('AcroForm'), ctx.register(form));
 }
 // show a new clean copy of the document (page changes, or undoing them), keeping the zoom
@@ -8073,7 +8276,8 @@ async function loadBaseBytes(bytes, items) {
   await loadFormFields();
 }
 async function restoreDocState(entry, pushTo) {
-  pushTo.push({ doc: await currentBytes(), items: JSON.stringify(S.items), bm: JSON.stringify(S.bm), bmT: S.bmTouched });
+  pushTo.push({ doc: await currentBytes(), items: JSON.stringify(S.items), bm: JSON.stringify(S.bm), bmT: S.bmTouched, skip: [S.hf?.skip, S.wm?.skip] });
+  if (entry.skip) [S.hf, S.wm].forEach((v, k) => { if (v) v.skip = entry.skip[k] || undefined; });
   const cur = currentPage();
   if (entry.bm !== undefined) { S.bm = JSON.parse(entry.bm); S.bmTouched = entry.bmT ?? true; }
   await loadBaseBytes(entry.doc, JSON.parse(entry.items));
@@ -8085,7 +8289,7 @@ async function restoreDocState(entry, pushTo) {
 // Tesseract reads a picture of each page (in a worker, on this computer) and the words go into the PDF as
 // invisible text lying exactly over the printed ones, as Adobe's "Recognize text" does: the page looks the
 // same, but Find, selecting, copying and Edit text work. It becomes part of the file (Ctrl+Z takes it out).
-const REDACT_OCR_KEY = 'quickpdf-redact-ocr';
+const REDACT_OCR_KEY = 'quickpdf-redact-ocr', REDACT_KEEP_KEY = 'quickpdf-redact-keep';
 const OCR = { worker: null, ready: null, jobs: new Map(), next: 1, running: false, cancel: false };
 const OCR_MIN_CHARS = 10;                  // fewer letters than this on a page: it counts as a scan with no text yet
 function ocrWorker() {
@@ -9130,7 +9334,9 @@ const hfDefaults = () => ({ hl: '', hc: '', hr: '', fl: '', fc: '', fr: 'Page {p
                             dateMode: 'fixed', date: todayISO(), dateFmt: 'MMM D, YYYY', pics: {}, font: 'sans', bold: false, size: 9, color: '#000000', margin: 36 });
 function hfLastUsed() { try { const v = JSON.parse(localStorage.getItem(HF_KEY)); if (v) return { ...hfUnpack(v), date: todayISO() }; } catch (e) { /* ignore */ } return hfDefaults(); }
 // the text of one slot on page i (0-based), or '' where the header/footer doesn't apply
+// skip: pages that are flat pictures (a redacted copy), with the header already in the picture
 function hfPageInfo(hf, i, n) {
+  if (hf.skip?.includes(i)) return null;
   let on = hf.apply === 'all' || (hf.apply === 'skip' && i > 0);
   if (hf.apply === 'list') { const set = parsePages(hf.range || '', n); on = set instanceof Set && set.has(i); }
   if (!on) return null;
@@ -9418,6 +9624,7 @@ function hfApply(next) {
     else if (!hfStore(HF_KEY, hfPack(next))) hfStore(HF_KEY, { ...next, pics: {} });     // too big to remember with its pictures
   }
   S.undo.push({ hf: JSON.stringify(S.hf || null) }); S.redo = [];
+  if (next && S.hf?.skip) next.skip = S.hf.skip;
   S.hf = next;
   changed();
   status(next ? 'Header & footer added. Ctrl+Z undoes; Header & footer again to change them.' : 'Header & footer removed.', 6000);
@@ -9498,6 +9705,7 @@ function wmLastUsed() {
 }
 const wmOn = (wm, i, n) => {
   if (!wm || (wm.kind === 'image' ? !S.images[wm.img] : !(wm.text || '').trim())) return false;
+  if (wm.skip?.includes(i)) return false;
   if (wm.apply !== 'list') return true;
   const set = parsePages(wm.range || '', n);
   return set instanceof Set && set.has(i);
@@ -9629,6 +9837,7 @@ function wmApply(next) {
     if (!hfStore(WM_KEY, keep)) hfStore(WM_KEY, { ...next, kind: 'text', img: null });   // too big to remember with its picture
   }
   S.undo.push({ wm: JSON.stringify(S.wm || null) }); S.redo = [];
+  if (next && S.wm?.skip) next.skip = S.wm.skip;
   S.wm = next;
   changed();
   status(next ? 'Watermark added. Ctrl+Z undoes; Watermark… again to change it.' : 'Watermark removed.', 6000);
@@ -11670,6 +11879,12 @@ async function applyFormMode() {
     return false;
   } finally { busy(false); }
 }
+// (pdf-lib's own removeField stops at a field without a stored picture, and leaves the field in place)
+function dropField(form, fld) {
+  const ctx = form.doc.context, boxes = fld.acroField.getWidgets().map((w) => ctx.getObjectRef(w.dict)).filter(Boolean);
+  form.acroForm.removeField(fld.acroField);
+  for (const r of [...boxes, fld.ref]) ctx.delete(r);
+}
 async function writeFormFields(srcBytes, fields) {
   const P = PDFLib, N = (n) => P.PDFName.of(n);
   const doc = await P.PDFDocument.load(srcBytes, { updateMetadata: false }), form = doc.getForm(), pages = doc.getPages(), ctx = doc.context;
@@ -11687,8 +11902,8 @@ async function writeFormFields(srcBytes, fields) {
   for (const name of touched) {
     try {
       const fld = form.getField(name);
-      fld.acroField.getWidgets().forEach((w) => { const r = ctx.getObjectRef(w.dict); if (r) gone.add(r.tag); });
-      form.removeField(fld);
+      fld.acroField.getWidgets().forEach((w) => { const r = ctx.getObjectRef(w.dict); if (r) gone.add(r.tag); }); gone.add(fld.ref.tag);
+      dropField(form, fld);
     } catch (e) { console.warn('remove', name, e); }
   }
   if (gone.size) for (const page of pages) {         // pdf-lib can leave the old widget listed on its page: take it off
@@ -13706,7 +13921,7 @@ async function stashCurrent() {
   await writeDraft();                              // its recovery copy is up to date before it is put aside
   e.stash = { bytes: S.baseBytes, name: S.fileName, handle: S.fileHandle, lock: S.lock, items: S.items, hf: S.hf, wm: S.wm,
               form: { ...S.formVals }, fill: Object.fromEntries(Object.keys(S.formVals).map((id) => [id, S.pdf.annotationStorage.getRawValue(id) || { value: S.formVals[id] }])), bm: S.bm, bmTouched: S.bmTouched, undo: S.undo, redo: S.redo, nextId: S.nextId,
-              page: currentPage(), zoom: S.zoom, signedOk: S.signedOk, redactOk: S.redactOk, pictures: S.fromPictures, drafted: DRAFT.written };
+              page: currentPage(), zoom: S.zoom, signedOk: S.signedOk, redactOk: S.redactOk, disk: S.disk, pictures: S.fromPictures, drafted: DRAFT.written };
   S.dirty = false;
   DRAFT.written = false; DRAFT.bytes = null;       // the next tab's copy starts fresh
 }
@@ -13730,7 +13945,7 @@ async function openEntryAt(i) {
   if (!ok) { S.listIdx = prev; updateFileSwitcher(); return false; }
   if (st) {
     e.stash = null;
-    Object.assign(S, { fileName: st.name, fileHandle: st.handle, lock: st.lock, items: st.items, hf: st.hf, wm: st.wm, undo: st.undo, redo: st.redo,
+    Object.assign(S, { fileName: st.name, fileHandle: st.handle, lock: st.lock, items: st.items, hf: st.hf, wm: st.wm, undo: st.undo, redo: st.redo, disk: st.disk,
                        nextId: st.nextId, selected: new Set(), fromPictures: st.pictures });
     if (st.bmTouched) { S.bm = st.bm; S.bmTouched = true; bmUid = Math.max(bmUid, ...[...bmWalk()].map(([b]) => b.id)); }
     renderBookmarks();
@@ -13893,7 +14108,7 @@ function closeDocument() {                    // the last tab was closed: back t
   closeFind();
   if (FORM.on) { FORM.on = false; document.body.classList.remove('form-mode'); }
   bmSel = bmCur = null;
-  Object.assign(S, { bm: [], bmTouched: false, lock: null, signed: null, fields: new Map(), fieldById: new Map(), formVals: {}, pdf: null, pages: [], baseBytes: null, fileName: null, fileHandle: null, items: [], others: [], undo: [], redo: [],
+  Object.assign(S, { bm: [], bmTouched: false, lock: null, signed: null, fields: new Map(), fieldById: new Map(), formVals: {}, pdf: null, pages: [], baseBytes: null, fileName: null, fileHandle: null, disk: null, items: [], others: [], undo: [], redo: [],
                      dirty: false, selected: new Set(), list: [], listIdx: -1 });
   pagesEl.innerHTML = '';
   document.body.classList.remove('thumbs-on');

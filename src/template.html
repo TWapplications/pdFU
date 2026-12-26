@@ -259,7 +259,8 @@ select.sig { background: #1d2026; color: var(--bar-fg); border: 1px solid var(--
 #dlg-msg #msg-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px #436cc033; }
 #dlg-msg.has-input #msg-input { display: block; }
 #dlg-msg .m-check { display: none; margin: 14px 0 0; padding: 10px 12px; gap: 10px; align-items: flex-start; background: #f1f5fd; border: 1px solid #d9e3f6; border-radius: 10px; cursor: pointer; }
-#dlg-msg.has-check .m-check { display: flex; }
+#dlg-msg.has-check .m-check:not(.m2), #dlg-msg.has-check2 .m2 { display: flex; }
+#dlg-msg .m-check.m2 { margin-top: 8px; }
 #dlg-msg .m-check input { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--accent); cursor: pointer; }
 #dlg-msg .m-check b { display: block; font-size: 14px; font-weight: 600; color: #1d2128; }
 #dlg-msg .m-check span span { display: block; margin-top: 2px; font-size: 12.5px; line-height: 1.45; color: #5d6574; }
@@ -1755,6 +1756,7 @@ html:not(.light) #g-style.side #i-dash { background-image: url("data:image/svg+x
   <div class="m-text" id="msg-text"></div>
   <input id="msg-input" type="text" autocomplete="off" spellcheck="false" aria-labelledby="msg-title">
   <label class="m-check"><input type="checkbox" id="msg-check"><span id="msg-check-text"></span></label>
+  <label class="m-check m2"><input type="checkbox" id="msg-check2"><span id="msg-check2-text"></span></label>
   <div class="row"><button id="msg-other"></button><span class="grow"></span><button id="msg-cancel">Cancel</button><button class="primary" id="msg-ok">OK</button></div>
 </dialog>
 <dialog id="dlg-sharecov">
