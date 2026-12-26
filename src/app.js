@@ -10890,10 +10890,11 @@ async function startScripts(pdf, objs, restored) {
   toSandbox({ id: 'doc', name: 'Open' }, false);
   const cur = currentPage(), pg = S.pages[cur];
   pg?.proxy?.getJSActions().then((actions) => toSandbox({ id: 'page', name: 'PageOpen', pageNumber: cur + 1, actions }, false)).catch(() => {});
-  // answers brought back by recovery, or typed while the scripts were starting: tell the scripts, so the totals take them in
+  // answers brought back by recovery, or typed while the scripts were starting: tell the scripts, so the totals take them in.
+  // Not the box in use (half an answer: it counts when they leave it), nor the totals, which the scripts work out
   for (const [id, v] of Object.entries({ ...restored, ...S.formVals })) {
     const w = S.widgetById.get(id);
-    if (w?.type === 'text') toSandbox({ id, name: 'Keystroke', value: String(v ?? ''), willCommit: true, commitKey: 1, selStart: 0, selEnd: 0 }, false);
+    if (w?.type === 'text' && !w.calc && !(w.el && w.el === document.activeElement)) toSandbox({ id, name: 'Keystroke', value: asTyped(w, String(v ?? '')), willCommit: true, commitKey: 1, selStart: 0, selEnd: 0 }, false);
   }
   return true;
 }
@@ -11213,7 +11214,7 @@ function answerStep(from, to, next) {
   to.push({ ans: Object.fromEntries(all.map((w) => [w.id, fieldValue(w)])) });
   for (const w of ws) {
     storeField(w, ans[w.id]);
-    if (w.el && 'value' in w.el && w.type !== 'checkbox' && w.type !== 'radiobutton') w.el.value = ans[w.id] ?? '';
+    if (w.el && 'value' in w.el && w.type !== 'checkbox' && w.type !== 'radiobutton') w.el.value = asTyped(w, ans[w.id] ?? '');
   }
   const w = ws.find((o) => ans[o.id] === true) || ws[0], st = fieldState(w.id);
   if (w.dateFmt) { st.good = w.el?.value ?? ''; st.fixing = false; }
