@@ -13593,6 +13593,14 @@ $('#set-theme').onclick = (e) => {
   localStorage.setItem(THEME_KEY, b.dataset.theme);
   applyTheme();
 };
+// a double click: he yawns in his nightcap (Dark), or gives a thumbs-up in sunglasses (Light)
+$('#set-theme').ondblclick = (e) => {
+  const k = { dark: 'night', light: 'day' }[e.target.closest('[data-theme]')?.dataset.theme], el = k && $(`.egg.${k}`);
+  if (!el || el.classList.contains('go')) return;
+  for (const o of document.querySelectorAll('.egg.go')) o.classList.remove('go');
+  el.classList.add('go'); clearTimeout(eggTimer); eggTimer = setTimeout(() => el.classList.remove('go'), k === 'night' ? 3700 : 3000);
+};
+let eggTimer = 0;
 applyTheme();
 
 /* ============================== privacy, credits, clear my data ============================== */
