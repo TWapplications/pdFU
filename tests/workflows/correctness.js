@@ -43,14 +43,14 @@ o.append(show(cat['/OpenAction'])); print(json.dumps(o))`;
 const VALUES = "import sys,json,pypdf; print(json.dumps({k:str(v.get('/V') or '') for k,v in pypdf.PdfReader(sys.argv[1]).get_fields().items()}))";
 (async () => {
   const b = await chromium.launch(), errs = [];
-  const open = async (file, { scripts = true } = {}) => {
-    const p = await (await b.newContext({ viewport: { width: 1366, height: 800 }, locale: 'en-US' })).newPage(); p.on('pageerror', (e) => errs.push(e.message)); await require('./qpmsg')(p);
+  const open = async (file, { scripts = true, tz } = {}) => {
+    const p = await (await b.newContext({ viewport: { width: 1366, height: 800 }, locale: 'en-US', timezoneId: tz })).newPage(); p.on('pageerror', (e) => errs.push(e.message)); await require('./qpmsg')(p);
     await p.addInitScript(() => { window.SAID = []; const o = HTMLDialogElement.prototype.showModal; HTMLDialogElement.prototype.showModal = function () { if (this.id === 'dlg-msg') setTimeout(() => SAID.push(this.innerText.replace(/\s+/g, ' ')), 0); return o.call(this); }; });
     if (!scripts) await p.addInitScript(() => localStorage.setItem('quickpdf.formScripts.v1', 'false'));
     await p.goto(BASE + '/'); await p.waitForFunction(() => window.QuickPDF); await p.setInputFiles('#file-input', file); await p.waitForFunction(() => QuickPDF.S.pages.length); await p.waitForTimeout(700); return p; };
   const box = (n) => `.qp-field[title="${n}"]`;
   const type = async (p, n, t, key = 'Tab') => { await p.click(box(n)); await p.keyboard.press('Control+a'); await p.keyboard.press('Backspace'); if (t) await p.keyboard.type(t); await p.keyboard.press(key); await p.waitForTimeout(350); };
-  const save = async (p, name) => { fs.writeFileSync(OUT + name, Buffer.from(await p.evaluate(async () => Array.from(await QuickPDF.currentBytes())))); return OUT + name; };
+  const save = async (p, name) => { fs.writeFileSync(OUT + name, Buffer.from(await p.evaluate(async () => { await fieldsReady(); return Array.from(await QuickPDF.currentBytes()); }))); return OUT + name; };
   const vals = (f) => JSON.parse(py(VALUES, f));
 
   const sums = async () => {
@@ -88,6 +88,19 @@ const VALUES = "import sys,json,pypdf; print(json.dumps({k:str(v.get('/V') or ''
     await p.context().close();
   };
 
+  // with the form's scripts on, pdf.js works with a date as milliseconds: the file must hold the date as it reads
+  const stamps = async () => {
+    const f = OUT + 'ms.pdf', D = (x) => `AFDate_FormatEx("${x}");`, all = [['US', 'mm/dd/yyyy', '02/28/2026'], ['Words', 'mmm d, yyyy', 'Feb 8, 2026'], ['ISO', 'yyyy-mm-dd', '1965-07-04'], ['Time', 'mm/dd/yyyy HH:MM', '12/31/2026 23:45']];
+    py(FORM_PY, f, JSON.stringify(all.map(([n, x]) => [n, '', D(x)]))); const g = OUT + 'ms_old.pdf';
+    for (const tz of ['UTC', 'America/Vancouver', 'Asia/Tokyo']) {
+      const p = await open(f, { tz }); let seen = []; await p.evaluate(() => { window.MS = {}; window.addEventListener('updatefromsandbox', (e) => { if (typeof e.detail.value === 'number') MS[e.detail.id] = e.detail.value; }); });
+      for (const [n, , t] of all) await type(p, n, t); await p.waitForTimeout(300); const h = await save(p, `ms_out${tz.slice(0, 3)}.pdf`), v = vals(h), txt = py("import sys,pymupdf as f; print(f.open(sys.argv[1])[0].get_text())", h);
+      check(all.every(([n, , t]) => v[n].toLowerCase() === t.toLowerCase() && txt.toLowerCase().includes(t.toLowerCase())), `${tz}: dates are saved as dates`, JSON.stringify(v));
+      const ms = await p.evaluate(() => Object.fromEntries([...S.fieldById.values()].map((w) => [w.name, String(MS[w.id] ?? '')]))); await p.context().close();
+      py(FORM_PY, g.replace('old', tz.slice(0, 3)), JSON.stringify(all.map(([n, x]) => [n, ms[n], D(x)]))); const q = await open(g.replace('old', tz.slice(0, 3)), { tz }); await q.waitForTimeout(400); const w = vals(await save(q, `ms_back${tz.slice(0, 3)}.pdf`));
+      check(all.every(([n, , t]) => w[n].toLowerCase() === t.toLowerCase()), `${tz}: a file that holds the milliseconds gets its dates back`, JSON.stringify([ms, w])); await q.context().close();
+    }
+  };
   const links = async () => {
     const f = OUT + 'jump.pdf'; py(LINK_PY, f); console.log('       before: ' + JSON.parse(py(READ_LINKS, f)).join('; '));
     const p = await open(f); await p.evaluate(async () => { const Q = QuickPDF, l = Q.S.pages.map((g, i) => ({ id: 900 + i, src: 'doc', i, w: g.w, h: g.h })); l[1] = Q.sizedEntry(l[1], 306, 396); await Q.rebuildPages(l, 0); });
@@ -112,9 +125,22 @@ const VALUES = "import sys,json,pypdf; print(json.dumps({k:str(v.get('/V') or ''
     if (!r.e) { const g = OUT + 'letters_out.pdf'; fs.writeFileSync(g, Buffer.from(r.b));
       const v = vals(g), bad = r.L.filter(([n, t]) => t && t !== 'Łódź' && v[n].replace(/\r\n?/g, '\n') !== t); check(!bad.length, 'every field holds its text exactly', JSON.stringify(bad.map(([n, t]) => [t, v[n]])));
       const q = await open(g); const seen = await q.evaluate(() => [...QuickPDF.S.fieldById.values()].map((w) => fieldValue(w))); check(T.every((t) => seen.filter((s) => s === t).length === 3) && seen.includes('Żółć'), 'pdFU reads them back');
-      const ink = await q.evaluate(async () => { const o = []; for (const g of QuickPDF.S.pages) { const vp = g.proxy.getViewport({ scale: 2 }), c = document.createElement('canvas'); c.width = vp.width; c.height = vp.height; const x = c.getContext('2d', { willReadFrequently: true }); await g.proxy.render({ canvasContext: x, viewport: vp, annotationMode: 1 }).promise;
-        for (const w of QuickPDF.S.fields.get(g.index) || []) { if (w.type !== 'text' && w.type !== 'combobox') continue; const v = [...vp.convertToViewportPoint(w.rect[0], w.rect[1]), ...vp.convertToViewportPoint(w.rect[2], w.rect[3])], l = Math.min(v[0], v[2]) + 5, t = Math.min(v[1], v[3]) + 5, W = Math.abs(v[2] - v[0]) - 10, H = Math.abs(v[3] - v[1]) - 10, d = x.getImageData(l, t, W, H).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] < 380) n++; o.push([w.name, fieldValue(w), n]); } } return o; });
-      const faint = ink.filter(([, v, n]) => (v ? n < 25 : n > 0)); check(!faint.length, 'and the text is drawn in the file', JSON.stringify(faint)); await q.screenshot({ path: OUT + 'letters.png' }); await q.context().close();
+      for (const mode of [1, 3]) { const ink = await q.evaluate(async (mode) => { const o = []; for (const g of QuickPDF.S.pages) { const vp = g.proxy.getViewport({ scale: 2 }), c = document.createElement('canvas'); c.width = vp.width; c.height = vp.height; const x = c.getContext('2d', { willReadFrequently: true }); await g.proxy.render({ canvasContext: x, viewport: vp, annotationMode: mode, annotationStorage: mode === 3 ? QuickPDF.S.pdf.annotationStorage : undefined }).promise;
+        for (const w of QuickPDF.S.fields.get(g.index) || []) { if (w.type !== 'text' && w.type !== 'combobox') continue; const v = [...vp.convertToViewportPoint(w.rect[0], w.rect[1]), ...vp.convertToViewportPoint(w.rect[2], w.rect[3])], l = Math.min(v[0], v[2]) + 5, t = Math.min(v[1], v[3]) + 5, W = Math.abs(v[2] - v[0]) - 10, H = Math.abs(v[3] - v[1]) - 10, d = x.getImageData(l, t, W, H).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] < 380) n++; o.push([w.name, fieldValue(w), n]); } } return o; }, mode);
+      const faint = ink.filter(([, v, n]) => (v ? n < 25 : n > 0)); check(!faint.length, (mode === 3 ? 'and in pdFU\'s own page' : 'and the text is drawn from the file'), JSON.stringify(faint)); } await q.screenshot({ path: OUT + 'letters.png' }); await q.context().close();
+      const bare = py(`
+import sys,re,pypdf
+o=[]; R=pypdf.PdfReader(sys.argv[1]); need=R.trailer['/Root']['/AcroForm'].get('/NeedAppearances')
+for p in R.pages:
+    for a in p['/Annots']:
+        a=a.get_object(); P=a.get('/Parent') or a; P=P.get_object(); v=a.get('/V') or P.get('/V'); t=a.get('/FT') or P.get('/FT')
+        if not v or t not in ('/Tx','/Ch'): continue
+        if '/AP' not in a:
+            if not need or '日本' not in v: o.append('none: '+str(v))
+            continue
+        d=a['/AP']['/N'].get_object()
+        if not re.search(rb'([^(<]\\)|[0-9A-Fa-f]>)\\s*Tj|\\sDo\\b', d.get_data()): o.append(str(v))
+print(o)`, g); check(bare === '[]', 'each field has its drawing in the file; Japanese is left to the reader (it is told to), never an empty drawing', bare);
       const text = py("import sys,pymupdf as f; print(' '.join(p.get_text() for p in f.open(sys.argv[1])))", g); check(['Łukasz', 'Ελλάδα', 'Привет', 'Żółć'].every((t) => text.includes(t)), 'another program reads the letters'); py("import sys,pymupdf as f; d=f.open(sys.argv[1]); [p.get_pixmap(dpi=110).save(sys.argv[1][:-4]+str(p.number)+'.png') for p in d]", g); }
     await p.context().close();
   };
@@ -130,7 +156,7 @@ const VALUES = "import sys,json,pypdf; print(json.dumps({k:str(v.get('/V') or ''
     const off = r.L.filter((f) => { const o = got[f.name]; return !o || [f.x, f.y, f.w, f.h].some((v, i) => Math.abs(v - o.box[i]) > 2) || ((f.ftype === 'text' || f.ftype === 'dropdown') && !(o.ink && o.wide)); });
     check(!off.length, 'new fields on pages turned 0, 90, 180 and 270 sit where they were drawn, their text upright', off.map((f) => `${f.name} p${f.page} ${f.ftype} ${JSON.stringify(got[f.name])}`).slice(0, 4).join('; ')); await p.context().close(); await q.context().close();
   };
-  await Promise.all([sums(), dates(), links(), letters(), turned()].map((x) => x.catch((e) => check(false, 'stopped: ' + String(e.message).slice(0, 300)))));
+  await Promise.all([sums(), dates(), stamps(), links(), letters(), turned()].map((x) => x.catch((e) => check(false, 'stopped: ' + String(e.message).slice(0, 300)))));
   check(!errs.length, 'no page errors', errs.join(' | ')); await b.close();
   console.log(fails.length ? `\n${fails.length} FAILED` : '\nALL PASSED'); process.exit(fails.length ? 1 : 0);
 })();

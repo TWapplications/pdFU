@@ -1983,6 +1983,7 @@ function undo() {
   if (S.undo.at(-1)?.wm !== undefined) { S.redo.push({ wm: JSON.stringify(S.wm || null) }); S.wm = JSON.parse(S.undo.pop().wm); changed(); return; }
   if (S.undo.at(-1)?.hf !== undefined) { S.redo.push({ hf: JSON.stringify(S.hf || null) }); S.hf = JSON.parse(S.undo.pop().hf); changed(); return; }
   if (S.undo.at(-1)?.bm !== undefined && !S.undo.at(-1).doc) { bmRestore(S.undo.pop(), S.redo); return; }
+  if (S.undo.at(-1)?.ans) { answerStep(S.undo, S.redo, undo); return; }
   if (typeof S.undo.at(-1) === 'object') { restoreDocState(S.undo.pop(), S.redo); return; }   // a page change (Pages view)
   if (FORM.tabView && FORM.tabNext) FORM.tabNext.n = Math.max(0, FORM.tabNext.n - 1);   // choosing the tab order: back one click
   S.redo.push(JSON.stringify(S.items));
@@ -1996,6 +1997,7 @@ function redo() {
   if (S.redo.at(-1)?.wm !== undefined) { S.undo.push({ wm: JSON.stringify(S.wm || null) }); S.wm = JSON.parse(S.redo.pop().wm); changed(); return; }
   if (S.redo.at(-1)?.hf !== undefined) { S.undo.push({ hf: JSON.stringify(S.hf || null) }); S.hf = JSON.parse(S.redo.pop().hf); changed(); return; }
   if (S.redo.at(-1)?.bm !== undefined && !S.redo.at(-1).doc) { bmRestore(S.redo.pop(), S.undo); return; }
+  if (S.redo.at(-1)?.ans) { answerStep(S.redo, S.undo, redo); return; }
   if (typeof S.redo.at(-1) === 'object') { restoreDocState(S.redo.pop(), S.undo); return; }
   S.undo.push(JSON.stringify(S.items));
   S.items = JSON.parse(S.redo.pop());
@@ -3389,6 +3391,7 @@ function setTool(t) {
   if (isShape) S.lastShape = t;
   updateShapesButton(isShape);
   updateHideButton(); updateHlButton();
+  for (const b of document.querySelectorAll('#tools :is(.btn[data-tool], #b-shapes, #b-hide, #b-hl, #b-stamp)')) b.setAttribute('aria-pressed', b.classList.contains('on'));
   if (t !== 'select') S.selected.clear();
   clearGhost();
   if ((STAMP_KINDS.has(t) || t === 'signature') && S.mouse) updateGhost(pageAt(S.mouse.x, S.mouse.y), { clientX: S.mouse.x, clientY: S.mouse.y });
@@ -5299,6 +5302,7 @@ const APP = S;
 // Making it can take a while: it is made from a copy of the work as it is now, whatever happens to it meanwhile
 async function buildPdf({ redacted = false, editable = false, notes = true, of: S = APP, tell = {} } = {}) {
   const P = PDFLib;
+  if (S === APP && scriptsBusy()) await scriptsIdle();
   commitNoteText();
   const src = S === APP ? currentBytes() : S.baseBytes, own = (v) => (v ? JSON.parse(JSON.stringify(v)) : v);
   S = { ...S, items: own(S.items), hf: own(S.hf), wm: own(S.wm), bm: own(S.bm), images: { ...S.images }, pages: [...S.pages] };
@@ -6028,6 +6032,7 @@ async function rasterPage(i, S = APP) {        // page + its annotations as one 
 async function save() {
   if (!S.pdf) return;
   if (S.editor) commitEditor();
+  if (!(await fieldsReady())) return;
   if (!S.fileHandle) return saveAs();
   if (!(await redactGate())) return;
   if (S.signed && !S.signedOk) {
@@ -6696,6 +6701,7 @@ function typing() {
 function doneTyping() {                          // close the open text box or comment, keeping its words
   if (S.editor) commitEditor();
   if (NOTE) closeNote();
+  const [w, el] = fieldInUse(); if (w?.dateFmt) badDate(w, el);
 }
 async function idbTx(stores, mode, fn) {
   const db = await idb();
@@ -6733,7 +6739,7 @@ function historyTail(stack) {
   const out = []; let size = 0;
   for (let i = stack.length - 1; i >= 0 && out.length < 100; i--) {
     const e = stack[i];
-    const light = typeof e === 'string' || (e && !e.doc && (e.wm !== undefined || e.hf !== undefined || e.bm !== undefined));
+    const light = typeof e === 'string' || (e && !e.doc && (e.wm !== undefined || e.hf !== undefined || e.bm !== undefined || e.ans));
     if (!light) break;
     size += typeof e === 'string' ? e.length : JSON.stringify(e).length;
     if (size > 8e6) break;
@@ -7060,6 +7066,7 @@ async function shareFile(mail = false) {       // mail: a new message in your em
   if (!S.pdf) return;
   if (S.editor) commitEditor();
   if (FORM.on && !(await applyFormMode())) return;
+  if (!(await fieldsReady())) return;
   const covered = await coveredWords();        // asked every time: what is fine to keep in your own file may not be fine to send
   const how = covered ? await askShareCovered(covered) : 'plain';
   if (how === 'cancel') return;
@@ -7115,6 +7122,7 @@ async function saveAs(redacted = false) {
   const base = (S.fileName || 'document.pdf').replace(/\.pdf$/i, '');
   const suggested = redacted ? `${base} (redacted).pdf` : `${base}.pdf`;
   if (S.editor) commitEditor();
+  if (!(await fieldsReady())) return;
   if (!redacted && !(await redactGate())) return;
   const covered = redacted ? flatPages() : [], tell = {};
   let flat = covered;
@@ -7223,7 +7231,7 @@ let printFrame = null;
 async function printDoc() {
   if (!S.pdf) return;
   if (S.editor) commitEditor();
-  if (!(await lockAllows('print'))) return;
+  if (!(await fieldsReady()) || !(await lockAllows('print'))) return;
   busy(true, 'Preparing for print…');
   let bytes;
   try {
@@ -7300,7 +7308,7 @@ async function quickPrint() {
   let pdf = null;
   try {
     if (S.editor) commitEditor();
-    if (!(await lockAllows('print'))) return;
+    if (!(await fieldsReady()) || !(await lockAllows('print'))) return;
     await qpPrinters();                                     // as Windows has it now
     const to = qpTo(), n = S.pages.length, name = S.fileName || 'pdFU';
     if (!to) { alert('No printer is set up in Windows.\n\nAdd one in Windows\' settings, under Printers & scanners.'); return; }
@@ -7684,6 +7692,13 @@ window.addEventListener('keyup', (e) => {
   if (KEYS.down.delete(e.code) || !plainKey(e) || !onPage() || performance.now() - KEYS.since < 600) return;      // (just back from another window: its key, not ours)
   mainKey(e);
 }, true);
+// A button the keyboard went to (Tab, arrows) is pressed with Space or Enter, as everywhere. One that was only clicked
+// keeps the focus too, but there Space is still your signature and Enter still Done
+KEYS.on = null; KEYS.tabbed = false;
+window.addEventListener('keydown', (e) => { KEYS.tabbed = e.key === 'Tab' || e.key.startsWith('Arrow'); }, true);
+window.addEventListener('pointerdown', () => { KEYS.tabbed = false; KEYS.on = null; }, true);
+document.addEventListener('focusin', (e) => { KEYS.on = KEYS.tabbed ? e.target : null; }, true);
+const onButton = (e) => !!KEYS.on && KEYS.on === e.target && !!e.target.closest?.('button, a[href], summary, [role="button"]');
 window.addEventListener('focus', () => { KEYS.since = performance.now(); KEYS.down.clear(); });
 window.addEventListener('blur', () => { KEYS.since = Infinity; });
 window.addEventListener('keydown', mainKey);
@@ -7709,7 +7724,9 @@ function mainKey(e) {
     if (k === '0') { e.preventDefault(); setZoom(1); return; }
     if (k === '1') { e.preventDefault(); fitWidth(); return; }
     if (k === '2') { e.preventDefault(); fitPage(); return; }
-    if (typing) return;
+    // in a form field: the box's own undo while typing in it; pdFU's when it has nothing to undo itself
+    const [fw] = /^[zy]$/.test(k) && !document.querySelector('dialog[open]') ? fieldInUse() : [];
+    if (typing && !(fw && (fw.type !== 'text' || ansFor !== fw.id || (scriptsOn() && hasAction(fw, 'Keystroke'))))) return;
     if (k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); return; }
     if (k === 'y' || (k === 'z' && e.shiftKey)) { e.preventDefault(); redo(); return; }
     if (k === 'd') { e.preventDefault(); duplicateSelected(); return; }
@@ -7729,7 +7746,7 @@ function mainKey(e) {
     return;
   }
   if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSelected(); return; }
-  if (e.key === ' ') { if (soloKey('fav')) { e.preventDefault(); useFavourite(); } return; }
+  if (e.key === ' ') { if (S.pdf && !onButton(e) && soloKey('fav')) { e.preventDefault(); useFavourite(); } return; }
   if ((e.key === '[' || e.key === ']') && S.selected.size) {          // turn: 1° (Shift 5°)
     const sel = S.items.filter((i) => S.selected.has(i.id) && ROT_KINDS.has(i.kind));
     if (sel.length) {
@@ -8223,6 +8240,13 @@ function wireOrganizer() {
     ORG.drag = { x: ev.clientX, y: ev.clientY, on: false, id };
     grid.setPointerCapture(ev.pointerId);
   });
+  grid.addEventListener('click', (ev) => {                      // the little buttons, pressed with the keyboard
+    const a = !ev.detail && ev.target.closest('[data-a]')?.dataset.a, plus = !ev.detail && ev.target.closest('[data-ins]');
+    if (plus) { openOrgIns(plus); return; }
+    if (!a) return;
+    const id = +ev.target.closest('.org-card').dataset.id; if (!ORG.sel.has(id)) ORG.sel = new Set([id]);
+    if (a === 'del') orgDelete(); else if (a === 'dup') orgDuplicate(); else orgRotate(a === 'rl' ? -1 : 1);
+  });
   grid.addEventListener('pointermove', (ev) => {
     const d = ORG.drag;
     if (!d) return;
@@ -8317,10 +8341,18 @@ function organizerKey(e) {                     // keys while the Pages view is o
   if (mod && k === 'd') { e.preventDefault(); orgDuplicate(); return; }
   if (mod && k === 's') { e.preventDefault(); applyOrganizer().then((ok) => ok && (e.shiftKey ? saveAs() : save())); return; }
   if (mod && k === 'o') { e.preventDefault(); orgPickFiles(); return; }
+  if (mod && e.key.startsWith('Arrow') && ORG.sel.size) {           // move the picked pages
+    e.preventDefault();
+    const at = ORG.list.flatMap((x, i) => (ORG.sel.has(x.id) ? [i] : [])), first = at[0], last = at.at(-1), cols = Math.max(1, Math.round($('#org-grid').clientWidth / (ORG.size + 28)));
+    const to = { ArrowLeft: first - 1, ArrowRight: last + 2, ArrowUp: first - cols, ArrowDown: last + 1 + cols }[e.key];
+    if (orgMoveSelected(clamp(to, 0, ORG.list.length))) orgScrollTo(ORG.list.find((x) => ORG.sel.has(x.id)).id);
+    return;
+  }
   if (mod) return;
   if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); orgDelete(); return; }
   if (e.key === '[' || e.key === ']') { e.preventDefault(); orgRotate(e.key === '[' ? -1 : 1); return; }
   if (e.key === 'Escape') { e.preventDefault(); cancelOrganizer(); return; }
+  if (e.key === 'Enter' && onButton(e)) return;
   if (e.key === 'Enter') { e.preventDefault(); applyOrganizer(); return; }
   if (e.key.startsWith('Arrow') && ORG.list.length) {             // move the selection
     e.preventDefault();
@@ -10357,8 +10389,42 @@ async function pageFindText(pi) {
   return t;
 }
 function findNorm(q) { return q.replace(/\s+/g, ' ').trim().split('').map((c) => { const l = c.toLowerCase(); return l.length === 1 ? l : c; }).join(''); }
-// outline of characters a..b-1 of a page's text, as polygons in page points (one per piece of text)
-function findPolys(pi, a, b) {
+// Words added in pdFU: text boxes, speech bubbles and what is filled in in a form. Each as lines { t, box(from, to) }
+function addedText(pi) {
+  const out = [], pg = S.pages[pi], ctx = findMeasure;
+  for (const it of S.items) {
+    if (it.page !== pi || !it.text?.trim() || (it.kind !== 'text' && it.kind !== 'bubble')) continue;
+    const bub = it.kind === 'bubble', pad = bub ? bubblePad(it) : 0, turn = (x, y) => (it.prot ? protPt(it, x, y) : [x, y]);
+    const lines = bub ? wrapText(it.text, it.size, Math.max(10, it.w - 2 * pad)).map((t) => ({ segs: [{ t, x: it.x + pad }] })) : textLayout(it, screenWidth(it));
+    out.push({ it: it.id, lines: lines.map(({ segs }, i) => {
+      const y = it.y + pad + i * it.size * LINE_H;
+      const at = (n) => { for (const g of segs) { if (n <= g.t.length) { ctx.font = bub ? `${it.size}px ${FONT_CSS}` : runCss(it, g); return g.x + ctx.measureText(g.t.slice(0, n)).width; } n -= g.t.length; } return it.x; };
+      return { t: segs.map((g) => g.t).join(''), box: (a, b) => { const l = at(a), r = at(b); return [turn(l, y), turn(r, y), turn(r, y + it.size * LINE_H), turn(l, y + it.size * LINE_H)]; } };
+    }) });
+  }
+  for (const w of FORM.on ? [] : S.fields.get(pi) || []) {
+    const v = w.type === 'text' && !w.password ? String(fieldState(w.id).formatted ?? S.pdf.annotationStorage.getRawValue(w.id)?.formattedValue ?? fieldValue(w)) : w.type === 'combobox' ? String((w.items || []).find((o) => o.exportValue === fieldValue(w))?.displayValue ?? fieldValue(w)) : '';
+    if (v.trim()) out.push({ it: w.id, lines: [{ t: v, box: () => { const [x, y, X, Y] = w.rect; return [[x, y], [X, y], [X, Y], [x, Y]].map(([a, b]) => apply6(pg.transform, a, b)); } }] });
+  }
+  return out;
+}
+function findAdded(pi, q) {                     // → hits { page, polys }: where q is in the words added on this page
+  const hits = [];
+  for (const { it, lines } of addedText(pi)) {
+    let s = ''; const at = [];
+    lines.forEach((l, k) => { for (let j = 0; j < l.t.length; j++) { const lo = l.t[j].toLowerCase(), ch = /\s/.test(l.t[j]) ? ' ' : lo.length === 1 ? lo : l.t[j]; if (ch === ' ' && (!s || s.endsWith(' '))) continue; s += ch; at.push([k, j]); } if (s && !s.endsWith(' ')) { s += ' '; at.push([k, l.t.length]); } });
+    for (let a = s.indexOf(q); a >= 0; a = s.indexOf(q, a + q.length)) {
+      const p = at[a], z = at[a + q.length - 1], polys = [];
+      for (let k = p[0]; k <= z[0]; k++) polys.push(lines[k].box(k === p[0] ? p[1] : 0, k === z[0] ? z[1] + 1 : lines[k].t.length));
+      hits.push({ page: pi, it, polys });
+    }
+  }
+  return hits;
+}
+const findKey = () => JSON.stringify([S.items.filter((i) => i.kind === 'text' || i.kind === 'bubble').map((i) => [i.id, i.page, i.text, i.x, i.y, i.w, i.size, i.prot, i.runs, i.cover]), S.formVals]);     // (searched again once this changes)
+// outline of a match, as polygons in page points (one per piece of text)
+function findPolys({ page: pi, a, b, polys }) {
+  if (polys) return polys;
   const t = FIND.texts.get(pi), pg = S.pages[pi], out = [];
   if (!t || !pg) return out;
   let i = a;
@@ -10386,7 +10452,7 @@ function drawFindPage(pi) {
   let html = '';
   FIND.hits.forEach((h, n) => {
     if (h.page !== pi) return;
-    for (const poly of findPolys(pi, h.a, h.b)) html += `<polygon class="${n === FIND.cur ? 'cur' : ''}" points="${poly.map((p) => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ')}"/>`;
+    for (const poly of findPolys(h)) html += `<polygon class="${n === FIND.cur ? 'cur' : ''}" points="${poly.map((p) => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ')}"/>`;
   });
   pg.find.innerHTML = html;
 }
@@ -10406,7 +10472,7 @@ function showHit(n, scroll = true) {
   drawFindPage(h.page);
   findCount();
   if (!scroll) return;
-  const polys = findPolys(h.page, h.a, h.b);
+  const polys = findPolys(h);
   if (!polys.length) { goToPage(h.page); return; }
   const xs = polys.flat().map((p) => p[0]), ys = polys.flat().map((p) => p[1]);
   const x = (Math.min(...xs) + Math.max(...xs)) / 2, y = (Math.min(...ys) + Math.max(...ys)) / 2;
@@ -10418,7 +10484,7 @@ async function runFind(q) {
   const token = ++FIND.token;
   q = findNorm(q);
   const shown = new Set(FIND.hits.map((h) => h.page));
-  FIND.q = q; FIND.hits = []; FIND.cur = -1; FIND.noText = false;
+  FIND.q = q; FIND.key = findKey(); FIND.hits = []; FIND.cur = -1; FIND.noText = false;
   shown.forEach(drawFindPage);
   if (!q || !S.pdf) { FIND.searching = false; findCount(); return; }
   FIND.searching = true; findCount();
@@ -10428,8 +10494,14 @@ async function runFind(q) {
     const t = await pageFindText(pi);
     if (token !== FIND.token) return;
     if (t.s) anyText = true;
-    let at = t.s.indexOf(q), found = false;
-    while (at >= 0) { FIND.hits.push({ page: pi, a: at, b: at + q.length }); found = true; at = t.s.indexOf(q, at + q.length); }
+    const covers = S.items.filter((i) => i.page === pi && i.cover).map((i) => i.cover), here = [];
+    for (let at = t.s.indexOf(q); at >= 0; at = t.s.indexOf(q, at + q.length)) {
+      const h = { page: pi, a: at, b: at + q.length }, o = covers.length && findPolys(h)[0], x = o && (o[0][0] + o[2][0]) / 2, y = o && (o[0][1] + o[2][1]) / 2;
+      if (!o || !covers.some((c) => x >= c.x && x <= c.x + c.w && y >= c.y && y <= c.y + c.h)) here.push(h);      // (words changed with Edit text read as they are now)
+    }
+    const added = findAdded(pi, q);
+    if (added.length) { const top = (h) => { const o = findPolys(h)[0]; return o ? Math.min(...o.map((c) => c[1])) : 0; }; here.push(...added); const y = new Map(here.map((h) => [h, top(h)])); here.sort((g, h) => y.get(g) - y.get(h)); }
+    FIND.hits.push(...here); const found = here.length > 0; if (found) anyText = true;
     if (found) {
       if (FIND.cur < 0 && pi >= start) showHit(FIND.hits.findIndex((h) => h.page === pi));
       else drawFindPage(pi);
@@ -10443,20 +10515,21 @@ async function runFind(q) {
 function findStep(dir) {
   if (!$('#find').classList.contains('on')) { openFind(); return; }
   const q = $('#find-input').value;
-  if (FIND.pdf !== S.pdf || findNorm(q) !== FIND.q) { runFind(q); return; }
+  if (FIND.pdf !== S.pdf || findNorm(q) !== FIND.q || FIND.key !== findKey()) { runFind(q); return; }
   const n = FIND.hits.length;
   if (!n) return;
   showHit(((FIND.cur < 0 ? (dir > 0 ? -1 : 0) : FIND.cur) + dir + n) % n);
 }
 function openFind() {
   if (!S.pdf) return;
+  if (S.editor) commitEditor();
   const bar = $('#find'), inp = $('#find-input');
   const sel = window.getSelection()?.toString().replace(/\s+/g, ' ').trim();
   bar.classList.add('on'); fitFind();
   $('#toast').classList.remove('on');           // a message banner would sit over the find bar
   if (sel && sel.length < 80 && !bar.contains(document.activeElement)) inp.value = sel;
   inp.focus(); inp.select();
-  if (inp.value && (FIND.pdf !== S.pdf || findNorm(inp.value) !== FIND.q)) runFind(inp.value);
+  if (inp.value && (FIND.pdf !== S.pdf || findNorm(inp.value) !== FIND.q || FIND.key !== findKey())) runFind(inp.value);
   else if (FIND.hits.length) new Set(FIND.hits.map((h) => h.page)).forEach(drawFindPage);
 }
 function closeFind() {
@@ -10698,16 +10771,18 @@ async function newSandbox(data) {              // → { dispatchEvent, nukeSandb
   const wasm = await resource('quickjs.wasm');
   const w = new Worker(url, { type: 'module', name: 'form scripts' });
   const sb = {
-    n: 0, pending: new Map(), updates: [], dead: false, ready: false, timer: 0,
-    dispatchEvent(ev) {
+    n: 0, soon: 0, pending: new Map(), then: new Map(), updates: [], dead: false, ready: false, timer: 0,
+    dispatchEvent(ev, then) {
       if (sb.dead) return;
       const n = ++sb.n;
+      if (then) sb.then.set(n, then);
       sb.pending.set(n, performance.now());
       w.postMessage({ t: 'event', n, ev });
       if (!sb.timer) sb.timer = setInterval(watch, 500);
     },
     nukeSandbox() { if (sb.dead) return; sb.dead = true; clearInterval(sb.timer); w.terminate(); },
   };
+  const done = (n) => { sb.pending.delete(n); const f = sb.then.get(n); sb.then.delete(n); f?.(); };
   const watch = () => {
     const now = performance.now();
     for (const t of sb.pending.values()) if (now - t > SB_LIMIT) { scriptsStuck(sb, 'stopped responding'); return; }
@@ -10720,7 +10795,7 @@ async function newSandbox(data) {              // → { dispatchEvent, nukeSandb
       const m = e.data;
       if (sb.dead) return;
       if (m.t === 'ready') { clearTimeout(giveUp); sb.ready = true; ok(sb); }
-      else if (m.t === 'done') sb.pending.delete(m.n);
+      else if (m.t === 'done') done(m.n);
       else if (m.t === 'update') {
         const now = performance.now();
         sb.updates.push(now);
@@ -10728,7 +10803,7 @@ async function newSandbox(data) {              // → { dispatchEvent, nukeSandb
         if (sb.updates.length > 5000) { scriptsStuck(sb, 'kept the page too busy'); return; }
         window.dispatchEvent(new CustomEvent('updatefromsandbox', { detail: m.d }));
       } else if (m.t === 'alert') scriptAlert(m.m);
-      else if (m.t === 'error') { if (m.n) sb.pending.delete(m.n); if (m.fatal) broken(m.m); else console.warn('Form script:', m.m); }
+      else if (m.t === 'error') { if (m.n) done(m.n); if (m.fatal) broken(m.m); else console.warn('Form script:', m.m); }
     };
     w.onerror = (e) => { e.preventDefault?.(); broken(e.message || 'the form scripts failed'); };
     w.postMessage({ t: 'create', wasm, data });
@@ -10768,12 +10843,16 @@ function stopScripts() {
   if (sb) try { sb.nukeSandbox(); } catch (e) { /* gone already */ }
 }
 const scriptsOn = () => !!SCRIPT.sb && SCRIPT.pdf === S.pdf;
-function toSandbox(ev, user = true) {
+function toSandbox(ev, user = true, then = null) {        // then: once the script is through with it
   const sb = SCRIPT.sb;
   if (!sb || SCRIPT.pdf !== S.pdf) return;
   if (user) SCRIPT.user = true;
-  setTimeout(() => { if (SCRIPT.sb === sb) sb.dispatchEvent(ev); }, 0);
+  sb.soon++;
+  setTimeout(() => { sb.soon--; if (SCRIPT.sb === sb) sb.dispatchEvent(ev, then); }, 0);
 }
+// still something on its way to or from the form's scripts (keys typed, totals)?
+const scriptsBusy = () => !!SCRIPT.sb && !SCRIPT.sb.dead && (SCRIPT.sb.soon > 0 || SCRIPT.sb.pending.size > 0 || [...SCRIPT.state.values()].some((st) => st.waiting || st.queue.length));
+async function scriptsIdle() { for (const t = performance.now(); scriptsBusy() && performance.now() - t < SB_LIMIT + 2000;) await sleep(15); }     // (a script that hangs is stopped by then)
 async function startScripts(pdf, objs, restored) {
   stopScripts();
   if (!scriptsWanted() || !objs || SCRIPT.off === pdf) return false;
@@ -10788,13 +10867,13 @@ async function startScripts(pdf, objs, restored) {
     const sb = await newSandbox({ objects: objs, calculationOrder: order, appInfo: { platform: navigator.platform, language: navigator.language },
                                   docInfo: { ...(meta?.info || {}), filename: S.fileName || '', numPages: pdf.numPages, actions: docActions } });
     if (pdf !== S.pdf) { sb.nukeSandbox(); return false; }
-    Object.assign(SCRIPT, { sb, pdf, ids: new Set(list.map((o) => o.id)), user: false, state: new Map() });
+    Object.assign(SCRIPT, { sb, pdf, ids: new Set(list.map((o) => o.id)), user: false });       // (what is known of the fields stays: someone may be typing already)
   } catch (e) { console.warn('Form scripts could not start; doing plain sums instead', e); stopScripts(); return false; }
   toSandbox({ id: 'doc', name: 'Open' }, false);
   const cur = currentPage(), pg = S.pages[cur];
   pg?.proxy?.getJSActions().then((actions) => toSandbox({ id: 'page', name: 'PageOpen', pageNumber: cur + 1, actions }, false)).catch(() => {});
-  // answers brought back by recovery: tell the scripts, so the totals take them in
-  for (const [id, v] of Object.entries(restored || {})) {
+  // answers brought back by recovery, or typed while the scripts were starting: tell the scripts, so the totals take them in
+  for (const [id, v] of Object.entries({ ...restored, ...S.formVals })) {
     const w = S.widgetById.get(id);
     if (w?.type === 'text') toSandbox({ id, name: 'Keystroke', value: String(v ?? ''), willCommit: true, commitKey: 1, selStart: 0, selEnd: 0 }, false);
   }
@@ -10832,6 +10911,7 @@ function scriptUpdate(w, d) {                   // → true when the page needs 
   let redraw = false;
   if ('value' in d) {
     let v = d.value;
+    if (typeof v === 'number' && w.dateFmt) v = d.formattedValue || dateText(w.dateFmt, v);        // pdf.js hands a date on as milliseconds: the file holds what it reads as
     if (w.type === 'checkbox') v = v !== 'Off' && v !== false && v != null;
     else if (w.type === 'radiobutton') v = v === true || (v != null && v === w.exportValues);
     else v = v == null ? '' : String(v);
@@ -10847,8 +10927,7 @@ function scriptUpdate(w, d) {                   // → true when the page needs 
     if (el && el !== document.activeElement && d.formattedValue != null) el.value = d.formattedValue;
     redraw = true;
   }
-  if (d.selRange && el === document.activeElement && el.setSelectionRange) try { el.setSelectionRange(...d.selRange); } catch (e) { /* not a text box */ }
-  if (d.selRange && st.waiting && el) setTimeout(() => keyDone(w, el), 0);       // the answer to a key: the next one can go
+  if (d.selRange && el?.setSelectionRange && (st.waiting || el === document.activeElement)) try { el.setSelectionRange(...d.selRange); } catch (e) { /* not a text box */ }
   const hide = 'hidden' in d ? !!d.hidden : 'display' in d ? d.display % 2 === 1 : null;
   if (hide !== null) { if (el) el.style.visibility = hide ? 'hidden' : ''; store.setValue(w.id, { noView: hide, noPrint: hide }); redraw = true; }
   if ('print' in d) store.setValue(w.id, { noPrint: !d.print });
@@ -10893,6 +10972,14 @@ function dateOk(fmt, text) {                     // → true for an empty box, a
   if (d !== null) { const last = new Date(y, m || 1, 0).getDate(); if (d < 1 || d > (m ? last : 31)) return false; }
   return true;
 }
+function dateText(fmt, ms) {                     // milliseconds → the date written in a field's format
+  const d = new Date(+ms), utc = !/[HhMst]/.test(fmt) && +ms % 864e5 === 0, g = (k) => d[`get${utc ? 'UTC' : ''}${k}`](), p = (n) => String(n).padStart(2, '0');
+  const mon = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'][g('Month')], h = g('Hours') % 12 || 12;
+  const v = { yyyy: g('FullYear'), yy: p(g('FullYear') % 100), mmmm: mon, mmm: mon.slice(0, 3), mm: p(g('Month') + 1), m: g('Month') + 1, dd: p(g('Date')), d: g('Date'), HH: p(g('Hours')), H: g('Hours'), hh: p(h), h, MM: p(g('Minutes')), ss: p(g('Seconds')), tt: g('Hours') < 12 ? 'am' : 'pm' };
+  return fmt.replace(/yyyy|yy|mmmm|mmm|mm|m|dd|d|HH|H|hh|h|MM|ss|tt/g, (k) => v[k]);
+}
+// a date saved as its milliseconds (pdFU did that for a while in December 2026) is written out again
+const msDate = (w, v) => !!w.dateFmt && /^-?\d{10,14}$/.test(v) && !(w.dateFmt.match(/^(yyyy|yy|mm|dd|HH|MM|ss)+$/) && w.dateFmt.length === String(v).length);
 function badDate(w, el) {                         // → true when the date was refused: the box keeps the typing to fix
   const st = fieldState(w.id);
   if (!w.dateFmt || el.value === st.good || dateOk(w.dateFmt, el.value)) return false;       // (what the box already held stays, whatever it is)
@@ -10901,6 +10988,17 @@ function badDate(w, el) {                         // → true when the date was 
   st.committed = el.value;
   toast(`"${el.value.trim()}" isn't a real date`, `Type it as ${w.dateFmt} (months go from 1 to 12). Esc puts back what was there.`, 5000, true);
   setTimeout(() => { if (el.isConnected) { const typed = el.value; el.focus(); el.value = typed; el.select(); } }, 0);
+  return true;
+}
+const fieldInUse = () => { const el = document.activeElement?.closest?.('.qp-field'); return [el && S.fieldById.get(el.dataset.fid), el]; };
+// Before saving, printing or sharing with a field still in use: → false when a date in it isn't one (the box says so);
+// otherwise what was typed counts, and the totals that use it are worked out first
+async function fieldsReady() {
+  for (const w of S.fieldById.values()) if (w.dateFmt && w.el?.isConnected && (w.el === document.activeElement || fieldState(w.id).fixing) && badDate(w, w.el)) return false;
+  const [w, el] = fieldInUse();
+  if (!scriptsOn()) { if (S.calcOrder?.length) refreshFieldPages(runCalcs()); return true; }
+  if (w?.type === 'text') commitText(w, el, 1);
+  await scriptsIdle();
   return true;
 }
 // what someone does in a field, told to the scripts the way Adobe and Firefox tell them
@@ -10924,7 +11022,7 @@ pagesEl.addEventListener('focusout', (e) => {
   st.focused = false;
   if (w.type === 'text') commitText(w, el, st.commitKey || 1);
   if (hasAction(w, 'Blur')) toSandbox({ id: w.id, name: 'Blur', value: w.type === 'text' ? el.value : fieldValue(w) });
-  if (w.type === 'text' && st.formatted != null) setTimeout(() => { if (document.activeElement !== el && st.formatted != null) el.value = st.formatted; }, 0);
+  if (w.type === 'text' && st.formatted != null) setTimeout(() => { if (document.activeElement !== el && !st.waiting && st.formatted != null) el.value = st.formatted; }, 0);
 });
 pagesEl.addEventListener('keydown', (e) => {
   const el = e.target.closest('.qp-field'), w = el && S.fieldById.get(el.dataset.fid);
@@ -10937,8 +11035,8 @@ pagesEl.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') key = 0;
   else if (e.key === 'Enter' && el.tagName !== 'TEXTAREA') key = 2;
   else if (e.key === 'Tab') st.commitKey = 3;
-  else if ((st.waiting || st.queue.length) && /^(Home|End|ArrowLeft|ArrowRight)$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
-    e.preventDefault(); st.queue.push({ nav: e.key, shift: e.shiftKey });     // moving the caret waits for the keys before it
+  else if ((st.waiting || st.queue.length) && !e.altKey && (e.ctrlKey || e.metaKey ? e.key.toLowerCase() === 'a' : /^(Home|End|ArrowLeft|ArrowRight)$/.test(e.key))) {
+    e.preventDefault(); st.queue.push({ nav: e.key.length === 1 ? 'a' : e.key, shift: e.shiftKey });     // moving the caret (or Ctrl+A) waits for the keys before it
   }
   if (key !== -1) commitText(w, el, key);
 }, true);
@@ -10955,6 +11053,7 @@ pagesEl.addEventListener('beforeinput', (e) => {
   if (!w || w.type !== 'text' || !scriptsOn() || !hasAction(w, 'Keystroke') || e.isComposing) return;
   const key = { type: e.inputType, data: e.data ?? (e.inputType === 'insertFromPaste' || e.inputType === 'insertFromDrop' ? e.dataTransfer?.getData('text/plain') || '' : '') };
   e.preventDefault();
+  keepAnswer(w);
   const st = fieldState(w.id);
   if (st.waiting) st.queue.push(key);            // typing faster than the script answers: each key waits its turn
   else sendKey(w, el, key);
@@ -10967,21 +11066,20 @@ function sendKey(w, el, key) {
   else if (key.type === 'deleteWordBackward') { while (s0 > 0 && !/\w/.test(value[s0 - 1])) s0--; while (s0 > 0 && /\w/.test(value[s0 - 1])) s0--; }
   else if (key.type === 'deleteWordForward') { const m = value.substring(a).match(/^\W*\w*/); if (m) s1 += m[0].length; }
   st.committed = null; st.waiting = true;
-  clearTimeout(st.timer);
-  st.timer = setTimeout(() => keyDone(w, el), 500);        // a script that never answers doesn't hold the field forever
-  toSandbox({ id: w.id, name: 'Keystroke', value, change: key.data || '', willCommit: false, selStart: s0, selEnd: s1 });
+  toSandbox({ id: w.id, name: 'Keystroke', value, change: key.data || '', willCommit: false, selStart: s0, selEnd: s1 }, true, () => keyDone(w, el));
 }
 function moveCaret(el, { nav, shift }) {
   const n = el.value.length, a = el.selectionStart, b = el.selectionEnd, back = el.selectionDirection === 'backward';
   const head = back ? a : b, anchor = back ? b : a;
   const to = nav === 'Home' ? 0 : nav === 'End' ? n : Math.max(0, Math.min(n, (shift ? head : nav === 'ArrowLeft' ? a : b) + (shift || a === b ? (nav === 'ArrowLeft' ? -1 : 1) : 0)));
-  if (!shift) el.setSelectionRange(to, to);
+  if (nav === 'a') el.select();
+  else if (!shift) el.setSelectionRange(to, to);
   else el.setSelectionRange(Math.min(anchor, to), Math.max(anchor, to), to < anchor ? 'backward' : 'forward');
 }
 function keyDone(w, el) {
   const st = fieldState(w.id);
   if (!st.waiting) return;
-  st.waiting = false; clearTimeout(st.timer);
+  st.waiting = false;
   while (st.queue.length && st.queue[0].nav) moveCaret(el, st.queue.shift());
   if (st.queue.length) sendKey(w, el, st.queue.shift());
   else if (st.commitLater != null) { const k = st.commitLater; st.commitLater = null; commitText(w, el, k); }
@@ -11031,13 +11129,14 @@ async function loadFormFields(vals = null) {
   }
   const calcs = [...S.allFields].filter(([, ws]) => ws[0].calc).map(([n]) => n);
   S.calcOrder = calcOrder(calcs, (n) => calcDeps(S.allFields.get(n)[0].calc));
+  for (const w of S.fieldById.values()) if (msDate(w, w.value)) storeField(w, w.value);
   if (vals) for (const [id, v] of Object.entries(vals)) { const w = S.fieldById.get(id); if (w) storeField(w, v); }
   S.fieldTabs = S.fieldById.size ? await fieldTabOrder(S.baseBytes) : null;
   if (pdf !== S.pdf || token !== S.docToken || mine !== formToken) return 0;
   for (const pg of S.pages) placeFields(pg);
   if (!FORM.on && await startScripts(pdf, objs, vals)) { if (pdf !== S.pdf) return 0; }
   else if (vals) runCalcs();
-  if (vals && Object.keys(S.formVals).length) refreshFieldPages(new Set([...S.fields.keys()]));
+  if (Object.keys(S.formVals).length) refreshFieldPages(new Set([...S.fields.keys()]));
   return S.fieldById.size;
 }
 function fieldValue(w) {                      // what the field holds now: text, true/false for ticks, export value for lists
@@ -11047,6 +11146,7 @@ function fieldValue(w) {                      // what the field holds now: text,
   return w.value ?? '';
 }
 function storeField(w, v) {                    // a number field keeps the number, and shows it formatted ("£1,234.50")
+  if (msDate(w, v)) v = dateText(w.dateFmt, v);
   S.formVals[w.id] = v;
   const n = w.num && typeof v === 'string' ? parseNum(v, w.num) : null;
   S.pdf.annotationStorage.setValue(w.id, n == null ? { value: v } : { value: scriptsOn() || /\p{L}/u.test(v.replace(w.num.cur || '', '')) ? v : plainNum(n), formattedValue: fmtNumber(n, w.num) });
@@ -11067,6 +11167,33 @@ function setField(w, v, from = null) {         // a change by the user: the same
   S.dirty = true; updateTitle();
   return pages;
 }
+// Undo and the answers in a form: { ans: { field id: what it held } }, one step for each time a field was used.
+// Going back is like typing the old answer again, so the totals and the form's scripts follow
+let ansFor = null;                              // the field being typed in, once it has its step
+function keepAnswer(w) {
+  if (w.type === 'text') { if (ansFor === w.id) return; ansFor = w.id; }
+  S.undo.push({ ans: Object.fromEntries(sameName(w).map((o) => [o.id, fieldValue(o)])) });
+  if (S.undo.length > 200) S.undo.shift();
+  S.redo = []; updateButtons();
+}
+function answerStep(from, to, next) {
+  if (scriptsBusy()) { scriptsIdle().then(next); return; }                 // what was typed last counts first
+  const { ans } = from.pop(), all = Object.keys(ans).map((id) => S.fieldById.get(id)).filter(Boolean), ws = all.filter((w) => fieldValue(w) !== ans[w.id]);
+  ansFor = null;
+  if (!ws.length) { updateButtons(); if (from.length) next(); return; }        // nothing came of it (typed and taken out again)
+  to.push({ ans: Object.fromEntries(all.map((w) => [w.id, fieldValue(w)])) });
+  for (const w of ws) {
+    storeField(w, ans[w.id]);
+    if (w.el && 'value' in w.el && w.type !== 'checkbox' && w.type !== 'radiobutton') w.el.value = ans[w.id] ?? '';
+  }
+  const w = ws.find((o) => ans[o.id] === true) || ws[0], st = fieldState(w.id);
+  if (w.dateFmt) { st.good = w.el?.value ?? ''; st.fixing = false; }
+  if (scriptsOn()) { if (w.type === 'text' && w.el) { st.committed = st.formatted = null; commitText(w, w.el, 1); } else if (w.el) scriptChoice(w, w.el); }
+  refreshFieldPages(new Set([...ws.map((o) => o.page), ...runCalcs()]));
+  S.dirty = true; updateTitle(); updateButtons();
+  if (w.page !== currentPage() && !ws.some((o) => o.page === currentPage())) goToPage(w.page);
+}
+pagesEl.addEventListener('focusin', () => { ansFor = null; });
 function refreshFieldPages(pages) {           // draw those pages again, with the answers
   for (const pi of pages) { const pg = S.pages[pi]; if (pg) { pg.gen = (pg.gen || 0) + 1; pg.baseScale = 0; if (pg.detail) pg.detailScale = 0; } }
   scheduleRender(0);
@@ -11139,6 +11266,7 @@ function placeFields(pg) {
 pagesEl.addEventListener('input', (e) => {
   const el = e.target.closest('.qp-field'), w = el && S.fieldById.get(el.dataset.fid);
   if (!w || w.type !== 'text') return;
+  keepAnswer(w);
   setField(w, el.value, el);
   calcSoon();
 });
@@ -11146,11 +11274,12 @@ pagesEl.addEventListener('change', (e) => {
   const el = e.target.closest('.qp-field'), w = el && S.fieldById.get(el.dataset.fid);
   if (!w) return;
   if (w.type === 'text') refreshFieldPages(new Set([...sameName(w).map((o) => o.page), ...runCalcs()]));
-  else if (w.type === 'combobox' || w.type === 'listbox') { refreshFieldPages(new Set([...setField(w, el.value, el), ...runCalcs()])); scriptChoice(w, el); }
+  else if (w.type === 'combobox' || w.type === 'listbox') { keepAnswer(w); refreshFieldPages(new Set([...setField(w, el.value, el), ...runCalcs()])); scriptChoice(w, el); }
 });
 pagesEl.addEventListener('click', (e) => {
   const el = e.target.closest('.qp-field'), w = el && S.fieldById.get(el.dataset.fid);
   if (!w || (w.type !== 'checkbox' && w.type !== 'radiobutton')) return;
+  keepAnswer(w);
   refreshFieldPages(new Set([...setField(w, w.type === 'radiobutton' ? true : !fieldValue(w)), ...runCalcs()]));
   scriptChoice(w, el);
 });
@@ -12525,10 +12654,9 @@ async function writeFormFields(srcBytes, fields) {
     const refs = want.map((t) => annots.get(at.get(t))), slots = want.map((t) => at.get(t)).sort((a, b) => a - b);
     slots.forEach((k, j) => annots.set(k, refs[j]));
   }
-  for (const [fld, v] of later) fld.acroField.dict.set(N('V'), P.PDFHexString.fromText(v));
   const out = await doc.save({ useObjectStreams: false, updateFieldAppearances: false });
   if (!later.length) return out;
-  const pdf = await S.pdfjs.getDocument(docParams(out.slice())).promise;                 // as if someone had typed them in
+  const pdf = await S.pdfjs.getDocument(docParams(out.slice())).promise;                 // as if someone had typed them in (it draws only what is new to it: the value isn't in the file yet)
   try {
     for (const [fld, v] of later) for (const w of fld.acroField.getWidgets()) { const ref = ctx.getObjectRef(w.dict); if (ref) pdf.annotationStorage.setValue(ref.objectNumber + 'R', { value: v }); }
     return new Uint8Array(await pdf.saveDocument());
@@ -14586,16 +14714,18 @@ function nextFile(dir = 1) {
 function updateFileSwitcher() {             // the file tabs
   const n = S.list.length, el = $('#tabs');
   if (!S.pdf || !n) { el.innerHTML = ''; return; }
+  const held = document.activeElement?.closest?.('#tablist .tab')?.dataset.i;
   const at = $('#tablist')?.scrollLeft || 0, arrow = (d, n, pts) => `<button class="tab-go" data-go="${d}" title="${n}" aria-label="${n}"><svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${pts}"/></svg></button>`;
-  el.innerHTML = arrow(-1, 'Earlier tabs', 'M7.5 2.5L4 6l3.5 3.5') + '<div id="tablist">' + S.list.map((e, i) => {
+  el.innerHTML = arrow(-1, 'Earlier tabs', 'M7.5 2.5L4 6l3.5 3.5') + '<div id="tablist" role="tablist" aria-label="Open files">' + S.list.map((e, i) => {
     const cur = i === S.listIdx, mark = (cur ? S.dirty : !!e.stash) ? '<span class="dot" title="Unsaved changes">●</span>' : e.saved ? '<span class="tk" title="Saved">✓</span>' : '';
     const base = e.name.replace(/\.pdf$/i, ''), cut = Math.max(0, base.length - 7);   // shorten in the middle: the end of a name tells files apart
-    return `<div class="tab${cur ? ' cur' : ''}" data-i="${i}" role="tab" title="${esc(e.name)}">${mark}` +
+    return `<div class="tab${cur ? ' cur' : ''}" data-i="${i}" role="tab" aria-selected="${cur}" tabindex="${cur ? 0 : -1}" title="${esc(e.name)}">${mark}` +
            `<span class="nm"><span class="h">${esc(base.slice(0, cut))}</span><span class="t">${esc(base.slice(cut))}</span></span>` +
-           `<button class="x" data-close="${i}" title="Close this file (middle-click a tab also closes it)"><svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1 1l8 8M9 1L1 9"/></svg></button></div>`;
+           `<button class="x" data-close="${i}" tabindex="-1" aria-label="Close" title="Close this file (middle-click a tab also closes it)"><svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1 1l8 8M9 1L1 9"/></svg></button></div>`;
   }).join('') + '</div>' + arrow(1, 'More tabs', 'M4.5 2.5L8 6l-3.5 3.5') + `<button class="add" id="tab-add" title="Open more PDFs here, next to these (you can select several)" aria-label="Open more PDFs"><svg viewBox="0 0 12 12" width="12" height="12"><path d="M6 1.5v9M1.5 6h9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button>` +
     (unsavedTabs().length > 1 ? `<button class="saveall" id="tab-saveall" title="Save every file with unsaved changes, one after another (Ctrl+Alt+S)">Save all (${unsavedTabs().length})</button>` : '');
   const list = $('#tablist');
+  if (held !== undefined) (list.children[held] || list.querySelector('.cur'))?.focus({ preventScroll: true });
   list.scrollLeft = at;
   list.onscroll = tabArrows;
   list.onwheel = (e) => { if (e.ctrlKey || list.scrollWidth <= list.clientWidth) return; e.preventDefault(); list.scrollLeft += e.deltaY || e.deltaX; };
@@ -14715,6 +14845,20 @@ $('#tabs').addEventListener('click', (e) => {
   const t = e.target.closest('.tab');
   if (t && +t.dataset.i !== S.listIdx) openEntry(+t.dataset.i);
 });
+// with the keyboard: Tab goes to the open tab, arrows along the row, Enter opens, Del closes
+$('#tabs').addEventListener('keydown', (e) => {
+  const t = e.target, i = t.matches('.tab') ? +t.dataset.i : -1, n = S.list.length;
+  if (i < 0 || e.ctrlKey || e.metaKey || e.altKey) return;
+  const to = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: n - 1 }[e.key];
+  if (to !== undefined) $('#tablist').children[clamp(to, 0, n - 1)].focus();
+  else if (e.key === 'Enter' || e.key === ' ') { if (i !== S.listIdx) openEntry(i); }
+  else if (e.key === 'Delete') closeListFile(i);
+  else return;
+  e.preventDefault(); e.stopPropagation();
+});
+let tabMouse = false;                          // a click on a tab doesn't take the keyboard from the page
+window.addEventListener('pointerdown', () => { tabMouse = true; }, true); window.addEventListener('keydown', () => { tabMouse = false; }, true);
+$('#tabs').addEventListener('focusin', (e) => { if (tabMouse && e.target.matches('.tab')) e.target.blur(); });
 // Drag a tab along the row to move it (Ctrl+Shift+PgUp / PgDn does the same for the open one)
 function moveTab(from, to) {
   const n = S.list.length, open = S.list[S.listIdx], list = $('#tablist');
