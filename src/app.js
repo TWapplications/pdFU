@@ -21,15 +21,38 @@ const HIDES = [                       // the Hide ▾ drop-down: draw a box, or 
 ];
 const HLS = [['highlight', 'Highlight – Box', 'G'], ['highlightsel', 'Highlight – Select text', 'F'], ['hlpen', 'Highlight – Draw', 'I']];   // the Highlight ▾ drop-down
 // select-text tools -> the kind of box they make
-// (on a scan there are no words to select: the one to use there)
-const HIDE_DRAW = { whiteoutsel: 'Whiteout – Draw (W)', redactsel: 'Redact – Draw (X)', highlightsel: 'Highlight – Box (G)' };
 const HIDE_SEL = { whiteoutsel: 'whiteout', redactsel: 'redact', highlightsel: 'highlight' };
 const SHAPES = [                    // the Shapes ▾ drop-down, in two columns (null = gap at the end of the first)
   ['rect', 'Box', 'R'], ['ellipse', 'Circle', 'E'], ['line', 'Line', 'L'], ['arrow', 'Arrow', 'A'],
   ['check', 'Check mark', 'Y'], ['cross', 'Cross', 'N'], ['bubble', 'Speech bubble', 'B'], ['cloud', 'Revision cloud', 'K'], ['marker', 'Numbered marker', 'M'],
 ];
 const SHAPE_COL1 = 4, SHAPE_ROWS = 5;            // first column: the outlines; second: the click-to-place marks
-const KEYED_TOOLS = [...TOOLS, ...SHAPES, ...HIDES, ...HLS].filter((t) => t[2]);
+
+/* ---------- the shortcuts that are one key ---------- */
+// The one list of them: what it does (as Help says it) and its key to begin with. Help → Shortcuts → Customize changes keys
+// and turns them on or off; everything that shows a key asks soloKey, or is filled in by paintKeys (see there).
+const SOLO = [
+  ['select', 'Select'], ['hand', 'Hand', 'or drag with the middle mouse button'], ['text', 'Add text'], ['edittext', 'Edit the PDF\'s own text'], ['pen', 'Pen'],
+  ['highlight', 'Highlight: box'], ['highlightsel', 'Highlight: words'], ['hlpen', 'Highlight: freehand'],
+  ['rect', 'Box'], ['ellipse', 'Circle'], ['line', 'Line'], ['arrow', 'Arrow'], ['bubble', 'Speech bubble'], ['check', 'Check mark'], ['cross', 'Cross'], ['cloud', 'Revision cloud'], ['marker', 'Numbered marker'],
+  ['stamp', 'Stamp'], ['note', 'Comment'], ['fav', 'Your ★ favourite signature'], ['signature', 'Last used signature'],
+  ['whiteout', 'Whiteout: box'], ['redact', 'Redact: box'], ['whiteoutsel', 'Whiteout: words'], ['redactsel', 'Redact: words'], ['loupe', 'Magnifier', '+ / − stronger, weaker'],
+].map(([id, name, more]) => ({ id, name, more, def: { fav: 'Space', loupe: 'Q' }[id] || [...TOOLS, ...SHAPES, ...HIDES, ...HLS].find((t) => t[0] === id && t[2])[2] }));
+const SOLO_KEY = 'quickpdf.keys.v1', soloOk = (k) => typeof k === 'string' && /^[A-Z0-9]$/.test(k);        // a letter or a number; the rest have jobs of their own
+const SOLOS = { on: true, off: new Set(), keys: {} };          // all of them; the ones turned off; every one's key
+function loadSolos() {
+  let d = null;
+  try { d = JSON.parse(localStorage.getItem(SOLO_KEY)); } catch (e) { /* as they were */ }
+  d = d && typeof d === 'object' ? d : {};
+  SOLOS.on = d.on !== false; SOLOS.off = new Set(Array.isArray(d.off) ? d.off.filter((id) => SOLO.some((o) => o.id === id)) : []);
+  const keys = Object.fromEntries(SOLO.map((o) => [o.id, o.id !== 'fav' && soloOk(d.keys?.[o.id]) ? d.keys[o.id] : o.def]));
+  SOLOS.keys = new Set(Object.values(keys)).size === SOLO.length ? keys : Object.fromEntries(SOLO.map((o) => [o.id, o.def]));      // never two on one key
+}
+loadSolos();
+const soloKey = (id) => (SOLOS.on && !SOLOS.off.has(id) ? SOLOS.keys[id] : '');          // '' when it is off
+const soloPar = (id) => (soloKey(id) ? ` (${soloKey(id)})` : '');
+// where there are no words to select (a scan): the tool to use there
+const drawName = (sel) => { const t = [...HIDES, ...HLS].find((x) => x[0] === HIDE_SEL[sel]); return t[1] + soloPar(t[0]); };
 const TOOL_TIPS = {
   field: 'Add a form field: click on the page, or drag a box. Click a field to pick it. Esc stops',
   select: 'Select: click an item, drag to move, drag a corner to resize, Del to delete, double-click text to edit',
@@ -1481,7 +1504,7 @@ function setLoupe(on) {
   document.body.classList.toggle('loupe-on', LOUPE.on);
   $('#b-loupe')?.classList.toggle('on', LOUPE.on);
   if (!LOUPE.on) { loupeEl.style.display = 'none'; LOUPE.pg = null; LOUPE.tile = null; }
-  else { loupeBarShow(); status('Magnifier: move over the page. + and − = stronger or weaker. Q or Esc turns it off.', 5000); drawLoupe(); }
+  else { loupeBarShow(); status('Magnifier: move over the page. + and − = stronger or weaker. Esc turns it off.', 5000); drawLoupe(); }
 }
 function loupeAt(e) {
   LOUPE.x = e.clientX; LOUPE.y = e.clientY;
@@ -2136,11 +2159,11 @@ viewer.addEventListener('pointerdown', (e) => {
     if (S.selected.size) { S.selected.clear(); renderAllAnnots(); }
     if (!pg.text?.querySelector('span')) {
       window.getSelection()?.removeAllRanges();
-      status(`This page has no selectable text (it may be a scan). Use ${HIDE_DRAW[S.tool]} instead.`, 6000);
+      status(`This page has no selectable text (it may be a scan). Use ${drawName(S.tool)} instead.`, 6000);
     } else if (!e.target.closest('.textLayer')) {
       window.getSelection()?.removeAllRanges();
-      status(pg.text ? `Start the drag on a word. (Pictures of text, like scans, can't be selected: use ${HIDE_DRAW[S.tool]}.)`
-                     : `This page has no selectable text (it may be a scan). Use ${HIDE_DRAW[S.tool]} instead.`, 6000);
+      status(pg.text ? `Start the drag on a word. (Pictures of text, like scans, can't be selected: use ${drawName(S.tool)}.)`
+                     : `This page has no selectable text (it may be a scan). Use ${drawName(S.tool)} instead.`, 6000);
     }
     return;
   }
@@ -3589,7 +3612,7 @@ document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#sig-me
 window.addEventListener('blur', () => closeSigMenu());
 function updateStampButton() {
   const b = $('#b-stamp');
-  if (b && S.stamps) b.title = `Stamp: ${designName(curStamp())} (click to pick a stamp, make your own, or set the size; C = last used)`;
+  if (b && S.stamps) b.title = `Stamp: ${designName(curStamp())} (click to pick a stamp, make your own, or set the size${soloKey('stamp') ? `; ${soloKey('stamp')} = last used` : ''})`;
 }
 // A small picture of a design, for the menu and the creator's preview.
 function stampPreviewSvg(d, maxW, maxH, withSig = true, truePx = 0) {
@@ -7230,7 +7253,7 @@ window.addEventListener('beforeunload', (e) => { if (anyUnsaved() && !S.restarti
 // is acted on anyway: seen at its start (KEYS.down) but stopped on the way, or only seen when let go.
 // Never while typing, in a menu or in a window: there pdFU itself may have used the key up.
 const KEYS = { got: new WeakSet(), down: new Set(), since: 0 };
-const plainKey = (e) => e.isTrusted && !e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing && (/^[a-z?]$/i.test(e.key) || e.key === 'Escape');
+const plainKey = (e) => e.isTrusted && !e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing && (/^[a-z0-9?]$/i.test(e.key) || e.key === 'Escape');
 const onPage = () => { const a = document.activeElement; return S.pdf && (!a || a === document.body || a === viewer) && !S.editor && !NOTE && !selOpen && !openMenu() && !$('#ctx-menu').classList.contains('open') && !document.querySelector('dialog[open]'); };
 window.addEventListener('keydown', (e) => {
   KEYS.down.add(e.code);
@@ -7277,7 +7300,7 @@ function mainKey(e) {
   if (noLetters) viewer.focus({ preventScroll: true });
   else if (typing || e.altKey) return;
   if (e.key === 'Escape' && LOUPE.on && !S.drag) { setLoupe(false); return; }
-  if (k === 'q' && S.pdf) { e.preventDefault(); setLoupe(!LOUPE.on); return; }
+  if (S.pdf && k === soloKey('loupe').toLowerCase()) { e.preventDefault(); setLoupe(!LOUPE.on); return; }
   if (LOUPE.on && ['+', '=', '-', '_'].includes(e.key)) { e.preventDefault(); loupePower(e.key === '+' || e.key === '=' ? 0.5 : -0.5); return; }
   if (e.key === 'Escape') {
     if (S.drag && S.drag.type === 'draw') { S.items.pop(); S.drag = null; renderAllAnnots(); return; }
@@ -7285,7 +7308,7 @@ function mainKey(e) {
     return;
   }
   if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSelected(); return; }
-  if (e.key === ' ') { e.preventDefault(); useFavourite(); return; }
+  if (e.key === ' ') { if (soloKey('fav')) { e.preventDefault(); useFavourite(); } return; }
   if ((e.key === '[' || e.key === ']') && S.selected.size) {          // turn: 1° (Shift 5°)
     const sel = S.items.filter((i) => S.selected.has(i.id) && ROT_KINDS.has(i.kind));
     if (sel.length) {
@@ -7308,8 +7331,8 @@ function mainKey(e) {
   if (e.key === 'PageDown') { e.preventDefault(); goToPage(currentPage() + 1); return; }
   if (e.key === 'PageUp') { e.preventDefault(); goToPage(currentPage() - 1); return; }
   if (e.key === '?') { $('#help').showModal(); return; }
-  const tool = KEYED_TOOLS.find((t) => t[2].toLowerCase() === k);
-  if (tool && S.pdf) { e.preventDefault(); closeShapesMenu(); if (tool[0] === 'signature') useLastSig(); else setTool(tool[0]); }
+  const solo = SOLO.find((o) => soloKey(o.id).toLowerCase() === k);
+  if (solo && S.pdf) { e.preventDefault(); closeShapesMenu(); if (solo.id === 'signature') useLastSig(); else setTool(solo.id); }
 }
 
 /* ============================== Shapes drop-down ============================== */
@@ -13206,7 +13229,7 @@ function toggleToolMore() {
   if (m.classList.contains('open')) { closeToolMore(); return; }
   const folded = [...document.querySelectorAll('#tools [data-tool]')].filter((b) => !b.classList.contains('shapes-btn') && b.offsetParent === null);
   m.innerHTML = folded.map((b) => { const t = TOOLS.find((x) => x[0] === b.dataset.tool);
-    return `<button data-t="${t[0]}" class="${S.tool === t[0] ? 'on' : ''}"><span class="ico">${b.querySelector('.ico').innerHTML}</span><span class="name">${t[1]}</span><span class="key">${t[2]}</span></button>`; }).join('');
+    return `<button data-t="${t[0]}" class="${S.tool === t[0] ? 'on' : ''}"><span class="ico">${b.querySelector('.ico').innerHTML}</span><span class="name">${t[1]}</span><span class="key">${soloKey(t[0])}</span></button>`; }).join('');
   const r = $('#b-toolmore').getBoundingClientRect();
   m.style.left = Math.max(6, Math.min(r.left, innerWidth - 256)) + 'px'; m.style.top = r.bottom + 6 + 'px';
   m.classList.add('open'); $('#b-toolmore').classList.add('menu-open');
@@ -13214,22 +13237,22 @@ function toggleToolMore() {
 function closeToolMore() { $('#toolmore-menu')?.classList.remove('open'); $('#b-toolmore')?.classList.remove('menu-open'); }
 document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#toolmore-menu, #b-toolmore')) closeToolMore(); }, true);
 function buildToolbar() {
-  $('#tools').innerHTML = TOOLS.map(([id, label, key]) => id === 'shapes'
+  $('#tools').innerHTML = TOOLS.map(([id, label]) => id === 'shapes'
     ? `<button class="btn shapes-btn" id="b-shapes" title="Box, circle, line, arrow, check mark, cross, speech bubble, revision cloud, numbered marker">` +
       `<span class="ico"></span><span class="lbl">Shapes</span><span class="caret">▾</span></button>`
     : id === 'stamp'
-    ? `<button class="btn shapes-btn" data-tool="stamp" id="b-stamp" title="Stamps: choose COPY, RECEIVED, PAID or your own wording (C = last used)">` +
-      `<span class="ico">${TOOL_ICONS.stamp}</span><span class="lbl">${label}</span><span class="caret">▾</span><span class="k">${key}</span></button>`
+    ? `<button class="btn shapes-btn" data-tool="stamp" id="b-stamp" title="Stamps: choose COPY, RECEIVED, PAID or your own wording">` +
+      `<span class="ico">${TOOL_ICONS.stamp}</span><span class="lbl">${label}</span><span class="caret">▾</span><span class="k" data-key="${id}"></span></button>`
     : id === 'signature'
-    ? `<button class="btn shapes-btn" data-tool="signature" id="b-sign" title="Signatures: pick one to place, or add a new one (Space = your ★ favourite, S = last used)">` +
-      `<span class="ico">${TOOL_ICONS.signature}</span><span class="lbl">${label}</span><span class="caret">▾</span><span class="k">${key}</span></button>`
+    ? `<button class="btn shapes-btn" data-tool="signature" id="b-sign">` +
+      `<span class="ico">${TOOL_ICONS.signature}</span><span class="lbl">${label}</span><span class="caret">▾</span><span class="k" data-key="${id}"></span></button>`
     : id === 'highlight'
-    ? `<button class="btn shapes-btn" id="b-hl" title="Highlight: a see-through box (G), select the words (F), or draw freehand (I)">` +
+    ? `<button class="btn shapes-btn" id="b-hl" data-ktitle="Highlight: a see-through box{highlight}, select the words{highlightsel}, or draw freehand{hlpen}">` +
       `<span class="ico"></span><span class="lbl">Highlight</span><span class="caret">▾</span></button>`
     : id === 'hide'
     ? `<button class="btn shapes-btn" id="b-hide" title="Hide things on the page: Whiteout covers in white, Redact in black. Draw a box, or select the words. Save redacted copy… removes them for good">` +
       `<span class="ico"></span><span class="lbl">Hide</span><span class="caret">▾</span></button>`
-    : `<button class="btn" data-tool="${id}" title="${esc(TOOL_TIPS[id])} (${key})"><span class="ico">${TOOL_ICONS[id] || SHAPE_ICONS[id].replace('width="20" height="20"', 'width="16" height="16"')}</span><span class="lbl">${label}</span><span class="k">${key}</span></button>`).join('') +
+    : `<button class="btn" data-tool="${id}" data-ktitle="${esc(TOOL_TIPS[id])}{${id}}"><span class="ico">${TOOL_ICONS[id] || SHAPE_ICONS[id].replace('width="20" height="20"', 'width="16" height="16"')}</span><span class="lbl">${label}</span><span class="k" data-key="${id}"></span></button>`).join('') +
     `<button class="btn" id="b-toolmore" title="More tools: the ones that don't fit on the bar"><span class="ico"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></span></button>`;
   $('#tools').onclick = (e) => {
     if (e.target.closest('#b-toolmore')) { closeSigMenu(); closeShapesMenu(); closeStampMenu(); closeHideMenu(); toggleToolMore(); return; }
@@ -13249,8 +13272,8 @@ function buildToolbar() {
     if (e.target.closest('#b-stamp')) { closeSigMenu(); closeShapesMenu(); toggleStampMenu(); return; }
     const b = e.target.closest('[data-tool]'); if (b) { if (S.pdf) setTool(b.dataset.tool); else status('Open a PDF first.', 3000); }
   };
-  $('#shapes-menu').innerHTML = SHAPES.map(([id, label, key], i) => (i === SHAPE_COL1 ? '<div></div>'.repeat(SHAPE_ROWS - SHAPE_COL1) : '') +
-    `<button data-shape="${id}" title="${esc(TOOL_TIPS[id])}"><span class="ico">${SHAPE_ICONS[id]}</span><span class="name">${label}</span><span class="key">${key}</span></button>`).join('');
+  $('#shapes-menu').innerHTML = SHAPES.map(([id, label], i) => (i === SHAPE_COL1 ? '<div></div>'.repeat(SHAPE_ROWS - SHAPE_COL1) : '') +
+    `<button data-shape="${id}" title="${esc(TOOL_TIPS[id])}"><span class="ico">${SHAPE_ICONS[id]}</span><span class="name">${label}</span><span class="key" data-key="${id}"></span></button>`).join('');
   $('#shapes-menu').onclick = (e) => {
     const b = e.target.closest('[data-shape]');
     if (!b) return;
@@ -13262,8 +13285,8 @@ function buildToolbar() {
   wireOrganizer();
   wireHeaderFooter();
   wireWatermark();
-  $('#hide-menu').innerHTML = HIDES.map(([id, label, key]) =>
-    `<button data-hide="${id}" title="${esc(TOOL_TIPS[id])}"><span class="ico">${TOOL_ICONS[id]}</span><span class="name">${label}</span><span class="key">${key}</span></button>`).join('') +
+  $('#hide-menu').innerHTML = HIDES.map(([id, label]) =>
+    `<button data-hide="${id}" title="${esc(TOOL_TIPS[id])}"><span class="ico">${TOOL_ICONS[id]}</span><span class="name">${label}</span><span class="key" data-key="${id}"></span></button>`).join('') +
     '<div class="sep"></div><button data-act="redacted" title="Saves a separate copy with everything under the boxes gone for good. Pages with boxes become flat pictures, and OCR can make them searchable again. Other pages keep their text"><span class="ico"></span><span class="name">Save redacted copy…</span></button>';
   $('#hide-menu').onclick = (e) => {
     const b = e.target.closest('button');
@@ -13274,8 +13297,8 @@ function buildToolbar() {
   };
   updateHideButton();
   for (const k in DROPS) {
-    $(`#${k}-menu`).innerHTML = DROPS[k].list.map(([id, label, key]) =>
-      `<button data-t="${id}" title="${esc(TOOL_TIPS[id])}"><span class="ico">${TOOL_ICONS[id] || SHAPE_ICONS[id].replace('width="20" height="20"', 'width="16" height="16"')}</span><span class="name">${label}</span><span class="key">${key}</span></button>`).join('');
+    $(`#${k}-menu`).innerHTML = DROPS[k].list.map(([id, label]) =>
+      `<button data-t="${id}" title="${esc(TOOL_TIPS[id])}"><span class="ico">${TOOL_ICONS[id] || SHAPE_ICONS[id].replace('width="20" height="20"', 'width="16" height="16"')}</span><span class="name">${label}</span><span class="key" data-key="${id}"></span></button>`).join('');
     $(`#${k}-menu`).onclick = (e) => {
       const b = e.target.closest('[data-t]');
       if (!b) return;
@@ -13332,6 +13355,83 @@ function buildToolbar() {
   $('#help .set-nav').addEventListener('click', (e) => { const t = e.target.closest('.set-tab'); if (t) { $('#help-q').value = ''; helpSearch(); helpPane(t.dataset.pane); } });
   $('#help-q').addEventListener('input', helpSearch);
   helpPane('keys');
+  wireShortcuts(() => { $('#help-q').value = ''; helpSearch(); helpPane('keys'); });
+}
+
+/* ---------- Help → Shortcuts → Customize ---------- */
+// Everything on screen that names a one-key shortcut: data-key="pen" gets the key (nothing when it is off), data-kif="pen" is
+// only there while it is on, and in a data-ktitle each {pen} becomes " (P)" or nothing.
+function paintKeys() {
+  for (const el of document.querySelectorAll('[data-key]')) { const k = soloKey(el.dataset.key); el.textContent = k; el.hidden = !k; }
+  for (const el of document.querySelectorAll('[data-kif]')) el.hidden = !soloKey(el.dataset.kif);
+  for (const el of document.querySelectorAll('[data-ktitle]')) el.title = el.dataset.ktitle.replace(/\{(\w+)\}/g, (m, id) => soloPar(id));
+  const sig = [['fav', 'your ★ favourite'], ['signature', 'last used']].filter(([id]) => soloKey(id)).map(([id, what]) => `${soloKey(id)} = ${what}`).join(', ');
+  $('#b-sign').title = 'Signatures: pick one to place, or add a new one' + (sig ? ` (${sig})` : '');
+  updateStampButton();
+  // Help's own list of them
+  $('#keys-tools').innerHTML = !SOLOS.on ? '' : SOLO.map((o) => { const k = soloKey(o.id); return `<div class="h-key h-item${k ? '' : ' k-off'}"><span class="hks">${k ? `<span class="hk"><kbd>${k}</kbd></span>` : '<i>Off</i>'}</span><span>${esc(o.name)}${o.more ? ` (${esc(o.more)})` : ''}</span></div>`; }).join('');
+  $('#keys-off').hidden = SOLOS.on;
+  const n = SOLOS.off.size, moved = SOLO.filter((o) => SOLOS.keys[o.id] !== o.def).length;
+  $('#set-keys-info').textContent = !SOLOS.on ? 'Off: a single key does nothing by itself' : `One key picks a tool${soloKey('pen') ? `, such as ${soloKey('pen')} for Pen` : ''}` + (n || moved ? ` (${[moved && `${moved} changed`, n && `${n} off`].filter(Boolean).join(', ')})` : '');
+}
+function saveSolos() {
+  const keys = Object.fromEntries(SOLO.filter((o) => SOLOS.keys[o.id] !== o.def).map((o) => [o.id, SOLOS.keys[o.id]])), off = [...SOLOS.off];
+  if (SOLOS.on && !off.length && !Object.keys(keys).length) localStorage.removeItem(SOLO_KEY); else saveJson(SOLO_KEY, { on: SOLOS.on, off, keys });
+  paintKeys(); renderKeyEdit();
+}
+const KEYEDIT = { on: false, listen: null, clash: null, bad: false };        // listen: waiting for a key for this one; clash: { id, k, by } that key belongs to another
+function renderKeyEdit(focus = null) {
+  $('#keys-view').hidden = KEYEDIT.on; $('#keys-custom').hidden = !KEYEDIT.on;
+  $('#keys-edit').textContent = KEYEDIT.on ? 'Done' : 'Customize'; $('#keys-edit').classList.toggle('primary', KEYEDIT.on); $('.keys-head').classList.toggle('ed', KEYEDIT.on);
+  if (!KEYEDIT.on) return;
+  const all = $('#keys-all'); all.checked = SOLOS.on;
+  $('#keys-rows').classList.toggle('off', !SOLOS.on);
+  $('#keys-rows').innerHTML = SOLO.map((o) => {
+    const c = KEYEDIT.clash?.id === o.id && KEYEDIT.clash, wait = KEYEDIT.listen === o.id, on = !SOLOS.off.has(o.id), dis = SOLOS.on ? '' : ' disabled';
+    if (c) return `<div class="ke-row clash" data-id="${o.id}"><span class="ke-n" title="${c.k} is the key for ${esc(SOLO.find((x) => x.id === c.by).name)}. Swap gives it the key this one has now"><kbd>${c.k}</kbd> is ${esc(SOLO.find((x) => x.id === c.by).name)}</span><button type="button" data-do="swap" class="primary">Swap</button><button type="button" data-do="no">Cancel</button></div>`;
+    const cap = o.id === 'fav' ? `<span class="ke-fix"><kbd>Space</kbd></span>`
+      : `<button type="button" class="ke-key${wait ? ' wait' : ''}" data-do="key" title="${wait ? '' : 'Click, then press the new key'}" aria-label="${esc(o.name)}: ${wait ? 'press a key' : SOLOS.keys[o.id] + ', change'}"${dis}>${wait ? 'Press a key' : SOLOS.keys[o.id]}</button>`;
+    return `<div class="ke-row${on ? '' : ' off'}" data-id="${o.id}"><span class="ke-n">${wait && KEYEDIT.bad ? '<em>A letter or a number</em>' : esc(o.name)}</span>${cap}<input type="checkbox" class="switch" role="switch" data-do="on" aria-label="${esc(o.name)}"${on ? ' checked' : ''}${dis}></div>`;
+  }).join('');
+  $('#keys-reset').disabled = SOLOS.on && !SOLOS.off.size && SOLO.every((o) => SOLOS.keys[o.id] === o.def);
+  if (focus) $(`#keys-rows [data-id="${focus[0]}"] [data-do="${focus[1]}"]`)?.focus();
+}
+function setKeyEdit(on) { Object.assign(KEYEDIT, { on, listen: null, clash: null, bad: false }); renderKeyEdit(); }
+function wireShortcuts(show) {
+  const box = $('#keys-rows'), stop = () => Object.assign(KEYEDIT, { listen: null, clash: null, bad: false });
+  $('#keys-edit').onclick = () => { setKeyEdit(!KEYEDIT.on); $('#help .set-main').scrollTop = 0; };
+  $('#keys-turnon').onclick = () => { SOLOS.on = true; saveSolos(); };
+  $('#keys-all').onchange = (e) => { stop(); SOLOS.on = e.target.checked; saveSolos(); };
+  $('#keys-reset').onclick = () => { stop(); SOLOS.on = true; SOLOS.off.clear(); for (const o of SOLO) SOLOS.keys[o.id] = o.def; saveSolos(); $('#keys-all').focus(); };
+  box.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-do]'), id = b?.closest('[data-id]').dataset.id, act = b?.dataset.do;
+    if (!b || act === 'on') return;
+    if (act === 'swap') { const c = KEYEDIT.clash; SOLOS.keys[c.by] = SOLOS.keys[id]; SOLOS.keys[id] = c.k; stop(); saveSolos(); renderKeyEdit([id, 'key']); return; }
+    const was = KEYEDIT.listen; stop();
+    if (act === 'key' && was !== id) KEYEDIT.listen = id;
+    renderKeyEdit([id, 'key']);
+  });
+  box.addEventListener('change', (e) => { const id = e.target.closest('[data-id]').dataset.id; stop(); if (e.target.checked) SOLOS.off.delete(id); else SOLOS.off.add(id); saveSolos(); renderKeyEdit([id, 'on']); });
+  box.addEventListener('keydown', (e) => {
+    const id = KEYEDIT.listen, esc1 = e.key === 'Escape';
+    if (esc1 && KEYEDIT.clash) { const c = KEYEDIT.clash.id; e.preventDefault(); e.stopPropagation(); stop(); renderKeyEdit([c, 'key']); return; }
+    if (!id || e.key === 'Tab' || ['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(e.key)) return;
+    e.preventDefault(); e.stopPropagation();
+    if (e.repeat) return;
+    const k = e.key.toUpperCase();
+    if (esc1 || k === SOLOS.keys[id]) { stop(); renderKeyEdit([id, 'key']); return; }
+    if (e.ctrlKey || e.metaKey || e.altKey || !soloOk(k)) { KEYEDIT.bad = true; renderKeyEdit([id, 'key']); return; }
+    const by = SOLO.find((o) => SOLOS.keys[o.id] === k)?.id; stop();
+    if (by) { KEYEDIT.clash = { id, k, by }; renderKeyEdit([id, 'swap']); return; }
+    SOLOS.keys[id] = k; saveSolos(); renderKeyEdit([id, 'key']);
+  });
+  box.addEventListener('focusout', () => setTimeout(() => { if ((KEYEDIT.listen || KEYEDIT.clash) && !box.contains(document.activeElement)) { stop(); renderKeyEdit(); } }, 0));      // gone elsewhere: as it was
+  $('#help').addEventListener('cancel', (e) => { if (KEYEDIT.listen || KEYEDIT.clash) e.preventDefault(); });
+  $('#help').addEventListener('close', () => setKeyEdit(false));
+  $('#help-q').addEventListener('input', () => { if (KEYEDIT.on) setKeyEdit(false); });
+  $('#set-keys').onclick = () => { $('#dlg-settings').close(); show(); setKeyEdit(true); $('#help').showModal(); $('#keys-all').focus({ preventScroll: true }); };
+  window.addEventListener('storage', (e) => { if (e.key === SOLO_KEY || e.key === null) { loadSolos(); stop(); paintKeys(); renderKeyEdit(); } });      // changed in another window
+  paintKeys(); renderKeyEdit();
 }
 
 /* ---------- Help: show me the button ---------- */
@@ -13657,7 +13757,7 @@ if (justCleared) setTimeout(() => toast('✓ Cleared', 'pdFU no longer has it on
 // (recent files, quick saving folders, drafts, window layout).
 const BACKUP_KEY = 'quickpdf.backup.v1', BACKUP_REMIND_KEY = 'quickpdf.backupRemind.v1', BACKUP_APP = 'pdFU backup', BACKUP_ROUNDS = 600000;
 const BACKUP_KEYS = [PAPER_KEY, SIG_KEY, STAMPS_KEY, STAMP_CUR_KEY, STAMP_SIZE_KEY, STAMP_SCOPE_KEY, HF_KEY, HF_PRESETS_KEY, WM_KEY, TEXT_STYLE_KEY, RADIUS_KEY, MARK_SIZE_KEY, HLW_KEY, FINDCOL_KEY,
-  THEME_KEY, RECENT_PREF_KEY, KEEP_ON_LEAVE_KEY, FOLDERS_NEVER_KEY, REDACT_OCR_KEY, SCRIPTS_KEY, DATE_FMT_KEY, AUTHOR_KEY, AUTHOR_ASKED_KEY, PRINT_NOTES_KEY, BACKUP_REMIND_KEY, STAMP_STATE_KEY];
+  THEME_KEY, SOLO_KEY, RECENT_PREF_KEY, KEEP_ON_LEAVE_KEY, FOLDERS_NEVER_KEY, REDACT_OCR_KEY, SCRIPTS_KEY, DATE_FMT_KEY, AUTHOR_KEY, AUTHOR_ASKED_KEY, PRINT_NOTES_KEY, BACKUP_REMIND_KEY, STAMP_STATE_KEY];
 const BACKUP_PLAIN = new Set([STAMP_CUR_KEY, STAMP_SIZE_KEY, THEME_KEY]);       // kept as plain text, the rest as JSON
 const b64 = (u) => { let s = ''; for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode(...u.subarray(i, i + 8192)); return btoa(s); };
 const unb64 = (t) => Uint8Array.from(atob(t), (c) => c.charCodeAt(0));
