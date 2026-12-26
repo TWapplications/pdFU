@@ -38,6 +38,7 @@ files with independent tools (qpdf through pikepdf, pypdf, pdftotext, pdffonts) 
 | `recent.js` | Recent files on the start screen: newest first, no repeats; one click opens one again; × and Clear; a file that has gone is taken off with a message; Settings → Start screen: on/off and how many (1–10) |
 | `splashfolders.js` | Settings → show quick saving folders on the start screen: off by default; on, only the ticked folders show; remembered |
 | `help.js` | The ? window: Shortcuts, How to and Features pages; search finds matches across all three; features open with a click; X, Esc and ? work |
+| `redactleaks.js` | What a redacted copy, a deleted page and "Save as new PDF" leave behind: a picture, drawing or drawing code shared between pages of which another page shows only a part, other programs' comments, comments on a scan, one list of pictures for all pages, pages with Redact boxes saved as a new PDF. Every object of the saved files is searched (PyMuPDF) |
 | `redactsharp.js` | Save redacted copy: the pages that become pictures are 400 dpi and lossless, so they stay sharp |
 | `ocrbars.js` | OCR beside a Redact box: the code in the next table cell is read (bars and table lines are painted out of what the reader sees), nothing under the bar comes back |
 | `backup.js` | Settings → Backup: saved to one file and restored, with and without a password, on a new computer or beside what's there; wrong password, wrong file, tampered file, storage full; the reminder |

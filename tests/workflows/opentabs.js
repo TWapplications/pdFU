@@ -37,7 +37,7 @@ const fails = [], check = (ok, what, d = '') => { console.log((ok ? '  ok   ' : 
   await p.screenshot({ path: process.env.QP_SHOT || OUT + 'opentabs.png' }); await p.click('#org-ins-menu [data-k=tab][data-i="1"]'); await p.waitForFunction((n) => QuickPDF.ORG.list.length === 5 + n && !document.querySelector('#busy.on'), nB); await p.waitForTimeout(900);
   check(await p.evaluate(() => QuickPDF.ORG.list[2].src === 'ext' && !!document.querySelectorAll('.org-card')[2].querySelector('svg rect')), 'its pages come after the selected one, markups on the picture'); await p.screenshot({ path: OUT + 'opentabs2.png' });
   // saved on their own from here: with the markups
-  const dl = p.waitForEvent('download'); await p.click('#org-extract'); const f = OUT + 'opentabs.pdf'; await (await dl).saveAs(f); const alone = [...fs.readFileSync(f)];
+  const dl = p.waitForEvent('download'); await p.click('#org-extract'); await p.click('#sharecov-plain'); const f = OUT + 'opentabs.pdf'; await (await dl).saveAs(f); const alone = [...fs.readFileSync(f)];
   for (let i = 0; i < nB; i++) { const d = await same(p, [B, i], [alone, i]); check(d < 0.05, `Save as new PDF: page ${i + 1} as in the tab`, d + ' % differ'); }
   await done(p); const A = await built(p); fs.writeFileSync(OUT + 'opentabs_all.pdf', Buffer.from(A));
   for (let i = 0; i < nB; i++) { const d = await same(p, [B, i], [A, i + 2]); check(d < 0.05, `added: page ${i + 1} as in the tab`, d + ' % differ'); }

@@ -5249,8 +5249,9 @@ function unstripText(doc, refs, cut) {
 const APP = S;
 // of: the document to write, the open one unless said ({ baseBytes, items, hf, wm, pages, images, … })
 // editable (a redacted copy only): the pages without boxes keep their markups, comments and bookmarks as they are here.
+// tell: gets what a redacted copy did (flat: the pages that became pictures, blind: no comments kept, as what is covered can't be read)
 // Making it can take a while: it is made from a copy of the work as it is now, whatever happens to it meanwhile
-async function buildPdf({ redacted = false, editable = false, notes = true, of: S = APP } = {}) {
+async function buildPdf({ redacted = false, editable = false, notes = true, of: S = APP, tell = {} } = {}) {
   const P = PDFLib;
   commitNoteText();
   const src = S === APP ? currentBytes() : S.baseBytes, own = (v) => (v ? JSON.parse(JSON.stringify(v)) : v);
@@ -5266,6 +5267,7 @@ async function buildPdf({ redacted = false, editable = false, notes = true, of: 
   const boldChars = new Set(bold ? bold.getCharacterSet() : []);
   const charset = new Set(font.getCharacterSet());
   const redactPages = new Set(redacted ? S.items.filter((i) => i.kind === 'whiteout' || i.kind === 'redact' || i.cover).map((i) => i.page) : []);
+  if (redacted) { for (const i of await alsoFlat(doc, S)) redactPages.add(i); tell.flat = [...redactPages].sort((a, b) => a - b); }
   // fonts for edited PDF text: the standard PDF fonts, or the same font from this computer (embedded, only the letters used)
   const fonts = {}, fkOf = new Map(), runFonts = new Map();
   const fontItems = [];
@@ -5422,8 +5424,11 @@ async function buildPdf({ redacted = false, editable = false, notes = true, of: 
   }
   // Redacted copy: build a brand-new document so nothing from the covered areas survives anywhere in the file.
   const out = await P.PDFDocument.create();
-  const keep = [];
+  const keep = [], secret = editable ? await coveredWordList(S, tell.flat) : null;
+  const safe = (t) => !!secret && !secret.blind && !wordsIn(t).some((w) => secret.has(w));       // may stay in the copy
+  tell.blind = !!secret?.blind;
   for (let i = 0; i < pages.length; i++) if (!redactPages.has(i)) keep.push(i);
+  for (const i of keep) cleanAnnots(doc, pages[i].node, safe);
   emptyPages(doc, redactPages);
   for (const i of keep) { try { trimResources(doc, pages[i].node); } catch (e) { console.warn('page ' + (i + 1), e); } }   // unreadable drawing code: left as it is
   const made = new Map(), copied = await copyPagesTo(out, doc, keep, made), fresh = new Map();
@@ -5442,7 +5447,7 @@ async function buildPdf({ redacted = false, editable = false, notes = true, of: 
   if (editable) {
     const there = {}, at = (key) => { const r = copied.map.get(P.PDFRef.of(...key.split(' ').map(Number))); return r && refKey(r); };
     for (const [pi, keys] of Object.entries(layer)) there[pi] = keys.map(at);
-    const flat = [...redactPages], secret = await coveredWordList(S, flat), safe = (t) => !secret.size || !wordsIn(t).some((w) => secret.has(w));
+    const flat = tell.flat;
     const items = S.items.filter((it) => !redactPages.has(it.page)), skip = (v) => v && { ...v, skip: flat };       // (a flat page has its header and watermark in the picture)
     putList(out, there, items, skip(S.hf), skip(S.wm));
     addNoteAnnots(out, out.getPages(), { ...S, items: items.filter((it) => it.kind === 'note' && safe(noteWords(it))) });
@@ -5636,6 +5641,7 @@ async function layPages(out, docs, list) {
   for (const [skey, doc] of docs) {
     const idx = [...new Set(list.filter((e) => e.src !== 'blank' && keyOf(e) === skey).map((e) => e.i))], m = new Map();
     made.set(skey, m);
+    trimShared(doc, idx);
     emptyPages(doc, doc.getPageIndices().filter((i) => !idx.includes(i)), skey);   // a deleted page doesn't stay behind, hidden
     if (doc === out) { for (const p of all) m.set(p.ref, p.ref); for (const r of layerRefs(doc)) m.set(r, r); idx.forEach((i) => first.set(skey + ':' + i, all[i])); continue; }
     const { pages } = await copyPagesTo(out, doc, idx, m);       // in one go: shared fonts and pictures stay shared
@@ -5672,6 +5678,13 @@ async function layPages(out, docs, list) {
   keepForm(base, out, { from });
   if (here) pruneUnreferenced(out);
 }
+// Pages left out (not in idx) can share their list of pictures with a page that stays: that page keeps only what it uses
+function trimShared(doc, idx) {
+  const P = PDFLib, N = (n) => P.PDFName.of(n), pages = doc.getPages(), stay = new Set(idx), lists = new Set();
+  const of = (p) => { const r = p.node.Resources(); return r ? [r, ...['XObject', 'Pattern', 'Properties'].map((k) => doc.context.lookup(r.get(N(k))))].filter((d) => d instanceof P.PDFDict) : []; };
+  pages.forEach((p, i) => { if (!stay.has(i)) for (const d of of(p)) lists.add(d); });
+  if (lists.size) for (const i of stay) if (of(pages[i]).some((d) => lists.has(d))) try { trimResources(doc, pages[i].node); } catch (e) { console.warn('page ' + (i + 1), e); }
+}
 // Pages often share one list of pictures: a page that is kept must not bring along a picture only a redacted page shows.
 function trimResources(doc, node) {
   const P = PDFLib, N = (n) => P.PDFName.of(n), ctx = doc.context, seen = new Set(), latin = new TextDecoder('latin1');
@@ -5698,20 +5711,175 @@ function trimResources(doc, node) {
   trim(node, node.Resources(), read(node.get(N('Contents'))));
 }
 
-const wordsIn = (t) => String(t || '').toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || [];
+// The boxes of a page that cover something (Redact, Whiteout, changed words), in the file's own coordinates
+function coverBoxes(S, i) {
+  const inv = invert(S.pages[i].transform);
+  return S.items.filter((it) => it.page === i && (it.kind === 'redact' || it.kind === 'whiteout' || it.cover)).map((it) => {
+    const b = it.cover && it.kind === 'text' ? it.cover : bbox(it);
+    return Object.assign(boxAt(inv, [b.x, b.y, b.x + b.w, b.y + b.h]), { on: b, box: !it.cover });
+  });
+}
+const boxAt = (m, [a, b, c, d]) => { const p = [[a, b], [c, b], [a, d], [c, d]].map(([x, y]) => apply6(m, x, y)), X = p.map((q) => q[0]), Y = p.map((q) => q[1]); return [Math.min(...X), Math.min(...Y), Math.max(...X), Math.max(...Y)]; };
+const boxAnd = (a, b) => (!b ? a : !a ? b : [Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])]);
+// Go through drawing code: op(name, what came before it)
+function readOps(t, op) {
+  const n = t.length, gap = (c) => c <= 32, end = (c) => c <= 32 || c === 40 || c === 41 || c === 60 || c === 62 || c === 91 || c === 93 || c === 47 || c === 37 || c === 123 || c === 125;
+  let args = [], i = 0;
+  while (i < n) {
+    const c = t.charCodeAt(i);
+    if (gap(c) || c === 91 || c === 93 || c === 62 || c === 41 || c === 123 || c === 125) { i++; continue; }
+    if (c === 37) { while (i < n && t[i] !== '\n' && t[i] !== '\r') i++; continue; }
+    if (c === 40) { let d = 1; for (i++; i < n && d; i++) { const k = t.charCodeAt(i); if (k === 92) i++; else if (k === 40) d++; else if (k === 41) d--; } continue; }
+    if (c === 60) { if (t[i + 1] === '<') i += 2; else { i = t.indexOf('>', i); if (i < 0) return; i++; } continue; }
+    let j = i + 1; while (j < n && !end(t.charCodeAt(j))) j++;
+    const w = t.slice(i, j); i = j;
+    if (c === 47) { args.push(w.slice(1)); continue; }
+    if (c >= 48 && c <= 57 || c === 43 || c === 45 || c === 46) { args.push(parseFloat(w) || 0); continue; }
+    if (w === 'BI') { const e = /\sEI(?=[\s\]>/]|$)/g; e.lastIndex = Math.max(i, t.indexOf('ID', i)); i = e.exec(t) ? e.lastIndex : n; }
+    op(w, args); args = [];
+  }
+}
+// Where a page draws each picture and drawing (form), and its own drawing code: { o: the stream, m: its place, clip, size }
+function placedOn(doc, node) {
+  const P = PDFLib, N = (n) => P.PDFName.of(n), ctx = doc.context, latin = new TextDecoder('latin1'), out = [], mul = (a, b) => [a[0] * b[0] + a[1] * b[2], a[0] * b[1] + a[1] * b[3], a[2] * b[0] + a[3] * b[2], a[2] * b[1] + a[3] * b[3], a[4] * b[0] + a[5] * b[2] + b[4], a[4] * b[1] + a[5] * b[3] + b[5]];
+  const code = (o) => latin.decode(o instanceof P.PDFRawStream ? P.decodePDFRawStream(o).decode() : o.getUnencodedContents());
+  const nums = (a) => (a = ctx.lookup(a), a instanceof P.PDFArray ? a.asArray().map((v) => ctx.lookup(v)?.asNumber?.() ?? 0) : null);
+  const cut = (st, b, exact) => { st.clip = boxAnd(b, st.clip); st.loose ||= !exact; };
+  const run = (streams, res, st, depth) => {
+    const xo = res instanceof P.PDFDict ? ctx.lookup(res.get(N('XObject'))) : null, stack = [];
+    let pts = [], exact = false, clip = false;
+    for (const o of streams) {
+      const me = { o, m: st.m, clip: st.clip, loose: st.loose, size: null, ink: false }; if (!depth) out.push(me);
+      readOps(code(o), (op, a) => {
+        const add = (...xy) => { for (let k = 0; k < xy.length; k += 2) pts.push(apply6(st.m, xy[k], xy[k + 1])); };
+        if (op === 'q') stack.push({ ...st });
+        else if (op === 'Q') { if (stack.length) st = stack.pop(); }
+        else if (op === 'cm') st = { ...st, m: mul(a.slice(-6), st.m) };
+        else if (op === 're') { const [x, y, w, h] = a.slice(-4); exact = !pts.length; add(x, y, x + w, y, x + w, y + h, x, y + h); }
+        else if (op === 'm' || op === 'l') { if (op === 'm') exact = !pts.length; add(...a.slice(-2)); }
+        else if (op === 'c' || op === 'v' || op === 'y') { exact = false; add(...a); }
+        else if (op === 'W' || op === 'W*') clip = true;
+        else if (/^(?:n|[fFSsBb]\*?)$/.test(op)) {
+          if (clip && pts.length) {
+            const X = pts.map((p) => p[0]), Y = pts.map((p) => p[1]), b = [Math.min(...X), Math.min(...Y), Math.max(...X), Math.max(...Y)], at = (v, p, q) => Math.abs(v - p) < 0.05 || Math.abs(v - q) < 0.05;
+            st = { ...st }; cut(st, b, exact && pts.length <= 5 && pts.length > 3 && pts.every((p) => at(p[0], b[0], b[2]) && at(p[1], b[1], b[3])));
+          }
+          if (op !== 'n') me.ink = true;
+          pts = []; clip = exact = false;
+        } else if (op === 'Do') {
+          const x = xo instanceof P.PDFDict ? ctx.lookup(xo.get(N(a.at(-1)))) : null; if (!(x instanceof P.PDFStream)) return;
+          if (x.dict.get(N('Subtype')) !== N('Form')) { out.push({ o: x, m: st.m, clip: st.clip, loose: st.loose, size: [0, 0, 1, 1], ink: true }); return; }
+          const m = mul(nums(x.dict.get(N('Matrix'))) || [1, 0, 0, 1, 0, 0], st.m), size = nums(x.dict.get(N('BBox')));
+          out.push({ o: x, m, clip: st.clip, loose: st.loose, size: size && boxAt([1, 0, 0, 1, 0, 0], size), ink: true });
+          if (depth > 12) throw new Error('too deep');
+          const inside = { ...st, m }; if (size) cut(inside, boxAt(m, size), !m[1] && !m[2] || !m[0] && !m[3]);
+          run([x], ctx.lookup(x.dict.get(N('Resources'))) || res, inside, depth + 1);
+        } else if (/^(?:Tj|TJ|'|"|BI|sh)$/.test(op)) me.ink = true;
+      });
+    }
+  };
+  let c = ctx.lookup(node.get(N('Contents'))); c = (c instanceof P.PDFArray ? c.asArray().map((v) => ctx.lookup(v)) : [c]).filter((o) => o instanceof P.PDFStream);
+  run(c, node.Resources(), { m: [1, 0, 0, 1, 0, 0], clip: null, loose: false }, 0);
+  return out;
+}
+// Two pages can share a picture, a drawing or their own drawing code, each showing a part of it (a big sheet cut into pages).
+// If what is covered on one is in the file through another page where it is out of sight, that page has to become a
+// picture too. Where the other page plainly shows the same part (a letterhead), it stays as it is
+async function alsoFlat(doc, S) {
+  const P = PDFLib, N = (n) => P.PDFName.of(n), ctx = doc.context, pages = doc.getPages(), more = new Set();
+  const flat = [...new Set(S.items.filter((i) => i.kind === 'whiteout' || i.kind === 'redact' || i.cover).map((i) => i.page))].filter((i) => pages[i]);
+  if (!flat.length || flat.length === pages.length) return more;
+  const uses = (node) => {                                    // every picture, drawing and drawing code a page brings along
+    const got = new Set(), seen = new Set(), todo = [node.Resources(), node.get(N('Contents'))];
+    const an = ctx.lookup(node.get(N('Annots'))); if (an instanceof P.PDFArray) for (const a of an.asArray()) { const d = ctx.lookup(a); if (d instanceof P.PDFDict) todo.push(d.get(N('AP'))); }
+    while (todo.length) {
+      const o = ctx.lookup(todo.pop()); if (!o || seen.has(o)) continue; seen.add(o);
+      if (o instanceof P.PDFStream) got.add(o);
+      const d = o instanceof P.PDFStream ? o.dict : o;
+      if (d instanceof P.PDFDict) { for (const [k, v] of d.entries()) if (!/^\/(Parent|Font|OC|StructParents?|P)$/.test(k.toString())) todo.push(v); } else if (d instanceof P.PDFArray) todo.push(...d.asArray());
+    }
+    return got;
+  };
+  const touched = new Map();                                  // stream → the covered parts of it, in its own measure (null: not known)
+  const touch = (o, b) => { if (!touched.has(o)) touched.set(o, []); touched.get(o).push(b); };
+  for (const i of flat) {
+    const boxes = coverBoxes(S, i);
+    try {
+      for (const t of placedOn(doc, pages[i].node)) {
+        if (!t.ink) continue;
+        const inv = Math.abs(t.m[0] * t.m[3] - t.m[1] * t.m[2]) > 1e-9 ? invert(t.m) : null; if (!inv) continue;
+        for (const b of boxes) { const on = boxAnd(b, t.clip); if (on[2] - on[0] < 0.3 || on[3] - on[1] < 0.3) continue; const part = boxAnd(boxAt(inv, on), t.size); if (part[2] > part[0] && part[3] > part[1]) touch(t.o, part); }
+      }
+    } catch (e) { console.warn('page ' + (i + 1), e); for (const o of uses(pages[i].node)) touch(o, null); }      // unreadable: everything on it counts
+  }
+  const raw = (o) => (o instanceof P.PDFRawStream ? o.contents : null), byLen = new Map();
+  for (const o of touched.keys()) { const c = raw(o); if (c?.length > 40) byLen.set(c.length, [...(byLen.get(c.length) || []), o]); }
+  const twin = (o) => { if (touched.has(o)) return o; const c = raw(o); return (c && byLen.get(c.length) || []).find((t) => { const d = raw(t); for (let k = 0; k < c.length; k++) if (c[k] !== d[k]) return false; return true; }); };      // (the same thing can be in the file twice)
+  for (let i = 0; i < pages.length; i++) {
+    if (flat.includes(i)) continue;
+    const node = pages[i].node;
+    try { trimResources(doc, node); } catch (e) { /* unreadable: as it is */ }
+    const same = [...uses(node)].map((o) => [o, twin(o)]).filter(([, t]) => t); if (!same.length) continue;
+    let ok = true;
+    try {
+      const at = placedOn(doc, node), c = pages[i].getCropBox(), m = pages[i].getMediaBox(), sheet = boxAnd([c.x, c.y, c.x + c.width, c.y + c.height], [m.x, m.y, m.x + m.width, m.y + m.height]);
+      const shows = (t, part) => { if (t.loose) return false; const b = boxAt(t.m, part), v = boxAnd(sheet, t.clip), e = 1.5; return b[0] >= v[0] - e && b[1] >= v[1] - e && b[2] <= v[2] + e && b[3] <= v[3] + e; };
+      ok = same.every(([o, t]) => { const mine = at.filter((a) => a.o === o); return touched.get(t).every((part) => part && mine.some((a) => shows(a, part))); });
+    } catch (e) { console.warn('page ' + (i + 1), e); ok = false; }
+    if (!ok) more.add(i);
+  }
+  return more;
+}
+// Comments that came with the file (a highlight with a remark, replies, pop-ups…): a redacted copy keeps the marks that show, not
+// what is written in them, unless safe says it may stay. Hidden ones go
+function cleanAnnots(doc, node, safe) {
+  const P = PDFLib, N = (n) => P.PDFName.of(n), ctx = doc.context, list = ctx.lookup(node.get(N('Annots')));
+  for (const k of ['PieceInfo', 'Metadata']) node.delete(N(k));
+  if (!(list instanceof P.PDFArray)) return;
+  const SHOWS = new Set(['Type', 'Subtype', 'Rect', 'F', 'C', 'IC', 'CA', 'ca', 'BM', 'BS', 'BE', 'Border', 'QuadPoints', 'InkList', 'L', 'LE', 'LL', 'LLE', 'LLO', 'Vertices', 'CL', 'RD', 'Q', 'Rotate', 'OC', 'IT', 'P']);
+  const words = (o, depth = 0) => { o = ctx.lookup(o); if (o instanceof P.PDFString || o instanceof P.PDFHexString) return o.decodeText(); if (depth > 4) return ''; if (o instanceof P.PDFArray) return o.asArray().map((v) => words(v, depth + 1)).join(' '); return o instanceof P.PDFDict ? o.entries().filter(([k]) => !/^\/(AP|P|Parent|Popup|IRT|OC|Dest|A|AA)$/.test(k.toString())).map(([, v]) => words(v, depth + 1)).join(' ') : ''; };
+  const keep = [], whole = new Set(), pops = [];
+  for (const ref of list.asArray()) {
+    const d = ctx.lookup(ref); if (!(d instanceof P.PDFDict)) continue;
+    const kind = d.get(N('Subtype'))?.toString().slice(1), flags = ctx.lookup(d.get(N('F')))?.asNumber?.() || 0;
+    if (kind === 'Widget') { keep.push(ref); continue; }
+    if (kind === 'Popup') { pops.push([ref, d]); keep.push(ref); continue; }
+    if (safe(words(d))) { keep.push(ref); whole.add(ref); continue; }
+    if (kind === 'Link') { for (const k of ['Contents', 'T', 'Subj', 'RC', 'NM']) d.delete(N(k)); keep.push(ref); continue; }
+    if (flags & 2 || ['Text', 'FileAttachment', 'Sound', 'Movie', 'Screen', '3D', 'RichMedia', 'Projection', 'Redact'].includes(kind)) continue;
+    const ap = ctx.lookup(d.get(N('AP'))), look = ap instanceof P.PDFDict ? ap.get(N('N')) : null, own = kind === 'FreeText' && !look ? new Set(['Contents', 'DA']) : kind === 'Stamp' && !look ? new Set(['Name']) : new Set();
+    for (const k of [...d.keys()]) { const n = k.toString().slice(1); if (!SHOWS.has(n) && !own.has(n) && n !== 'AP' && n !== 'AS') d.delete(k); }
+    if (look) d.set(N('AP'), ctx.obj({ N: look }));
+    keep.push(ref);
+  }
+  const gone = new Set(pops.filter(([, d]) => !whole.has(d.get(N('Parent')))).map(([ref]) => ref)), stay = keep.filter((ref) => !gone.has(ref));
+  for (const ref of whole) { const d = ctx.lookup(ref), to = d.get(N('IRT')); if (to && !stay.includes(to)) d.delete(N('IRT')); }
+  node.set(N('Annots'), ctx.obj(stay));
+}
+
+// The words of a text, for telling whether it repeats something: numbers of any length, words of two letters or more but not the little ones
+const LITTLE = new Set('a an and are as at be but by for from had has have he her his i if in is it its me my no not of on or our she so that the their them they this to us was we were will with you your'.split(' '));
+const wordsIn = (t) => (String(t || '').toLowerCase().match(/[\p{L}\p{N}]+/gu) || []).filter((w) => /\p{N}/u.test(w) || (w.length > 1 && !LITTLE.has(w)));
 const noteWords = (it) => JSON.stringify([it.text, it.author, it.replies]);
-// words that are only under the boxes: a comment or bookmark that repeats one is left out of a redacted copy
+// words that are only under the boxes: a comment or bookmark that repeats one is left out of a redacted copy.
+// blind: something is covered that can't be read (a scan, a photo), so nobody can say what repeats it
 async function coveredWordList(S, flat) {
   const out = new Set();
   for (const i of flat) {
     try {
-      const inv = invert(S.pages[i].transform), boxes = S.items.filter((it) => it.page === i && (it.kind === 'redact' || it.kind === 'whiteout' || it.cover)).map((it) => {
-        const b = it.cover && it.kind === 'text' ? it.cover : bbox(it), p = [[b.x, b.y], [b.x + b.w, b.y], [b.x, b.y + b.h], [b.x + b.w, b.y + b.h]].map(([x, y]) => apply6(inv, x, y));
-        return [Math.min(...p.map((q) => q[0])), Math.min(...p.map((q) => q[1])), Math.max(...p.map((q) => q[0])), Math.max(...p.map((q) => q[1]))];
-      });
-      const seen = new Set(wordsIn(await pageText(S.pdf, i, boxes)));
-      for (const w of wordsIn(await pageText(S.pdf, i))) if (!seen.has(w)) out.add(w);
-    } catch (e) { console.warn('covered words', e); }
+      const boxes = coverBoxes(S, i); if (!boxes.length) continue;
+      const all = await pageText(S.pdf, i), seen = new Set(wordsIn(await pageText(S.pdf, i, boxes)));
+      // also under them: form answers, other programs' marks, and text put on in pdFU
+      const over = (r) => boxes.some((b) => r[0] < b[2] && r[2] > b[0] && r[1] < b[3] && r[3] > b[1]), under = [];
+      for (const a of await S.pages[i].proxy.getAnnotations()) if (over(a.rect)) {
+        const v = S.formVals && a.id in S.formVals ? S.formVals[a.id] : a.fieldValue; under.push(typeof v === 'boolean' ? '' : [v].flat().join(' '), a.contentsObj?.str);
+        if (a.subtype === 'Stamp' && !a.contentsObj?.str) out.blind = true;       // a picture of something
+      }
+      const inv = invert(S.pages[i].transform);
+      for (const it of S.items) if (it.page === i && (it.text || it.label) && it.kind !== 'redact') { const q = bbox(it); if (over(boxAt(inv, [q.x, q.y, q.x + q.w, q.y + q.h]))) under.push(it.text, it.label, it.sub); }
+      for (const w of [...wordsIn(all), ...wordsIn(under.join(' '))]) if (!seen.has(w)) out.add(w);
+      for (const b of boxes) if (!out.blind && b.box && (await pageText(S.pdf, i, [b])).replace(/\s/g, '').length === all.replace(/\s/g, '').length && await inkUnder(i, b.on, S.pdfjs.AnnotationMode.DISABLE)) out.blind = true;
+    } catch (e) { console.warn('covered words', e); out.blind = true; }
   }
   return out;
 }
@@ -5770,18 +5938,26 @@ async function save() {
     }
   }
   const handle = target || S.fileHandle;
-  if (await changedOnDisk(handle)) {
+  const clash = async () => {                    // '' to go on, 'copy' or 'stop'
+    if (!(await changedOnDisk(handle))) return '';
+    busy(false);
     const r = await msgBox({ kind: 'warn', ok: 'Save a copy…', cancel: 'Cancel', other: 'Replace it',
       text: `This file has changed\n\n${bold(S.fileName)} was saved by someone else, or by another program, after you opened it. Saving now would replace their version with yours.\n\n• ${bold('Save a copy')} keeps both: yours gets a new name\n• ${bold('Replace it')} keeps only yours` });
-    if (r.ok) return saveAs();
-    if (!r.other) return;
-  }
-  await writeOut(async () => {
+    if (r.ok) return 'copy';
+    if (!r.other) return 'stop';
+    try { const f = await handle.getFile(); S.disk = await diskMark(f, new Uint8Array(await f.arrayBuffer())); } catch (e) { /* gone meanwhile */ }
+    return '';
+  };
+  let stop = await clash();
+  if (!stop) await writeOut(async () => {
     const bytes = await protect(await buildPdf());
+    stop = await clash();                        // again: making a big file takes a while, and it can change meanwhile
+    if (stop) return null;
     await writeFile(handle, bytes);
     S.disk = await diskMark(handle, bytes);
     return S.fileHandle.name;
   });
+  if (stop === 'copy') return saveAs();
 }
 // Which version of the file is open: its time and size, and a fingerprint of what is in it (a synced folder can give a file a
 // new time without changing it). S.disk is a promise until the fingerprint is ready; null: not known, so nothing to compare
@@ -6721,18 +6897,22 @@ async function coveredWords() {
   }
   return red && white ? 'both' : red ? 'redact' : white ? 'whiteout' : '';
 }
-async function inkUnder(pi, r) {
+async function inkUnder(pi, r, marks = AM()) {
   const pg = S.pages[pi], scale = Math.min(2, 3000 / Math.max(r.w, r.h, 1)), c = document.createElement('canvas');
   const w = c.width = Math.max(1, Math.round(r.w * scale)), h = c.height = Math.max(1, Math.round(r.h * scale)), g = c.getContext('2d', { willReadFrequently: true });
   g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
-  try { await pg.proxy.render({ canvasContext: g, viewport: pg.proxy.getViewport({ scale, offsetX: -r.x * scale, offsetY: -r.y * scale }), annotationMode: AM() }).promise; }
+  try { await pg.proxy.render({ canvasContext: g, viewport: pg.proxy.getViewport({ scale, offsetX: -r.x * scale, offsetY: -r.y * scale }), annotationMode: marks }).promise; }
   catch (e) { console.warn(e); return true; }               // can't tell: ask
   const d = g.getImageData(0, 0, w, h).data, lo = [255, 255, 255], hi = [0, 0, 0];
   for (let i = 0; i < d.length; i += 4) for (let k = 0; k < 3; k++) { if (d[i + k] < lo[k]) lo[k] = d[i + k]; if (d[i + k] > hi[k]) hi[k] = d[i + k]; }
   return lo.some((v, k) => hi[k] - v > 24);
 }
-function askShareCovered(what) {                // 'redacted', 'plain' or 'cancel'
+function askShareCovered(what, pages = false) {   // 'redacted', 'plain' or 'cancel'; pages: saving some pages as a new PDF, not sharing
   const d = $('#dlg-sharecov');
+  $('#sharecov-red').textContent = $('#sharecov-name').textContent = pages ? 'Save redacted pages' : 'Share redacted copy';
+  $('#sharecov-does').textContent = pages ? 'saves them' : 'sends a copy';
+  $('#sharecov-h').textContent = pages ? 'What you covered is still in these pages' : 'What you covered is still in this file';
+  $('#sharecov-plain').textContent = pages ? 'Save with it still in' : 'Share with it still in';
   $('#sharecov-what').textContent = what === 'both' ? 'Redact and Whiteout boxes' : what === 'redact' ? 'Redact boxes' : 'Whiteout boxes';
   return new Promise((ok) => {
     const done = (v) => { d.onclose = null; d.close(); ok(v); };
@@ -6763,9 +6943,9 @@ async function shareFile(mail = false) {       // mail: a new message in your em
   if (!bytes) {
     busy(true, 'Getting it ready to share…');
     try {
-      bytes = await buildPdf({ redacted });
+      const tell = {}; bytes = await buildPdf({ redacted, tell });
       if (redacted && loadJson(REDACT_OCR_KEY, true)) {
-        try { bytes = (await ocrRedacted(bytes, flatPages(), (k, pi) => busy(true, `Reading page ${pi + 1} for search…`, skipReading))).bytes; }
+        try { bytes = (await ocrRedacted(bytes, tell.flat, (k, pi) => busy(true, `Reading page ${pi + 1} for search…`, skipReading))).bytes; }
         catch (e) { console.error(e); ocrStop(); }        // still a proper redacted copy, only not searchable
       }
       bytes = await protect(bytes);
@@ -6806,7 +6986,14 @@ async function saveAs(redacted = false) {
   const suggested = redacted ? `${base} (redacted).pdf` : `${base}.pdf`;
   if (S.editor) commitEditor();
   if (!redacted && !(await redactGate())) return;
-  const flat = redacted ? flatPages() : [];
+  const covered = redacted ? flatPages() : [], tell = {};
+  let flat = covered;
+  if (redacted && covered.length < S.pages.length) {
+    busy(true, 'Checking the pages…');
+    try { flat = [...covered, ...await alsoFlat(await PDFLib.PDFDocument.load(await currentBytes(), { updateMetadata: false }), S)].sort((a, b) => a - b); }
+    catch (e) { console.warn(e); } finally { busy(false); }
+  }
+  const too = flat.filter((i) => !covered.includes(i)).map((i) => i + 1);
   let ocr = false, ocrOut = null, ocrErr = null, editable = false, disk = null;
   const rest = flat.length < S.pages.length;
   if (redacted) {
@@ -6814,7 +7001,8 @@ async function saveAs(redacted = false) {
     const r = await msgBox({ kind: 'info', ok: 'Save copy', cancel: 'Cancel',
       text: `Save redacted copy\n\nA separate copy with everything under the boxes gone for good. Your working file stays as it is.\n\n` +
         (flat.length === S.pages.length ? `• ${one ? 'The page becomes a flat picture, so its' : 'All pages become flat pictures, so their'} words can't be selected or edited`
-          : `• ${pages} ${one ? 'becomes a flat picture' : 'become flat pictures'}, so ${one ? 'its' : 'their'} words can't be selected or edited\n• Other pages keep their real text and form fields`),
+          : `• ${pages} ${one ? 'becomes a flat picture' : 'become flat pictures'}, so ${one ? 'its' : 'their'} words can't be selected or edited\n• Other pages keep their real text and form fields`) +
+        (too.length ? `\n• Page${too.length === 1 ? '' : 's'} ${pageRanges(too)} ${too.length === 1 ? 'is' : 'are'} included because ${too.length === 1 ? 'it shares' : 'they share'} a picture or drawing with a covered page, and what you covered would still be in there` : ''),
       check2: rest && (S.bm.length || S.hf || S.wm || S.items.some((i) => !flat.includes(i.page))) ? { on: loadJson(REDACT_KEEP_KEY, false), label: `<b>Keep the other pages editable</b><span>Markups, comments and bookmarks there can still be changed. Leave it off for a copy you're sending to someone</span>` } : null,
       check: { on: loadJson(REDACT_OCR_KEY, true), label: `<b>Make ${one ? 'the flat page' : 'the flat pages'} searchable (OCR)</b><span>Reads the words you can see, so Find and copy work again. What's under the boxes is already removed</span>` } });
     if (!r.ok) return;
@@ -6829,7 +7017,7 @@ async function saveAs(redacted = false) {
     } catch (e) { if (e.name === 'AbortError') return; handle = null; }
   }
   const ok = await writeOut(async () => {
-    let bytes = await buildPdf({ redacted, editable });
+    let bytes = await buildPdf({ redacted, editable, tell });
     if (ocr) {
       try {
         ocrOut = await ocrRedacted(bytes, flat, (k, pi) => busy(true, `Reading page ${pi + 1} for search` + (flat.length > 1 ? ` (${k + 1} of ${flat.length})` : '') + '…', skipReading));
@@ -6856,7 +7044,7 @@ async function saveAs(redacted = false) {
       `• ${pg.length === 1 ? 'Page ' + pg[0] + ' is' : 'Pages ' + pg.slice(0, -1).join(', ') + ' and ' + pg.at(-1) + ' are'} now a flat picture: the page, your markups and the boxes merged into one layer\n` +
       `• ${words}\n` +
       (rest ? `• Other pages keep their real text and form fields${editable ? ', and your markups there can still be changed' : ''}\n` : '') +
-      (editable ? `• Comments and bookmarks on the other pages are kept, except any that repeat a covered word\n• Your working file is unchanged` : `• Comments and bookmarks are left out, and your working file is unchanged`), 'ok');
+      (editable && tell.blind ? `• Comments and bookmarks are left out: part of what you covered is a picture, so pdFU can't tell which of them repeat it\n• Your working file is unchanged` : editable ? `• Comments and bookmarks on the other pages are kept, except any that repeat a covered word. Look through them if they might say it another way\n• Your working file is unchanged` : `• Comments and bookmarks are left out, and your working file is unchanged`), 'ok');
   }
 }
 async function writeOut(fn, marksClean = true) {
@@ -6864,6 +7052,7 @@ async function writeOut(fn, marksClean = true) {
   busy(true, 'Saving…');
   try {
     const where = await fn();
+    if (where === null) return false;            // stopped by the person
     if (marksClean) { S.dirty = false; updateTitle(); }
     status('Saved ' + where, 6000);
     if (marksClean) markListSaved();
@@ -7646,20 +7835,31 @@ async function orgSaveSelected() {
   const nums = [], picked = [];
   ORG.list.forEach((e, n) => { if (ORG.sel.has(e.id)) { nums.push(n + 1); picked.push(e); } });
   if (!picked.length) { status('Select the pages first: click one, Ctrl+click or Shift+click for several.', 5000); return; }
+  let redacted = false;
+  if (picked.some((e) => extItems(e).some((it) => it.kind === 'redact'))) {      // asked every time: these pages are often for someone else
+    const how = await askShareCovered('redact', true); if (how === 'cancel') return;
+    redacted = how === 'redacted';
+  }
   if (!(await lockAllows('save'))) return;
   const P = PDFLib, base = (S.fileName || 'document.pdf').replace(/\.pdf$/i, '');
-  const name = `${base} (page${nums.length === 1 ? '' : 's'} ${pageRanges(nums).replace(/, /g, ',')}).pdf`;
+  const name = `${base} (page${nums.length === 1 ? '' : 's'} ${pageRanges(nums).replace(/, /g, ',')}${redacted ? ', redacted' : ''}).pdf`;
   let bytes;
   busy(true, 'Making the new PDF…');
   try {
-    const full = await P.PDFDocument.load(await buildPdf(), { updateMetadata: false }), out = await P.PDFDocument.create({ updateMetadata: false }), docs = new Map([['doc', full]]);
+    const flat = new Map([['doc', {}]]), full = await P.PDFDocument.load(await buildPdf({ redacted, tell: flat.get('doc') }), { updateMetadata: false }), out = await P.PDFDocument.create({ updateMetadata: false }), docs = new Map([['doc', full]]);
     for (const e of picked) if (e.src === 'ext' && !docs.has('x' + e.ext)) {
-      const x = ORG.ext.get(e.ext);
-      docs.set('x' + e.ext, await P.PDFDocument.load(x.items.length ? await buildPdf({ of: { ...S, baseBytes: x.bytes, items: x.items, pages: x.pages, hf: null, wm: null, bmTouched: false } }) : x.bytes, { updateMetadata: false }));
+      const x = ORG.ext.get(e.ext), hid = redacted && x.items.some((it) => it.kind === 'redact' || it.kind === 'whiteout' || it.cover), tell = {}; flat.set('x' + e.ext, tell);
+      docs.set('x' + e.ext, await P.PDFDocument.load(x.items.length ? await buildPdf({ redacted: hid, tell, of: { ...S, baseBytes: x.bytes, items: x.items, pages: x.pages, pdf: x.pdf, hf: null, wm: null, bmTouched: false } }) : x.bytes, { updateMetadata: false }));
     }
     await layPages(out, docs, picked);
     try { const t = full.getTitle(); if (t) out.setTitle(t); } catch (e) { /* ignore */ }
-    bytes = await protect(await out.save({ useObjectStreams: false }));       // from a protected file: the same password and limits
+    bytes = await out.save({ useObjectStreams: false });
+    const pics = picked.flatMap((e, n) => (e.src !== 'blank' && flat.get(e.src === 'doc' ? 'doc' : 'x' + e.ext)?.flat?.includes(e.i) ? [n] : []));
+    if (pics.length && loadJson(REDACT_OCR_KEY, true)) {
+      try { bytes = (await ocrRedacted(bytes, pics, (k, pi) => busy(true, `Reading page ${pi + 1} for search…`, skipReading))).bytes; }
+      catch (e) { console.error(e); ocrStop(); }          // still properly redacted, only not searchable
+    }
+    bytes = await protect(bytes);                 // from a protected file: the same password and limits
   } catch (e) { console.error(e); busy(false); alert('Could not make the new PDF: ' + (e.message || e)); return; }
   busy(false);
   const where = await saveBlob(new Blob([bytes], { type: 'application/pdf' }), name, 'PDF', 'application/pdf', '.pdf');

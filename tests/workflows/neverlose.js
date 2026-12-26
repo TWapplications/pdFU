@@ -104,7 +104,13 @@ const fails = [], check = (ok, what, d = '') => { console.log((ok ? '  ok   ' : 
         window.__orig = new Uint8Array(a); await __put('s.pdf', __orig); await openFiles([{ handle: await __h('s.pdf'), name: 's.pdf' }]); }, [...fs.readFileSync(SP + 'five.pdf')]);
       await p.waitForFunction(() => S.pages[0]?.base); await p.waitForTimeout(500); await p.type('MINE');
       await p.evaluate(async () => { const d = __orig.slice(); d[d.length - 1] ^= 1; await __put('s.pdf', d); window.__s = save(); });
-      check(await p.waitForSelector('#dlg-msg[open]', { timeout: 4000 }).then(() => p.textContent('#msg-title')).catch(() => '') === 'This file has changed', 'asks before replacing it'); await p.close();
+      check(await p.waitForSelector('#dlg-msg[open]', { timeout: 4000 }).then(() => p.textContent('#msg-title')).catch(() => '') === 'This file has changed', 'asks before replacing it');
+      // it changes while pdFU is busy making the file: looked at again just before writing
+      const during = async (answer) => { await p.evaluate(async () => { document.querySelector('#dlg-msg').open && document.querySelector('#msg-cancel').click(); await window.__s; await __put('s.pdf', __orig); S.disk = await diskMark(await (await __h('s.pdf')).getFile(), __orig); S.dirty = true;
+          const real = buildPdf; window.buildPdf = async (o) => { const b = await real(o); window.buildPdf = real; const d = __orig.slice(); d[d.length - 1] ^= 1; await __put('s.pdf', d); return b; }; window.__s = save(); });
+        const t = await p.waitForSelector('#dlg-msg[open]', { timeout: 6000 }).then(() => p.textContent('#msg-title')).catch(() => ''); if (t) await p.click(answer); await p.evaluate(() => window.__s); return [t, await p.evaluate(async () => [(await (await __h('s.pdf')).getFile()).size === __orig.length, S.dirty])]; };
+      let [t, [theirs, dirty]] = await during('#msg-cancel'); check(t === 'This file has changed' && theirs && dirty, 'changed while the file was being made: asks, and Cancel leaves theirs alone', t);
+      [t, [theirs, dirty]] = await during('#msg-other'); check(t === 'This file has changed' && !theirs && !dirty, 'Replace it: yours is saved', t); await p.close();
     },
   };
   for (const k of process.argv[2] ? [process.argv[2]] : Object.keys(parts)) try { await parts[k](); } catch (e) { check(false, k, e.message.split('\n')[0]); for (const p of ctx.pages().slice(1)) await p.close(); }

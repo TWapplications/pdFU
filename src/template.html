@@ -1810,9 +1810,9 @@ html:not(.light) #g-style.side #i-dash { background-image: url("data:image/svg+x
   <div class="row"><button id="msg-other"></button><span class="grow"></span><button id="msg-cancel">Cancel</button><button class="primary" id="msg-ok">OK</button></div>
 </dialog>
 <dialog id="dlg-sharecov">
-  <h2>What you covered is still in this file</h2>
+  <h2 id="sharecov-h">What you covered is still in this file</h2>
   <p>The <span id="sharecov-what">Redact boxes</span> only <b>cover</b> what is under them. Whoever you send this file to can still search, copy or uncover it.</p>
-  <p><b>Share redacted copy</b> sends a copy with everything under the boxes removed for good (those pages become pictures). Your file stays as it is.</p>
+  <p><b id="sharecov-name">Share redacted copy</b> <span id="sharecov-does">sends a copy</span> with everything under the boxes removed for good (those pages become pictures). Your file stays as it is.</p>
   <div class="row"><button id="sharecov-plain" title="The covered words can be read by whoever gets the file">Share with it still in</button><span class="grow"></span>
     <button id="sharecov-cancel">Cancel</button><button class="primary" id="sharecov-red">Share redacted copy</button></div>
 </dialog>
