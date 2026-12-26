@@ -13,7 +13,7 @@ const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if
     const p = await (await b.newContext({ viewport: { width: 1366, height: 768 } })).newPage();
     const errs = []; p.on('pageerror', (e) => errs.push(e.message)); p.on('dialog', (d) => d.accept());
     await require('./qpmsg')(p); await p.goto(BASE + '/'); await p.waitForFunction(() => window.QuickPDF);
-    if (!scripts) await p.evaluate(() => { localStorage.setItem('quickpdf.formScripts.v1', '0'); });
+    if (!scripts) await p.evaluate(() => { localStorage.setItem('quickpdf.formScripts.v1', 'false'); });
     await p.setInputFiles('#file-input', SP + 'ad_boxes.pdf'); await p.waitForFunction(() => QuickPDF.S.pages.length);
     await p.click('#b-form'); await p.waitForSelector('#fp-auto'); await p.click('#fp-auto'); await p.waitForTimeout(2500);
     await p.click('#fb-done'); await p.waitForFunction(() => QuickPDF.S.fieldById?.size > 0); await p.waitForTimeout(800);
