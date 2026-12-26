@@ -5705,6 +5705,7 @@ async function layPages(out, docs, list) {
     if (e.fit) fitPage(pages[n], e.fit);
     if (e.rot) pages[n].setRotation(P.degrees((((pages[n].getRotation().angle + 90 * e.rot) % 360) + 360) % 360));
   });
+  scaleDests(out, pages, new Map(list.flatMap((e, n) => (e.fit && e.fit.s !== 1 ? [[pages[n].ref.tag, e.fit.s]] : []))));
   if (here) {
     const same = pages.length === all.length && pages.every((p, i) => p === all[i]), ctx = out.context, cat = out.catalog;
     if (!same) {                                                // a new page tree; what belonged to the old order goes with it
@@ -5723,6 +5724,35 @@ async function layPages(out, docs, list) {
   for (const [skey, doc] of docs) keepLayers(doc, out, made.get(skey));
   keepForm(base, out, { from });
   if (here) pruneUnreferenced(out);
+}
+// Links go to a spot on a page. On a page that was scaled the spot has moved: every way there moves with it (links,
+// buttons, named places, where the file opens). by: page ref → what it was scaled by. Bookmarks: see remapBookmarks
+function scaleDests(doc, pages, by) {
+  if (!by.size) return;
+  const P = PDFLib, N = (n) => P.PDFName.of(n), ctx = doc.context, done = new Set(), look = (v) => ctx.lookup(v), dict = (v) => { v = look(v); return v instanceof P.PDFDict ? v : null; };
+  const dest = (v) => {
+    v = look(v); if (v instanceof P.PDFDict) v = look(v.get(N('D')));
+    const s = v instanceof P.PDFArray && v.get(0) instanceof P.PDFRef && by.get(v.get(0).tag), how = s && look(v.get(1))?.decodeText?.();
+    if (!s || done.has(v)) return; done.add(v);
+    for (let i = 2; i < v.size() && i < (how === 'XYZ' ? 4 : 6); i++) { const q = look(v.get(i)); if (q instanceof P.PDFNumber) v.set(i, P.PDFNumber.of(+(q.asNumber() * s).toFixed(4))); }     // (the third number of XYZ is a zoom)
+  };
+  const action = (v) => {
+    const a = dict(v); if (!a || done.has(a)) return; done.add(a);
+    if (a.get(N('S')) === N('GoTo')) dest(a.get(N('D')));
+    const next = look(a.get(N('Next'))); if (next instanceof P.PDFArray) next.asArray().forEach(action); else action(next);
+  };
+  const all = (d) => { if (!d) return; dest(d.get(N('Dest'))); action(d.get(N('A'))); for (const [, a] of dict(d.get(N('AA')))?.entries() || []) action(a); };
+  for (const p of pages) { all(p.node); for (const a of p.node.Annots()?.asArray() || []) all(dict(a)); }
+  const cat = doc.catalog, open = look(cat.get(N('OpenAction')));
+  if (open instanceof P.PDFArray) dest(open); else action(open);
+  for (const [, v] of dict(cat.get(N('Dests')))?.entries() || []) dest(v);
+  const walk = (n) => {
+    if (!n || done.has(n)) return; done.add(n);
+    const l = look(n.get(N('Names'))), kids = look(n.get(N('Kids')));
+    if (l instanceof P.PDFArray) for (let i = 1; i < l.size(); i += 2) dest(l.get(i));
+    if (kids instanceof P.PDFArray) kids.asArray().forEach((k) => walk(dict(k)));
+  };
+  walk(dict(dict(cat.get(N('Names')))?.get(N('Dests'))));
 }
 // When pages are left out (not in idx), the ones that stay keep only the pictures they use: a list can also name others
 function trimShared(doc, idx) {
@@ -10587,10 +10617,14 @@ function numFromJs(js) {
 function numJs(n, kind) {
   return `AFNumber_${kind}(${n.dec}, ${n.sep}, ${n.neg || 0}, 0, ${jsq(n.cur || '')}, ${n.pre !== false});`;
 }
+const commaNum = (n) => n?.sep === 2 || n?.sep === 3;       // written with a decimal comma: 1.234,56
+const plainNum = (v) => { const t = String(+v.toFixed(10)); return t.includes('e') ? v.toFixed(10).replace(/\.?0+$/, '') : t; };      // as files hold a number: 1234.56, never 1e-7
+const styledNum = (t, n) => (commaNum(n) ? t.replace('.', ',') : t);     // the same, as someone types it in this field
+const asTyped = (w, v) => (commaNum(w.num) && /^-?\d*\.\d+$/.test(v) ? styledNum(v, w.num) : v);      // a number from the file or a script, in the field's own style
 function parseNum(s, n = null) {                 // what someone typed ("£1,234.50") as a number; null when empty or not a number
   let t = String(s ?? '').trim();
   if (!t) return null;
-  if (n && (n.sep === 2 || n.sep === 3)) t = t.replace(/\./g, '').replace(',', '.');
+  if (commaNum(n) && !/^[^\d.,]*(\d*\.(\d{1,2}|\d{4,})|(0|\d{4,})?\.\d+)\D*$/.test(t)) t = t.replace(/\./g, '').replace(',', '.');    // (3.5 can't be thousands: its dot is the decimal point)
   const neg = /^\(.*\)$/.test(t) || /-/.test(t);
   t = t.replace(/[^\d.]/g, '');
   if (!t || t === '.') return null;
@@ -10635,12 +10669,12 @@ function runCalcs() {                            // → the pages whose results 
   for (const name of S.calcOrder || []) {
     const ws = S.allFields.get(name), w0 = ws[0];
     const v = calcValue(w0.calc, fieldNumber);
-    const raw = v == null || !Number.isFinite(v) ? '' : String(+v.toFixed(10));
+    const raw = v == null || !Number.isFinite(v) ? '' : styledNum(plainNum(v), w0.num);
     for (const w of ws) {
       if (fieldValue(w) === raw) continue;
       storeField(w, raw);
       pages.add(w.page);
-      if (w.el && w.el !== document.activeElement) w.el.value = w.num && raw !== '' ? fmtNumber(+raw, w.num) : raw;
+      if (w.el && w.el !== document.activeElement) w.el.value = w.num && raw !== '' ? fmtNumber(v, w.num) : raw;
     }
   }
   return pages;
@@ -10805,7 +10839,7 @@ function scriptUpdate(w, d) {                   // → true when the page needs 
     S.formVals[w.id] = v;
     store.setValue(w.id, { value: v });
     st.formatted = null;
-    if (el && 'value' in el && w.type !== 'checkbox' && w.type !== 'radiobutton') el.value = v;
+    if (el && 'value' in el && w.type !== 'checkbox' && w.type !== 'radiobutton') el.value = asTyped(w, v);
   }
   if ('formattedValue' in d && w.type === 'text') {
     st.formatted = d.formattedValue;
@@ -10830,22 +10864,25 @@ function scriptUpdate(w, d) {                   // → true when the page needs 
 }
 // a date field refuses a date that doesn't exist (13/05/2027, 02/30/2027) instead of letting it roll into another month or year
 const MONTH3 = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
-function dateOk(fmt, text) {                     // → true for an empty box, a real date, or something too unusual to judge
+function dateOk(fmt, text) {                     // → true for an empty box, a real date, or (when the form's scripts run) something too unusual to judge
   const t = text.trim();
   if (!t || !fmt) return true;
-  const toks = fmt.match(/yyyy|yy|mmmm|mmm|mm|m|dd|d|HH|H|hh|h|MM|ss|tt/g) || [];
+  let toks = fmt.match(/yyyy|yy|mmmm|mmm|mm|m|dd|d|HH|H|hh|h|MM|ss|tt/g) || [];
   let parts = t.match(/[A-Za-z]+|\d+/g) || [];
   if (parts.length === 1 && /^\d+$/.test(parts[0]) && toks.every((k) => /^(yyyy|yy|mm|dd)$/.test(k))) {   // typed without separators: 12192026
     const w = toks.map((k) => k.length), all = parts[0];
     if (all.length !== w.reduce((a, b) => a + b, 0)) return false;
     let i = 0; parts = w.map((n) => all.slice(i, (i += n)));
   }
-  if (parts.length !== toks.length) return true;  // a shape we don't know: the form's own script decides
+  const days = toks.filter((k) => /^[ymd]/.test(k));
+  if (parts.length === days.length && days.every((k, i) => k === toks[i])) toks = days;      // the whole date, its time left out
+  if (parts.length !== toks.length) return scriptsOn();  // a shape we don't know: the form's own script decides, if it runs
   let y = 2000, m = null, d = null;
   for (let i = 0; i < toks.length; i++) {
     const k = toks[i], v = parts[i], n = +v;
     if (/^m{3,4}$/.test(k)) { const j = MONTH3.indexOf(v.slice(0, 3).toLowerCase()); if (j < 0) return false; m = j + 1; continue; }
-    if (!/^\d+$/.test(v)) return k === 'tt' ? /^(am|pm|a|p)$/i.test(v) : false;
+    if (k === 'tt') { if (!/^(am|pm|a|p)$/i.test(v)) return false; continue; }
+    if (!/^\d+$/.test(v)) return false;
     if (k === 'yyyy' || k === 'yy') y = k === 'yy' ? 2000 + n : n;
     else if (k === 'mm' || k === 'm') m = n;
     else if (k === 'dd' || k === 'd') d = n;
@@ -10857,8 +10894,8 @@ function dateOk(fmt, text) {                     // → true for an empty box, a
   return true;
 }
 function badDate(w, el) {                         // → true when the date was refused: the box keeps the typing to fix
-  if (!w.dateFmt || dateOk(w.dateFmt, el.value)) return false;
   const st = fieldState(w.id);
+  if (!w.dateFmt || el.value === st.good || dateOk(w.dateFmt, el.value)) return false;       // (what the box already held stays, whatever it is)
   const good = st.good ?? '';
   storeField(w, good);                           // what gets saved stays the last real date (or empty)
   st.committed = el.value;
@@ -10870,7 +10907,7 @@ function badDate(w, el) {                         // → true when the date was 
 const hasAction = (w, k) => (w.actions instanceof Map ? w.actions.has(k) : !!w.actions?.[k]);
 pagesEl.addEventListener('focusin', (e) => {
   const el = e.target.closest('.qp-field'), w = el && S.fieldById.get(el.dataset.fid);
-  if (w?.dateFmt && !fieldState(w.id).fixing) fieldState(w.id).good = dateOk(w.dateFmt, el.value) ? el.value : '';
+  if (w?.dateFmt && !fieldState(w.id).fixing) fieldState(w.id).good = el.value;
   if (w) fieldState(w.id).fixing = false;
   if (!w || !scriptsOn()) return;
   const st = fieldState(w.id);
@@ -10891,7 +10928,7 @@ pagesEl.addEventListener('focusout', (e) => {
 });
 pagesEl.addEventListener('keydown', (e) => {
   const el = e.target.closest('.qp-field'), w = el && S.fieldById.get(el.dataset.fid);
-  if (w?.dateFmt && e.key === 'Escape' && !dateOk(w.dateFmt, el.value)) { el.value = fieldState(w.id).good ?? ''; storeField(w, el.value); }
+  if (w?.dateFmt && e.key === 'Escape' && el.value !== fieldState(w.id).good && !dateOk(w.dateFmt, el.value)) { el.value = fieldState(w.id).good ?? ''; storeField(w, el.value); }
   if (w?.dateFmt && e.key === 'Enter' && badDate(w, el)) { e.preventDefault(); e.stopPropagation(); return; }
   if (!w || w.type !== 'text' || !scriptsOn()) return;
   const st = fieldState(w.id);
@@ -11006,13 +11043,13 @@ async function loadFormFields(vals = null) {
 function fieldValue(w) {                      // what the field holds now: text, true/false for ticks, export value for lists
   if (w.id in S.formVals) return S.formVals[w.id];
   if (w.type === 'checkbox' || w.type === 'radiobutton') return w.value === w.exportValues;
-  if (w.type === 'text') return w.value || '';
+  if (w.type === 'text') return scriptsOn() ? w.value || '' : asTyped(w, w.value || '');
   return w.value ?? '';
 }
 function storeField(w, v) {                    // a number field keeps the number, and shows it formatted ("£1,234.50")
   S.formVals[w.id] = v;
   const n = w.num && typeof v === 'string' ? parseNum(v, w.num) : null;
-  S.pdf.annotationStorage.setValue(w.id, n == null ? { value: v } : { value: v, formattedValue: fmtNumber(n, w.num) });
+  S.pdf.annotationStorage.setValue(w.id, n == null ? { value: v } : { value: scriptsOn() || /\p{L}/u.test(v.replace(w.num.cur || '', '')) ? v : plainNum(n), formattedValue: fmtNumber(n, w.num) });
 }
 function sameName(w) { const out = []; for (const list of S.fields.values()) for (const o of list) if (o.name === w.name) out.push(o); return out; }
 function setField(w, v, from = null) {         // a change by the user: the same field elsewhere follows
@@ -11075,7 +11112,7 @@ function placeFields(pg) {
       el = document.createElement(w.multiline ? 'textarea' : 'input');
       if (!w.multiline) el.type = w.password ? 'password' : 'text';
       if (w.charLimit > 0) el.maxLength = w.charLimit;
-      el.value = fieldValue(w);
+      el.value = asTyped(w, fieldValue(w));
       el.spellcheck = false;
     } else if (w.type === 'combobox' || w.type === 'listbox') {
       el = document.createElement('select');
@@ -12343,7 +12380,7 @@ async function writeFormFields(srcBytes, fields) {
   }
   const groups = new Map();
   for (const f of fields.filter(fresh)) { if (!groups.has(f.name)) groups.set(f.name, []); groups.get(f.name).push(f); }
-  const used = new Set(), stdFonts = {}, N3 = (v) => +v.toFixed(3), refOf = new Map();
+  const used = new Set(), stdFonts = {}, libs = {}, later = [], N3 = (v) => +v.toFixed(3), refOf = new Map();
   const lastWidget = (fld, f) => { const ws = fld.acroField.getWidgets(); refOf.set(f.id, ctx.getObjectRef(ws[ws.length - 1].dict)); };
   const af = form.acroForm.dict;
   let drd = af.lookup(N('DR'));
@@ -12355,22 +12392,31 @@ async function writeFormFields(srcBytes, fields) {
     return stdFonts[k];
   };
   // a text field's font, size and colour: the /DA readers type with, and the font pdf-lib draws its starting text in
-  const textStyle = async (f) => {
-    let key = null, font;
+  const textStyle = async (f, text = '') => {
+    let key = null, font, draw = true;
     const dk = f.font?.startsWith('dr:') ? f.font.slice(3) : null, drf = dk && FORM.drFonts.find((d) => d.key === dk);
     if (drf && drFont.has(N(dk))) { key = dk; font = await stdFont(drf.std); }       // the form's own font (Arial…): readers type in it
     else { font = await stdFont(STD_FONTS[f.font] ? f.font : 'Helv'); key = font.name; }
-    const [r, g, b] = hexRgb(f.color || '#000000');
-    return { font, da: `${N3(r)} ${N3(g)} ${N3(b)} rg\n/${key} ${f.fontSize > 0 ? f.fontSize : 0} Tf` };   // size 0 = Auto: readers fit the text
+    const [r, g, b] = hexRgb(f.color || '#000000'), has = (o) => { try { o.encodeText(text.replace(/[\r\n]/g, '')); return true; } catch (e) { return false; } };
+    if (!has(font)) {                                       // letters it lacks (Ł, Ж): the starting text is drawn in Liberation Sans
+      const face = /Bold/.test(STD_FONTS[drf?.std || f.font]?.[1]) ? 'Bold' : 'Regular';
+      if (!libs[face]) { await loadFontkit(); doc.registerFontkit(window.fontkit); const o = await doc.embedFont(await resource(`fonts/LiberationSans-${face}.ttf`), { subset: true }); libs[face] = { o, set: new Set(o.getCharacterSet()) }; }
+      if (hasAll(libs[face].set, text.replace(/[\r\n]/g, ''))) font = libs[face].o; else draw = false;      // 日本: pdf.js draws it at the end, as it does when someone types it
+    }
+    return { font, draw, da: `${N3(r)} ${N3(g)} ${N3(b)} rg\n/${key} ${f.fontSize > 0 ? f.fontSize : 0} Tf` };   // size 0 = Auto: readers fit the text
   };
   const place = (f) => {
     const pg = S.pages[f.page], page = pages[f.page], inv = invert(pg.transform);
     const a = apply6(inv, f.x, f.y), b = apply6(inv, f.x + f.w, f.y + f.h);
     used.add(f.page);
     const bw = f.border ? (f.bw || 1) : 0;   // pdf-lib grows the box by the border width: take it off so the field keeps its size
-    return { page, opt: { x: Math.min(a[0], b[0]) + bw / 2, y: Math.min(a[1], b[1]) + bw / 2, width: Math.abs(b[0] - a[0]) - bw, height: Math.abs(b[1] - a[1]) - bw,
+    const opt = { x: Math.min(a[0], b[0]) + bw / 2, y: Math.min(a[1], b[1]) + bw / 2, width: Math.abs(b[0] - a[0]) - bw, height: Math.abs(b[1] - a[1]) - bw,
                           rotate: page.getRotation(), backgroundColor: f.bg ? P.rgb(...hexRgb(f.bg)) : undefined,
-                          borderColor: f.border ? P.rgb(...hexRgb(f.bc || FIELD_STYLE.bc)) : undefined, borderWidth: bw } };
+                          borderColor: f.border ? P.rgb(...hexRgb(f.bc || FIELD_STYLE.bc)) : undefined, borderWidth: bw };
+    // on a turned page pdf-lib wants the box as it reads there, held by the corner it is turned around
+    const q = ((opt.rotate.angle % 360) + 360) % 360, { x, y, width: W, height: H } = opt;
+    const lib = { ...opt, rotate: P.degrees(q), ...(q === 90 ? { x: x + W, width: H, height: W } : q === 180 ? { x: x + W, y: y + H } : q === 270 ? { y: y + H, width: H, height: W } : {}) };
+    return { page, opt, lib };
   };
   const common = (fld, f0) => { if (f0.required) fld.enableRequired(); if (f0.readOnly) fld.enableReadOnly(); };
   const jsAction = (code) => ctx.obj({ S: 'JavaScript', JS: P.PDFHexString.fromText(code) });   // any character, nothing to escape
@@ -12383,10 +12429,10 @@ async function writeFormFields(srcBytes, fields) {
       if (f0.comb && f0.maxLen > 0 && type === 'text') fld.enableCombing();
       fld.setAlignment([P.TextAlignment.Left, P.TextAlignment.Center, P.TextAlignment.Right][f0.align || 0]);
       const val = its.find((i) => i.value)?.value || '';
-      if (val) { try { fld.setText(f0.maxLen > 0 ? val.slice(0, f0.maxLen) : val); } catch (e) { console.warn(e); } }
+      const ts = await textStyle(f0, val);
+      if (val && ts.draw) { try { fld.setText(f0.maxLen > 0 ? val.slice(0, f0.maxLen) : val); } catch (e) { console.warn(e); } }
       common(fld, f0);
-      const ts = await textStyle(f0);
-      for (const f of its) { const { page, opt } = place(f); fld.addToPage(page, { ...opt, font: ts.font }); lastWidget(fld, f); }
+      for (const f of its) { const { page, lib } = place(f); fld.addToPage(page, { ...lib, font: ts.font }); lastWidget(fld, f); }
       let size = f0.fontSize;
       if (f0.fit && size > 0 && val) {                   // Shrink long text to fit: drawn smaller if it must be; readers type at the set size
         const pad = 2 + (f0.border ? f0.bw || 1 : 0), boxW = Math.min(...its.map((i) => i.w)) - 2 * pad, boxH = Math.min(...its.map((i) => i.h)) - 2 * pad;
@@ -12394,7 +12440,7 @@ async function writeFormFields(srcBytes, fields) {
           const fits = (z) => { try { const l = P.layoutMultilineText(val, { alignment: 0, font: ts.font, fontSize: z, bounds: { x: 0, y: 0, width: boxW, height: 1e6 } }); return l.lines.length * l.lineHeight <= boxH; } catch (e) { return true; } };
           while (size > 4 && !fits(size)) size = Math.max(4, size - 0.5);
         } else {
-          const w = ts.font.widthOfTextAtSize(val.split('\n')[0], size);
+          const w = ts.draw ? ts.font.widthOfTextAtSize(val.split('\n')[0], size) : size * val.split('\n')[0].length;
           if (w > boxW && w > 0) size = Math.max(4, Math.floor(((size * boxW) / w) * 4) / 4);
         }
         fld.acroField.dict.set(N('QPFit'), P.PDFBool.True);    // pdFU shrinks it again as it's filled in
@@ -12402,6 +12448,7 @@ async function writeFormFields(srcBytes, fields) {
       if (size > 0) fld.setFontSize(size);                // first: its drawing otherwise guesses a size from the box's height
       fld.updateAppearances(ts.font);
       fld.acroField.setDefaultAppearance(ts.da);         // after: pdf-lib's drawing rewrites it (its own font name, Auto turned into a fixed size)
+      if (val && !ts.draw) { if (f0.fit && size > 0) fld.acroField.setDefaultAppearance(ts.da.replace(/[\d.]+ Tf/, size + ' Tf')); later.push([fld, f0.maxLen > 0 ? val.slice(0, f0.maxLen) : val]); }
       const acts = {};
       if (type === 'date') {
         const fmt = f0.dateFmt || defaultDateFmt();
@@ -12414,12 +12461,12 @@ async function writeFormFields(srcBytes, fields) {
       if (Object.keys(acts).length) fld.acroField.dict.set(N('AA'), ctx.obj(Object.fromEntries(Object.entries(acts).map(([k, v]) => [k, jsAction(v)]))));
     } else if (type === 'check') {
       const fld = form.createCheckBox(name);
-      for (const f of its) { const { page, opt } = place(f); fld.addToPage(page, opt); lastWidget(fld, f); }
+      for (const f of its) { const { page, lib } = place(f); fld.addToPage(page, lib); lastWidget(fld, f); }
       if (its.some((i) => i.value)) fld.check();
       common(fld, f0);
     } else if (type === 'radio') {
       const fld = form.createRadioGroup(name);
-      for (const f of its) { const { page, opt } = place(f); fld.addOptionToPage(f.opt, page, opt); lastWidget(fld, f); }
+      for (const f of its) { const { page, lib } = place(f); fld.addOptionToPage(f.opt, page, lib); lastWidget(fld, f); }
       fld.acroField.getWidgets().forEach((w, i) => { if (!its[i]?.bg) w.getAppearanceCharacteristics()?.dict.delete(N('BG')); });   // no white disc over the page
       const on = its.find((i) => i.value);
       if (on) fld.select(on.opt);
@@ -12427,16 +12474,17 @@ async function writeFormFields(srcBytes, fields) {
     } else if (type === 'dropdown') {
       const fld = form.createDropdown(name), opts = [...new Set((f0.options || []).map((o) => o.trim()).filter(Boolean))];
       fld.addOptions(opts);
-      if (f0.value && opts.includes(f0.value)) fld.select(f0.value);
+      const val = opts.includes(f0.value) ? f0.value : '', ts = await textStyle(f0, val);
+      if (val && ts.draw) fld.select(val);
       common(fld, f0);
-      const ts = await textStyle(f0);
-      for (const f of its) { const { page, opt } = place(f); fld.addToPage(page, { ...opt, font: ts.font }); lastWidget(fld, f); }
+      for (const f of its) { const { page, lib } = place(f); fld.addToPage(page, { ...lib, font: ts.font }); lastWidget(fld, f); }
       fld.updateAppearances(ts.font);
       fld.acroField.setDefaultAppearance(ts.da);         // after: pdf-lib's drawing rewrites it (its own font name, Auto turned into a fixed size)
+      if (val && !ts.draw) later.push([fld, val]);
     } else if (type === 'signature') {
       for (const f of its) {
         const { page, opt } = place(f), font = await doc.embedFont(P.StandardFonts.Helvetica);
-        const rot = opt.rotate.angle % 360, turned = rot === 90 || rot === 270, W = turned ? opt.height : opt.width, H = turned ? opt.width : opt.height;
+        const rot = ((opt.rotate.angle % 360) + 360) % 360, turned = rot === 90 || rot === 270, W = turned ? opt.height : opt.width, H = turned ? opt.width : opt.height;
         const fsz = Math.min(10, H * 0.35);
         const mtx = { 0: [1, 0, 0, 1, 0, 0], 90: [0, 1, -1, 0, opt.width, 0], 180: [-1, 0, 0, -1, opt.width, opt.height], 270: [0, -1, 1, 0, 0, opt.height] }[rot] || [1, 0, 0, 1, 0, 0];
         const ap = ctx.formXObject([
@@ -12477,7 +12525,14 @@ async function writeFormFields(srcBytes, fields) {
     const refs = want.map((t) => annots.get(at.get(t))), slots = want.map((t) => at.get(t)).sort((a, b) => a - b);
     slots.forEach((k, j) => annots.set(k, refs[j]));
   }
-  return doc.save({ useObjectStreams: false, updateFieldAppearances: false });
+  for (const [fld, v] of later) fld.acroField.dict.set(N('V'), P.PDFHexString.fromText(v));
+  const out = await doc.save({ useObjectStreams: false, updateFieldAppearances: false });
+  if (!later.length) return out;
+  const pdf = await S.pdfjs.getDocument(docParams(out.slice())).promise;                 // as if someone had typed them in
+  try {
+    for (const [fld, v] of later) for (const w of fld.acroField.getWidgets()) { const ref = ctx.getObjectRef(w.dict); if (ref) pdf.annotationStorage.setValue(ref.objectNumber + 'R', { value: v }); }
+    return new Uint8Array(await pdf.saveDocument());
+  } finally { closeDoc(pdf); }
 }
 
 

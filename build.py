@@ -82,6 +82,12 @@ def sandbox_module():
     old = "const{default:e}=await(import(\n/*webpackIgnore: true*/\n/*@vite-ignore*/\n`${t}quickjs-eval.js`)),r=await e();"
     assert sb.count(old) == 1, "pdf.sandbox.min.mjs changed: update sandbox_module()"
     sb = sb.replace(old, "const e=QuickJS,r=await e({wasmBinary:globalThis.__quickpdfQuickJSWasm,locateFile:()=>\"quickpdf-embedded:quickjs.wasm\"});")
+    # its number rules: a box written 1.234,56 refused the results of its own sums (3.5), and 1,234.56 was read as 1.234
+    for old, new in (("l=l.trim();o=e>1?", 'l=l.trim();a.willCommit&&e>1&&/^[+-]?[0-9]*[.][0-9]+$/.test(l)&&(l=l.replace(".",","));o=e>1?'),
+                     ('t=t.trim().replace(",",".");', 't=t.trim();/[.].*,/.test(t)?t=t.replace(/[.]/g,""):/,.*[.]/.test(t)&&(t=t.replace(/,/g,""));t=t.replace(",",".");')):
+        assert sb.count(old) == 1, "pdf.sandbox.min.mjs changed: update sandbox_module()"
+        if new:
+            sb = sb.replace(old, new)
     return (qjs + "\n" + sb).encode()
 
 
