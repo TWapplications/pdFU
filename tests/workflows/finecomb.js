@@ -55,6 +55,11 @@ d.save('${F}')`]);
     await p.click('#b-more'); await p.click(`#more-menu [data-act="${act}"]`); await p.waitForTimeout(300);
     const r = await p.evaluate(([d, s, bd]) => { const box = $(d + ' ' + s).getBoundingClientRect(), o = [...$(d + ' ' + bd).querySelectorAll('input, select, button')].filter((e) => !e.closest(s) && e.offsetWidth).map((e) => e.getBoundingClientRect()); return o.length && o.every((r) => r.bottom <= box.top + 1 || r.right <= box.left + 1) && $(d).scrollWidth <= $(d).clientWidth + 1; }, [d, side, body]);
     check(r, `small window: ${act} keeps its preview clear of the controls`); await p.keyboard.press('Escape'); await p.waitForTimeout(150); }
+  await p.setViewportSize({ width: 1100, height: 750 }); await p.click('#b-settings');
+  for (const [t, k] of [['dark', 'night'], ['light', 'day']]) {
+    const on = () => p.evaluate((k) => $(`.egg.${k}`).classList.contains('go'), k);
+    await p.click(`#set-theme [data-theme=${t}]`); await p.waitForTimeout(600); const one = await on(); await p.dblclick(`#set-theme [data-theme=${t}]`); const two = await on();
+    await p.waitForTimeout(3900); check(!one && two && !await on(), `${t}: he drops by on a double click only, and leaves again`); }
   check(!errs.length, 'no errors', errs.join(' | ')); await b.close();
   console.log(fails.length ? `${fails.length} FAILED` : 'ALL PASSED'); process.exit(fails.length ? 1 : 0);
 })();
