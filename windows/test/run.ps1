@@ -37,20 +37,6 @@ function Shot($name) {
   [Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size); $bmp.Save("$Out\$name.png")
   Picture $name $bmp
 }
-# the very first start, with no connection: pdFU says so, and Try again works once there is one
-Stop-Process $site -Force; Start-Sleep 1
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-$data = $env:PDFU_TEST_DATA; $env:PDFU_TEST_DATA = Join-Path $env:TEMP 'pdfu-offline'
-$app = Start-Process $Exe -PassThru; $again = $null
-for ($t = 0; $t -lt 40 -and -not $again; $t++) {
-  Start-Sleep 1; $app.Refresh(); if ($app.MainWindowHandle -eq 0) { continue }
-  $again = [Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle).FindFirst('Descendants', (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty), 'Try again'))
-}
-Start-Sleep 1; Shot 'offline'
-if ($again) { 'ok   first start without a connection: it says so' } else { 'FAIL first start without a connection: it says so'; $bad++ }
-$site = Site; Start-Sleep 2
-if ($again) { $again.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep 5; $env:PDFU_OUT = $Out; node "$PSScriptRoot\drive.js" online; $bad += $LASTEXITCODE; Shot 'online' }
-Stop-Process $app -Force; Start-Sleep 2; $env:PDFU_TEST_DATA = $data
 $shell = New-Object -ComObject Shell.Application
 function Enter-Files($names) {                      # what Explorer does for Enter on a selection
   $f = $shell.NameSpace($folder); $items = $f.Items(); $items.Filter(0x40, ($names -join ';')); "selected: $($items.Count)"
@@ -64,6 +50,20 @@ public static class Mouse { [DllImport("user32.dll")] static extern bool SetCurs
   public static void Drag(double x, double y, int dx, int dy) { SetCursorPos((int)x, (int)y); System.Threading.Thread.Sleep(200); mouse_event(2, 0, 0, 0, System.UIntPtr.Zero);
     for (int i = 1; i <= 10; i++) { System.Threading.Thread.Sleep(40); SetCursorPos((int)x + dx * i / 10, (int)y + dy * i / 10); } System.Threading.Thread.Sleep(100); mouse_event(4, 0, 0, 0, System.UIntPtr.Zero); } }
 '@
+# the very first start, with no connection: pdFU says so, and Try again works once there is one
+Stop-Process $site -Force; Start-Sleep 1
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$data = $env:PDFU_TEST_DATA; $env:PDFU_TEST_DATA = Join-Path $env:TEMP 'pdfu-offline'
+$app = Start-Process $Exe -PassThru; $again = $null
+for ($t = 0; $t -lt 40 -and -not $again; $t++) {
+  Start-Sleep 1; $app.Refresh(); if ($app.MainWindowHandle -eq 0) { continue }
+  $again = [Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle).FindFirst('Descendants', (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty), 'Try again'))
+}
+Start-Sleep 1; Shot 'offline'
+if ($again) { 'ok   first start without a connection: it says so' } else { 'FAIL first start without a connection: it says so'; $bad++ }
+$site = Site; Start-Sleep 2
+if ($again) { $at = $again.Current.BoundingRectangle; [Mouse]::Click($at.X + $at.Width / 2, $at.Y + $at.Height / 2); Start-Sleep 5; $env:PDFU_OUT = $Out; node "$PSScriptRoot\drive.js" online; $bad += $LASTEXITCODE; Shot 'online' }
+Stop-Process $app -Force; Start-Sleep 2; $env:PDFU_TEST_DATA = $data
 function Light($x, $y) { $b = New-Object Drawing.Bitmap 1, 1; [Drawing.Graphics]::FromImage($b).CopyFromScreen($x, $y, 0, 0, $b.Size); $c = $b.GetPixel(0, 0); ($c.R + $c.G + $c.B) -gt 700 }
 Enter-Files @('PO 1.pdf')
 for ($t = 0; $t -lt 60 -and -not ((Light 700 110) -and (Light 330 690)); $t++) { Start-Sleep -Milliseconds 500 }

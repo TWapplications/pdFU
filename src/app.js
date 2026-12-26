@@ -5302,7 +5302,6 @@ const APP = S;
 // Making it can take a while: it is made from a copy of the work as it is now, whatever happens to it meanwhile
 async function buildPdf({ redacted = false, editable = false, notes = true, of: S = APP, tell = {} } = {}) {
   const P = PDFLib;
-  if (S === APP) await scriptsIdle();
   commitNoteText();
   const src = S === APP ? currentBytes() : S.baseBytes, own = (v) => (v ? JSON.parse(JSON.stringify(v)) : v);
   S = { ...S, items: own(S.items), hf: own(S.hf), wm: own(S.wm), bm: own(S.bm), images: { ...S.images }, pages: [...S.pages] };
@@ -11332,7 +11331,7 @@ pagesEl.addEventListener('mousedown', (e) => {
 }, true);
 // the file with the answers written in (the clean copy itself when nothing was typed)
 async function currentBytes() {
-  await scriptsIdle();
+  if (scriptsBusy()) await scriptsIdle();      // (otherwise at once: the copy is of the moment it was asked for)
   if (!S.pdf || !Object.keys(S.formVals).length) return S.baseBytes;
   return new Uint8Array(await S.pdf.saveDocument());
 }
