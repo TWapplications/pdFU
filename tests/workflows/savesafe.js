@@ -1,11 +1,11 @@
 // Saving: a file someone else saved in the meantime is never replaced without asking, and nothing pressed while a copy is
 // being made (Undo above all) can change what goes into it.
-const { chromium } = require('playwright'), { execFileSync } = require('child_process'), fs = require('fs');
+const { execFileSync } = require('child_process'), fs = require('fs');
 const BASE = process.env.QP_URL || 'http://127.0.0.1:8125', OUT = __dirname + '/out/'; fs.mkdirSync(OUT, { recursive: true });
 const fails = [], check = (ok, what, d = '') => { console.log((ok ? '  ok   ' : '  FAIL ') + what + (d ? '  [' + d + ']' : '')); if (!ok) fails.push(what); };
 (async () => {
   execFileSync('python3', [__dirname + '/keepall.py', 'mixed', OUT + 'ss.pdf']);
-  const b = await chromium.launch(), ctx = await b.newContext({ viewport: { width: 1280, height: 800 } }), p = await ctx.newPage(), errs = [];
+  const { b, p } = await require('./profile')({ viewport: { width: 1280, height: 800 } }), errs = [];
   p.on('pageerror', (e) => errs.push(e.message)); await p.goto(BASE + '/'); await p.waitForFunction(() => window.QuickPDF);
   const bytes = [...fs.readFileSync(OUT + 'ss.pdf')];
   // a real file handle (the browser's own private folder), as Chrome and the Windows app give
