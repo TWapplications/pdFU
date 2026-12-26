@@ -80,6 +80,22 @@ for name in ('lists','copies','inform'):
   if name=='inform': f=form(d,'q 50 0 0 50 20 100 cm /J Do Q',res='/XObject<</I %d 0 R/J %d 0 R>>'%(i,j)); content(d,d[1],'/F Do '+T('two',20,20),'/F %d 0 R'%f)
   else: content(d,d[1],'q 50 0 0 50 20 100 cm /J Do Q '+T('two',20,20),'/I %d 0 R/J %d 0 R'%(k,j))
   d.save(O+name+'.pdf')
+# the same picture named, not used, in the other places a file can keep one: a pattern, a comment's look, a drawn font, a mask
+for name in ('inpattern','inmark','infont','inmask','instate'):
+  d=new(2); i=image(d); j=image(d,bytes([1,2,3])*400,20,20); both='/XObject<</I %d 0 R/J %d 0 R>>'%(i,j); J='q 50 0 0 50 0 0 cm /J Do Q'
+  content(d,d[0],'q 200 0 0 100 20 100 cm /I Do Q','/I %d 0 R'%i); F='/Font<</F1 %d 0 R%s>>'; x=d.get_new_xref(); say=T('two',20,20); more=''
+  if name=='inpattern': d.update_object(x,'<</Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 50 50]/XStep 50/YStep 50/Resources<<%s>>>>'%both); d.update_stream(x,J.encode(),new=True); say+='/Pattern cs /X scn 0 100 200 100 re f'; more='/Pattern<</X %d 0 R>>'%x
+  if name in ('inmark','inmask'): d.update_object(x,'<</Type/XObject/Subtype/Form/BBox[0 0 50 50]/Group<</S/Transparency/CS/DeviceGray>>/Resources<<%s>>>>'%both); d.update_stream(x,J.encode(),new=True)
+  if name=='inmask': say='q /X gs 0 100 200 100 re f Q '+say; more='/ExtGState<</X<</SMask<</S/Luminosity/G %d 0 R>>>>>>'%x
+  if name=='instate':                    # a drawing state nothing asks for, with a mask that shows the picture
+    d.update_object(x,'<</Type/XObject/Subtype/Form/BBox[0 0 50 50]/Group<</S/Transparency/CS/DeviceGray>>/Resources<<%s>>>>'%both); d.update_stream(x,b'/I Do',new=True); more='/ExtGState<</X<</SMask<</S/Luminosity/G %d 0 R>>>>>>'%x
+  f3=''
+  if name=='infont':
+    y=d.get_new_xref(); d.update_object(y,'<<>>'); d.update_stream(y,('50 0 d0 '+J).encode(),new=True)
+    d.update_object(x,'<</Type/Font/Subtype/Type3/FontBBox[0 0 50 50]/FontMatrix[.02 0 0 .02 0 0]/CharProcs<</a %d 0 R>>/Encoding<</Type/Encoding/Differences[97/a]>>/FirstChar 97/LastChar 97/Widths[50]/Resources<<%s>>>>'%(y,both)); f3='/X %d 0 R'%x; say+=' BT /X 30 Tf 50 150 Td (a) Tj ET'
+  content(d,d[1],say,res='<<'+F%(font(d),f3)+more+'>>')
+  if name=='inmark': r=d.get_new_xref(); d.update_object(r,'<</Type/Annot/Subtype/Stamp/Rect[100 100 150 150]/F 4/AP<</N %d 0 R>>>>'%x); d.xref_set_key(d[1].xref,'Annots','[%d 0 R]'%r)
+  d.save(O+name+'.pdf')
 # a picture painted as a pattern: cut over two pages; and as a background both pages show whole
 def pat(d,i,m,w=600,h=300):
   x=d.get_new_xref(); d.update_object(x,'<</Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 %d %d]/XStep %d/YStep %d/Matrix[%s]/Resources<</XObject<</I %d 0 R>>>>>>'%(w,h,w,h,m,i)); d.update_stream(x,('q %d 0 0 %d 0 0 cm /I Do Q'%(w,h)).encode(),new=True); return x
@@ -89,6 +105,16 @@ for name in ('pattern','backdrop'):
     x=pat(d,i,'1 0 0 1 %d 0'%(-300*n)) if name=='pattern' else pat(d,i,'1 0 0 1 0 0',300,300)
     content(d,d[n],'/Pattern cs /P scn 0 0 300 300 re f 0 g '+T('page %d'%(n+1),20,20),res='<</Font<</F1 %d 0 R>>/Pattern<</P %d 0 R>>>>'%(font(d),x))
   d.save(O+name+'.pdf')
+# a small tile repeated: page 1 shows the left half of the second one, page 2 the right half of the first; also with many tiles, as
+# the fill of words, and a texture both pages show in full, many times
+def tiles(name,w,area1,area2,paint=None):
+  d=new(2); i=image(d); h=w
+  for n,a in enumerate((area1,area2)):
+    x=pat(d,i,'1 0 0 1 0 0',w,h); body='/Pattern cs /P scn '+(paint or '%s re f')%(a if not paint else ())
+    content(d,d[n],body+' 0 g '+T('page %d'%(n+1),20,20),res='<</Font<</F1 %d 0 R>>/Pattern<</P %d 0 R>>>>'%(font(d),x))
+  d.save(O+name+'.pdf')
+tiles('tile2',150,'150 150 75 150','75 150 75 150'); tiles('tilemany',20,'200 100 10 200','10 100 10 200'); tiles('texture',20,'0 100 300 200','0 100 300 200')
+tiles('tiletext',300,'','',"BT /F1 120 Tf 10 180 Td (WWW) Tj ET")
 `);
 // does anything of the secret remain: its words in any object, or its picture (any object with the left half's dots)
 const search = (f) => py(`
@@ -116,11 +142,12 @@ print(json.dumps({'hit':hit,'text':[p.get_text().strip().replace('\\n',' ') for 
   const parts = {
     async shared() {
       console.log('== something two pages share, covered on one, partly out of sight on the other');
-      for (const [f, bx, what] of [['tiled', [40, 60, 120, 60], 'one picture over two pages'], ['twice', [40, 60, 120, 60], 'the picture in the file twice, cut by a clip, pages turned'], ['named', [40, 60, 120, 60], 'the picture under an odd name'], ['form', [30, 60, 120, 30], 'a drawing with words, inside another'], ['crop', [30, 60, 120, 30], 'one sheet cut into pages with crop boxes'], ['pattern', [40, 60, 120, 60], 'a picture painted as a pattern']]) {
+      for (const [f, bx, what] of [['tiled', [40, 60, 120, 60], 'one picture over two pages'], ['twice', [40, 60, 120, 60], 'the picture in the file twice, cut by a clip, pages turned'], ['named', [40, 60, 120, 60], 'the picture under an odd name'], ['form', [30, 60, 120, 30], 'a drawing with words, inside another'], ['crop', [30, 60, 120, 30], 'one sheet cut into pages with crop boxes'], ['pattern', [40, 60, 120, 60], 'a picture painted as a pattern'], ['tile2', [150, 40, 70, 60], 'a pattern, the box on its second tile'], ['tilemany', [195, 40, 20, 60], 'a pattern of many small tiles, a part of each'], ['tiletext', [20, 40, 120, 80], 'words filled with a picture']]) {
         const p = await start(f); await box(p, ...bx); const r = await made(p); check(!r.hit.length && r.n === 2, what + ': nothing of it is left', r.hit.join(', ') + ' | ' + r.text.join(' / ')); await p.close();
       }
       const p = await start('letterhead'); await box(p, 20, 185, 60, 20); let r = await made(p); check(/page 2/.test(r.text[1]) && /page 3/.test(r.text[2]) && r.text[0] === '', 'a box on page 1\'s own words: the other pages keep their text', r.text.join(' / '));
       await box(p, 60, 60, 100, 40); r = await made(p); check(/page 2/.test(r.text[1]) && /page 3/.test(r.text[2]), 'a box on a letterhead the other pages show whole: they keep their text too', r.text.join(' / ')); await p.close();
+      { const w = await start('texture'); await box(w, 60, 60, 100, 40); r = await made(w); check(/page 2/.test(r.text[1]), 'and with a texture both pages show', r.text.join(' / ')); await w.close(); }
       { const w = await start('backdrop'); await box(w, 60, 60, 100, 40); r = await made(w); check(/page 2/.test(r.text[1]), 'the same with a background painted as a pattern', r.text.join(' / ')); await w.close(); }
       const q = await start('tiled'); await box(q, 40, 60, 120, 60); await q.evaluate(() => { saveAs(true); }); await q.waitForSelector('#dlg-msg[open]'); const say = await q.textContent('#dlg-msg'); check(/page 2/i.test(say), 'the window says page 2 becomes a picture too, and why', say.replace(/\s+/g, ' ').slice(0, 420)); await q.screenshot({ path: OUT + 'rl_say.png' });
       const d = q.waitForEvent('download', { timeout: 60000 }); await q.click('#msg-ok'); const o = OUT + 'rl_ui.pdf'; await (await d).saveAs(o); r = JSON.parse(search(o)); check(!r.hit.length, 'and the saved copy is clean', r.hit.join()); await q.close();
@@ -141,10 +168,10 @@ print(json.dumps({'hit':hit,'text':[p.get_text().strip().replace('\\n',' ') for 
     async pages() {
       console.log('== pages deleted, and pages saved as a new PDF');
       const f = OUT + `rl_out${process.pid}.pdf`, get = async (p, how) => { fs.writeFileSync(f, Buffer.from(await p.evaluate(how))); return JSON.parse(search(f)); };
-      let p, r; const kinds = [['list', 'one list for both pages'], ['lists', 'a list each'], ['copies', 'the picture in the file twice'], ['inform', 'named in a drawing that is used']];
-      for (const [n, what] of kinds) { p = await start(n); r = await get(p, async () => { await rebuildPages([{ src: 'doc', i: 1, w: 300, h: 300, rot: 0 }], 0); return [...await buildPdf()]; }); check(!r.hit.length && r.text[0] === 'two', `page 1 deleted (${what}): its picture is gone from the file`, r.hit.join()); await p.close(); }
+      let p, r; const kinds = [['list', 'one list for both pages'], ['lists', 'a list each'], ['copies', 'the picture in the file twice'], ['inform', 'named in a drawing that is used'], ['inpattern', 'named in a pattern'], ['inmark', "named in a comment's look"], ['infont', 'named in a drawn font'], ['inmask', 'named in a mask'], ['instate', 'in a mask nothing uses']];
+      for (const [n, what] of kinds) { p = await start(n); r = await get(p, async () => { await rebuildPages([{ src: 'doc', i: 1, w: 300, h: 300, rot: 0 }], 0); return [...await buildPdf()]; }); check(!r.hit.length && /^two/.test(r.text[0]), `page 1 deleted (${what}): its picture is gone from the file`, r.hit.join()); await p.close(); }
       const extract = async (p, n, answer) => { await p.click('#b-pages'); await p.waitForSelector('#org-grid .org-card'); await p.locator('#org-grid .org-card').nth(n).locator('.org-pv').click(); const d = p.waitForEvent('download', { timeout: 15000 }).catch(() => null); await p.click('#org-extract'); let asked = ''; if (answer !== undefined) { await p.waitForSelector('#dlg-sharecov[open]', { timeout: 4000 }).then(async () => { asked = await p.textContent('#dlg-sharecov'); await p.screenshot({ path: OUT + 'rl_ask.png' }); await p.click(answer); }).catch(() => {}); } const x = answer === '#sharecov-cancel' ? await Promise.race([d, p.waitForTimeout(1500)]) : await d; if (x) await x.saveAs(f); return [asked, x ? JSON.parse(search(f)) : null]; };
-      for (const [n, what] of kinds) { p = await start(n); const [, q] = await extract(p, 1); check(!q.hit.length && q.text[0] === 'two', `page 2 saved as a new PDF (${what}): page 1\'s picture is not in it`, q.hit.join()); await p.close(); }
+      for (const [n, what] of kinds) { p = await start(n); const [, q] = await extract(p, 1); check(!q.hit.length && /^two/.test(q.text[0]), `page 2 saved as a new PDF (${what}): page 1\'s picture is not in it`, q.hit.join()); await p.close(); }
       p = await start('annots'); await box(p, 30, 45, 140, 25); let [a, z] = await extract(p, 0, '#sharecov-red'); check(!!a, 'a page with a Redact box saved as a new PDF: asks', a.replace(/\s+/g, ' ').slice(0, 300)); check(z && !z.hit.length && z.n === 1, 'the redacted choice: what was under the box is gone', z?.hit.join()); await p.close();
       p = await start('annots'); await box(p, 30, 45, 140, 25); [a, z] = await extract(p, 0, '#sharecov-cancel'); check(!!a && !z, 'Cancel saves nothing'); await p.close();
       p = await start('annots'); await box(p, 30, 45, 140, 25); [a, z] = await extract(p, 0, '#sharecov-plain'); check(!!a && /SECRET/.test(z?.text[0]), 'as it is: saved with the box still removable'); await p.close();

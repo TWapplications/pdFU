@@ -5684,29 +5684,46 @@ function trimShared(doc, idx) {
   if (stay.size < pages.length) for (const i of stay) try { trimResources(doc, pages[i].node); } catch (e) { console.warn('page ' + (i + 1), e); }
 }
 // Pages often share one list of pictures: a page that is kept must not bring along a picture only a redacted page shows.
+// Whatever the page brings along with a list of its own (drawings, patterns, the look of a comment, masks, drawn fonts) likewise.
+const TRIMMED = new WeakSet();                                 // done already, for another page that uses the same one
+const LEAF_TYPES = /^\/(Pages?|Catalog|Annot|OCG|OCMD|StructElem)$/;       // (never followed from a page's resources)
 function trimResources(doc, node) {
-  const P = PDFLib, N = (n) => P.PDFName.of(n), ctx = doc.context, seen = new Set(), latin = new TextDecoder('latin1');
+  const P = PDFLib, N = (n) => P.PDFName.of(n), ctx = doc.context, latin = new TextDecoder('latin1');
   const read = (o) => { o = ctx.lookup(o); return o instanceof P.PDFRawStream ? latin.decode(P.decodePDFRawStream(o).decode()) : o?.getUnencodedContents ? latin.decode(o.getUnencodedContents()) : o instanceof P.PDFArray ? o.asArray().map(read).join('\n') : ''; };
   const names = (t) => (t.match(/\/[^\s()<>[\]{}\/%]+/g) || []).map((n) => N(n.slice(1)));
-  const trim = (holder, res, text) => {                       // holder: the page or form that uses them
+  const dict = (v) => { v = ctx.lookup(v); return v instanceof P.PDFDict ? v : null; };
+  const trim = (holder, res, text) => {                       // holder: the page, drawing… that uses them
     if (!(res instanceof P.PDFDict)) return;
-    const used = new Set(names(text)), xo = ctx.lookup(res.get(N('XObject')));
-    const formsOf = (list) => list.map((k) => xo instanceof P.PDFDict && ctx.lookup(xo.get(k))).filter((f) => f instanceof P.PDFStream && f.dict.get(N('Subtype')) === N('Form'));
-    const looked = new Set();
-    for (let again = true; again;) {                          // forms without a list of their own use this one
+    const used = new Set(names(text)), kids = ['XObject', 'Pattern'].map((k) => dict(res.get(N(k)))).filter(Boolean), looked = new Set();
+    for (let again = true; again;) {                          // ones without a list of their own use this one
       again = false;
-      for (const f of formsOf([...used])) if (!looked.has(f)) { looked.add(f); if (!f.dict.get(N('Resources'))) { names(read(f)).forEach((n) => used.add(n)); again = true; } }
+      for (const k of [...used]) for (const list of kids) {
+        const f = ctx.lookup(list.get(k)); if (!(f instanceof P.PDFStream) || looked.has(f) || f.dict.get(N('Subtype')) === N('Image')) continue;
+        looked.add(f); if (!f.dict.get(N('Resources'))) { names(read(f)).forEach((n) => used.add(n)); again = true; }
+      }
     }
     const mine = res.clone(ctx);
-    for (const kind of ['XObject', 'Pattern', 'Properties']) {
-      const d = ctx.lookup(res.get(N(kind))); if (!(d instanceof P.PDFDict)) continue;
-      const c = d.clone(ctx); for (const k of c.keys()) if (!used.has(k)) c.delete(k);
+    for (const kind of ['XObject', 'Pattern', 'Properties', 'ExtGState', 'Shading', 'Font']) {
+      const d = dict(res.get(N(kind))); if (!d) continue;
+      const c = d.clone(ctx); for (const k of c.keys()) if (!used.has(k) && (kind !== 'Font' || dict(c.get(k))?.get(N('Subtype')) === N('Type3'))) c.delete(k);
       mine.set(N(kind), c);
     }
     holder.set(N('Resources'), mine);
-    for (const f of looked) if (f.dict.get(N('Resources')) && !seen.has(f)) { seen.add(f); trim(f.dict, ctx.lookup(f.dict.get(N('Resources'))), read(f)); }
   };
   trim(node, node.Resources(), read(node.get(N('Contents'))));
+  const seen = new Set(), todo = [node.Resources()], an = ctx.lookup(node.get(N('Annots')));
+  if (an instanceof P.PDFArray) for (const a of an.asArray()) { const d = dict(a); if (d) todo.push(d.get(N('AP'))); }
+  while (todo.length) {
+    const o = ctx.lookup(todo.pop()); if (!o || seen.has(o)) continue; seen.add(o);
+    if (o instanceof P.PDFArray) { todo.push(...o.asArray()); continue; }
+    const d = o instanceof P.PDFStream ? o.dict : o; if (!(d instanceof P.PDFDict) || LEAF_TYPES.test(String(d.get(N('Type'))))) continue;
+    if (d.get(N('Resources')) && !TRIMMED.has(d)) try {
+      TRIMMED.add(d);
+      const procs = d.get(N('Subtype')) === N('Type3') ? dict(d.get(N('CharProcs'))) : null;
+      if (o instanceof P.PDFStream || procs) trim(d, dict(d.get(N('Resources'))), procs ? procs.values().map(read).join('\n') : read(o));
+    } catch (e) { console.warn('resources', e); }              // unreadable drawing code: left as it is
+    for (const [, v] of d.entries()) todo.push(v);
+  }
 }
 
 // The boxes of a page that cover something (Redact, Whiteout, changed words), in the file's own coordinates
@@ -5742,10 +5759,28 @@ function placedOn(doc, node) {
   const P = PDFLib, N = (n) => P.PDFName.of(n), ctx = doc.context, latin = new TextDecoder('latin1'), out = [], mul = (a, b) => [a[0] * b[0] + a[1] * b[2], a[0] * b[1] + a[1] * b[3], a[2] * b[0] + a[3] * b[2], a[2] * b[1] + a[3] * b[3], a[4] * b[0] + a[5] * b[2] + b[4], a[4] * b[1] + a[5] * b[3] + b[5]];
   const code = (o) => latin.decode(o instanceof P.PDFRawStream ? P.decodePDFRawStream(o).decode() : o.getUnencodedContents());
   const nums = (a) => (a = ctx.lookup(a), a instanceof P.PDFArray ? a.asArray().map((v) => ctx.lookup(v)?.asNumber?.() ?? 0) : null);
+  const SHEET = [-20000, -20000, 20000, 20000], dictHas = (d) => d instanceof P.PDFDict && ['XObject', 'Font', 'Pattern'].some((k) => d.get(N(k)));
   const cut = (st, b, exact) => { st.clip = boxAnd(b, st.clip); st.loose ||= !exact; };
   const run = (streams, res, st, depth) => {
     const list = (k) => (res instanceof P.PDFDict ? ctx.lookup(res.get(N(k))) : null), xo = list('XObject'), pats = list('Pattern'), stack = [], base = st.m;
     let pts = [], exact = false, clip = false;
+    // painted with a pattern: a picture can be put on a page that way too, as one tile or many. area: what is painted (null: not known, only
+    // within the clip), tight: exactly that. Of a great many tiles the middle one stands for all (whole: any box in the area is on some part)
+    const tiled = (name, st, area, tight, depth) => {
+      const x = pats instanceof P.PDFDict ? ctx.lookup(pats.get(N(name))) : null; if (!(x instanceof P.PDFStream) || depth > 12) return;
+      const size = nums(x.dict.get(N('BBox'))), cell = size && boxAt([1, 0, 0, 1, 0, 0], size), m = mul(nums(x.dict.get(N('Matrix'))) || [1, 0, 0, 1, 0, 0], base), step = (k) => Math.abs(ctx.lookup(x.dict.get(N(k)))?.asNumber?.() || 0);
+      const paint = { ...st, pat: null, line: null, m }; cut(paint, area, tight);
+      const room = boxAnd(paint.clip, SHEET), xs = step('XStep'), ys = step('YStep'), flat = Math.abs(m[0] * m[3] - m[1] * m[2]) < 1e-9; if (room[2] <= room[0] || room[3] <= room[1] || flat || !cell) return;
+      const on = boxAt(invert(m), room), span = (k, s) => (s ? [Math.floor((on[k] - cell[k + 2]) / s) + 1, Math.ceil((on[k + 2] - cell[k]) / s) - 1] : [0, 0]);
+      let [i0, i1] = span(0, xs), [j0, j1] = span(1, ys); const many = (i1 - i0 + 1) * (j1 - j0 + 1) > 16;
+      const has = x.dict.get(N('Resources')) && dictHas(ctx.lookup(x.dict.get(N('Resources'))));
+      if (many) { if (!has) return; i0 = i1 = Math.round((i0 + i1) / 2); j0 = j1 = Math.round((j0 + j1) / 2); paint.whole = room; }      // (a hatching or a texture of lines says nothing)
+      for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+        const at = { ...paint, m: mul([1, 0, 0, 1, i * xs, j * ys], m) }; cut(at, boxAt(at.m, cell), !m[1] && !m[2] || !m[0] && !m[3]);
+        out.push({ o: x, m: at.m, clip: at.clip, loose: at.loose, whole: at.whole, size: cell, ink: true });
+        if (has) run([x], ctx.lookup(x.dict.get(N('Resources'))) || res, at, depth + 1);
+      }
+    };
     for (const o of streams) {
       const me = { o, m: st.m, clip: st.clip, loose: st.loose, size: null, ink: false }; if (!depth) out.push(me);
       readOps(code(o), (op, a) => {
@@ -5758,32 +5793,28 @@ function placedOn(doc, node) {
         else if (op === 'c' || op === 'v' || op === 'y') { exact = false; add(...a); }
         else if (op === 'W' || op === 'W*') clip = true;
         else if (op === 'scn') st = { ...st, pat: typeof a.at(-1) === 'string' ? a.at(-1) : null };
+        else if (op === 'SCN') st = { ...st, line: typeof a.at(-1) === 'string' ? a.at(-1) : null };
         else if (op === 'g' || op === 'rg' || op === 'k' || op === 'cs') st = { ...st, pat: null };
+        else if (op === 'G' || op === 'RG' || op === 'K' || op === 'CS') st = { ...st, line: null };
         else if (/^(?:n|[fFSsBb]\*?)$/.test(op)) {
           if (clip && pts.length) {
             const X = pts.map((p) => p[0]), Y = pts.map((p) => p[1]), b = [Math.min(...X), Math.min(...Y), Math.max(...X), Math.max(...Y)], at = (v, p, q) => Math.abs(v - p) < 0.05 || Math.abs(v - q) < 0.05;
             st = { ...st }; cut(st, b, exact && pts.length <= 5 && pts.length > 3 && pts.every((p) => at(p[0], b[0], b[2]) && at(p[1], b[1], b[3])));
           }
           if (op !== 'n') me.ink = true;
-          if (st.pat && pts.length && /^[fFBb]/.test(op)) {     // painted with a pattern: a picture can be put on a page that way too
-            const x = pats instanceof P.PDFDict ? ctx.lookup(pats.get(N(st.pat))) : null;
-            if (x instanceof P.PDFStream && depth < 13) {
-              const X = pts.map((p) => p[0]), Y = pts.map((p) => p[1]), size = nums(x.dict.get(N('BBox'))), inside = { ...st, pat: null, m: mul(nums(x.dict.get(N('Matrix'))) || [1, 0, 0, 1, 0, 0], base) };
-              cut(inside, [Math.min(...X), Math.min(...Y), Math.max(...X), Math.max(...Y)], exact && pts.length <= 5);
-              out.push({ o: x, m: inside.m, clip: inside.clip, loose: inside.loose, size: size && boxAt([1, 0, 0, 1, 0, 0], size), ink: true });
-              run([x], ctx.lookup(x.dict.get(N('Resources'))) || res, inside, depth + 1);
-            }
-          }
+          const at = pts.length && [Math.min(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1])), Math.max(...pts.map((p) => p[0])), Math.max(...pts.map((p) => p[1]))];
+          if (at && st.pat && /^[fFBb]/.test(op)) tiled(st.pat, st, at, exact && pts.length <= 5, depth);
+          if (at && st.line && /^[SsBb]/.test(op)) tiled(st.line, st, null, false, depth);
           pts = []; clip = exact = false;
         } else if (op === 'Do') {
           const x = xo instanceof P.PDFDict ? ctx.lookup(xo.get(N(a.at(-1)))) : null; if (!(x instanceof P.PDFStream)) return;
-          if (x.dict.get(N('Subtype')) !== N('Form')) { out.push({ o: x, m: st.m, clip: st.clip, loose: st.loose, size: [0, 0, 1, 1], ink: true }); return; }
+          if (x.dict.get(N('Subtype')) !== N('Form')) { out.push({ o: x, m: st.m, clip: st.clip, loose: st.loose, whole: st.whole, size: [0, 0, 1, 1], ink: true }); return; }
           const m = mul(nums(x.dict.get(N('Matrix'))) || [1, 0, 0, 1, 0, 0], st.m), size = nums(x.dict.get(N('BBox')));
-          out.push({ o: x, m, clip: st.clip, loose: st.loose, size: size && boxAt([1, 0, 0, 1, 0, 0], size), ink: true });
+          out.push({ o: x, m, clip: st.clip, loose: st.loose, whole: st.whole, size: size && boxAt([1, 0, 0, 1, 0, 0], size), ink: true });
           if (depth > 12) throw new Error('too deep');
           const inside = { ...st, m }; if (size) cut(inside, boxAt(m, size), !m[1] && !m[2] || !m[0] && !m[3]);
           run([x], ctx.lookup(x.dict.get(N('Resources'))) || res, inside, depth + 1);
-        } else if (/^(?:Tj|TJ|'|"|BI|sh)$/.test(op)) me.ink = true;
+        } else if (/^(?:Tj|TJ|'|"|BI|sh)$/.test(op)) { me.ink = true; if (op !== 'sh') for (const p of [st.pat, st.line]) if (p) tiled(p, st, null, false, depth); }
       });
     }
   };
@@ -5805,7 +5836,7 @@ async function alsoFlat(doc, S) {
       const o = ctx.lookup(todo.pop()); if (!o || seen.has(o)) continue; seen.add(o);
       if (o instanceof P.PDFStream) got.add(o);
       const d = o instanceof P.PDFStream ? o.dict : o;
-      if (d instanceof P.PDFDict) { if (!/^\/(Pages?|Catalog|Annot|Font|OCG|OCMD|StructElem)$/.test(String(d.get(N('Type'))))) for (const [, v] of d.entries()) todo.push(v); } else if (d instanceof P.PDFArray) todo.push(...d.asArray());
+      if (d instanceof P.PDFDict) { if (!LEAF_TYPES.test(String(d.get(N('Type'))))) for (const [, v] of d.entries()) todo.push(v); } else if (d instanceof P.PDFArray) todo.push(...d.asArray());
     }
     return got;
   };
@@ -5817,7 +5848,7 @@ async function alsoFlat(doc, S) {
       for (const t of placedOn(doc, pages[i].node)) {
         if (!t.ink) continue;
         const inv = Math.abs(t.m[0] * t.m[3] - t.m[1] * t.m[2]) > 1e-9 ? invert(t.m) : null; if (!inv) continue;
-        for (const b of boxes) { const on = boxAnd(b, t.clip); if (on[2] - on[0] < 0.3 || on[3] - on[1] < 0.3) continue; const part = boxAnd(boxAt(inv, on), t.size); if (part[2] > part[0] && part[3] > part[1]) touch(t.o, part); }
+        for (const b of boxes) { if (t.whole) { const w = boxAnd(b, t.whole); if (w[2] > w[0] && w[3] > w[1]) touch(t.o, t.size); continue; } const on = boxAnd(b, t.clip); if (on[2] - on[0] < 0.3 || on[3] - on[1] < 0.3) continue; const part = boxAnd(boxAt(inv, on), t.size); if (part[2] > part[0] && part[3] > part[1]) touch(t.o, part); }
       }
     } catch (e) { console.warn('page ' + (i + 1), e); for (const o of uses(pages[i].node)) touch(o, null); }      // unreadable: everything on it counts
   }
