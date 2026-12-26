@@ -10760,7 +10760,8 @@ function runCalcs() {                            // → the pages whose results 
 // does the plain sums itself (see runCalcs) and leaves other scripts alone.
 const SCRIPTS_KEY = 'quickpdf.formScripts.v1';
 const scriptsWanted = () => loadJson(SCRIPTS_KEY, true) !== false;
-const SCRIPT = { sb: null, pdf: null, ids: null, user: false, state: new Map() };
+const SCRIPT = { sb: null, pdf: null, ids: null, user: false, starting: null, state: new Map() };
+let formSeq = 0;                               // counts what people and scripts are sent, so an older answer never replaces newer typing
 // The sandbox runs in a worker of its own. A script that runs on and on (an endless loop, or one eating memory)
 // would otherwise freeze pdFU: here the page sees it has stopped answering, ends the worker and carries on.
 const SB_LIMIT = 4000;                         // ms one script event may take before it counts as stuck
@@ -10770,10 +10771,11 @@ async function newSandbox(data) {              // → { dispatchEvent, nukeSandb
   const wasm = await resource('quickjs.wasm');
   const w = new Worker(url, { type: 'module', name: 'form scripts' });
   const sb = {
-    n: 0, soon: 0, last: 0, pending: new Map(), then: new Map(), updates: [], dead: false, ready: false, timer: 0,
-    dispatchEvent(ev, then) {
+    n: 0, soon: 0, last: 0, seq: 0, pending: new Map(), seqs: new Map(), then: new Map(), updates: [], dead: false, ready: false, timer: 0,
+    dispatchEvent(ev, then, seq) {
       if (sb.dead) return;
       const n = ++sb.n;
+      sb.seqs.set(n, seq);
       if (then) sb.then.set(n, then);
       sb.pending.set(n, performance.now());
       w.postMessage({ t: 'event', n, ev });
@@ -10781,7 +10783,7 @@ async function newSandbox(data) {              // → { dispatchEvent, nukeSandb
     },
     nukeSandbox() { if (sb.dead) return; sb.dead = true; clearInterval(sb.timer); w.terminate(); },
   };
-  const done = (n) => { sb.pending.delete(n); sb.last = performance.now(); const f = sb.then.get(n); sb.then.delete(n); f?.(); };
+  const done = (n) => { sb.pending.delete(n); sb.seqs.delete(n); sb.last = performance.now(); const f = sb.then.get(n); sb.then.delete(n); f?.(); };
   const watch = () => {
     const now = performance.now();
     for (const t of sb.pending.values()) if (now - Math.max(t, sb.last) > SB_LIMIT) { scriptsStuck(sb, 'stopped responding'); return; }
@@ -10800,6 +10802,8 @@ async function newSandbox(data) {              // → { dispatchEvent, nukeSandb
         sb.updates.push(now);
         while (now - sb.updates[0] > 1000) sb.updates.shift();
         if (sb.updates.length > 5000) { scriptsStuck(sb, 'kept the page too busy'); return; }
+        const [n] = sb.seqs.keys();                      // (it takes them one by one: this comes from the oldest)
+        sb.seq = n === undefined ? formSeq : sb.seqs.get(n);
         window.dispatchEvent(new CustomEvent('updatefromsandbox', { detail: m.d }));
       } else if (m.t === 'alert') scriptAlert(m.m);
       else if (m.t === 'error') { if (m.n) done(m.n); if (m.fatal) broken(m.m); else console.warn('Form script:', m.m); }
@@ -10810,17 +10814,10 @@ async function newSandbox(data) {              // → { dispatchEvent, nukeSandb
 }
 function scriptsStuck(sb, why) {               // end a runaway sandbox; pdFU does the plain totals from here on
   if (SCRIPT.sb !== sb) { sb.nukeSandbox(); return; }
-  const pdf = SCRIPT.pdf, left = pdf === S.pdf ? [...SCRIPT.state] : [];
-  stopScripts();
-  for (const [id, st] of left) {                // the keys it was still to answer go in as they were typed
-    const w = S.fieldById.get(id);
-    if (!w || !st.el || !(st.waiting || st.queue.length)) continue;
-    for (const key of [...(st.sent ? [st.sent] : []), ...st.queue]) {
-      if (key.nav) { moveCaret(st.el, key); continue; }
-      const [a, b] = keyRange(st.el, key); st.el.setRangeText(key.data || '', a, b, 'end');
-    }
-    setField(w, st.el.value, st.el);
-  }
+  const pdf = SCRIPT.pdf;
+  stopScripts(true);
+  for (const st of SCRIPT.state.values()) { if (st.waiting && st.sent) st.queue.unshift(st.sent); st.waiting = false; st.sent = null; }
+  if (pdf === S.pdf) pumpAll();                // what it was still to answer goes in as it was typed
   SCRIPT.off = pdf;                            // not again for this file
   if (pdf !== S.pdf) return;
   const pages = runCalcs();
@@ -10845,21 +10842,23 @@ function scriptMay(what) {
   SCRIPT['last' + what] = now;
   return true;
 }
-function stopScripts() {
+function stopScripts(keep = false) {             // keep: the same form goes on without them
   const sb = SCRIPT.sb;
-  Object.assign(SCRIPT, { sb: null, pdf: null, ids: null, user: false, state: new Map() });
+  Object.assign(SCRIPT, { sb: null, pdf: null, ids: null, user: false, starting: null, state: keep ? SCRIPT.state : new Map() });
   if (sb) try { sb.nukeSandbox(); } catch (e) { /* gone already */ }
 }
 const scriptsOn = () => !!SCRIPT.sb && SCRIPT.pdf === S.pdf;
-function toSandbox(ev, user = true, then = null) {        // then: once the script is through with it
+function toSandbox(ev, user = true, then = null, seq = ++formSeq) {        // then: once the script is through with it
   const sb = SCRIPT.sb;
   if (!sb || SCRIPT.pdf !== S.pdf) return;
   if (user) SCRIPT.user = true;
   sb.soon++;
-  setTimeout(() => { sb.soon--; if (SCRIPT.sb === sb) sb.dispatchEvent(ev, then); }, 0);
+  setTimeout(() => { sb.soon--; if (SCRIPT.sb === sb) sb.dispatchEvent(ev, then, seq); }, 0);
 }
 // still something on its way to or from the form's scripts (keys typed, totals)?
-const scriptsBusy = () => !!SCRIPT.sb && !SCRIPT.sb.dead && (SCRIPT.sb.soon > 0 || SCRIPT.sb.pending.size > 0 || [...SCRIPT.state.values()].some((st) => st.waiting || st.queue.length));
+const sbBusy = (sb) => !!sb && !sb.dead && (sb.soon > 0 || sb.pending.size > 0);
+const fieldBusy = (st) => st.waiting || st.queue.length > 0;
+const scriptsBusy = () => !!SCRIPT.starting || sbBusy(SCRIPT.sb) || [...SCRIPT.state.values()].some(fieldBusy);
 async function scriptsIdle() { while (scriptsBusy()) await sleep(15); }      // (however long that takes; a script that hangs is stopped, and then nothing is)
 // Everything typed counts, totals included, before the file is saved, printed or left. Slow scripts: the page waits, so nothing changes meanwhile
 async function settleFields() {
@@ -10871,34 +10870,57 @@ async function settleFields() {
     if (scriptsOn() && w?.type === 'text' && !(w.dateFmt && !dateOk(w.dateFmt, el.value))) { commitText(w, el, 1); await wait(); }
   } finally { if (shown) busy(false); }
 }
+// While the scripts start, what is typed waits in line; then it goes in, in order. Without scripts it goes in by itself
 async function startScripts(pdf, objs, restored) {
   stopScripts();
   if (!scriptsWanted() || !objs || SCRIPT.off === pdf) return false;
+  const mine = SCRIPT.starting = {}, through = () => { if (SCRIPT.starting === mine) { SCRIPT.starting = null; pumpAll(); } };
+  let sb = null;
+  try { sb = await openSandbox(pdf, objs, restored); } finally { if (!sb) through(); }
+  if (!sb) return false;
+  (async () => { while (SCRIPT.sb === sb && sbBusy(sb)) await sleep(10); through(); })();
+  return true;
+}
+// the form as it is filled in now, for the scripts to start from
+function filledIn(objs) {
+  const V = S.formVals, now = (list) => {
+    const on = list.find((o) => V[o.id] === true), tick = list.some((o) => typeof V[o.id] === 'boolean');
+    return list.map((o) => (o.type === 'checkbox' || o.type === 'radiobutton' ? (tick ? { ...o, value: on ? on.exportValues : 'Off' } : o)
+      : o.id in V ? { ...o, value: o.type === 'text' ? asTyped(S.widgetById.get(o.id) || o, String(V[o.id] ?? '')) : V[o.id] } : o));
+  };
+  return objs instanceof Map ? new Map([...objs].map(([n, l]) => [n, now(l)])) : Object.fromEntries(Object.entries(objs).map(([n, l]) => [n, now(l)]));
+}
+async function openSandbox(pdf, objs, restored) {
   const has = (o) => o?.actions && (o.actions instanceof Map ? o.actions.size : Object.keys(o.actions).length);
   const list = objs instanceof Map ? [...objs.values()].flat() : Object.values(objs).flat();
   let docActions = null, order = null, meta = null;
   try { [docActions, order, meta] = await Promise.all([pdf.getJSActions(), pdf.getCalculationOrderIds(), pdf.getMetadata().catch(() => null)]); }
-  catch (e) { return false; }
-  if (!list.some(has) && !docActions) return false;          // nothing to run: no sandbox at all
-  if (pdf !== S.pdf) return false;
+  catch (e) { return null; }
+  if (!list.some(has) && !docActions) return null;          // nothing to run: no sandbox at all
+  if (pdf !== S.pdf) return null;
+  const was = { ...S.formVals }, seq = ++formSeq;
+  let sb;
   try {
-    const sb = await newSandbox({ objects: objs, calculationOrder: order, appInfo: { platform: navigator.platform, language: navigator.language },
-                                  docInfo: { ...(meta?.info || {}), filename: S.fileName || '', numPages: pdf.numPages, actions: docActions } });
-    if (pdf !== S.pdf) { sb.nukeSandbox(); return false; }
+    sb = await newSandbox({ objects: filledIn(objs), calculationOrder: order, appInfo: { platform: navigator.platform, language: navigator.language },
+                            docInfo: { ...(meta?.info || {}), filename: S.fileName || '', numPages: pdf.numPages, actions: docActions } });
+    if (pdf !== S.pdf) { sb.nukeSandbox(); return null; }
     Object.assign(SCRIPT, { sb, pdf, ids: new Set(list.map((o) => o.id)), user: false });       // (what is known of the fields stays: someone may be typing already)
-  } catch (e) { console.warn('Form scripts could not start; doing plain sums instead', e); stopScripts(); return false; }
-  toSandbox({ id: 'doc', name: 'Open' }, false);
-  const cur = currentPage(), pg = S.pages[cur];
-  pg?.proxy?.getJSActions().then((actions) => toSandbox({ id: 'page', name: 'PageOpen', pageNumber: cur + 1, actions }, false)).catch(() => {});
-  // answers brought back by recovery, or typed while the scripts were starting: tell the scripts, so the totals take them in.
-  // Not the box in use (half an answer: it counts when they leave it), nor the totals, which the scripts work out
+  } catch (e) { console.warn('Form scripts could not start; doing plain sums instead', e); return null; }
+  toSandbox({ id: 'doc', name: 'Open' }, false, null, seq);
+  const cur = currentPage(), actions = await S.pages[cur]?.proxy?.getJSActions().catch(() => null);
+  if (SCRIPT.sb !== sb) return null;
+  if (actions) toSandbox({ id: 'page', name: 'PageOpen', pageNumber: cur + 1, actions }, false, null, seq);
+  // answers brought back (recovery, another tab) go through the scripts once more, for how they look and the totals. Not the totals
+  // themselves, which the scripts work out, nor the box in use: that counts when they leave it
   for (const [id, v] of Object.entries({ ...restored, ...S.formVals })) {
     const w = S.widgetById.get(id);
     if (w?.type === 'text' && !w.calc && !(w.el && w.el === document.activeElement)) toSandbox({ id, name: 'Keystroke', value: asTyped(w, String(v ?? '')), willCommit: true, commitKey: 1, selStart: 0, selEnd: 0 }, false);
   }
-  return true;
+  // ticks and lists changed while the scripts were starting
+  for (const w of S.fieldById.values()) if (w.type !== 'text' && w.el && w.id in S.formVals && S.formVals[w.id] !== was[w.id] && !(w.type === 'radiobutton' && !S.formVals[w.id])) scriptChoice(w, w.el);
+  return sb;
 }
-const fieldState = (id) => SCRIPT.state.get(id) || SCRIPT.state.set(id, { formatted: null, committed: null, focused: false, waiting: false, queue: [], commitLater: null }).get(id);
+const fieldState = (id) => SCRIPT.state.get(id) || SCRIPT.state.set(id, { formatted: null, committed: null, focused: false, touched: 0, waiting: false, sent: null, sel: null, queue: [] }).get(id);
 let scriptPages = new Set(), scriptTimer = 0;
 // what the scripts change: values, formatted values, hidden or locked fields; also a few viewer commands
 window.addEventListener('updatefromsandbox', (e) => {
@@ -10920,7 +10942,7 @@ window.addEventListener('updatefromsandbox', (e) => {
   for (const fid of siblings ? [id, ...siblings] : [id]) {
     const w = S.widgetById.get(fid);
     if (!w) { if (SCRIPT.ids?.has(fid)) S.pdf.annotationStorage.setValue(fid, d); continue; }
-    if (scriptUpdate(w, d)) scriptPages.add(w.page);
+    if (scriptUpdate(w, { ...d })) scriptPages.add(w.page);
   }
   clearTimeout(scriptTimer);
   scriptTimer = setTimeout(() => { const p = scriptPages; scriptPages = new Set(); if (p.size) refreshFieldPages(p); }, 30);
@@ -10928,6 +10950,7 @@ window.addEventListener('updatefromsandbox', (e) => {
 function scriptUpdate(w, d) {                   // → true when the page needs drawing again
   const el = w.el, st = fieldState(w.id), store = S.pdf.annotationStorage;
   let redraw = false;
+  if (st.touched > (SCRIPT.sb?.seq ?? 0)) { delete d.value; delete d.formattedValue; delete d.selRange; }     // changed by hand since the scripts were asked
   if ('value' in d) {
     let v = d.value;
     if (typeof v === 'number' && w.dateFmt) v = d.formattedValue || dateText(w.dateFmt, v);        // pdf.js hands a date on as milliseconds: the file holds what it reads as
@@ -10943,11 +10966,11 @@ function scriptUpdate(w, d) {                   // → true when the page needs 
   if ('formattedValue' in d && w.type === 'text') {
     st.formatted = d.formattedValue;
     store.setValue(w.id, { formattedValue: d.formattedValue });
-    if (el && el !== document.activeElement && d.formattedValue != null) el.value = d.formattedValue;
+    if (el && el !== document.activeElement && !st.queue.length && d.formattedValue != null) el.value = d.formattedValue;
     redraw = true;
   }
-  if (d.selRange) st.sent = null;                // (this key is in)
-  if (d.selRange && el?.setSelectionRange && (st.waiting || el === document.activeElement)) try { el.setSelectionRange(...d.selRange); } catch (e) { /* not a text box */ }
+  if (d.selRange) { st.sent = null; if (st.waiting) st.sel = [...d.selRange]; }               // (this key is in)
+  if (d.selRange && el?.setSelectionRange && el !== pressed && (st.waiting || el === document.activeElement)) try { el.setSelectionRange(...d.selRange); } catch (e) { /* not a text box */ }
   const hide = 'hidden' in d ? !!d.hidden : 'display' in d ? d.display % 2 === 1 : null;
   if (hide !== null) { if (el) el.style.visibility = hide ? 'hidden' : ''; store.setValue(w.id, { noView: hide, noPrint: hide }); redraw = true; }
   if ('print' in d) store.setValue(w.id, { noPrint: !d.print });
@@ -11000,7 +11023,7 @@ function dateText(fmt, ms) {                     // milliseconds → the date wr
 }
 // a date saved as its milliseconds (pdFU did that for a while in December 2026) is written out again
 const msDate = (w, v) => !!w.dateFmt && /^-?\d{10,14}$/.test(v) && !(w.dateFmt.match(/^(yyyy|yy|mm|dd|HH|MM|ss)+$/) && w.dateFmt.length === String(v).length);
-function badDate(w, el) {                         // → true when the date was refused: the box keeps the typing to fix
+function badDate(w, el, back = true) {                         // → true when the date was refused: the box keeps the typing to fix
   const st = fieldState(w.id);
   if (st.waiting || st.queue.length) return false;       // not all of it is in yet: looked at after the last key
   if (!w.dateFmt || el.value === st.good || dateOk(w.dateFmt, el.value)) return false;       // (what the box already held stays, whatever it is)
@@ -11008,7 +11031,7 @@ function badDate(w, el) {                         // → true when the date was 
   storeField(w, good);                           // what gets saved stays the last real date (or empty)
   st.committed = el.value;
   toast(`"${el.value.trim()}" isn't a real date`, `Type it as ${w.dateFmt} (months go from 1 to 12). Esc puts back what was there.`, 5000, true);
-  setTimeout(() => { if (el.isConnected) { const typed = el.value; el.focus(); el.value = typed; el.select(); } }, 0);
+  if (back) setTimeout(() => { if (el.isConnected) { const typed = el.value; el.focus(); el.value = typed; el.select(); } }, 0);
   return true;
 }
 const fieldInUse = () => { const el = document.activeElement?.closest?.('.qp-field'); return [el && S.fieldById.get(el.dataset.fid), el]; };
@@ -11024,62 +11047,105 @@ async function fieldsReady() {
 const hasAction = (w, k) => (w.actions instanceof Map ? w.actions.has(k) : !!w.actions?.[k]);
 pagesEl.addEventListener('focusin', (e) => {
   const el = e.target.closest('.qp-field'), w = el && S.fieldById.get(el.dataset.fid);
-  if (w?.dateFmt && !fieldState(w.id).fixing) fieldState(w.id).good = el.value;
-  if (w) fieldState(w.id).fixing = false;
-  if (!w || !scriptsOn()) return;
-  const st = fieldState(w.id);
-  if (st.focused) return;
+  if (!w) return;
+  const st = fieldState(w.id), still = fieldBusy(st);
+  if (still) st.queue.push({ nav: KEYS.tabbed ? 'a' : 'End' });              // back while the last visit is still going in: the caret after all of it
+  else {
+    if (w.type === 'text' && scriptsOn() && st.formatted != null && !st.fixing) { el.value = asTyped(w, fieldValue(w)); if (KEYS.tabbed) el.select(); }      // to type in: 105, not 105.00
+    if (w.dateFmt && !st.fixing) st.good = el.value;
+  }
+  st.fixing = false;
+  if ((!scriptsOn() && !SCRIPT.starting) || st.focused) return;
   st.focused = true;
-  if (w.type === 'text') { st.committed = el.value; st.commitKey = 1; }
+  if (w.type === 'text' && !still) { st.committed = el.value; st.commitKey = 1; }
   if (hasAction(w, 'Focus')) toSandbox({ id: w.id, name: 'Focus', value: 'value' in el && w.type !== 'checkbox' && w.type !== 'radiobutton' ? el.value : fieldValue(w) });
 });
 pagesEl.addEventListener('focusout', (e) => {
   const el = e.target.closest('.qp-field'), w = el && S.fieldById.get(el.dataset.fid);
   if (w?.dateFmt && document.hasFocus() && badDate(w, el)) { fieldState(w.id).fixing = true; return; }   // stays in the box to fix it
-  if (!w || !scriptsOn()) return;
+  if (!w || (!scriptsOn() && !SCRIPT.starting)) return;
   const st = fieldState(w.id);
   st.focused = false;
   if (w.type === 'text') commitText(w, el, st.commitKey || 1);
   if (hasAction(w, 'Blur')) toSandbox({ id: w.id, name: 'Blur', value: w.type === 'text' ? el.value : fieldValue(w) });
-  if (w.type === 'text' && st.formatted != null) setTimeout(() => { if (document.activeElement !== el && !st.waiting && st.formatted != null) el.value = st.formatted; }, 0);
+  if (w.type === 'text' && st.formatted != null) setTimeout(() => { if (document.activeElement !== el && !fieldBusy(st) && st.formatted != null) el.value = st.formatted; }, 0);
 });
 pagesEl.addEventListener('keydown', (e) => {
   const el = e.target.closest('.qp-field'), w = el && S.fieldById.get(el.dataset.fid);
-  if (w?.dateFmt && e.key === 'Escape' && el.value !== fieldState(w.id).good && !dateOk(w.dateFmt, el.value)) { el.value = fieldState(w.id).good ?? ''; storeField(w, el.value); }
+  if (w?.dateFmt && e.key === 'Escape' && !fieldBusy(fieldState(w.id)) && el.value !== fieldState(w.id).good && !dateOk(w.dateFmt, el.value)) { el.value = fieldState(w.id).good ?? ''; storeField(w, el.value); }
   if (w?.dateFmt && e.key === 'Enter' && badDate(w, el)) { e.preventDefault(); e.stopPropagation(); return; }
-  if (!w || w.type !== 'text' || !scriptsOn()) return;
+  if (!w || w.type !== 'text' || (!scriptsOn() && !SCRIPT.starting)) return;
   const st = fieldState(w.id);
   st.commitKey = 1;
   let key = -1;
   if (e.key === 'Escape') key = 0;
   else if (e.key === 'Enter' && el.tagName !== 'TEXTAREA') key = 2;
   else if (e.key === 'Tab') st.commitKey = 3;
-  else if ((st.waiting || st.queue.length) && !e.altKey && (e.ctrlKey || e.metaKey ? e.key.toLowerCase() === 'a' : /^(Home|End|ArrowLeft|ArrowRight)$/.test(e.key))) {
+  else if (fieldBusy(st) && !e.altKey && (e.ctrlKey || e.metaKey ? e.key.toLowerCase() === 'a' : /^(Home|End|ArrowLeft|ArrowRight)$/.test(e.key))) {
     e.preventDefault(); st.queue.push({ nav: e.key.length === 1 ? 'a' : e.key, shift: e.shiftKey });     // moving the caret (or Ctrl+A) waits for the keys before it
   }
   if (key !== -1) commitText(w, el, key);
 }, true);
+// Everything done in a text field goes in one line, in the order it was done: keys, moves of the caret, Esc, leaving it, and where an
+// Undo step starts. It moves on when the scripts have answered; with nothing to wait for it is all done at once
+let pressed = null;                             // the box the mouse is down in: its caret is the mouse's
+window.addEventListener('mousedown', (e) => { 
+  pressed = e.target.closest?.('.qp-field') || null;
+  const w = pressed && S.fieldById.get(pressed.dataset.fid);
+  if (w?.type === 'text' && e.detail < 2 && !e.shiftKey && pressed === document.activeElement && fieldBusy(fieldState(w.id))) pressed.setSelectionRange(pressed.value.length, pressed.value.length);      // (a click in selected text lets go of it only after mouseup)
+}, true);
+window.addEventListener('mouseup', () => { setTimeout(() => { pressed = null; }, 0); }, true);
+pagesEl.addEventListener('mouseup', (e) => {     // a click in a box that is still catching up: the caret goes there once it has
+  const el = e.target.closest('.qp-field'), w = el && S.fieldById.get(el.dataset.fid), st = w?.type === 'text' && fieldState(w.id);
+  if (st && fieldBusy(st)) st.queue.push(el.selectionEnd >= el.value.length && el.selectionStart === el.selectionEnd ? { nav: 'End' } : { nav: 'at', at: [el.selectionStart, el.selectionEnd] });
+});
 function commitText(w, el, key) {                // Enter, Tab, Esc or leaving the field: the script checks the whole value
   const st = fieldState(w.id);
-  if (st.waiting || st.queue.length) { st.commitLater = key; return; }      // after the keys still on their way
-  if (st.committed === el.value) return;
+  if (fieldBusy(st) || SCRIPT.starting) st.queue.push({ commit: key }); else commitNow(w, key);
+}
+const hearsKeys = (w) => scriptsOn() && hasAction(w, 'Keystroke');
+function pump(w) {
+  const st = fieldState(w.id), el = w.el;
+  while (st.queue.length && !st.waiting && !SCRIPT.starting) {
+    const q = st.queue.shift();
+    if (q.undo) q.undo.ans = Object.fromEntries(sameName(w).map((o) => [o.id, fieldValue(o)]));
+    else if (q.nav) moveCaret(st, el, q);
+    else if ('commit' in q) commitNow(w, q.commit);
+    else putKey(w, q);
+  }
+  if (fieldBusy(st)) return;
+  if (st.sel && el === document.activeElement && el !== pressed) try { el.setSelectionRange(...st.sel); } catch (e) { /* not a text box */ }
+  st.sel = null;
+  if (el !== document.activeElement && st.formatted != null) el.value = st.formatted;
+}
+function pumpAll() { for (const id of [...SCRIPT.state.keys()]) { const w = S.fieldById.get(id); if (w?.type === 'text' && w.el && fieldState(id).queue.length) pump(w); } }
+const answered = (w) => { const st = fieldState(w.id); st.waiting = false; st.sent = null; pump(w); };
+function commitNow(w, key) {
+  const st = fieldState(w.id), el = w.el;
+  if (w.dateFmt && el.value !== st.good && !dateOk(w.dateFmt, el.value)) {
+    if (key === 0) { el.value = st.good ?? ''; storeField(w, el.value); }
+    else { if (!st.queue.length && badDate(w, el, !fieldInUse()[1])) st.fixing = el !== document.activeElement; return; }      // (they are at it again: looked at when that is in)
+  } else if (w.dateFmt) st.good = el.value;
+  if (!scriptsOn() || st.committed === el.value) return;
   st.committed = el.value;
-  toSandbox({ id: w.id, name: 'Keystroke', value: el.value, willCommit: true, commitKey: key, selStart: el.selectionStart, selEnd: el.selectionEnd });
+  if (hearsKeys(w)) st.waiting = true;           // the next key needs what the script makes of this
+  toSandbox({ id: w.id, name: 'Keystroke', value: el.value, willCommit: true, commitKey: key, selStart: el.selectionStart, selEnd: el.selectionEnd }, true, st.waiting ? () => answered(w) : null);
 }
 // a field with its own keystroke script (numbers only, dates…): each key goes to the script, which answers with the new value
 pagesEl.addEventListener('beforeinput', (e) => {
   const el = e.target.closest('.qp-field'), w = el && S.fieldById.get(el.dataset.fid);
-  if (!w || w.type !== 'text' || !scriptsOn() || !hasAction(w, 'Keystroke') || e.isComposing) return;
-  const key = { type: e.inputType, data: e.data ?? (e.inputType === 'insertFromPaste' || e.inputType === 'insertFromDrop' ? e.dataTransfer?.getData('text/plain') || '' : '') };
+  const st = w && fieldState(w.id);
+  if (!w || w.type !== 'text' || e.isComposing || !(hearsKeys(w) || SCRIPT.starting || fieldBusy(st))) return;
+  if (e.inputType.startsWith('history')) { e.preventDefault(); return; }       // (Undo is pdFU's here)
+  const key = { type: e.inputType, data: e.data ?? (e.inputType === 'insertFromPaste' || e.inputType === 'insertFromDrop' ? e.dataTransfer?.getData('text/plain') || '' : /^insert(LineBreak|Paragraph)$/.test(e.inputType) && w.multiline ? '\n' : '') };
   e.preventDefault();
   keepAnswer(w);
   if (!S.dirty) { S.dirty = true; updateTitle(); }      // unsaved from the first key, before the script has answered
-  const st = fieldState(w.id);
-  if (st.waiting) st.queue.push(key);            // typing faster than the script answers: each key waits its turn
-  else sendKey(w, el, key);
+  if (fieldBusy(st)) st.queue.push(key);        // typing faster than the script answers: each key waits its turn
+  else if (SCRIPT.starting) { st.sel = [el.selectionStart, el.selectionEnd, el.selectionDirection]; st.queue.push(key); }
+  else { putKey(w, key); pump(w); }
 });
-function keyRange(el, key) {                     // the characters a key replaces
-  const { value, selectionStart: a, selectionEnd: b } = el;
+function keyRange(value, a, b, key) {            // the characters a key replaces
   let s0 = a, s1 = b;
   if (a !== b) return [a, b];
   if (key.type === 'deleteContentBackward') s0 = Math.max(0, a - 1);
@@ -11088,31 +11154,27 @@ function keyRange(el, key) {                     // the characters a key replace
   else if (key.type === 'deleteWordForward') { const m = value.substring(a).match(/^\W*\w*/); if (m) s1 += m[0].length; }
   return [s0, s1];
 }
-function sendKey(w, el, key) {
-  const st = fieldState(w.id), { value } = el, [s0, s1] = keyRange(el, key);
-  st.el = el; st.sent = key;
-  st.committed = null; st.waiting = true;
-  toSandbox({ id: w.id, name: 'Keystroke', value, change: key.data || '', willCommit: false, selStart: s0, selEnd: s1 }, true, () => keyDone(w, el));
+const selOf = (st, el) => st.sel || [el.selectionStart, el.selectionEnd, el.selectionDirection];
+function putKey(w, key) {                        // to the field's script, or straight into the box when it has none
+  const st = fieldState(w.id), el = w.el, { value } = el, [a, b] = selOf(st, el), [s0, s1] = keyRange(value, a, b, key);
+  let data = key.data || '';
+  if (el.maxLength > 0) data = data.slice(0, Math.max(0, el.maxLength - value.length + s1 - s0));
+  st.committed = null;
+  if (hearsKeys(w)) {
+    st.waiting = true; st.sent = key;
+    toSandbox({ id: w.id, name: 'Keystroke', value, change: data, willCommit: false, selStart: s0, selEnd: s1 }, true, () => answered(w));
+    return;
+  }
+  el.value = value.slice(0, s0) + data + value.slice(s1);
+  st.sel = [s0 + data.length, s0 + data.length];
+  setField(w, el.value, el); calcSoon();
 }
-function moveCaret(el, { nav, shift }) {
-  const n = el.value.length, a = el.selectionStart, b = el.selectionEnd, back = el.selectionDirection === 'backward';
+function moveCaret(st, el, { nav, shift, at }) {
+  if (at) { st.sel = at; return; }
+  const [a, b, dir] = selOf(st, el), n = el.value.length, back = dir === 'backward';
   const head = back ? a : b, anchor = back ? b : a;
   const to = nav === 'Home' ? 0 : nav === 'End' ? n : Math.max(0, Math.min(n, (shift ? head : nav === 'ArrowLeft' ? a : b) + (shift || a === b ? (nav === 'ArrowLeft' ? -1 : 1) : 0)));
-  if (nav === 'a') el.select();
-  else if (!shift) el.setSelectionRange(to, to);
-  else el.setSelectionRange(Math.min(anchor, to), Math.max(anchor, to), to < anchor ? 'backward' : 'forward');
-}
-function keyDone(w, el) {
-  const st = fieldState(w.id);
-  if (!st.waiting) return;
-  st.waiting = false;
-  while (st.queue.length && st.queue[0].nav) moveCaret(el, st.queue.shift());
-  if (st.queue.length) sendKey(w, el, st.queue.shift());
-  else if (st.commitLater != null) { const k = st.commitLater; st.commitLater = null;
-    if (k === 0 && w.dateFmt && !dateOk(w.dateFmt, el.value)) { el.value = st.good ?? ''; storeField(w, el.value); }
-    if (w.dateFmt && badDate(w, el)) { st.fixing = el !== document.activeElement; return; }     // (left before all of it was in: judged now)
-    commitText(w, el, k);
-  }
+  st.sel = nav === 'a' ? [0, n] : !shift ? [to, to] : [Math.min(anchor, to), Math.max(anchor, to), to < anchor ? 'backward' : 'forward'];
 }
 function scriptChoice(w, el) {                   // a tick box, radio button or list changed
   if (!scriptsOn()) return;
@@ -11186,6 +11248,7 @@ function setField(w, v, from = null) {         // a change by the user: the same
   const pages = new Set();
   for (const o of sameName(w)) {
     let ov = v;
+    if (o.type === w.type) Object.assign(fieldState(o.id), { touched: ++formSeq, formatted: null });
     if (w.type === 'checkbox' && o.type === 'checkbox') ov = !!v && o.exportValues === w.exportValues;
     else if (w.type === 'radiobutton' && o.type === 'radiobutton') ov = o.id === w.id ? true : (o.exportValues === w.exportValues && !!v);
     else if (o.type !== w.type) continue;
@@ -11202,7 +11265,9 @@ function setField(w, v, from = null) {         // a change by the user: the same
 let ansFor = null;                              // the field being typed in, once it has its step
 function keepAnswer(w) {
   if (w.type === 'text') { if (ansFor === w.id) return; ansFor = w.id; }
-  S.undo.push({ ans: Object.fromEntries(sameName(w).map((o) => [o.id, fieldValue(o)])) });
+  const step = { ans: Object.fromEntries(sameName(w).map((o) => [o.id, fieldValue(o)])) }, st = fieldState(w.id);
+  if (fieldBusy(st)) st.queue.push({ undo: step });          // the visit before this one is still going in: the step starts after it
+  S.undo.push(step);
   if (S.undo.length > 200) S.undo.shift();
   S.redo = []; updateButtons();
 }
