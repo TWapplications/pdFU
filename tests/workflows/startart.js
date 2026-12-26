@@ -22,7 +22,7 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
   await p.click('#hint-help'); check(await p.isVisible('#help'), 'the ? on the card still opens Help'); await p.keyboard.press('Escape');
   // clicked, the page waves and goes back down; nothing opens
   { const st = () => p.evaluate(() => { const q = (x) => document.querySelector('#empty ' + x), r = q('.pal').getBoundingClientRect(), a = q('.arm').getBoundingClientRect(), e = q('.em-in').getBoundingClientRect(); return { arm: getComputedStyle(q('.arm')).visibility === 'visible', top: r.top, inside: r.top >= e.top && a.top >= e.top, dlg: !!document.querySelector('dialog[open]'), scroll: q('.em-in').scrollHeight > q('.em-in').clientHeight }; });
-    const a = await st(); await p.click('#empty .pal .f', { position: { x: 30, y: 14 } }); await p.waitForTimeout(900); const m = await st(); await p.waitForTimeout(2200); const z = await st();
+    const a = await st(); await p.click('#empty .pal > .f', { position: { x: 30, y: 14 } }); await p.waitForTimeout(900); const m = await st(); await p.waitForTimeout(2200); const z = await st();
     check(!a.arm && m.arm && m.top < a.top - 15 && m.inside && !m.dlg && !m.scroll, 'clicked: he waves', JSON.stringify([a, m])); check(!z.arm && Math.abs(z.top - a.top) < 1, 'and goes back down', JSON.stringify(z)); }
   // a blank document: the start screen and its drawing are gone
   { const f = await p.evaluate(async () => { const d = await PDFLib.PDFDocument.create(); d.addPage([400, 500]); return [...await d.save()]; }); await p.setInputFiles('#file-input', { name: 'a.pdf', mimeType: 'application/pdf', buffer: Buffer.from(f) }); } await p.waitForSelector('.page canvas'); await p.waitForTimeout(300);
