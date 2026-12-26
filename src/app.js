@@ -2716,7 +2716,7 @@ function openEditor(pg, item, x, y, noSnapshot = false) {
   styleEditor();
   ta.focus({ preventScroll: true });
   renderAnnots(pg.index);
-  ta.addEventListener('input', styleEditor);
+  ta.addEventListener('input', () => { styleEditor(); scheduleDraft(); });
   ta.addEventListener('keydown', (e) => {
     e.stopPropagation();
     if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); commitEditor(); viewer.focus(); return; }
@@ -2781,7 +2781,7 @@ function commitEditor() {
   const ed = S.editor;
   if (!ed) return;
   S.editor = null;
-  setTimeout(updateStyleBar, 0);
+  setTimeout(() => { updateStyleBar(); scheduleDraft(); }, 0);      // (words taken out again leave no recovery copy)
   const read = ed.rich ? richRead(ed.ta) : null;
   const text = read ? read.text : ed.ta.value.replace(/\s+$/, '');
   ed.ta.remove(); ed.grip?.remove();
@@ -5509,8 +5509,58 @@ function layerRefs(doc) {
   const l = oc instanceof P.PDFDict ? doc.context.lookup(oc.get(N('OCGs'))) : null;
   return l instanceof P.PDFArray ? l.asArray().filter((r) => r instanceof P.PDFRef) : [];
 }
+// A link can name its place ("chapter 2") instead of saying which page it is. The names are a list that belongs to the file and
+// stays behind when pages are copied, so on those pages (idx) each named link gets the place itself; one with no such place goes
+function nameLinks(doc, idx) {
+  const P = PDFLib, N = (n) => P.PDFName.of(n), ctx = doc.context, pages = doc.getPages(), latin = new TextDecoder('latin1');
+  const look = (v) => ctx.lookup(v), dict = (v) => { v = look(v); return v instanceof P.PDFDict ? v : null; }, arr = (v) => { v = look(v); return v instanceof P.PDFArray ? v : null; };
+  const isText = (v) => v instanceof P.PDFString || v instanceof P.PDFHexString, text = (v) => latin.decode(v.asBytes());
+  let names = null;
+  const load = () => {
+    names = { text: new Map(), name: new Map() };
+    const old = dict(doc.catalog.get(N('Dests'))), seen = new Set();
+    for (const [k, v] of old?.entries() || []) names.name.set(k.decodeText(), v);
+    const walk = (node) => {
+      if (!node || seen.has(node)) return; seen.add(node);
+      const list = arr(node.get(N('Names')));
+      for (let i = 0; list && i + 1 < list.size(); i += 2) { const k = look(list.get(i)); if (isText(k) && !names.text.has(text(k))) names.text.set(text(k), list.get(i + 1)); }
+      for (const k of arr(node.get(N('Kids')))?.asArray() || []) walk(dict(k));
+    };
+    walk(dict(dict(doc.catalog.get(N('Names')))?.get(N('Dests'))));
+  };
+  const place = (v) => {                                        // undefined: leave it; null: there is no such place
+    v = look(v);
+    if (isText(v) || v instanceof P.PDFName) {
+      if (!names) load();
+      const k = v instanceof P.PDFName ? v.decodeText() : text(v), [a, b] = v instanceof P.PDFName ? [names.name, names.text] : [names.text, names.name];
+      const to = look(a.get(k) ?? b.get(k)); v = to instanceof P.PDFDict ? arr(to.get(N('D'))) : to;
+      if (!(v instanceof P.PDFArray) || !v.size()) return null;
+      v = v.clone(ctx);
+    } else if (!(v instanceof P.PDFArray) || !(v.get(0) instanceof P.PDFNumber)) return undefined;
+    else v = v.clone(ctx);
+    if (v.get(0) instanceof P.PDFNumber) { const p = pages[v.get(0).asNumber()]; if (!p) return null; v.set(0, p.ref); }      // a page number: the page itself
+    return v;
+  };
+  const fix = (d, key) => { if (!d?.get(N(key))) return true; const to = place(d.get(N(key))); if (to) d.set(N(key), to); return to !== null; };
+  const action = (holder, key, depth = 0) => {
+    const a = dict(holder.get(N(key))); if (!a || depth > 20) return;
+    if (a.get(N('S')) === N('GoTo') && !fix(a, 'D')) { holder.delete(N(key)); return; }
+    const next = arr(a.get(N('Next')));
+    if (next) for (let i = 0; i < next.size(); i++) { const n = dict(next.get(i)); if (n?.get(N('S')) === N('GoTo') && !fix(n, 'D')) next.remove(i--); }
+    else action(a, 'Next', depth + 1);
+  };
+  for (const i of idx) {
+    const node = pages[i].node, list = arr(node.get(N('Annots')));
+    for (const d of [node, ...(list?.asArray() || []).map(dict)]) {
+      if (!d) continue;
+      if (d !== node) { if (!fix(d, 'Dest')) d.delete(N('Dest')); action(d, 'A'); }
+      const aa = dict(d.get(N('AA'))); if (aa) for (const k of aa.keys()) action(aa, k.decodeText());
+    }
+  }
+}
 async function copyPagesTo(out, doc, idx, made = new Map()) {
   const P = PDFLib, N = (n) => P.PDFName.of(n);
+  if (doc !== out) try { nameLinks(doc, idx); } catch (e) { console.warn('named links', e); }
   await doc.flush();
   const c = P.PDFObjectCopier.for(doc.context, out.context), map = c.traversedObjects, from = doc.getPages();
   for (const [r, to] of made) map.set(r, to);
@@ -5745,7 +5795,7 @@ async function changedOnDisk(handle) {
   if (!was) return false;
   try {
     const f = await handle.getFile();
-    if (f.lastModified === was.time && f.size === was.size) return false;
+    // (the time and size alone can lie: a restored backup, or a sync tool that keeps the time)
     return f.size !== was.size || (await fingerprint(await f.arrayBuffer())) !== was.print;
   } catch (e) { return false; }                 // gone (moved, deleted): there is nothing to lose
 }
@@ -5754,7 +5804,8 @@ async function changedOnDisk(handle) {
 // qpdf (compiled to WebAssembly) takes the encryption off when a PDF opens, so everything else works on a
 // plain copy, and puts it back when it is saved: the same open password, the author's limits kept.
 // Passwords stay in memory only. S.lock: { user: open password or '', owner: permissions password if known,
-// perms: the author's limits (null: none), plain: the bytes as opened, orig: the encrypted file }
+// perms: the author's limits (null: none), plain: the bytes as opened, orig: the encrypted file, typed: the password
+// given to open it, blind: user is not known (it is the permissions password), mine: changed in pdFU since }
 let qpdfLoad = null;
 function loadQpdf() {
   return (qpdfLoad ||= (async () => {
@@ -5803,7 +5854,9 @@ function parseLock(out, pw, needed) {
                   all: yes('modify anything'), annotate: yes('modify annotations'), forms: yes('modify forms'),
                   assembly: yes('modify document assembly'), extract: yes('extract for any purpose') };
   const free = perms.print === 'full' && perms.all && perms.extract;
-  return { user: needed ? (userShown || pw) : '', owner: isOwner ? pw : null, perms: free ? null : perms };
+  // blind: opened with the permissions password, and the open password can't be read from the file (AES-256)
+  const blind = needed && isOwner && !userShown && !/supplied password is user password/i.test(out);
+  return { user: needed ? (userShown || pw) : '', typed: needed ? pw : '', blind, owner: isOwner ? pw : null, perms: free ? null : perms };
 }
 // passwords that worked in this window, newest first: tried before asking again (switching back to a file,
 // a batch of statements that share one password). Kept in memory only, gone when the window closes.
@@ -5890,9 +5943,10 @@ async function lockAllows(what) {               // 'save' or 'print'
 const randomPassword = () => bytesToBase64(crypto.getRandomValues(new Uint8Array(24)));
 async function protect(bytes, L = S.lock) {      // the saved file, encrypted again as it was (AES-256)
   if (!L || (!L.user && !L.perms)) return bytes;
-  if (L.perms && !L.owner && L.orig) {           // limits we can't change: the file keeps the author's own encryption, and so their permissions password
-    const r = await qpdf([`--copy-encryption=/orig.pdf`, `--encryption-file-password=${L.user || ''}`, '/in.pdf', '/out.pdf'], bytes, { 'orig.pdf': L.orig });
+  if (L.orig && !L.mine && (L.blind || !L.owner)) {   // a password we don't know: the file keeps its own encryption, and so both its passwords
+    const r = await qpdf([`--copy-encryption=/orig.pdf`, `--encryption-file-password=${lockSecret(L) || ''}`, '/in.pdf', '/out.pdf'], bytes, { 'orig.pdf': L.orig });
     if (r.bytes) return r.bytes;
+    if (L.blind) throw new Error('Could not keep the password that opens this file. To save it, click the lock at the bottom and set the passwords again.');
     console.warn('copy encryption', r.out);
   }
   const p = L.perms || { print: 'full', all: true, annotate: true, forms: true, assembly: true, extract: true };
@@ -5923,6 +5977,7 @@ function showLock() {
 async function openProtect() {
   if (!S.pdf) return;
   const d = $('#dlg-protect'), L = S.lock || { user: '', owner: null, perms: null, plain: S.baseBytes, orig: null };
+  const same = (a, b) => { const k = (p) => p && [p.print, p.all ? 'all' : p.annotate ? 'annotate' : p.forms ? 'forms' : p.assembly ? 'assembly' : 'none', !!p.extract].join(); return k(a) === k(b); };
   const locked = () => !!(L.perms && !L.owner);       // changing the open password needs the permissions password
   const setLimits = () => {                          // the limits as they are now (or a starting point for new ones)
     const p = L.perms, hasForm = S.fieldById?.size > 0;
@@ -5938,7 +5993,7 @@ async function openProtect() {
     $('#pr-on').disabled = locked();
     $('#pr-fields').classList.toggle('off', !on || locked());
     for (const el of ['#pr-pw', '#pr-pw2']) $(el).disabled = !on || locked();
-    $('#pr-keep').textContent = L.user ? 'Leave these empty to keep the current password.' : '';
+    $('#pr-keep').textContent = !L.user ? '' : L.blind ? 'You opened this with the permissions password, so the open password isn\'t known here. Leave these empty to keep it.' : 'Leave these empty to keep the current password.';
     let h = '';
     if (locked()) {
       h = `<div class="pr-limits"><b>Limits set by the author</b><ul>${permsText(L.perms).map(([k, v]) => `<li>${k}: ${v}</li>`).join('')}</ul>
@@ -5975,10 +6030,12 @@ async function openProtect() {
         if (!o1 && !L.owner) { $('#pr-err').textContent = 'Type a permissions password: it is what lifts the limits.'; $('#pr-opw').focus(); return; }
         if (o1 !== o2) { $('#pr-err').textContent = 'The two permissions passwords are different.'; return; }
         owner = o1 || L.owner;
-        if (user && owner === user) { $('#pr-err').textContent = 'Use a different permissions password from the open password, or anyone who can open the file could lift the limits.'; return; }
+        if (user && owner === user && !(L.blind && !a)) { $('#pr-err').textContent = 'Use a different permissions password from the open password, or anyone who can open the file could lift the limits.'; return; }
         perms = { print: $('#pr-print').value, all: ch === 'all', annotate: ch === 'annotate', forms: ch === 'forms' || ch === 'annotate',
                   assembly: ch === 'assembly' || ch === 'all', extract: $('#pr-copy').checked };
+        if (same(perms, L.perms)) perms = L.perms;
       }
+      if (on && L.blind && !a && (!same(perms, L.perms) || owner !== L.owner)) { $('#pr-err').textContent = 'To change the limits, type an open password too: the current one isn\'t known here.'; $('#pr-pw').focus(); return; }
       d.onclose = null; d.close();
       ok({ user, perms, owner });
     };
@@ -5989,7 +6046,7 @@ async function openProtect() {
   });
   if (!res || (res.user === L.user && JSON.stringify(res.perms) === JSON.stringify(L.perms) && res.owner === L.owner)) return;
   const limitsNew = JSON.stringify(res.perms) !== JSON.stringify(L.perms);
-  S.lock = res.user || res.perms ? { ...L, user: res.user, perms: res.perms, owner: res.perms ? res.owner : null }
+  S.lock = res.user || res.perms ? { ...L, user: res.user, perms: res.perms, owner: res.perms ? res.owner : null, typed: '', blind: false, mine: true, kept: null }
                                  : (L.orig ? { ...L, user: '', perms: null, owner: null } : null);
   DRAFT.bytes = null;                              // the recovery copy is written again, protected the new way
   S.dirty = true; updateTitle(); showLock();
@@ -6311,7 +6368,31 @@ const DRAFT = { timer: 0, bytes: null, written: false, busy: false, again: false
 let tabSeq = 0;
 const tabKey = (e) => (e ? (e.key ||= ++tabSeq) : 0);
 const draftKey = (e = S.list[S.listIdx]) => (e ? SESSION + '~' + tabKey(e) : SESSION);
-const anyUnsaved = () => S.dirty || S.list.some((e, i) => i !== S.listIdx && e.stash);
+const anyUnsaved = () => S.dirty || !!typing() || S.list.some((e, i) => i !== S.listIdx && e.stash);
+// Words still being typed (a text box or a comment that is open) are unsaved work too, though the document only gets them
+// when the box closes. typing(): the markups as they would be then, or null if closing it would change nothing
+function typing() {
+  const ed = S.editor, own = (v) => JSON.parse(JSON.stringify(v));
+  if (ed) {
+    const it = ed.item, there = S.items.includes(it), read = ed.rich ? richRead(ed.ta) : null, text = read ? read.text : ed.ta.value.replace(/\s+$/, '');
+    if (it.kind !== 'bubble') {
+      if (!there && it.orig !== undefined && text === it.orig && !ed.styled) return null;
+      if (!text && !it.cover) return there ? S.items.filter((i) => i !== it) : null;
+    }
+    if (there && text === it.text && !ed.styled) return null;
+    const c = own(it);
+    if (read) setRuns(c, read.runs); else c.text = text;
+    if (c.kind === 'bubble') c.h = Math.max(c.h, bubbleTextHeight(c));
+    return there ? S.items.map((i) => (i === it ? c : i)) : [...S.items, c];
+  }
+  const t = NOTE && $('#np-text').value;
+  if (!NOTE || !t.trim() || t === (NOTE.it.text || '')) return null;
+  return S.items.map((i) => (i === NOTE.it ? { ...own(i), text: t, modified: new Date().toISOString() } : i));
+}
+function doneTyping() {                          // close the open text box or comment, keeping its words
+  if (S.editor) commitEditor();
+  if (NOTE) closeNote();
+}
 async function idbTx(stores, mode, fn) {
   const db = await idb();
   try {
@@ -6324,7 +6405,7 @@ async function idbTx(stores, mode, fn) {
 }
 function scheduleDraft() {
   clearTimeout(DRAFT.timer);
-  if (S.dirty && S.pdf) DRAFT.timer = setTimeout(writeDraft, 1200);
+  if (S.pdf && (S.dirty || typing())) DRAFT.timer = setTimeout(writeDraft, 1200);
   else if (DRAFT.written || DRAFT.busy) dropDraft();     // saved or thrown away: at once, the window may close next
 }
 // Closing with unsaved changes: Edge asks "Leave site?". Clicking Leave takes a person a moment, while a crash or
@@ -6340,7 +6421,7 @@ window.addEventListener('pagehide', () => {
     try { localStorage.setItem(LEFT_PREFIX + SESSION, '1'); } catch (e) { /* storage full */ }
     dropDraft();
     S.list.forEach((e) => { if (e.stash) dropDraft(draftKey(e)); });
-  } else if (!S.dirty && (DRAFT.written || DRAFT.busy)) dropDraft();
+  } else if (!S.dirty && !typing() && (DRAFT.written || DRAFT.busy)) dropDraft();
 });
 // the undo/redo history kept with a recovery copy: the newest steps, back to the last page change (those hold the
 // whole file, too heavy to keep rewriting), at most 100 steps and about 8 MB
@@ -6358,24 +6439,26 @@ function historyTail(stack) {
 }
 async function writeDraft() {
   if (DRAFT.busy) { DRAFT.again = true; return; }
-  if (!S.dirty || !S.pdf || !S.baseBytes) return;
+  if (!S.pdf || !S.baseBytes || !(S.dirty || typing())) return;
   DRAFT.busy = true;
   try {
     const key = draftKey();
     const disk = S.fileHandle ? await S.disk : null;
+    const lock = await lockKept();
     if (key !== draftKey()) return;
-    let meta = { session: key, win: SESSION, name: S.fileName || 'document.pdf', time: Date.now(), items: JSON.stringify(S.items),
+    const words = typing(), was = words && (NOTE ? NOTE.before : JSON.stringify(S.items));        // (Undo takes the words off again)
+    let meta = { session: key, win: SESSION, name: S.fileName || 'document.pdf', time: Date.now(), items: JSON.stringify(words || S.items),
                  images: { ...S.images }, hf: S.hf ? JSON.stringify(S.hf) : null, wm: S.wm ? JSON.stringify(S.wm) : null, form: { ...S.formVals },
                  handle: S.fileHandle || null, disk, page: currentPage(), pages: S.pages.length, formMode: FORM.on ? { orig: FORM.orig, tabSig: FORM.tabSig } : null,
-                 bm: S.bmTouched ? JSON.stringify(S.bm) : null };
+                 bm: S.bmTouched ? JSON.stringify(S.bm) : null, lock };
     const u = historyTail(S.undo), r = historyTail(S.redo);   // so Undo and Redo carry on after a crash
-    Object.assign(meta, { undo: u.list, redo: r.list, formUndoLen: FORM.on ? Math.max(0, FORM.undoLen - u.dropped) : null });
+    Object.assign(meta, { undo: words ? [...u.list, was] : u.list, redo: words ? [] : r.list, formUndoLen: FORM.on ? Math.max(0, FORM.undoLen - u.dropped) : null });
     const plain = S.baseBytes;
     let bytes = DRAFT.bytes !== plain ? plain : null;
     if (S.lock?.user) {                         // password-protected: the file and the changes are kept encrypted
       const { session, win, name, time, handle, disk, page, pages, ...rest } = meta;
-      meta = { session, win, name, time, handle, disk, page, pages, sealed: await seal(rest, S.lock.user) };
-      if (bytes) bytes = await protect(bytes, { ...S.lock, perms: null, owner: null });
+      meta = { session, win, name, time, handle, disk, page, pages, sealed: await seal(rest, lockSecret(S.lock)) };
+      if (bytes) bytes = await protect(bytes, { user: lockSecret(S.lock), perms: null, owner: null });
     }
     const put = (m) => idbTx([DRAFT_STORE, DRAFT_BYTES], 'readwrite', (tx) => {
       tx.objectStore(DRAFT_STORE).put(m, key);
@@ -6384,7 +6467,7 @@ async function writeDraft() {
     try { await put(meta); } catch (e) { if (!meta.handle) throw e; meta.handle = null; await put(meta); }   // a file link that can't be kept
     if (bytes) DRAFT.bytes = plain;
     DRAFT.written = true;
-    if (!S.dirty && key === draftKey()) await dropDraft(key);   // saved while this copy was being written
+    if (!S.dirty && !typing() && key === draftKey()) await dropDraft(key);   // saved while this copy was being written
   } catch (e) {
     console.warn('recovery copy', e);
     if (!DRAFT.warned) { DRAFT.warned = true; status('Could not keep a recovery copy of your changes (browser storage full?). Save often.', 8000); }
@@ -6392,6 +6475,18 @@ async function writeDraft() {
     DRAFT.busy = false;
     if (DRAFT.again) { DRAFT.again = false; scheduleDraft(); }
   }
+}
+// The recovery copy opens with the password that was typed to open the file. The file's own passwords and limits come along in
+// a tiny empty PDF protected the way the file will be: they can be put back from it, and no password is written down
+const lockSecret = (L) => L.typed || L.user;
+async function lockKept() {
+  const L = S.lock;
+  if (!L?.user && !L?.perms) return null;
+  if (!L.kept) {
+    const d = await PDFLib.PDFDocument.create(); d.addPage([72, 72]);
+    L.kept = bytesToBase64(await protect(await d.save({ useObjectStreams: false }), L));
+  }
+  return { kept: L.kept, user: L.user, perms: L.perms, blind: !!L.blind, owned: !!L.owner && L.owner === L.typed, plain: S.baseBytes === L.plain };
 }
 async function dropDraft(session = draftKey()) {
   try {
@@ -6446,14 +6541,19 @@ async function recoverDraft(session) {
   } catch (e) { alert('Could not read the recovered work:\n' + e.message); return; }
   if (!meta || !bytes) { alert('That recovered work is no longer there.'); await dropDraft(session); offerRecovery(); return; }
   $('#dlg-recover').close();
-  const tok = S.docToken;                         // (unsaved work in the open file stays in its tab)
+  const was = S.pdf;                              // (unsaved work in the open file stays in its tab)
   await openFiles([{ file: new File([bytes], meta.name, { type: 'application/pdf' }), name: meta.name }]);
-  if (!S.pdf || S.docToken === tok || S.fileName !== meta.name) return;
+  if (!S.pdf || S.pdf === was || S.fileName !== meta.name) return;
   if (meta.sealed) {                              // a protected PDF: its changes open with the same password
     let rest = null;
     for (const pw of [S.lock?.user, S.lock?.owner].filter(Boolean)) { try { rest = await unseal(meta.sealed, pw); break; } catch (e) { /* next */ } }
     if (!rest) { alert('The file opened, but its unsaved changes are locked with the password to open it. Open it with that password (not the permissions password) to get them back.'); return; }
     Object.assign(meta, rest);
+  }
+  if (meta.lock) {                                // its own passwords and limits, not the recovery copy's
+    const L = meta.lock, typed = S.lock?.user || '';
+    S.lock = { user: L.user, typed, perms: L.perms, blind: L.blind, owner: L.owned ? typed : null, orig: dataUrlBytes(',' + L.kept), kept: L.kept, plain: L.plain ? S.baseBytes : null };
+    showLock();
   }
   Object.assign(S.images, meta.images || {});
   S.items = JSON.parse(meta.items || '[]');
@@ -6722,7 +6822,7 @@ async function saveAs(redacted = false) {
     if (r.checked2 != null) { editable = r.checked2; localStorage.setItem(REDACT_KEEP_KEY, JSON.stringify(editable)); }
   }
   if (!(await lockAllows('save'))) return;
-  let handle = null;
+  let handle = null, sent = null;
   if (window.showSaveFilePicker) {
     try {
       handle = await window.showSaveFilePicker({ suggestedName: suggested, types: [{ description: 'PDF', accept: { 'application/pdf': ['.pdf'] } }] });
@@ -6739,9 +6839,11 @@ async function saveAs(redacted = false) {
     }
     bytes = await protect(bytes);
     if (handle) { await writeFile(handle, bytes); if (!redacted) disk = await diskMark(handle, bytes); return handle.name; }
-    download(bytes, suggested);
+    download(bytes, suggested); sent = bytes;
     return suggested + ' (to your Downloads folder)';
   }, !redacted);
+  // a download can't be read back: the tab keeps what was saved, so coming back to it doesn't show the file from before
+  if (ok && sent && !redacted && S.list[S.listIdx]) S.list[S.listIdx].kept = { file: new File([sent], S.fileName || suggested, { type: 'application/pdf' }), disk: await S.disk };
   if (ok && handle) rememberRecent(handle);
   if (ok && handle && !redacted) { S.disk = disk; S.fileHandle = handle; S.fileName = handle.name; S.signedOk = true; updateTitle(); markListSaved(); }   // the copy's signature is already broken: don't ask again
   if (ok && redacted) {
@@ -12670,7 +12772,7 @@ function closeNote(discard = false) {
   if (isNew && !t.trim()) {                        // a new note left empty: it goes
     NOTE = null;
     S.items = S.items.filter((i) => i !== it); S.selected.delete(it.id);
-    renderAllAnnots(); return;
+    renderAllAnnots(); scheduleDraft(); return;
   }
   commitNoteText();
   NOTE = null;
@@ -12683,8 +12785,9 @@ function deleteNote() {
   $('#note-pop').classList.remove('open');
   if (!isNew) pushBefore(before);
   S.items = S.items.filter((i) => i !== it); S.selected.delete(it.id);
-  if (isNew) renderAllAnnots(); else { changed(); status('Comment deleted. Ctrl+Z brings it back.', 4000); }
+  if (isNew) { renderAllAnnots(); scheduleDraft(); } else { changed(); status('Comment deleted. Ctrl+Z brings it back.', 4000); }
 }
+$('#np-text').addEventListener('input', () => scheduleDraft());
 $('#np-text').addEventListener('keydown', (e) => {
   if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); e.stopPropagation(); closeNote(); viewer.focus({ preventScroll: true }); }
 });
@@ -13589,7 +13692,7 @@ if (SHELL) {
   SHELL.on('closing', async () => {
     SHELL.call('closing');                       // it was heard: no "isn't answering"
     if (asking) return;
-    if (S.editor) commitEditor();
+    doneTyping();
     if (anyUnsaved()) {
       asking = true;
       const names = S.list.filter((e, i) => (i === S.listIdx ? S.dirty : e.stash)).map((e) => e.name);
@@ -14027,7 +14130,7 @@ S.list = []; S.listIdx = -1;
 // Each tab keeps its unsaved work: leaving a tab with changes puts its state aside in memory (and its recovery
 // copy stays under the tab's own key); coming back opens the clean PDF again and puts the work back on it.
 async function stashCurrent() {
-  if (S.editor) commitEditor();                  // words still being typed count as changes
+  doneTyping();                                  // words still being typed count as changes
   const e = S.list[S.listIdx];
   if (!e || !S.dirty || !S.pdf) return;
   clearTimeout(DRAFT.timer);
@@ -14046,16 +14149,27 @@ async function openEntryAt(i) {
   const e = S.list[i];
   if (!e) return false;
   if (FORM.on) { toast('Finish the form first', 'Done or Cancel at the top right', 4000); return false; }
+  const here = S.list[S.listIdx], pdf = S.pdf;
   if (i !== S.listIdx) await stashCurrent();
+  // It didn't open (no password, damaged, gone): the tab you were on carries on as it was, unsaved work and all
+  const back = async () => {
+    S.listIdx = S.list.indexOf(here);
+    if (here && here !== e) {
+      if (S.pdf !== pdf) { const at = S.listIdx; S.listIdx = -1; await openEntryAt(at); }       // it got as far as closing yours: open that again
+      else if (here.stash) { S.dirty = true; DRAFT.written = here.stash.drafted; here.stash = null; updateTitle(); }
+    }
+    updateFileSwitcher();
+    return false;
+  };
   const st = e.stash;
   let file;
-  try { file = st ? new File([st.bytes], st.name || e.name, { type: 'application/pdf' }) : e.handle ? await e.handle.getFile() : e.file; }
-  catch (err) { alert(`Could not open ${e.name}:\n${err.message}`); return false; }
+  try { file = st ? new File([st.bytes], st.name || e.name, { type: 'application/pdf' }) : e.kept ? e.kept.file : e.handle ? await e.handle.getFile() : e.file; }
+  catch (err) { alert(`Could not open ${e.name}:\n${err.message}`); return back(); }
   S.fromPictures = st ? 0 : e.pictures || 0;
-  const prev = S.listIdx;
   S.listIdx = i;                                   // (the recovery copy is written under this tab's key from now on)
   const ok = await openFile(file, st ? st.handle : e.handle || null);
-  if (!ok) { S.listIdx = prev; updateFileSwitcher(); return false; }
+  if (!ok) return back();
+  if (!st && e.kept) S.disk = e.kept.disk;
   if (st) {
     e.stash = null;
     Object.assign(S, { fileName: st.name, fileHandle: st.handle, lock: st.lock, items: st.items, hf: st.hf, wm: st.wm, undo: st.undo, redo: st.redo, disk: st.disk,
@@ -14074,7 +14188,7 @@ async function openEntryAt(i) {
   return ok;
 }
 async function openFiles(entries, made = false) {          // a new list replaces the old one
-  if (S.editor) commitEditor();                  // a text box still being typed in is unsaved work too
+  doneTyping();                                  // a text box or comment still being typed in is unsaved work too
   if (!made) entries = await picturesToPdfs(entries);
   if (!entries.length) return;
   if (anyUnsaved()) return addEntries(entries, true);   // unsaved work stays: the files open as more tabs
@@ -14160,7 +14274,7 @@ const unsavedTabs = () => S.list.map((e, i) => i).filter((i) => (i === S.listIdx
 // asks where (Save as); stops if one isn't saved (cancelled or not allowed)
 const saveAll = () => whileBusy(saveAllTabs);
 async function saveAllTabs() {
-  if (S.editor) commitEditor();
+  doneTyping();
   const todo = unsavedTabs();
   if (!todo.length) { status('Nothing to save: every file is saved.', 4000); return; }
   const back = S.listIdx;
@@ -14181,6 +14295,7 @@ async function closeTabAt(i) {
   const e = S.list[i];
   if (!e) return;
   if (i === S.listIdx) {
+    doneTyping();
     if (S.dirty) {
       const go = await askUnsaved([e.name]);
       if (go === 'save') await save();
@@ -14191,7 +14306,9 @@ async function closeTabAt(i) {
     S.list.splice(i, 1);
     if (!S.list.length) { closeDocument(); return; }
     S.listIdx = -1;
-    await openEntry(Math.min(i, S.list.length - 1));
+    const next = S.list[Math.min(i, S.list.length - 1)];      // if that one doesn't open, another; if none does, the start screen
+    for (const t of [next, ...S.list.filter((x) => x !== next)]) if (await openEntry(S.list.indexOf(t))) return;
+    if (!S.list.some((t) => t.stash)) closeDocument();
   } else {
     if (e.stash) {
       const go = await askUnsaved([e.name]), here = S.list[S.listIdx];
@@ -14309,7 +14426,7 @@ $('#tabs').addEventListener('mousedown', (e) => { if (e.button === 1) e.preventD
 function markListSaved() {                  // called after a save: tick it off, follow a Save as
   const e = S.list[S.listIdx];
   if (!e) return;
-  e.saved = true;
+  e.saved = true; e.kept = null;
   if (S.fileHandle && e.handle !== S.fileHandle) { e.handle = S.fileHandle; e.file = null; }
   e.name = S.fileName || e.name;
   updateFileSwitcher();
