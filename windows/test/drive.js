@@ -29,6 +29,7 @@ const sl = (t) => new Promise((r) => setTimeout(r, t));
     const m = await p.evaluate(async () => { const h = (await pdfuShell.call('mailfile', { name: 'PO: 1?.pdf' })).handles[0]; const w = await h.createWritable(); await w.write('%PDF test'); await w.close(); return h.name; });
     const mails = path.join(process.env.PDFU_TEST_DATA, 'Mail'), at = path.join(mails, fs.readdirSync(mails)[0], m);
     check(m === 'PO_ 1_.pdf' && fs.readFileSync(at, 'utf8') === '%PDF test', 'the copy for an email can be written', m);
+    const left = await p.evaluate(async () => (await pdfuShell.call('forget')).left); check(left === 0 && !fs.readdirSync(mails).length, 'and Clear in Settings deletes it', String(left));
     // the window buttons, pressed as a person does (run.ps1 looks at the window)
     const g = await p.evaluate(() => { const r = document.querySelector('.w-max').getBoundingClientRect(); return { x: screenX + (outerWidth - innerWidth) / 2 + r.x + 23, y: screenY + r.y + 15, dpr: devicePixelRatio }; }); console.log('max button', JSON.stringify(g));
   } else if (step === 'open') {
@@ -70,6 +71,8 @@ const sl = (t) => new Promise((r) => setTimeout(r, t));
     await p.waitForFunction(() => /In Documents/.test(QuickPDF.S.fileName), null, { timeout: 8000 }).catch(() => {});
     await saves(other, 'and saves in Documents with nothing asked');
     await draw();                                       // unsaved, for the X
+  } else if (step === 'online') {
+    check(await p.evaluate(() => !!window.QuickPDF && !!window.pdfuShell), 'back online: Try again opens pdFU');
   } else if (step === 'unsaved') {
     const q = await p.evaluate(() => (document.querySelector('#dlg-msg[open]')?.innerText || '').replace(/\s+/g, ' '));
     check(/not saved/.test(q), 'the X with unsaved work: it asks', q);

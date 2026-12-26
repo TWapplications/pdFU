@@ -11,7 +11,9 @@ $folder = Join-Path $desk 'pdfu test'; New-Item -ItemType Directory -Force $fold
 Copy-Item "$root\tests\workflows\fixtures\five.pdf" (Join-Path $desk 'On the Desktop.pdf')
 $env:PDFU_TEST_PAGE = 'http://127.0.0.1:8125/'
 $env:PDFU_TEST_DATA = Join-Path $env:TEMP 'pdfu-data'
-$site = Start-Process python -ArgumentList '-m http.server 8125 --bind 127.0.0.1 --directory site' -WorkingDirectory $root -PassThru -WindowStyle Hidden
+$bad = 0
+function Site { Start-Process python -ArgumentList '-m http.server 8125 --bind 127.0.0.1 --directory site' -WorkingDirectory $root -PassThru -WindowStyle Hidden }
+$site = Site
 Start-Sleep 2
 # as in a downloaded zip: marked by Windows as coming from the internet
 Get-ChildItem (Split-Path $Exe) -Recurse -Filter *.dll | ForEach-Object { Set-Content -Path $_.FullName -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=3" }
@@ -35,6 +37,20 @@ function Shot($name) {
   [Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size); $bmp.Save("$Out\$name.png")
   Picture $name $bmp
 }
+# the very first start, with no connection: pdFU says so, and Try again works once there is one
+Stop-Process $site -Force; Start-Sleep 1
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$data = $env:PDFU_TEST_DATA; $env:PDFU_TEST_DATA = Join-Path $env:TEMP 'pdfu-offline'
+$app = Start-Process $Exe -PassThru; $again = $null
+for ($t = 0; $t -lt 40 -and -not $again; $t++) {
+  Start-Sleep 1; $app.Refresh(); if ($app.MainWindowHandle -eq 0) { continue }
+  $again = [Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle).FindFirst('Descendants', (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty), 'Try again'))
+}
+Start-Sleep 1; Shot 'offline'
+if ($again) { 'ok   first start without a connection: it says so' } else { 'FAIL first start without a connection: it says so'; $bad++ }
+$site = Site; Start-Sleep 2
+if ($again) { $again.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep 5; $env:PDFU_OUT = $Out; node "$PSScriptRoot\drive.js" online; $bad += $LASTEXITCODE; Shot 'online' }
+Stop-Process $app -Force; Start-Sleep 2; $env:PDFU_TEST_DATA = $data
 $shell = New-Object -ComObject Shell.Application
 function Enter-Files($names) {                      # what Explorer does for Enter on a selection
   $f = $shell.NameSpace($folder); $items = $f.Items(); $items.Filter(0x40, ($names -join ';')); "selected: $($items.Count)"
@@ -67,7 +83,7 @@ Enter-Files @('PO 1.pdf', 'PO 2.pdf', 'PO 3.pdf')      # pdFU closed
 $env:PDFU_FOLDER = $folder; $env:PDFU_DESK = $desk; $env:PDFU_DOCS = $docs; $env:PDFU_OUT = $Out
 Start-Sleep 3; "inside: $((Get-CimInstance Win32_Process -Filter "name='msedgewebview2.exe'" | Where-Object CommandLine -notmatch '--type=').CommandLine)"
 "port: $((Get-NetTCPConnection -LocalPort 9333 -ErrorAction SilentlyContinue | Select-Object -First 1).State)"
-node "$PSScriptRoot\drive.js" closed; $bad = $LASTEXITCODE
+node "$PSScriptRoot\drive.js" closed; $bad += $LASTEXITCODE
 Shot 'window'
 Add-Type @'
 using System; using System.Runtime.InteropServices;

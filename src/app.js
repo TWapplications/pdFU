@@ -5302,7 +5302,7 @@ const APP = S;
 // Making it can take a while: it is made from a copy of the work as it is now, whatever happens to it meanwhile
 async function buildPdf({ redacted = false, editable = false, notes = true, of: S = APP, tell = {} } = {}) {
   const P = PDFLib;
-  if (S === APP && scriptsBusy()) await scriptsIdle();
+  if (S === APP) await scriptsIdle();
   commitNoteText();
   const src = S === APP ? currentBytes() : S.baseBytes, own = (v) => (v ? JSON.parse(JSON.stringify(v)) : v);
   S = { ...S, items: own(S.items), hf: own(S.hf), wm: own(S.wm), bm: own(S.bm), images: { ...S.images }, pages: [...S.pages] };
@@ -10771,7 +10771,7 @@ async function newSandbox(data) {              // → { dispatchEvent, nukeSandb
   const wasm = await resource('quickjs.wasm');
   const w = new Worker(url, { type: 'module', name: 'form scripts' });
   const sb = {
-    n: 0, soon: 0, pending: new Map(), then: new Map(), updates: [], dead: false, ready: false, timer: 0,
+    n: 0, soon: 0, last: 0, pending: new Map(), then: new Map(), updates: [], dead: false, ready: false, timer: 0,
     dispatchEvent(ev, then) {
       if (sb.dead) return;
       const n = ++sb.n;
@@ -10782,10 +10782,10 @@ async function newSandbox(data) {              // → { dispatchEvent, nukeSandb
     },
     nukeSandbox() { if (sb.dead) return; sb.dead = true; clearInterval(sb.timer); w.terminate(); },
   };
-  const done = (n) => { sb.pending.delete(n); const f = sb.then.get(n); sb.then.delete(n); f?.(); };
+  const done = (n) => { sb.pending.delete(n); sb.last = performance.now(); const f = sb.then.get(n); sb.then.delete(n); f?.(); };
   const watch = () => {
     const now = performance.now();
-    for (const t of sb.pending.values()) if (now - t > SB_LIMIT) { scriptsStuck(sb, 'stopped responding'); return; }
+    for (const t of sb.pending.values()) if (now - Math.max(t, sb.last) > SB_LIMIT) { scriptsStuck(sb, 'stopped responding'); return; }
     if (!sb.pending.size) { clearInterval(sb.timer); sb.timer = 0; }
   };
   return new Promise((ok, fail) => {
@@ -10811,8 +10811,17 @@ async function newSandbox(data) {              // → { dispatchEvent, nukeSandb
 }
 function scriptsStuck(sb, why) {               // end a runaway sandbox; pdFU does the plain totals from here on
   if (SCRIPT.sb !== sb) { sb.nukeSandbox(); return; }
-  const pdf = SCRIPT.pdf;
+  const pdf = SCRIPT.pdf, left = pdf === S.pdf ? [...SCRIPT.state] : [];
   stopScripts();
+  for (const [id, st] of left) {                // the keys it was still to answer go in as they were typed
+    const w = S.fieldById.get(id);
+    if (!w || !st.el || !(st.waiting || st.queue.length)) continue;
+    for (const key of [...(st.sent ? [st.sent] : []), ...st.queue]) {
+      if (key.nav) { moveCaret(st.el, key); continue; }
+      const [a, b] = keyRange(st.el, key); st.el.setRangeText(key.data || '', a, b, 'end');
+    }
+    setField(w, st.el.value, st.el);
+  }
   SCRIPT.off = pdf;                            // not again for this file
   if (pdf !== S.pdf) return;
   const pages = runCalcs();
@@ -10852,7 +10861,17 @@ function toSandbox(ev, user = true, then = null) {        // then: once the scri
 }
 // still something on its way to or from the form's scripts (keys typed, totals)?
 const scriptsBusy = () => !!SCRIPT.sb && !SCRIPT.sb.dead && (SCRIPT.sb.soon > 0 || SCRIPT.sb.pending.size > 0 || [...SCRIPT.state.values()].some((st) => st.waiting || st.queue.length));
-async function scriptsIdle() { for (const t = performance.now(); scriptsBusy() && performance.now() - t < SB_LIMIT + 2000;) await sleep(15); }     // (a script that hangs is stopped by then)
+async function scriptsIdle() { while (scriptsBusy()) await sleep(15); }      // (however long that takes; a script that hangs is stopped, and then nothing is)
+// Everything typed counts, totals included, before the file is saved, printed or left. Slow scripts: the page waits, so nothing changes meanwhile
+async function settleFields() {
+  let shown = false;
+  const wait = async () => { for (const t = performance.now(); scriptsBusy(); await sleep(15)) if (!shown && !isBusy() && performance.now() - t > 400) { shown = true; busy(true, "Waiting for the form's scripts…"); } };
+  try {
+    await wait();
+    const [w, el] = fieldInUse();
+    if (scriptsOn() && w?.type === 'text' && !(w.dateFmt && !dateOk(w.dateFmt, el.value))) { commitText(w, el, 1); await wait(); }
+  } finally { if (shown) busy(false); }
+}
 async function startScripts(pdf, objs, restored) {
   stopScripts();
   if (!scriptsWanted() || !objs || SCRIPT.off === pdf) return false;
@@ -10927,6 +10946,7 @@ function scriptUpdate(w, d) {                   // → true when the page needs 
     if (el && el !== document.activeElement && d.formattedValue != null) el.value = d.formattedValue;
     redraw = true;
   }
+  if (d.selRange) st.sent = null;                // (this key is in)
   if (d.selRange && el?.setSelectionRange && (st.waiting || el === document.activeElement)) try { el.setSelectionRange(...d.selRange); } catch (e) { /* not a text box */ }
   const hide = 'hidden' in d ? !!d.hidden : 'display' in d ? d.display % 2 === 1 : null;
   if (hide !== null) { if (el) el.style.visibility = hide ? 'hidden' : ''; store.setValue(w.id, { noView: hide, noPrint: hide }); redraw = true; }
@@ -10982,6 +11002,7 @@ function dateText(fmt, ms) {                     // milliseconds → the date wr
 const msDate = (w, v) => !!w.dateFmt && /^-?\d{10,14}$/.test(v) && !(w.dateFmt.match(/^(yyyy|yy|mm|dd|HH|MM|ss)+$/) && w.dateFmt.length === String(v).length);
 function badDate(w, el) {                         // → true when the date was refused: the box keeps the typing to fix
   const st = fieldState(w.id);
+  if (st.waiting || st.queue.length) return false;       // not all of it is in yet: looked at after the last key
   if (!w.dateFmt || el.value === st.good || dateOk(w.dateFmt, el.value)) return false;       // (what the box already held stays, whatever it is)
   const good = st.good ?? '';
   storeField(w, good);                           // what gets saved stays the last real date (or empty)
@@ -10994,11 +11015,9 @@ const fieldInUse = () => { const el = document.activeElement?.closest?.('.qp-fie
 // Before saving, printing or sharing with a field still in use: → false when a date in it isn't one (the box says so);
 // otherwise what was typed counts, and the totals that use it are worked out first
 async function fieldsReady() {
+  await settleFields();
   for (const w of S.fieldById.values()) if (w.dateFmt && w.el?.isConnected && (w.el === document.activeElement || fieldState(w.id).fixing) && badDate(w, w.el)) return false;
-  const [w, el] = fieldInUse();
-  if (!scriptsOn()) { if (S.calcOrder?.length) refreshFieldPages(runCalcs()); return true; }
-  if (w?.type === 'text') commitText(w, el, 1);
-  await scriptsIdle();
+  if (!scriptsOn() && S.calcOrder?.length) refreshFieldPages(runCalcs());
   return true;
 }
 // what someone does in a field, told to the scripts the way Adobe and Firefox tell them
@@ -11054,17 +11073,24 @@ pagesEl.addEventListener('beforeinput', (e) => {
   const key = { type: e.inputType, data: e.data ?? (e.inputType === 'insertFromPaste' || e.inputType === 'insertFromDrop' ? e.dataTransfer?.getData('text/plain') || '' : '') };
   e.preventDefault();
   keepAnswer(w);
+  if (!S.dirty) { S.dirty = true; updateTitle(); }      // unsaved from the first key, before the script has answered
   const st = fieldState(w.id);
   if (st.waiting) st.queue.push(key);            // typing faster than the script answers: each key waits its turn
   else sendKey(w, el, key);
 });
-function sendKey(w, el, key) {
-  const st = fieldState(w.id), { value, selectionStart: a, selectionEnd: b } = el;
+function keyRange(el, key) {                     // the characters a key replaces
+  const { value, selectionStart: a, selectionEnd: b } = el;
   let s0 = a, s1 = b;
-  if (key.type === 'deleteContentBackward' && a === b) s0 = Math.max(0, a - 1);
-  else if (key.type === 'deleteContentForward' && a === b) s1 = b + 1;
+  if (a !== b) return [a, b];
+  if (key.type === 'deleteContentBackward') s0 = Math.max(0, a - 1);
+  else if (key.type === 'deleteContentForward') s1 = Math.min(value.length, b + 1);
   else if (key.type === 'deleteWordBackward') { while (s0 > 0 && !/\w/.test(value[s0 - 1])) s0--; while (s0 > 0 && /\w/.test(value[s0 - 1])) s0--; }
   else if (key.type === 'deleteWordForward') { const m = value.substring(a).match(/^\W*\w*/); if (m) s1 += m[0].length; }
+  return [s0, s1];
+}
+function sendKey(w, el, key) {
+  const st = fieldState(w.id), { value } = el, [s0, s1] = keyRange(el, key);
+  st.el = el; st.sent = key;
   st.committed = null; st.waiting = true;
   toSandbox({ id: w.id, name: 'Keystroke', value, change: key.data || '', willCommit: false, selStart: s0, selEnd: s1 }, true, () => keyDone(w, el));
 }
@@ -11082,7 +11108,11 @@ function keyDone(w, el) {
   st.waiting = false;
   while (st.queue.length && st.queue[0].nav) moveCaret(el, st.queue.shift());
   if (st.queue.length) sendKey(w, el, st.queue.shift());
-  else if (st.commitLater != null) { const k = st.commitLater; st.commitLater = null; commitText(w, el, k); }
+  else if (st.commitLater != null) { const k = st.commitLater; st.commitLater = null;
+    if (k === 0 && w.dateFmt && !dateOk(w.dateFmt, el.value)) { el.value = st.good ?? ''; storeField(w, el.value); }
+    if (w.dateFmt && badDate(w, el)) { st.fixing = el !== document.activeElement; return; }     // (left before all of it was in: judged now)
+    commitText(w, el, k);
+  }
 }
 function scriptChoice(w, el) {                   // a tick box, radio button or list changed
   if (!scriptsOn()) return;
@@ -11302,6 +11332,7 @@ pagesEl.addEventListener('mousedown', (e) => {
 }, true);
 // the file with the answers written in (the clean copy itself when nothing was typed)
 async function currentBytes() {
+  await scriptsIdle();
   if (!S.pdf || !Object.keys(S.formVals).length) return S.baseBytes;
   return new Uint8Array(await S.pdf.saveDocument());
 }
@@ -14334,6 +14365,10 @@ $('#clr-go').onclick = async () => {
     if (wipe.length) await idbTx(wipe, 'readwrite', (tx) => wipe.forEach((n) => tx.objectStore(n).clear()));
     for (const k of own) await dropDraft(k);
     if (what.includes('sigs')) await lastSigDb('readwrite', (st) => st.clear());
+    if (what.includes('drafts') && SHELL?.version >= 3) {                        // the copies the Windows app made for email
+      const { left } = await SHELL.call('forget');
+      if (left) alert(`Your email program is still using ${left === 1 ? 'a copy' : left + ' copies'} of a PDF\n\nClose the email, then clear unsaved work again. Otherwise it is deleted after a day.`);
+    }
     clearKeys(what); sessionStorage.setItem('quickpdf.cleared', JSON.stringify(what));
   } catch (e) { console.error(e); alert('Could not clear everything\n\n' + (e.message || e)); return; }
   S.restarting = true; location.reload();
@@ -14617,6 +14652,7 @@ S.list = []; S.listIdx = -1;
 // Each tab keeps its unsaved work: leaving a tab with changes puts its state aside in memory (and its recovery
 // copy stays under the tab's own key); coming back opens the clean PDF again and puts the work back on it.
 async function stashCurrent() {
+  await settleFields();
   doneTyping();                                  // words still being typed count as changes
   const e = S.list[S.listIdx];
   if (!e || !S.dirty || !S.pdf) return;
@@ -14784,6 +14820,7 @@ async function closeTabAt(i) {
   const e = S.list[i];
   if (!e) return;
   if (i === S.listIdx) {
+    await settleFields();
     doneTyping();
     if (S.dirty) {
       const go = await askUnsaved([e.name]);

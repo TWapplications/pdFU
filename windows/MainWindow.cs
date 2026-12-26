@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Net.NetworkInformation;
 using System.Reflection;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
@@ -21,6 +22,7 @@ namespace PdFU {
         readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
         readonly List<string> waiting = new List<string>();   // files for pdFU, until it is ready for them
         readonly Timer together = new Timer { Interval = 200 };
+        readonly Timer hourly = new Timer { Interval = 3600 * 1000 };        // copies for email go after a day, also when pdFU stays open
         readonly Timer noAnswer = new Timer { Interval = 4000 };
         bool ready, mayClose, asked;
 
@@ -33,6 +35,7 @@ namespace PdFU {
             Recall();
             Controls.Add(web);
             together.Tick += (s, e) => { together.Stop(); Hand(); };
+            hourly.Tick += (s, e) => Mail.CleanUp(); hourly.Start();
             noAnswer.Tick += (s, e) => { noAnswer.Stop(); if (asked) Unanswered(); };
             Shown += async (s, e) => { try { await Begin(); } catch (Exception x) { Trouble(x); } };
         }
@@ -54,6 +57,11 @@ namespace PdFU {
             };
             w.NewWindowRequested += (x, e) => { e.Handled = true; Outside(e.Uri); };
             w.NavigationStarting += (x, e) => { if (!Ours(e.Uri)) { e.Cancel = true; Outside(e.Uri); } else ready = false; };
+            w.NavigationCompleted += (x, e) => {
+                if (e.IsSuccess && e.HttpStatusCode < 400) Offline(false);
+                else if (!ready && e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled) Offline(true);
+            };
+            NetworkChange.NetworkAvailabilityChanged += (x, e) => { if (e.IsAvailable) try { BeginInvoke((Action)(() => { if (offline != null) Again(); })); } catch (InvalidOperationException) { /* closing */ } };
             w.WindowCloseRequested += (x, e) => { mayClose = true; Close(); };
             w.ProcessFailed += (x, e) => { if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited) w.Reload(); };   // pdFU then offers the unsaved work back
             w.DocumentTitleChanged += (x, e) => Text = string.IsNullOrEmpty(w.DocumentTitle) ? "pdFU" : w.DocumentTitle;
@@ -68,6 +76,26 @@ namespace PdFU {
         static void Outside(string uri) {                      // a link in a document: in the person's own browser
             if (Uri.TryCreate(uri, UriKind.Absolute, out Uri u) && (u.Scheme == "https" || u.Scheme == "http" || u.Scheme == "mailto"))
                 try { Process.Start(new ProcessStartInfo(u.AbsoluteUri) { UseShellExecute = true }); } catch (Exception) { }
+        }
+
+        // pdFU is downloaded the first time it opens and kept on the computer after that. No connection that first time: say so
+        TableLayoutPanel offline;
+        void Again() { web.CoreWebView2.Navigate(page); }
+        void Offline(bool on) {
+            if (!on) { if (offline != null) { Controls.Remove(offline); offline.Dispose(); offline = null; web.Visible = true; web.Focus(); } return; }
+            if (offline != null) return;
+            var ink = BackColor.GetBrightness() < 0.5 ? Color.White : Color.FromArgb(42, 49, 64);
+            Label Words(string t, float size, FontStyle style) => new Label { Text = t, AutoSize = true, Anchor = AnchorStyles.None, TextAlign = ContentAlignment.MiddleCenter, ForeColor = ink, Font = new Font("Segoe UI", size, style), Margin = new Padding(12, 0, 12, 12) };
+            Button Press(string t, Action f) { var b = new Button { Text = t, AutoSize = true, Padding = new Padding(14, 4, 14, 4), Margin = new Padding(6), FlatStyle = FlatStyle.System, Font = new Font("Segoe UI", 10) }; b.Click += (s, e) => f(); return b; }
+            var row = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Anchor = AnchorStyles.None, WrapContents = false };
+            var again = Press("Try again", Again); row.Controls.Add(again); row.Controls.Add(Press("Close", () => { mayClose = true; Close(); }));
+            offline = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, BackColor = BackColor, Name = "offline" };
+            offline.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            offline.RowStyles.Add(new RowStyle(SizeType.Percent, 45)); for (int i = 0; i < 3; i++) offline.RowStyles.Add(new RowStyle(SizeType.AutoSize)); offline.RowStyles.Add(new RowStyle(SizeType.Percent, 55));
+            offline.Controls.Add(Words("pdFU needs the internet this once", 17, FontStyle.Bold), 0, 1);
+            offline.Controls.Add(Words("The first time it opens, pdFU downloads itself. After that it also works offline.\nCheck your connection, then try again.", 11, FontStyle.Regular), 0, 2);
+            offline.Controls.Add(row, 0, 3);
+            web.Visible = false; Controls.Add(offline); offline.BringToFront(); ActiveControl = again; again.Focus();
         }
 
         void Trouble(Exception x) {
@@ -142,6 +170,7 @@ namespace PdFU {
                         if (at == null || !Mail.Ours(at)) throw new InvalidOperationException("no file");
                         int r = await Mail.Send(Handle, at, S("subject") ?? ""); Tell(new { id, result = r }); break;
                     }
+                    case "forget": Tell(new { id, left = Mail.Forget() }); break;
                     case "printers": Tell(new { id, usual = Paper.Usual(), names = Paper.Names() }); break;
                     case "printpage": Answer(id, new List<string> { Paper.NewFile() }); break;
                     case "print": {

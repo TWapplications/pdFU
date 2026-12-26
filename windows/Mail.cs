@@ -19,6 +19,12 @@ namespace PdFU {
         public static void CleanUp() {
             try { foreach (var d in new DirectoryInfo(Temp).GetDirectories()) if (d.CreationTimeUtc < DateTime.UtcNow.AddDays(-1)) d.Delete(true); } catch (Exception) { /* in use, or none */ }
         }
+        // Settings, Privacy, Clear: all of them now → how many are still in use by the email program
+        public static int Forget() {
+            int left = 0;
+            try { foreach (var d in new DirectoryInfo(Temp).GetDirectories()) try { d.Delete(true); } catch (Exception) { left++; } } catch (DirectoryNotFoundException) { /* none */ }
+            return left;
+        }
         // 0 = the message was made (or sent), 1 = closed without sending, anything else = no email program could take it
         public static Task<int> Send(IntPtr owner, string file, string subject) {
             var done = new TaskCompletionSource<int>();
