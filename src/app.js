@@ -5678,12 +5678,10 @@ async function layPages(out, docs, list) {
   keepForm(base, out, { from });
   if (here) pruneUnreferenced(out);
 }
-// Pages left out (not in idx) can share their list of pictures with a page that stays: that page keeps only what it uses
+// When pages are left out (not in idx), the ones that stay keep only the pictures they use: a list can also name others
 function trimShared(doc, idx) {
-  const P = PDFLib, N = (n) => P.PDFName.of(n), pages = doc.getPages(), stay = new Set(idx), lists = new Set();
-  const of = (p) => { const r = p.node.Resources(); return r ? [r, ...['XObject', 'Pattern', 'Properties'].map((k) => doc.context.lookup(r.get(N(k))))].filter((d) => d instanceof P.PDFDict) : []; };
-  pages.forEach((p, i) => { if (!stay.has(i)) for (const d of of(p)) lists.add(d); });
-  if (lists.size) for (const i of stay) if (of(pages[i]).some((d) => lists.has(d))) try { trimResources(doc, pages[i].node); } catch (e) { console.warn('page ' + (i + 1), e); }
+  const pages = doc.getPages(), stay = new Set(idx);
+  if (stay.size < pages.length) for (const i of stay) try { trimResources(doc, pages[i].node); } catch (e) { console.warn('page ' + (i + 1), e); }
 }
 // Pages often share one list of pictures: a page that is kept must not bring along a picture only a redacted page shows.
 function trimResources(doc, node) {
@@ -5746,7 +5744,7 @@ function placedOn(doc, node) {
   const nums = (a) => (a = ctx.lookup(a), a instanceof P.PDFArray ? a.asArray().map((v) => ctx.lookup(v)?.asNumber?.() ?? 0) : null);
   const cut = (st, b, exact) => { st.clip = boxAnd(b, st.clip); st.loose ||= !exact; };
   const run = (streams, res, st, depth) => {
-    const xo = res instanceof P.PDFDict ? ctx.lookup(res.get(N('XObject'))) : null, stack = [];
+    const list = (k) => (res instanceof P.PDFDict ? ctx.lookup(res.get(N(k))) : null), xo = list('XObject'), pats = list('Pattern'), stack = [], base = st.m;
     let pts = [], exact = false, clip = false;
     for (const o of streams) {
       const me = { o, m: st.m, clip: st.clip, loose: st.loose, size: null, ink: false }; if (!depth) out.push(me);
@@ -5759,12 +5757,23 @@ function placedOn(doc, node) {
         else if (op === 'm' || op === 'l') { if (op === 'm') exact = !pts.length; add(...a.slice(-2)); }
         else if (op === 'c' || op === 'v' || op === 'y') { exact = false; add(...a); }
         else if (op === 'W' || op === 'W*') clip = true;
+        else if (op === 'scn') st = { ...st, pat: typeof a.at(-1) === 'string' ? a.at(-1) : null };
+        else if (op === 'g' || op === 'rg' || op === 'k' || op === 'cs') st = { ...st, pat: null };
         else if (/^(?:n|[fFSsBb]\*?)$/.test(op)) {
           if (clip && pts.length) {
             const X = pts.map((p) => p[0]), Y = pts.map((p) => p[1]), b = [Math.min(...X), Math.min(...Y), Math.max(...X), Math.max(...Y)], at = (v, p, q) => Math.abs(v - p) < 0.05 || Math.abs(v - q) < 0.05;
             st = { ...st }; cut(st, b, exact && pts.length <= 5 && pts.length > 3 && pts.every((p) => at(p[0], b[0], b[2]) && at(p[1], b[1], b[3])));
           }
           if (op !== 'n') me.ink = true;
+          if (st.pat && pts.length && /^[fFBb]/.test(op)) {     // painted with a pattern: a picture can be put on a page that way too
+            const x = pats instanceof P.PDFDict ? ctx.lookup(pats.get(N(st.pat))) : null;
+            if (x instanceof P.PDFStream && depth < 13) {
+              const X = pts.map((p) => p[0]), Y = pts.map((p) => p[1]), size = nums(x.dict.get(N('BBox'))), inside = { ...st, pat: null, m: mul(nums(x.dict.get(N('Matrix'))) || [1, 0, 0, 1, 0, 0], base) };
+              cut(inside, [Math.min(...X), Math.min(...Y), Math.max(...X), Math.max(...Y)], exact && pts.length <= 5);
+              out.push({ o: x, m: inside.m, clip: inside.clip, loose: inside.loose, size: size && boxAt([1, 0, 0, 1, 0, 0], size), ink: true });
+              run([x], ctx.lookup(x.dict.get(N('Resources'))) || res, inside, depth + 1);
+            }
+          }
           pts = []; clip = exact = false;
         } else if (op === 'Do') {
           const x = xo instanceof P.PDFDict ? ctx.lookup(xo.get(N(a.at(-1)))) : null; if (!(x instanceof P.PDFStream)) return;
@@ -5796,7 +5805,7 @@ async function alsoFlat(doc, S) {
       const o = ctx.lookup(todo.pop()); if (!o || seen.has(o)) continue; seen.add(o);
       if (o instanceof P.PDFStream) got.add(o);
       const d = o instanceof P.PDFStream ? o.dict : o;
-      if (d instanceof P.PDFDict) { for (const [k, v] of d.entries()) if (!/^\/(Parent|Font|OC|StructParents?|P)$/.test(k.toString())) todo.push(v); } else if (d instanceof P.PDFArray) todo.push(...d.asArray());
+      if (d instanceof P.PDFDict) { if (!/^\/(Pages?|Catalog|Annot|Font|OCG|OCMD|StructElem)$/.test(String(d.get(N('Type'))))) for (const [, v] of d.entries()) todo.push(v); } else if (d instanceof P.PDFArray) todo.push(...d.asArray());
     }
     return got;
   };
