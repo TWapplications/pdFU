@@ -460,7 +460,7 @@ function wrapText(text, size, maxW) {
       if (fits(line + word)) { line += word; continue; }
       if (line.trim()) out.push(line.trimEnd());
       line = /^\s+$/.test(word) ? '' : word;
-      while (line && !fits(line)) {                    // a word longer than the bubble: break it
+      while (line.length > 1 && !fits(line)) {         // a word longer than the bubble: break it (one letter always goes)
         let n = line.length - 1;
         while (n > 1 && !fits(line.slice(0, n))) n--;
         out.push(line.slice(0, n)); line = line.slice(n);
@@ -1130,6 +1130,46 @@ async function openFile(file, handle = null) {
   } finally { busy(false); }
 }
 
+// ---- what comes from a file someone else could have changed: a PDF's own list of pdFU's markups, a backup ----
+// Only plain values get through. Words people typed may hold anything (they are escaped where they are shown); any other text
+// (a colour, a font, a kind…) must be free of the signs that could make it part of the app's own page
+const WORDS = new Set(['text', 't', 'main', 'label', 'lines', 'sub', 'arcT', 'arcB', 'author', 'name', 'title', 'p', 'q', 'l', 'n', 'extra', 'css', 'hl', 'hc', 'hr', 'fl', 'fc', 'fr', 'range']);
+const COLOUR = /^(#[0-9a-f]{3,8}|rgba?\([\d., %]{3,40}\)|[a-z]{3,20})$/i, PICTURE = /^data:image\/(png|jpeg|webp|gif);base64,[a-z0-9+/=]*$/i;
+const MARK_NUMS = new Set(['id', 'page', 'x', 'y', 'w', 'h', 'x1', 'y1', 'x2', 'y2', 'width', 'size', 'rot', 'prot', 'ink', 'tex', 'picA', 'logoA', 'opacity', 'ar', 'margin', 'start']);
+const MARK_DOTS = new Set(['points', 'strokes', 'sigStrokes']);         // lists of numbers, however deep
+function cleanData(v, k = '', mark = false, depth = 0) {                 // undefined: left out
+  if (mark && v === null && MARK_NUMS.has(k)) return undefined;
+  if (v === null || typeof v === 'boolean') return v;
+  if (typeof v === 'number') return Number.isFinite(v) && (!mark || Math.abs(v) < 1e5 || k === 'id' || k === 'tex') ? v : undefined;
+  if (depth > 14) return undefined;
+  if (mark && (MARK_NUMS.has(k) || (MARK_DOTS.has(k) && !Array.isArray(v)))) return undefined;
+  if (typeof v === 'string') {
+    if (/colou?r$/i.test(k) || k === 'c') return COLOUR.test(v) ? v : undefined;
+    return k === '' || WORDS.has(k) || PICTURE.test(v) || !/[<>"'&`\u0000-\u001f]/.test(v) ? v : undefined;
+  }
+  if (Array.isArray(v)) { const l = v.map((x) => cleanData(x, k === '' ? 'item' : k, mark && !MARK_NUMS.has(k), depth + 1)); return MARK_DOTS.has(k) && l.includes(undefined) ? undefined : l.filter((x) => x !== undefined); }
+  if (typeof v !== 'object') return undefined;
+  return Object.fromEntries(Object.entries(v).filter(([n]) => !['__proto__', 'constructor', 'prototype'].includes(n)).map(([n, x]) => [n, cleanData(x, n, mark, depth + 1)]).filter(([, x]) => x !== undefined));
+}
+const goodDots = (l) => Array.isArray(l) && l.length > 0 && l.every((s) => Array.isArray(s) && s.length > 0 && s.every((p) => Array.isArray(p) && p.length >= 2 && p.every(Number.isFinite)));      // a drawn signature: lines of points
+const FILE_MARKS = new Set(['highlight', 'whiteout', 'redact', 'cloud', 'rect', 'rrect', 'ellipse', 'line', 'underline', 'strike', 'arrow', 'bubble', 'pen', 'check', 'cross', 'marker', 'stamp', 'signature', 'text']);
+function cleanMarks(list, pages) {                                       // the ones that can be drawn, on a page there is
+  const ids = new Set(); let next = 1;
+  return list.map((o) => {
+    if (!o || typeof o !== 'object' || !FILE_MARKS.has(o.kind)) return null;
+    const it = cleanData(o, 'item', true);
+    if (!Number.isInteger(it.page) || it.page < 0 || it.page >= pages) return null;
+    if ((o.strokes && !goodDots(it.strokes)) || (o.sigStrokes && !goodDots(it.sigStrokes))) return null;
+    it.color ??= '#000000';
+    if (it.cover) { const c = it.cover; if (![c.x, c.y, c.w, c.h].every(Number.isFinite)) return null; c.c ??= '#ffffff'; }
+    if ('width' in o) it.width = it.width === undefined ? 2 : clamp(it.width, 0.1, 200);
+    if ('size' in o) it.size = it.size === undefined ? 12 : clamp(it.size, 1, 2000);
+    if (!Number.isInteger(it.id) || ids.has(it.id)) { while (ids.has(next) || list.some((q) => q?.id === next)) next++; it.id = next; }
+    ids.add(it.id);
+    try { const b = bbox(it); return [b.x, b.y, b.w, b.h].every(Number.isFinite) && typeof itemSvg(it, 1) === 'string' ? it : null; } catch (e) { return null; }
+  }).filter(Boolean);
+}
+
 // What pdFU put on a PDF earlier, and its comments, lifted off the pages so they are editable again
 async function readMarks(pdf, bytes) {
   let items = [], hf = null, wm = null, others = [], custom = null;
@@ -1167,6 +1207,7 @@ async function liftLayer(bytes, meta) {
     const page = pages[+pi];
     if (!page) return null;
     const refs = contentRefs(page.node);
+    if (!Array.isArray(keys)) return null;
     const keep = refs.filter((r) => !keys.includes(refKey(r)));
     if (refs.length - keep.length !== keys.length) return null;      // file was changed elsewhere: leave as is
     plan.push([page, keep, refs.filter((r) => keys.includes(refKey(r))), meta.cut?.[pi]]);
@@ -1199,7 +1240,12 @@ async function liftLayer(bytes, meta) {
   doc.catalog.delete(P.PDFName.of(META_KEY + 'Images'));
   info.delete(P.PDFName.of(META_KEY));
   pruneUnreferenced(doc);
-  return { bytes: await doc.save({ useObjectStreams: false }), items: meta.items, images, hf: meta.hf || null, wm: meta.wm || null };
+  const band = (v, defs) => {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+    const c = cleanData(v, 'item', true), d = defs(); for (const k of Object.keys(d)) if (k in v && !(k in c)) c[k] = d[k];      // a bad setting: the usual one
+    return c;
+  };
+  return { bytes: await doc.save({ useObjectStreams: false }), items: cleanMarks(meta.items, pages.length), images, hf: band(meta.hf, hfDefaults), wm: band(meta.wm, wmDefaults) };
 }
 // Drop every object nothing in the file refers to any more (what we took out on reopening), so saving
 // again and again doesn't make the file grow.
@@ -1767,7 +1813,7 @@ function itemSvg(it, z, inline = false) {
     return `<g stroke-dasharray="${da}" stroke-linecap="round">${itemSvg({ ...it, dash: null }, z, inline)}</g>`;
   }
   const editing = S.editor && S.editor.item && S.editor.item.id === it.id;
-  if (editing && it.cover) return `<rect x="${it.cover.x}" y="${it.cover.y}" width="${it.cover.w}" height="${it.cover.h}" fill="${it.cover.c}"/>`;
+  if (editing && it.cover) return `<rect x="${it.cover.x}" y="${it.cover.y}" width="${it.cover.w}" height="${it.cover.h}" fill="${esc(it.cover.c)}"/>`;
   if (editing && it.kind !== 'bubble') return '';
   const k = it.kind, c = esc(it.color);
   switch (k) {
@@ -1821,13 +1867,13 @@ function itemSvg(it, z, inline = false) {
       let out = (P_.fill ? `<path d="${svgSteps(stampOutline(P_.fill))}" fill="${c}"${it.fill ? '' : ' fill-opacity="0.13" style="mix-blend-mode:multiply"'}/>` : '') + P_.borders.map((r) => stroke(r, c)).join('');
       const base = P_.on ? inked(out) : '';            // filled in: the letters are not part of the see-through ink
       if (P_.on) out = '';
-      out += P_.rings.map((q) => stroke(q, ruleC)).join('') + P_.boxes.map((q) => stroke(q, q.color || c)).join('') + P_.logos.map((q) => `<image href="${inline ? S.images[it.logo] : imgHref(it.logo)}" x="${q.x}" y="${q.y}" width="${q.w}" height="${q.h}" preserveAspectRatio="none"/>`).join('');
+      out += P_.rings.map((q) => stroke(q, ruleC)).join('') + P_.boxes.map((q) => stroke(q, q.color ? esc(q.color) : c)).join('') + P_.logos.map((q) => `<image href="${inline ? S.images[it.logo] : imgHref(it.logo)}" x="${q.x}" y="${q.y}" width="${q.w}" height="${q.h}" preserveAspectRatio="none"/>`).join('');
       for (const t of P_.texts) out += `<text x="${t.x}" y="${t.y}" font-family="${esc(stampFontCss(it))}" font-weight="${t.thin ? 'normal' : 'bold'}" font-size="${t.f}" style="font-kerning:none" ${t.a ? `transform="rotate(${t.a * 180 / Math.PI} ${t.x} ${t.y})" ` : ''}` +
-        `textLength="${t.w}" lengthAdjust="${t.ls ? 'spacing' : 'spacingAndGlyphs'}" ${t.outline ? `fill="none" stroke="${P_.on || c}" stroke-width="${t.f * 0.035}"` : `fill="${t.color || c}"`}>${esc(t.t)}</text>`;
+        `textLength="${t.w}" lengthAdjust="${t.ls ? 'spacing' : 'spacingAndGlyphs'}" ${t.outline ? `fill="none" stroke="${P_.on || c}" stroke-width="${t.f * 0.035}"` : `fill="${t.color ? esc(t.color) : c}"`}>${esc(t.t)}</text>`;
       if (P_.rule) out += `<line x1="${P_.rule.x1}" y1="${P_.rule.y}" x2="${P_.rule.x2}" y2="${P_.rule.y}" stroke="${ruleC}" stroke-width="${P_.rule.sw}"${P_.rule.dash ? ` stroke-dasharray="${P_.rule.dash.join(' ')}"` : ''}/>`;
       const g = P_.sig;
       if (g && it.img) out += `<image class="st-sig" href="${inline ? S.images[it.img] : imgHref(it.img)}" x="${g.x}" y="${g.y}" width="${g.w}" height="${g.h}" preserveAspectRatio="none"/>`;
-      else if (g) out += `<path class="st-sig" d="${sigPath(it.sigStrokes, g.x, g.y, g.w, g.h)}" fill="none" stroke="${P_.on || it.sigColor || '#0d2a8a'}" stroke-width="${Math.max(0.5, g.w / 110)}" stroke-linecap="round" stroke-linejoin="round"/>`;
+      else if (g) out += `<path class="st-sig" d="${sigPath(it.sigStrokes, g.x, g.y, g.w, g.h)}" fill="none" stroke="${P_.on || esc(it.sigColor || '#0d2a8a')}" stroke-width="${Math.max(0.5, g.w / 110)}" stroke-linecap="round" stroke-linejoin="round"/>`;
       return wear(P_.on ? base + out : inked(out));
     }
     case 'signature':
@@ -1835,7 +1881,7 @@ function itemSvg(it, z, inline = false) {
       return `<path d="${sigPath(it.strokes, it.x, it.y, it.w, it.h)}" fill="none" stroke="${c}" stroke-width="${it.width}" stroke-linecap="round" stroke-linejoin="round"/>`;
     case 'text': {
       const f = it.font;
-      const cov = it.cover ? `<rect x="${it.cover.x}" y="${it.cover.y}" width="${it.cover.w}" height="${it.cover.h}" fill="${it.cover.c}"/>` : '';
+      const cov = it.cover ? `<rect x="${it.cover.x}" y="${it.cover.y}" width="${it.cover.w}" height="${it.cover.h}" fill="${esc(it.cover.c)}"/>` : '';
       if (S.editor?.item === it) return cov;               // being edited: the text box shows the words
       const L = textLayout(it, screenWidth(it));
       return cov + textDecoSvg(it, c, L) + `<text font-family="${esc(f ? f.css : FONT_CSS)}" font-size="${it.size}" fill="${c}" xml:space="preserve">` +
@@ -2530,7 +2576,7 @@ $('#ctx-menu').onclick = (e) => {
   if (!a || !it) return;
   closeCtx();
   if (it === 'selection') {
-    if (a === 'copy') { navigator.clipboard?.writeText(window.getSelection().toString()).catch(() => document.execCommand('copy')); status('Copied.', 2000); }
+    if (a === 'copy') copyWords(window.getSelection().toString());
     else coverSelection(a === 'hl' ? 'highlight' : a === 'hidew' ? 'whiteout' : 'redact');
     return;
   }
@@ -6156,6 +6202,18 @@ async function lockAllows(what) {               // 'save' or 'print'
   if (p.all || k === 'none' || (k === 'annotate' && p.annotate) || (k === 'forms' && (p.forms || p.annotate))) return true;
   return askOwner(k === 'forms' ? 'filling in its form' : k === 'annotate' ? 'adding comments' : 'changes to it');
 }
+const mayCopy = async () => !S.lock?.perms || !!S.lock.owner || S.lock.perms.extract || askOwner('copying its text and pictures');
+async function copyWords(t) {                    // the words selected on a page
+  if (!t || !(await mayCopy())) return;
+  try { await navigator.clipboard.writeText(t); status('Copied.', 2000); } catch (e) { status('Could not copy. Try once more.', 4000); }
+}
+document.addEventListener('copy', (e) => {       // Ctrl+C too
+  if (!S.lock?.perms || S.lock.owner || S.lock.perms.extract) return;
+  const at = (n) => (n?.nodeType === 1 ? n : n?.parentElement)?.closest?.('.textLayer'), sel = window.getSelection();
+  if (!at(sel.anchorNode) && !at(sel.focusNode)) return;
+  const t = sel.toString(); e.preventDefault(); copyWords(t);
+}, true);
+const printDpi = (best) => (S.lock?.perms?.print === 'low' && !S.lock.owner ? 150 : best);      // the author allows printing in low quality only
 const randomPassword = () => bytesToBase64(crypto.getRandomValues(new Uint8Array(24)));
 async function protect(bytes, L = S.lock) {      // the saved file, encrypted again as it was (AES-256)
   if (!L || (!L.user && !L.perms)) return bytes;
@@ -6660,8 +6718,9 @@ async function writeDraft() {
   try {
     const key = draftKey();
     const disk = S.fileHandle ? await S.disk : null;
-    const lock = await lockKept();
+    const L = S.lock, lock = await lockKept();
     if (key !== draftKey()) return;
+    if (L !== S.lock) { DRAFT.again = true; return; }          // the password was changed just now: again, all of it the new way
     const words = typing(), was = words && (NOTE ? NOTE.before : JSON.stringify(S.items));        // (Undo takes the words off again)
     let meta = { session: key, win: SESSION, name: S.fileName || 'document.pdf', time: Date.now(), items: JSON.stringify(words || S.items),
                  images: { ...S.images }, hf: S.hf ? JSON.stringify(S.hf) : null, wm: S.wm ? JSON.stringify(S.wm) : null, form: { ...S.formVals },
@@ -6671,17 +6730,18 @@ async function writeDraft() {
     Object.assign(meta, { undo: words ? [...u.list, was] : u.list, redo: words ? [] : r.list, formUndoLen: FORM.on ? Math.max(0, FORM.undoLen - u.dropped) : null });
     const plain = S.baseBytes;
     let bytes = DRAFT.bytes !== plain ? plain : null;
-    if (S.lock?.user) {                         // password-protected: the file and the changes are kept encrypted
+    if (L?.user) {                         // password-protected: the file and the changes are kept encrypted
       const { session, win, name, time, handle, disk, page, pages, ...rest } = meta;
-      meta = { session, win, name, time, handle, disk, page, pages, sealed: await seal(rest, lockSecret(S.lock)) };
-      if (bytes) bytes = await protect(bytes, { user: lockSecret(S.lock), perms: null, owner: null });
+      meta = { session, win, name, time, handle, disk, page, pages, sealed: await seal(rest, lockSecret(L)) };
+      if (bytes) bytes = await protect(bytes, { user: lockSecret(L), perms: null, owner: null });
     }
     const put = (m) => idbTx([DRAFT_STORE, DRAFT_BYTES], 'readwrite', (tx) => {
       tx.objectStore(DRAFT_STORE).put(m, key);
       if (bytes) tx.objectStore(DRAFT_BYTES).put(bytes, key);
     });
     try { await put(meta); } catch (e) { if (!meta.handle) throw e; meta.handle = null; await put(meta); }   // a file link that can't be kept
-    if (bytes) DRAFT.bytes = plain;
+    if (L !== S.lock) DRAFT.again = true;              // changed while this one was being written: the file has to be written again too
+    else if (bytes) DRAFT.bytes = plain;
     DRAFT.written = true;
     if (!S.dirty && !typing() && key === draftKey()) await dropDraft(key);   // saved while this copy was being written
   } catch (e) {
@@ -7140,7 +7200,7 @@ async function printDoc() {
     bytes = await buildPdf({ notes: !!loadJson(PRINT_NOTES_KEY, false) });
   }
   catch (e) { busy(false); alert('Could not prepare the print copy:\n' + e.message); return; }
-  if (navigator.pdfViewerEnabled && !window.QP_PRINT_PICTURES) {
+  if (navigator.pdfViewerEnabled && !window.QP_PRINT_PICTURES && printDpi(300) === 300) {
     try { await printWithViewer(bytes); return; } catch (e) { console.warn('PDF viewer print failed, printing pictures', e); }
   }
   return printAsPictures(bytes);
@@ -7221,7 +7281,7 @@ async function quickPrint() {
     for (let i = 1; i <= pdf.numPages; i++) {
       busy(true, pdf.numPages > 1 ? `Preparing page ${i} of ${pdf.numPages}…` : 'Preparing to print…');
       const page = await pdf.getPage(i), base = page.getViewport({ scale: 1 });
-      const vp = page.getViewport({ scale: Math.min(400 / 72, Math.sqrt(40e6 / (base.width * base.height))) }), c = document.createElement('canvas');      // 400 dots per inch
+      const vp = page.getViewport({ scale: Math.min(printDpi(400) / 72, Math.sqrt(40e6 / (base.width * base.height))) }), c = document.createElement('canvas');      // 400 dots per inch
       c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
       await page.render({ canvasContext: c.getContext('2d'), viewport: vp, intent: 'print', annotationMode: S.pdfjs.AnnotationMode.ENABLE }).promise;
       const blob = await new Promise((ok) => c.toBlob(ok, 'image/png'));
@@ -7249,7 +7309,7 @@ async function printAsPictures(bytes) {
       const page = await pdf.getPage(i);
       const base = page.getViewport({ scale: 1 });        // 72 per inch
       // 300 dpi, like a normal office print; very large pages (drawings) are capped at about 40 million dots
-      const vp = page.getViewport({ scale: Math.min(300 / 72, Math.sqrt(40e6 / (base.width * base.height))) });
+      const vp = page.getViewport({ scale: Math.min(printDpi(300) / 72, Math.sqrt(40e6 / (base.width * base.height))) });
       wide.push(vp.width > vp.height);                     // (turned pages included)
       const c = document.createElement('canvas');
       c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
@@ -9286,7 +9346,7 @@ function openExport() {
     if (!list.length) { $('#ex-err').textContent = 'Type the pages, e.g. 1-3, 5'; return; }
     const kind = which(), opts = { dpi: +$('#ex-dpi').value, marks: $('#ex-marks').checked };
     d.close();
-    if (S.lock?.perms && !S.lock.owner && !S.lock.perms.extract && !(await askOwner('copying its text and pictures'))) return;
+    if (!(await mayCopy())) return;
     if (kind === 'text') exportText(list, copy); else exportPictures(list, kind, opts, copy);
   };
   $('#ex-save').onclick = () => go(false);
@@ -10004,6 +10064,7 @@ function wireHeaderFooter() {
   $('#more-menu').addEventListener('click', (e) => { const b = e.target.closest('[data-fold]'); if (b && !b.disabled) { closeMoreMenu(); $('#' + b.dataset.fold).click(); } });
   $('#more-menu').onclick = (e) => { const b = e.target.closest('[data-act]'); if (!b) return; closeMoreMenu(); ({ hf: openHeaderFooter, wm: openWatermark, shrink: openShrink, lock: saveLocked, share: () => shareFile(), email: () => shareFile(true), compare: openCompare, export: openExport })[b.dataset.act](); };
   wireCompare();
+  $('#hf-form').addEventListener('submit', (e) => e.preventDefault());
   $('#hf-form').addEventListener('input', hfRead);
   $('#hf-form').addEventListener('change', hfRead);
   for (const k of HF_SLOTS) $('#hf-' + k).addEventListener('focus', () => (hfFocus = k));
@@ -10212,6 +10273,7 @@ function wmApply(next) {
 }
 function wireWatermark() {
   $('#wm-colors').innerHTML = WM_COLORS.map((c) => `<button type="button" class="swatch" data-c="${c}" style="background:${c}" title="${c}"></button>`).join('') + customSwatch('wm-color-any');
+  $('#wm-form').addEventListener('submit', (e) => e.preventDefault());
   $('#wm-form').addEventListener('input', wmRead);
   $('#wm-form').addEventListener('change', wmRead);
   $('#wm-colors').onclick = (e) => { const b = e.target.closest('[data-c]'); if (b) { wmEdit.color = b.dataset.c; wmRead(); } };
@@ -13280,6 +13342,7 @@ function bmRestore(entry, pushTo) {
 }
 function bmChanged() { S.bmTouched = true; S.dirty = true; updateTitle(); updateButtons(); renderBookmarks(); }
 async function bmGo(b) {
+  if (b.url && !/^(https?|mailto):/i.test(b.url)) { say(`pdFU doesn't open this kind of link\n\n${b.url}\n\nOnly web pages and email addresses.`); return; }
   if (b.url) { if (await ask(`This bookmark links to a web page\n\n${b.url}\n\nOpen it?`, { ok: 'Open' })) window.open(b.url, '_blank', 'noopener'); return; }
   const pg = S.pages[b.page];
   if (!pg) { status('This bookmark doesn\'t go to a page in this file.', 4000); return; }
@@ -14125,25 +14188,26 @@ async function makeBackup(pw = '') {
   return JSON.stringify({ ...out, locked: { salt: b64(salt), iv: b64(iv), rounds: BACKUP_ROUNDS, data: b64(new Uint8Array(sealed)) } });
 }
 // a backup file could come from anyone: only what pdFU itself stores is read, colours must be colours and pictures pictures
-function backupClean(v, k = '', depth = 0) {
-  if (typeof v === 'string') return /colou?r$/i.test(k) ? (/^#[0-9a-f]{3,8}$/i.test(v) ? v : undefined) : /^(img|picData)$/.test(k) && !/^(data:image\/(png|jpeg|webp|gif);base64,[a-z0-9+/=]*|[\w-]{1,60})$/i.test(v) ? undefined : v;
-  if (v === null || typeof v === 'number' || typeof v === 'boolean') return v;
-  if (depth > 12) return undefined;
-  if (Array.isArray(v)) return v.map((x) => backupClean(x, k, depth + 1)).filter((x) => x !== undefined);
-  return Object.fromEntries(Object.entries(v).filter(([n]) => n !== '__proto__').map(([n, x]) => [n, backupClean(x, k === 'picData' ? 'img' : n, depth + 1)]).filter(([, x]) => x !== undefined));
-}
 function backupRead(data) {                      // { key: value } with only good values
   const out = {};
   for (const k of BACKUP_KEYS) {
     if (typeof data?.[k] !== 'string') continue;
     if (BACKUP_PLAIN.has(k)) { if (data[k].length < 80) out[k] = data[k]; continue; }
-    try { out[k] = backupClean(JSON.parse(data[k])); } catch (e) { /* not readable: left out */ }
+    try { out[k] = cleanData(JSON.parse(data[k])); } catch (e) { /* not readable: left out */ }
   }
   const sig = out[SIG_KEY], good = (l) => (Array.isArray(l) ? l.filter((x) => x && typeof x === 'object' && x.id) : []);
-  if (SIG_KEY in out) out[SIG_KEY] = { fav: sig?.fav ?? null, items: good(sig?.items).filter((s) => +s.aspect > 0 && ((s.img?.startsWith('data:') && s.imgKey) || Array.isArray(s.strokes))) };
-  if (STAMPS_KEY in out) { out[STAMPS_KEY] = good(out[STAMPS_KEY]).filter((s) => typeof s.main === 'string'); if (!out[STAMPS_KEY].length) delete out[STAMPS_KEY]; }
+  if (SIG_KEY in out) out[SIG_KEY] = { fav: sig?.fav ?? null, items: good(sig?.items).filter((s) => +s.aspect > 0 && ((s.img?.startsWith('data:') && s.imgKey) || goodDots(s.strokes))) };
+  if (STAMPS_KEY in out) { out[STAMPS_KEY] = good(out[STAMPS_KEY]).filter((s) => typeof s.main === 'string').map(cleanDesign).filter(Boolean); if (!out[STAMPS_KEY].length) delete out[STAMPS_KEY]; }
   if (HF_PRESETS_KEY in out && (!out[HF_PRESETS_KEY] || Array.isArray(out[HF_PRESETS_KEY]) || typeof out[HF_PRESETS_KEY] !== 'object')) delete out[HF_PRESETS_KEY];
   return out;
+}
+// a stamp design: its numbers are numbers, its rows are rows
+function cleanDesign(d) {
+  const num = new Set([...MARK_NUMS].filter((k) => k !== 'id')); num.add('worn'); num.add('tilt'); num.add('spacing'); num.add('sigAt'); num.add('next');
+  for (const k of Object.keys(d)) if (num.has(k) && typeof d[k] !== 'number' && !(k === 'worn' && d[k] === true)) delete d[k];
+  if (d.rows !== undefined) { d.rows = Array.isArray(d.rows) ? d.rows.filter((r) => Array.isArray(r?.p)) : []; for (const r of d.rows) { if (typeof r.f !== 'number') delete r.f; r.p = r.p.filter((p) => typeof p === 'string' || (p && typeof p === 'object' && typeof p.k === 'string')); } if (!d.rows.length) return null; }
+  if (d.logo && !(typeof d.logo === 'object' && typeof d.logo.key === 'string')) delete d.logo;
+  try { stampFromDesign(d); return d; } catch (e) { return null; }
 }
 // Restore: signatures, stamps and presets are added to what's here (one that's in both takes the backup's version); settings are replaced
 function backupApply(got) {

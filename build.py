@@ -9,6 +9,7 @@ The light and dark themes are made from the stylesheet by themes.py."""
 import base64
 import themes
 import gzip
+import hashlib
 import json
 import re
 import io
@@ -28,6 +29,16 @@ PDFLIB = LIBS / "pdflib" / "package"
 
 def pack(data: bytes) -> str:
     return base64.b64encode(gzip.compress(data, 9, mtime=0)).decode()
+
+
+def sealed(html: str) -> str:
+    """Only pdFU's own scripts may run: the page's rules name each one by its fingerprint. Script that got into the
+    page any other way (through a tampered PDF, say) is refused by the browser."""
+    own = re.findall(r"<script>(.*?)</script>", html, re.S)
+    assert len(own) == 3, "inline scripts changed"
+    marks = " ".join("'sha256-" + base64.b64encode(hashlib.sha256(s.encode()).digest()).decode() + "'" for s in own)
+    assert html.count("{{SCRIPT_HASHES}}") == 1
+    return html.replace("{{SCRIPT_HASHES}}", marks)
 
 
 def classic_worker(src: str) -> bytes:
@@ -156,7 +167,7 @@ template = (template.replace("{{PRIVACY}}", privacy).replace("{{RESOURCES}}", re
 # 1) single file
 out = HERE / "dist" / "pdFU.html"
 out.parent.mkdir(exist_ok=True)
-out.write_text(template.replace("{{PWA_HEAD}}", ""), encoding="utf-8")
+out.write_text(sealed(template.replace("{{PWA_HEAD}}", "")), encoding="utf-8")
 print(f"wrote {out} ({out.stat().st_size / 1e6:.1f} MB, {len(resources)} embedded resources)")
 
 # 2) installable app
@@ -166,7 +177,7 @@ site.mkdir()
 pwa_head = ('<link rel="manifest" href="manifest.webmanifest">\n'
             '<meta name="theme-color" content="#23272e">\n'
             '<link rel="apple-touch-icon" href="icon-192.png">')
-(site / "index.html").write_text(template.replace("{{PWA_HEAD}}", pwa_head), encoding="utf-8")
+(site / "index.html").write_text(sealed(template.replace("{{PWA_HEAD}}", pwa_head)), encoding="utf-8")
 (site / "sw.js").write_text((HERE / "src" / "web" / "sw.js").read_text().replace("{{VERSION}}", VERSION), encoding="utf-8")
 shutil.copy(HERE / "src" / "web" / "manifest.webmanifest", site)
 for name in ("icon-192.png", "icon-512.png", "icon-maskable-512.png"):

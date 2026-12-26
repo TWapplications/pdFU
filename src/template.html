@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- Privacy rule enforced by the browser: this page may only connect to its own web address (for updates).
      Documents and signatures can never be sent to any other site. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' blob: 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'unsafe-inline'; img-src 'self' data: blob:; font-src data: blob:; connect-src 'self'; manifest-src 'self'; frame-src blob:; form-action 'none'; base-uri 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' {{SCRIPT_HASHES}} blob: 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'unsafe-inline'; img-src 'self' data: blob:; font-src data: blob:; connect-src 'self'; manifest-src 'self'; frame-src blob:; form-action 'none'; base-uri 'none'; object-src 'none'">
 <script>/* files from Windows are caught from the first line. Several at once can make the browser stop reading this page
    part way: if the app itself was cut off, the page is fetched again and put in place, keeping those files */
 (() => {
@@ -21,7 +21,9 @@
       try {
         const text = await (await fetch('./')).text();
         if (/<\/html>\s*$/.test(text)) {      // (a page cut off ignores document.write)
-          document.replaceChild(document.adoptNode(new DOMParser().parseFromString(text, 'text/html').documentElement), document.documentElement);
+          const whole = new DOMParser().parseFromString(text, 'text/html'), rules = (d) => d.querySelector('meta[http-equiv]')?.content;
+          if (rules(whole) !== rules(document)) return location.reload();      // another version meanwhile: this page's rules only let its own scripts run
+          document.replaceChild(document.adoptNode(whole.documentElement), document.documentElement);
           for (const old of document.querySelectorAll('script:not([type])')) { const s = document.createElement('script'); s.textContent = old.textContent; old.replaceWith(s); }
           return;
         }
@@ -1680,7 +1682,7 @@ html:not(.light) #g-style.side #i-dash { background-image: url("data:image/svg+x
 </dialog>
 <dialog id="dlg-hf">
   <h2>Header &amp; footer</h2>
-  <form id="hf-form" onsubmit="return false"><div class="hf-body"><div class="hf-opts">
+  <form id="hf-form"><div class="hf-body"><div class="hf-opts">
     <div class="hf-preset"><span>Preset</span><select id="hf-preset"></select>
       <button type="button" id="hf-preset-save" title="Keep this whole setup, pictures included, to use on other documents">Save as preset…</button>
       <button type="button" id="hf-preset-del">Delete</button></div>
@@ -1719,7 +1721,7 @@ html:not(.light) #g-style.side #i-dash { background-image: url("data:image/svg+x
 </dialog>
 <dialog id="dlg-wm">
   <h2>Watermark</h2>
-  <form id="wm-form" onsubmit="return false"><div class="wm-body"><div class="wm-opts">
+  <form id="wm-form"><div class="wm-body"><div class="wm-opts">
     <div id="wm-presets"><button type="button" data-wm="COPY">COPY</button><button type="button" data-wm="DRAFT">DRAFT</button><button type="button" data-wm="CONFIDENTIAL">CONFIDENTIAL</button>
       <button type="button" id="wm-pic-add" title="Use a picture, such as a company logo (or paste one with Ctrl+V)"><svg class="ei" aria-hidden="true"><use href="#eq-picture"/></svg>Picture…</button>
       <input type="file" id="wm-pic-file" accept="image/png,image/jpeg,image/gif,image/webp,image/bmp,image/svg+xml" hidden></div>
