@@ -14742,7 +14742,7 @@ function startRoom() {
   const e = $('#empty'), c = $('#empty .card'); if (!e.clientWidth) return;
   e.classList.toggle('nopeek', e.clientHeight < 240 || ((e.clientWidth - c.offsetWidth) / 2 < 250 && (e.clientHeight - c.offsetHeight) / 2 < 112));
 }
-$('#empty .pal').onclick = () => { const c = $('#empty').classList; if (c.contains('hi')) return; c.add('hi'); setTimeout(() => c.remove('hi'), 1900); };
+$('#empty .pal').onclick = () => { const c = $('#empty').classList; if (c.contains('hi')) return; c.add('hi'); setTimeout(() => c.remove('hi'), 2700); };
 { const o = new ResizeObserver(startRoom); o.observe($('#empty')); o.observe($('#empty .card')); }
 function hideSplash() { $('#empty').classList.remove('show'); }
 
