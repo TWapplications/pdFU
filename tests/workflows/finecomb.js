@@ -32,7 +32,7 @@ d.save('${F}')`]);
   check(await n() === 'false,1', 'a comment you changed is an edit', await n());
   const tabs = () => p.evaluate(() => { const box = $('#side-tabs').getBoundingClientRect(), bs = [...$('#side-tabs').children].map((e) => { const g = document.createRange(); g.selectNodeContents(e); return g.getBoundingClientRect(); }).filter((r) => r.width);
     return bs.every((r, i) => r.right <= box.right && r.left >= box.left && (!i || r.left >= bs[i - 1].right)) + ' ' + bs.map((r) => Math.round(r.left - box.left) + '-' + Math.round(r.right - box.left)).join(' ') + ' of ' + box.width; });
-  for (const t of ['pages', 'notes', 'bm', 'edits']) { await p.evaluate((t) => $(`#side-tabs [data-tab="${t}"], #side-tabs [data-side="${t}"]`).click(), t); await p.waitForTimeout(120); const r = await tabs(); check(r.startsWith('true'), `side tabs fit with ${t} open`, r); }
+  for (const t of ['pages', 'notes', 'bm', 'edits', 'att']) { await p.evaluate((t) => $(`#side-tabs [data-tab="${t}"], #side-tabs [data-side="${t}"]`).click(), t); await p.waitForTimeout(120); const r = await tabs(); check(r.startsWith('true'), `side tabs fit with ${t} open`, r); }
   await p.evaluate(() => openNotePop(S.items.find((i) => i.kind === 'note'))).catch(() => {});
   const top = await p.evaluate(() => $('#note-pop textarea')?.scrollTop ?? -1); check(top === 0, 'a long comment opens at its start', top);
   await p.keyboard.press('Escape');
