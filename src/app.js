@@ -6570,11 +6570,13 @@ async function save() {
       if (choice === 'added' && !target) status(`"${S.fileHandle.name}" is not inside the folder you chose, so ${br} asks for this file.`, 8000);
     }
     if (!target && !(await mayWrite(S.fileHandle))) {
-      // asking again can give the same no for ever, so there is always a way that works: the Save window allows the file it picks
+      // asking again can give the same no for ever, so there is another way: the Save window allows the file it picks. An early
+      // copy of the Windows app can be told no to every file; Downloads needs no permission
+      const none = SHELL && (await S.fileHandle.queryPermission?.({ mode: 'readwrite' })) === 'denied';
       status(`Not saved: ${BR} was not allowed to change the file.`, 6000);
-      const r = await msgBox({ kind: 'warn', ok: 'Save as…', other: 'Try again', cancel: 'Cancel',
-        text: `Not saved yet\n\n${BR} was not allowed to change ${bold(S.fileName)}. Your changes are still here.\n\n• ${bold('Save as')} always works: pick the same file to replace it, or give it a new name\n• ${bold('Try again')} asks once more` });
-      if (r.ok) return saveAs(false, S.fileHandle);
+      const r = await msgBox({ kind: 'warn', ok: none ? 'Save to Downloads' : 'Save as…', other: 'Try again', cancel: 'Cancel',
+        text: `Not saved yet\n\n${BR} was not allowed to change ${bold(S.fileName)}. Your changes are still here.\n\n• ${none ? `${bold('Save to Downloads')}: a copy with your changes` : `${bold('Save as')}: pick the same file to replace it, or give it a new name`}\n• ${bold('Try again')}: asks once more` });
+      if (r.ok) return saveAs(false, none ? 'downloads' : S.fileHandle);
       if (r.other) return save();
       S.saveStopped = true;
       return;
@@ -8118,7 +8120,7 @@ async function saveAs(redacted = false, startIn = null) {
   }
   if (!(await lockAllows('save'))) return;
   let handle = null, sent = null;
-  if (window.showSaveFilePicker) {
+  if (window.showSaveFilePicker && startIn !== 'downloads') {
     try {
       handle = await window.showSaveFilePicker({ suggestedName: suggested, ...(startIn && { startIn }), types: [{ description: 'PDF', accept: { 'application/pdf': ['.pdf'] } }] });
     } catch (e) { if (e.name === 'AbortError') return; handle = null; }

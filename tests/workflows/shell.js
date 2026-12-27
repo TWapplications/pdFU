@@ -92,6 +92,11 @@ let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' :
   await p.keyboard.press('Control+s'); await p.waitForTimeout(1200);
   check(await p.evaluate(() => !QuickPDF.S.dirty) && await count('save') === 0 && !(await p.isVisible('#dlg-folders')), 'Ctrl+S saves straight to the file, nothing asked');
   await p.evaluate(() => sayTo({ event: 'closing' })); await p.waitForTimeout(400); check(await count('close') === 1, 'all saved: the X just closes');
+  // Windows' web part says no to every file: no folder question, and Downloads always works
+  await p.evaluate(() => { S.fileHandle.queryPermission = async () => 'denied'; S.fileHandle.requestPermission = async () => 'denied'; snapshot(); S.items.push({ id: S.nextId++, kind: 'rect', page: 0, x: 80, y: 80, w: 60, h: 40, color: '#e53935', width: 2 }); changed(); });
+  await p.keyboard.press('Control+s'); await p.waitForSelector('#dlg-msg[open]'); if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + '/no.png' });
+  const dl = p.waitForEvent('download', { timeout: 9000 }).catch(() => null); await p.click('#msg-ok').catch(() => {}); const d = await dl; await p.waitForTimeout(300);
+  check(d && fs.statSync(await d.path()).size > 1000 && await p.evaluate(() => !QuickPDF.S.dirty) && await count('save') === 0, 'every file refused: a copy goes to Downloads', d ? d.suggestedFilename() : 'nothing came');
   check(!errs.length, 'no page errors', errs.join('; '));
   await b.close(); console.log(fails ? `${fails} FAILED` : 'ALL PASSED'); process.exit(fails ? 1 : 0);
 })();
