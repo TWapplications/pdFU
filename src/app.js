@@ -3677,14 +3677,16 @@ function toggleStampMenu() {
   if (m.classList.contains('open')) { closeStampMenu(); return; }
   renderStampMenu();
   const r = $('#b-stamp').getBoundingClientRect();
-  m.style.left = Math.max(6, Math.min(r.left, window.innerWidth - 250)) + 'px';
+  m.style.left = Math.max(6, Math.min(r.left, window.innerWidth - 262)) + 'px';
   m.style.top = r.bottom + 6 + 'px';
   m.classList.add('open'); $('#b-stamp').classList.add('menu-open');
 }
+// the six dots of everything that can be dragged, as on the floating bars
+const GRIP_DOTS = '<svg viewBox="0 0 10 16" width="10" height="16" fill="currentColor" aria-hidden="true">' + [2.5, 7.5].map((x) => [3, 8, 13].map((y) => `<circle cx="${x}" cy="${y}" r="1.25"/>`).join('')).join('') + '</svg>';
 function renderStampMenu() {
   const m = $('#stamp-menu'), cur = curStamp(), item = stampFromDesign(cur, false), h = designH(cur);
   m.innerHTML = S.stamps.map((d) =>
-    `<div class="st-item" draggable="true" data-drag="${esc(d.id)}"><span class="grip" title="Drag to reorder">⋮⋮</span>` +
+    `<div class="st-item" draggable="true" data-drag="${esc(d.id)}"><span class="grip" title="Drag to reorder">${GRIP_DOTS}</span>` +
     `<button data-id="${esc(d.id)}" class="pick${d === cur ? ' on' : ''}" title="${esc(designName(d))}">${stampPreviewSvg(d, 160, d.sigLine || ['round', 'seal', 'oval', 'octagon'].includes(d.shape) || d.rows?.length > 1 ? 46 : d.pic ? 34 : 22)}</button>` +
     `<button class="edit" data-edit="${esc(d.id)}" title="Change this stamp">✎</button></div>`).join('') +
     '<button data-act="new" class="wide"><span class="name">+ New stamp…</span></button>' +
@@ -3979,7 +3981,7 @@ const snCutRow = (i) => { creating.rows.splice(i, 1); if (creating.sigAt !== und
 function snDrawSig() {
   const box = $('#sn-rows'), c = creating; let el = box.querySelector('.sig');
   if (!c.sigLine) { el?.remove(); return; }
-  if (!el) { el = document.createElement('div'); el.className = 'sn-line sig'; el.tabIndex = 0; el.setAttribute('aria-label', 'Signature line. Alt and the arrow keys move it'); el.innerHTML = '<span class="grip" title="Drag to reorder (or Alt + ↑ ↓)">⠿</span><span class="sigt"><b>Signature line</b><i></i></span><button type="button" class="opt" data-act="sigopt">Options</button><button type="button" class="rm" data-act="sigrm" title="Remove this line" aria-label="Remove the signature line">✕</button>'; }
+  if (!el) { el = document.createElement('div'); el.className = 'sn-line sig'; el.tabIndex = 0; el.setAttribute('aria-label', 'Signature line. Alt and the arrow keys move it'); el.innerHTML = '<span class="grip" title="Drag to reorder (or Alt + ↑ ↓)">' + GRIP_DOTS + '</span><span class="sigt"><b>Signature line</b><i></i></span><button type="button" class="opt" data-act="sigopt">Options</button><button type="button" class="rm" data-act="sigrm" title="Remove this line" aria-label="Remove the signature line">✕</button>'; }
   el.querySelector('i').textContent = c.withSig ? 'your signature' : 'to sign by hand';
   const at = box.querySelectorAll('.sn-line:not(.sig)')[c.sigAt ?? c.rows.length] || null; if (el.parentNode !== box || el.nextElementSibling !== at) box.insertBefore(el, at);
 }
@@ -3987,7 +3989,7 @@ const snEdRow = (ed) => (ed.id === 'sn-main' ? 0 : +ed.closest('.sn-line').datas
 const snDrawMain = () => snDraw($('#sn-main'), creating.rows[0]);
 function snDrawRows() {
   const one = creating.rows.length < 2;
-  $('#sn-rows').innerHTML = creating.rows.map((r, i) => `<div class="sn-line" data-i="${i}"><span class="grip" title="Drag to reorder (or Alt + ↑ ↓)">⠿</span><div class="sn-ed" contenteditable="plaintext-only" role="textbox" aria-label="Line ${i + 1}" spellcheck="false" data-hint="${i ? 'Type here' : 'e.g. RECEIVED'}"></div>` +
+  $('#sn-rows').innerHTML = creating.rows.map((r, i) => `<div class="sn-line" data-i="${i}"><span class="grip" title="Drag to reorder (or Alt + ↑ ↓)">${GRIP_DOTS}</span><div class="sn-ed" contenteditable="plaintext-only" role="textbox" aria-label="Line ${i + 1}" spellcheck="false" data-hint="${i ? 'Type here' : 'e.g. RECEIVED'}"></div>` +
     `<select aria-label="Size of line ${i + 1}" title="Size">${(SN_SIZES.some(([, f]) => f === (r.f || 1)) ? SN_SIZES : [...SN_SIZES, ['Own', r.f]]).map(([n, f]) => `<option value="${f}"${f === (r.f || 1) ? ' selected' : ''}>${n}</option>`).join('')}</select>` +
     `<button type="button" class="dot" data-act="col" title="Colour of this line" aria-label="Colour of line ${i + 1}"></button><button type="button" class="B" data-act="bold" title="Bold" aria-label="Line ${i + 1} bold">B</button><button type="button" class="rm" data-act="rm" title="Remove this line" aria-label="Remove line ${i + 1}"${one ? ' disabled' : ''}>✕</button></div>`).join('');
   $('#sn-rows').querySelectorAll('.sn-ed').forEach((ed, i) => snDraw(ed, creating.rows[i]));
