@@ -6595,15 +6595,15 @@ async function idbDo(mode, fn) {
 let foldersCache = null;
 async function loadFolders() {
   if (foldersCache) return foldersCache;
-  try { foldersCache = ((await idbDo('readonly', (s) => s.getAll())) || []).map((r) => { if (!r.handle) return r; NICKS.set(r.handle, r.nick); return r.handle; }); } catch (e) { foldersCache = []; }
+  try { foldersCache = ((await idbDo('readonly', (s) => s.getAll())) || []).map((r) => { if (!r.handle) return r; if (r.nick) NICKS.set(r.handle, r.nick); if (r.row) ROW_STARTS.add(r.handle); return r.handle; }); } catch (e) { foldersCache = []; }
   return foldersCache;
 }
 // a folder can have a nickname, for in pdFU only: its own name on the computer stays
-const NICKS = new WeakMap(), folderName = (h) => NICKS.get(h) || h.name;
+const NICKS = new WeakMap(), ROW_STARTS = new WeakSet(), folderName = (h) => NICKS.get(h) || h.name;
 const folderBoth = (h) => (NICKS.get(h) ? `${esc(NICKS.get(h))} <small>${esc(h.name)}</small>` : esc(h.name));
 async function saveFolders(list) {
   foldersCache = list;
-  await idbDo('readwrite', (s) => { s.clear(); list.forEach((h, i) => s.put(NICKS.get(h) ? { handle: h, nick: NICKS.get(h) } : h, i)); });
+  await idbDo('readwrite', (s) => { s.clear(); list.forEach((h, i) => s.put(NICKS.get(h) || ROW_STARTS.has(h) ? { handle: h, nick: NICKS.get(h), row: ROW_STARTS.has(h) } : h, i)); });
 }
 async function addFolder(h) {
   const list = await loadFolders();
@@ -6811,57 +6811,78 @@ async function renderRecent() {
   box.innerHTML = (list.length ? `<div class="rc-head"><span>Recent files</span><button class="rc-clear" title="Empty this list (the files stay where they are)">Clear</button></div>` +
     list.map((r, i) => `<div class="rc-row" data-rc="${i}" title="Open ${esc(r.name)}"><span class="rc-ico">${eico('page')}</span><span class="rc-name">${esc(r.name.replace(/\.pdf$/i, ''))}</span>` +
       `<span class="rc-when">${agoText(r.time)}</span><button class="rc-x" data-rcx="${i}" title="Take it off this list (the file stays where it is)">×</button></div>`).join('') : '') +
-    (folders.length ? `<div class="rc-head"><span>${SHELL ? 'Open from a folder' : 'Open from a quick saving folder'}</span><button class="rc-clear" data-rcedit title="Choose the folders and give them nicknames">Edit</button></div><div class="rc-folders">` +
-      folders.map((f) => `<button class="rc-folder" draggable="true" data-rcf="${f.i}" title="Open a file from ${esc(f.h.name)}${folders.length > 1 ? '&#10;Drag to reorder' : ''}">${eico('folder')}<span>${esc(folderName(f.h))}</span></button>`).join('') + '<button class="rc-folder rc-more"></button></div>' : '');
+    (folders.length ? `<div class="rc-head"><span>${SHELL ? 'Open from a folder' : 'Open from a quick saving folder'}</span><span class="rc-acts">${folders.length > 1 ? `<button class="rc-clear" data-rcmove aria-pressed="${foldersMove}">${foldersMove ? 'Done' : 'Reorder'}</button>` : ''}<button class="rc-clear" data-rcedit title="Choose the folders and give them nicknames">Edit</button></span></div>` +
+      `<div class="rc-folders${foldersMove && folders.length > 1 ? ' moving' : ''}"><div class="rc-frow">` + folders.map((f, n) => (n && ROW_STARTS.has(f.h) ? '</div><div class="rc-frow">' : '') +
+        `<button class="rc-folder" draggable="${folders.length > 1}" data-rcf="${f.i}" title="${foldersMove ? 'Drag it anywhere, also to another row' : 'Open a file from ' + esc(f.h.name)}">${GRIP_DOTS}${eico('folder')}<span>${esc(folderName(f.h))}</span></button>`).join('') + '<button class="rc-folder rc-more" hidden></button></div>' +
+      '<div class="rc-frow rc-newrow">New row</div></div>' : '');
   fitFolders();
 }
 // up to three rows of folders; the rest behind a "+ 4 more"
 const FOLDER_ROWS = 3;
-let foldersAll = false;
+let foldersAll = false, foldersMove = false;
 function fitFolders() {
   const box = $('#recent .rc-folders'); if (!box) return;
   const all = [...box.querySelectorAll('[data-rcf]')], more = box.querySelector('.rc-more');
-  const rows = () => new Set([...box.children].filter((x) => !x.hidden).map((x) => x.offsetTop)).size;
-  all.forEach((x) => { x.hidden = false; }); more.hidden = true;
-  if (rows() <= FOLDER_ROWS) return;
+  const rows = () => new Set([...all, more].filter((x) => !x.hidden).map((x) => x.offsetTop)).size;
+  all.forEach((x) => { x.hidden = false; }); more.hidden = true; all.at(-1).after(more);
+  if (foldersMove || rows() <= FOLDER_ROWS) return;
   more.hidden = false; more.textContent = 'Show fewer';
   if (foldersAll) return;
-  for (let n = all.length - 1; n > 0; n--) { all[n].hidden = true; more.textContent = `+ ${all.length - n} more`; if (rows() <= FOLDER_ROWS) break; }
+  for (let n = all.length - 1; n > 0; n--) { all[n].hidden = true; all[n - 1].after(more); more.textContent = `+ ${all.length - n} more`; if (rows() <= FOLDER_ROWS) break; }
 }
 window.addEventListener('resize', fitFolders); document.fonts?.ready.then(fitFolders);
 // drag a folder to another place (or Alt and the arrow keys)
 {
   const box = $('#recent'); let drag = null;
+  const rowsOf = () => [...box.querySelectorAll('.rc-frow:not(.rc-newrow)')].map((r) => [...r.querySelectorAll('[data-rcf]')]).filter((r) => r.length);
   const keep = async () => {                       // folders that don't show here keep their place in the list
-    const now = [...box.querySelectorAll('[data-rcf]')].map((x) => +x.dataset.rcf), slots = [...now].sort((a, b) => a - b), old = await loadFolders(), list = [...old];
+    const rows = rowsOf(), now = rows.flat().map((x) => +x.dataset.rcf), slots = [...now].sort((a, b) => a - b), old = await loadFolders(), list = [...old], starts = new Set(rows.slice(1).map((r) => old[+r[0].dataset.rcf]));
     now.forEach((from, n) => { list[slots[n]] = old[from]; });
-    if (list.some((h, i) => h !== old[i])) { await saveFolders(list); await renderRecent(); }
+    const other = now.some((i) => ROW_STARTS.has(old[i]) !== starts.has(old[i]));
+    for (const i of now) starts.has(old[i]) ? ROW_STARTS.add(old[i]) : ROW_STARTS.delete(old[i]);
+    if (other || list.some((h, i) => h !== old[i])) await saveFolders(list);
+    await renderRecent();
     return now;
   };
+  // the strip at the bottom becomes a row when something is put in it
+  const intoNew = (el) => { const strip = box.querySelector('.rc-newrow'), row = document.createElement('div'); row.className = 'rc-frow'; strip.before(row); row.append(el); return row; };
+  const tidy = () => { for (const r of box.querySelectorAll('.rc-frow:not(.rc-newrow)')) if (!r.querySelector('[data-rcf]')) { const m = r.querySelector('.rc-more'); if (m) box.querySelector('.rc-newrow').previousElementSibling?.append(m); r.remove(); } box.querySelector('.rc-folders')?.classList.toggle('full', rowsOf().length >= FOLDER_ROWS); };
   box.addEventListener('dragstart', (e) => {
     const el = e.target.closest?.('[data-rcf]'); if (!el) return;
-    drag = el; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', el.textContent); setTimeout(() => el.classList.add('dragging'), 0);
+    drag = el; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', el.textContent);
+    setTimeout(() => { el.classList.add('dragging'); box.querySelector('.rc-folders').classList.add('dropping'); tidy(); }, 0);
   });
   box.addEventListener('dragover', (e) => {
     if (!drag) return;
     e.preventDefault(); e.dataTransfer.dropEffect = 'move';
-    const el = e.target.closest('[data-rcf]'); if (!el || el === drag) return;
-    const r = el.getBoundingClientRect(), after = e.clientX > r.left + r.width / 2;
-    if ((after ? el.nextElementSibling : el.previousElementSibling) !== drag) el[after ? 'after' : 'before'](drag);
+    const strip = box.querySelector('.rc-newrow'), sr = strip.getBoundingClientRect();
+    if (sr.height && e.clientY >= sr.top - 2) { if (drag.parentNode.querySelectorAll('[data-rcf]').length > 1 || drag.parentNode.nextElementSibling !== strip) { intoNew(drag); tidy(); } return; }
+    const row = [...box.querySelectorAll('.rc-frow:not(.rc-newrow)')].find((r) => { const b = r.getBoundingClientRect(); return e.clientY >= b.top - 3 && e.clientY <= b.bottom + 3; }); if (!row) return;
+    const next = [...row.querySelectorAll('[data-rcf]')].find((o) => { if (o === drag || o.hidden) return false; const b = o.getBoundingClientRect(); return e.clientY < b.top || (e.clientY <= b.bottom && e.clientX < b.left + b.width / 2); });
+    const last = [...row.querySelectorAll('[data-rcf]')].filter((o) => o !== drag).at(-1);
+    if (next ? next.previousElementSibling !== drag : drag.parentNode !== row || (last && last.nextElementSibling !== drag)) { next ? next.before(drag) : last ? last.after(drag) : row.prepend(drag); }
   });
   box.addEventListener('drop', (e) => { if (drag) e.preventDefault(); });
   box.addEventListener('dragend', async () => { const el = drag; drag = null; if (el) { el.classList.remove('dragging'); await keep(); } });
   box.addEventListener('keydown', async (e) => {
-    const el = e.altKey && e.target.closest('[data-rcf]'), d = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key]; if (!el || !d) return;
+    const el = e.altKey && e.target.closest('[data-rcf]'); if (!el || !/^Arrow/.test(e.key)) return;
     e.preventDefault(); e.stopPropagation();
-    const o = d < 0 ? el.previousElementSibling : el.nextElementSibling; if (!o?.dataset.rcf || o.hidden) return;
-    o[d < 0 ? 'before' : 'after'](el); const at = (await keep()).indexOf(+el.dataset.rcf);
+    const rows = rowsOf(), y = rows.findIndex((r) => r.includes(el)), x = rows[y].indexOf(el);
+    if (e.key === 'ArrowLeft') { if (x) rows[y][x - 1].before(el); else if (y) rows[y - 1].at(-1).after(el); else return; }
+    else if (e.key === 'ArrowRight') { if (x < rows[y].length - 1) rows[y][x + 1].after(el); else if (rows[y + 1]) rows[y + 1][0].before(el); else return; }
+    else if (e.key === 'ArrowUp') { if (!y) return; rows[y - 1].at(-1).after(el); }
+    else if (rows[y + 1]) rows[y + 1].at(-1).after(el);
+    else if (rows.length < FOLDER_ROWS && rows[y].length > 1) intoNew(el);
+    else return;
+    tidy(); const at = (await keep()).indexOf(+el.dataset.rcf);
     box.querySelectorAll('[data-rcf]')[at]?.focus();
   });
 }
 $('#recent')?.addEventListener('click', async (e) => {
   const x = e.target.closest('[data-rcx]'), row = e.target.closest('[data-rc]'), fo = e.target.closest('[data-rcf]');
   if (e.target.closest('.rc-more')) { foldersAll = !foldersAll; fitFolders(); return; }
+  if (e.target.closest('[data-rcmove]')) { foldersMove = !foldersMove; await renderRecent(); $('#recent [data-rcmove]')?.focus(); return; }
+  if (foldersMove && e.target.closest('[data-rcf]')) return;        // being put in order: a click doesn't open one
   if (e.target.closest('[data-rcedit]')) { await openSettings(); $('#dlg-settings .set-tab[data-pane=general]').click(); $('#set-splash').scrollIntoView({ block: 'center' }); return; }
   if (e.target.closest('.rc-clear')) { await recentSave([]); renderRecent(); return; }
   if (x) { const l = await recentList(); l.splice(+x.dataset.rcx, 1); await recentSave(l); renderRecent(); return; }

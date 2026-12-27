@@ -708,7 +708,9 @@ body.tool-draw .page { cursor: crosshair; }
 #recent .rc-x { visibility: hidden; width: 22px; height: 22px; border: 0; border-radius: 5px; background: none; color: #6b7280; font-size: 16px; line-height: 1; cursor: pointer; }
 #recent .rc-row:hover .rc-x { visibility: visible; }
 #recent .rc-x:hover { background: #dde3ec; color: #111; }
-#recent .rc-folders { display: flex; flex-wrap: wrap; gap: 6px; }
+#recent .rc-folders { display: flex; flex-direction: column; gap: 6px; } #recent .rc-frow { display: flex; flex-wrap: wrap; gap: 6px; } #recent .rc-frow:not(.rc-newrow, :has(> :not([hidden]))) { display: none; }
+#recent .rc-acts { display: flex; gap: 12px; } #recent .rc-folder > svg:first-child { display: none; flex: none; margin: 0 7px 0 -3px; opacity: .55; } #recent .moving .rc-folder > svg:first-child { display: block; } #recent .moving .rc-folder { cursor: grab; border-style: dashed; }
+#recent .rc-newrow { display: none; box-sizing: border-box; height: 30px; align-items: center; justify-content: center; border: 1px dashed #aab2bf; border-radius: 7px; color: #6b7280; font-size: 12px; } #recent .rc-folders:is(.moving, .dropping):not(.full) .rc-newrow { display: flex; } #recent .rc-folders { position: relative; } #recent .rc-folders.dropping:not(.moving) .rc-newrow { position: absolute; left: 0; right: 0; top: calc(100% + 5px); height: 26px; } html.dark #recent .rc-newrow { border-color: #59606c; color: #9aa1ab; }
 #recent .rc-folder { border: 1px solid #d3d8df; background: #f7f8fa; color: #1f2937; border-radius: 7px; padding: 5px 10px; font: inherit; font-size: 13px; cursor: pointer; max-width: 190px; display: inline-flex; align-items: center; }
 #recent .rc-folder[hidden] { display: none; } #recent .rc-folder span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #recent .rc-folder .ei { flex: none; } #recent .rc-folder.dragging { opacity: .4; } #recent .rc-more { background: none; border-color: transparent; color: #6b7280; }
 #recent .rc-folder:hover { border-color: var(--accent); background: #eceef1; }
