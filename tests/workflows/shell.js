@@ -75,6 +75,7 @@ let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' :
   await p.click('#b-settings'); await p.waitForTimeout(300); await p.click('#dlg-settings [data-tab=general], #dlg-settings button:has-text("General")').catch(() => {}); await p.click('#sf-add'); await p.waitForTimeout(400);
   check(await p.evaluate(() => /Documents/.test(document.querySelector('#set-splash').textContent) && /Open from a folder.*Documents/.test(document.querySelector('#recent').textContent)), 'Folders on the start screen: Documents can be added');
   if (process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/shell_set.png` });
+  { const h = await p.evaluate(() => [...document.querySelectorAll('#set-splash .sf-row button')].map((x) => x.offsetHeight + '/' + getComputedStyle(x).fontSize)); check(h.length === 2 && h[0] === h[1], 'Nickname and Remove are the same size', h.join(' ')); }
   await p.click('#set-splash [data-sfx]', { timeout: 3000 }); await p.waitForTimeout(300); check(await p.evaluate(() => !document.querySelector('.rc-folder')), 'and taken off'); await p.keyboard.press('Escape'); await p.waitForTimeout(200);
   // nothing about quick saving folders, or a browser, anywhere in the Windows app
   const text = await p.evaluate(() => { document.querySelector('#set-folders-sec').remove(); return [...document.querySelectorAll('#dlg-settings, #help, #dlg-backup, #recent')].map((d) => d.textContent).join(' ').replace(/\s+/g, ' '); });

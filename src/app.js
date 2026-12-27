@@ -6699,6 +6699,7 @@ async function splashFolders() {                   // [{ h, i }] to show, i = it
   return (await loadFolders()).map((h, i) => ({ h, i })).filter((f) => SHELL || !pref.off.includes(f.h.name));
 }
 const nickButton = (h, i) => `<button type="button" class="sf-nick" data-nick="${i}" title="Give it a shorter name in pdFU. The folder itself keeps its name">Nickname</button>`;
+const folderGrip = (n, i) => (n > 1 ? `<span class="grip" role="button" tabindex="0" data-grip="${i}" title="Drag to reorder (or Alt and the arrow keys)" aria-label="Move this folder">${GRIP_DOTS}</span>` : '');
 // the name turns into a box to type in; Enter or clicking away keeps it, Esc doesn't, empty takes it off
 function editNick(b) {
   const row = b.closest('.sf-row'), i = +b.dataset.nick, h = foldersCache[i], box = document.createElement('input');
@@ -6718,14 +6719,14 @@ async function renderSplashSetting() {
   if (!box) return;
   if (SHELL) {                                     // the Windows app: any folders you like, just to open files from
     box.innerHTML = '<div class="set-h">Folders on the start screen</div><div class="set-info">A button for each one, to open a file from it</div>' +
-      folders.map((h, i) => `<div class="sf-row"><span>${eico('folder')}${folderBoth(h)}</span>${nickButton(h, i)}<button data-sfx="${i}">Remove</button></div>`).join('') +
+      folders.map((h, i) => `<div class="sf-row">${folderGrip(folders.length, i)}<span class="sf-name">${eico('folder')}${folderBoth(h)}</span>${nickButton(h, i)}<button data-sfx="${i}">Remove</button></div>`).join('') +
       '<div class="set-row"><button id="sf-add">Add folder…</button></div>';
     return;
   }
   if (!folders.length) { box.innerHTML = ''; return; }
   box.innerHTML = `<label class="set-check"><input type="checkbox" id="set-splash-on"${pref.on ? ' checked' : ''}> Show my quick saving folders, to open a file from one</label>` +
     `<div class="set-splash-list${pref.on ? '' : ' off'}">` + folders.map((h, i) =>
-      `<div class="sf-row"><label class="set-check"><input type="checkbox" data-splash="${esc(h.name)}"${pref.off.includes(h.name) ? '' : ' checked'}${pref.on ? '' : ' disabled'}> <span>${eico('folder')}${folderBoth(h)}</span></label>${nickButton(h, i)}</div>`).join('') + '</div>';
+      `<div class="sf-row">${folderGrip(folders.length, i)}<label class="set-check"><input type="checkbox" data-splash="${esc(h.name)}"${pref.off.includes(h.name) ? '' : ' checked'}${pref.on ? '' : ' disabled'}> <span>${eico('folder')}${folderBoth(h)}</span></label>${nickButton(h, i)}</div>`).join('') + '</div>';
 }
 $('#set-splash')?.addEventListener('click', async (e) => {
   const b = e.target.closest('button');
@@ -6736,6 +6737,35 @@ $('#set-splash')?.addEventListener('click', async (e) => {
   } else { const l = [...(await loadFolders())]; l.splice(+b.dataset.sfx, 1); await saveFolders(l); }
   renderSplashSetting(); renderRecent();
 });
+// put in another order here too: by the dots, or Alt and the arrow keys
+{
+  const box = $('#set-splash'); let row = null;
+  const keep = async (at) => {
+    const now = [...box.querySelectorAll('[data-grip]')].map((g) => +g.dataset.grip), old = await loadFolders();
+    if (now.some((v, i) => v !== i)) { await saveFolders(now.map((i) => old[i])); await renderSplashSetting(); renderRecent(); }
+    if (at != null) box.querySelectorAll('[data-grip]')[now.indexOf(at)]?.focus();
+  };
+  box.addEventListener('pointerdown', (e) => {
+    const g = e.target.closest('[data-grip]'); if (!g || e.button !== 0) return;
+    e.preventDefault(); row = g.closest('.sf-row'); row.classList.add('moving'); box.setPointerCapture(e.pointerId);
+  });
+  box.addEventListener('pointermove', (e) => {
+    if (!row) return;
+    for (const o of box.querySelectorAll('.sf-row')) {
+      if (o === row) continue;
+      const r = o.getBoundingClientRect(), below = !!(row.compareDocumentPosition(o) & 4);      // it changes places once past the middle of the next one
+      if (below ? e.clientY > r.top + r.height / 2 : e.clientY < r.top + r.height / 2) { o[below ? 'after' : 'before'](row); if (!below) break; }
+    }
+  });
+  const drop = () => { if (!row) return; row.classList.remove('moving'); row = null; keep(); };
+  box.addEventListener('pointerup', drop); box.addEventListener('pointercancel', drop);
+  box.addEventListener('keydown', (e) => {
+    const g = e.altKey && e.target.closest('[data-grip]'), d = { ArrowUp: -1, ArrowDown: 1 }[e.key]; if (!g || !d) return;
+    e.preventDefault(); e.stopPropagation();
+    const r = g.closest('.sf-row'), o = d < 0 ? r.previousElementSibling : r.nextElementSibling; if (!o?.classList.contains('sf-row')) return;
+    o[d < 0 ? 'before' : 'after'](r); keep(+g.dataset.grip);
+  });
+}
 $('#set-splash')?.addEventListener('change', (e) => {
   const pref = splashPref();
   if (e.target.id === 'set-splash-on') pref.on = e.target.checked;
