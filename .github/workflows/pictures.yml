@@ -1,0 +1,17 @@
+name: Pictures test
+on: { push: { branches: [test-pictures] } }
+jobs:
+  pics:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: ./get_libs.sh && python build.py
+      - uses: ./.github/test-tools
+      - run: |
+          python3 -m http.server 8125 --bind 127.0.0.1 --directory site >/dev/null 2>&1 &
+          sleep 2; for i in 1 2 3 4 5 6 7 8; do echo "== run $i"; timeout 200 node tests/workflows/pictures.js | grep -v "^  ok" || true; done
