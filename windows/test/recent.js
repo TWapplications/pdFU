@@ -17,15 +17,17 @@ const start = async (args = []) => {
   await p.waitForFunction(() => window.QuickPDF && window.pdfuShell, null, { timeout: 40000 });
 };
 const stop = async () => { await p.evaluate(() => pdfuShell.call('close')).catch(() => {}); await b.close().catch(() => {}); await sl(2500); spawnSync('taskkill', ['/im', 'pdFU.exe', '/f']); await sl(1000); };
+const tabs = () => p.evaluate(() => [...document.querySelectorAll('.tab')].map((t) => t.textContent.trim()).join(', ') + ' now ' + QuickPDF.S.fileName);
+const wins = () => ps(`Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes; $r=[Windows.Automation.AutomationElement]::RootElement; foreach($w in $r.FindAll('Children',[Windows.Automation.Condition]::TrueCondition)){ if((Get-Process -Id $w.Current.ProcessId).Name -eq 'pdFU'){ 'WINDOW ' + $w.Current.Name; foreach($t in $w.FindAll('Descendants',(New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty),([Windows.Automation.ControlType]::Text)))){ if($t.Current.FrameworkId -ne 'Chrome'){ $t.Current.Name } } } }`).replace(/\s+/g, ' ').slice(0, 600);
 const wait = (f, a, t = 9000) => p.waitForFunction(f, a, { timeout: t }).then(() => true, () => false);
-const closeAll = async () => { for (let i = 0; i < 12 && await p.evaluate(() => !!QuickPDF.S.pdf); i++) { await p.keyboard.press('Control+w'); await sl(500); } await p.keyboard.press('Escape'); await sl(500); };
+const closeAll = async () => { for (let i = 0; i < 12 && await p.evaluate(() => !!QuickPDF.S.pdf); i++) { await p.evaluate(() => { closeTabAt(S.listIdx); }); await sl(500); } await p.keyboard.press('Escape'); await sl(500); };
 const each = async (when) => {
   await p.waitForSelector('.rc-row', { timeout: 8000 }).catch(() => {});
   const names = await p.$$eval('.rc-row .rc-name', (l) => l.map((x) => x.textContent)); console.log(when, 'listed:', names.join(' | '));
   for (const n of names) {
     logs.length = 0; const t0 = Date.now();
     const before = await p.evaluate(async (n) => { const r = (await recentList()).find((x) => x.name.replace(/\.pdf$/i, '') === n); return r ? 'found' : 'missing'; }, n).catch((e) => e.message);
-    await p.locator('.rc-row', { has: p.locator('.rc-name', { hasText: n }) }).first().click().catch((e) => logs.push(e.message.slice(0, 200)));
+    await p.locator('.rc-row', { has: p.locator('.rc-name', { hasText: n }) }).first().click({ timeout: 4000 }).catch((e) => logs.push(e.message.slice(0, 200)));
     const ok = await wait((n) => QuickPDF.S.pdf && QuickPDF.S.fileName.replace(/\.pdf$/i, '') === n, n);
     console.log(ok ? 'ok  ' : 'FAIL', when, n, Date.now() - t0 + 'ms', before, ok ? '' : logs.join(' / ') + ' ' + await p.evaluate(() => (document.querySelector('dialog[open]')?.innerText || '') + document.querySelector('#toast')?.innerText));
     if (!ok) { console.log('   ', await p.evaluate(async (n) => { const o = [], r = (await recentList()).find((x) => x.name.replace(/\.pdf$/i, '') === n); const t = (q) => Promise.race([q, new Promise((_, f) => setTimeout(() => f(Error('no answer')), 4000))]); try { o.push('query ' + await t(r.handle.queryPermission({ mode: 'read' }))); o.push('request ' + await t(r.handle.requestPermission({ mode: 'read' }))); o.push('size ' + (await t(r.handle.getFile())).size); } catch (e) { o.push(e.name + ' ' + e.message); } return o.join(', '); }, n)); await p.keyboard.press('Escape'); }
@@ -34,7 +36,7 @@ const each = async (when) => {
 };
 (async () => {
   await start(files.slice(0, 3)); console.log(live ? 'LIVE PAGE' : 'LOCAL PAGE', await p.evaluate(() => navigator.userAgent)); await wait(() => document.querySelectorAll('.tab').length >= 3); await sl(1500);
-  for (const f of files.slice(3)) { spawn(exe, [f], { env, detached: true, stdio: 'ignore' }); await sl(2500); }
+  for (const f of files.slice(3)) { spawn(exe, [f], { env, detached: true, stdio: 'ignore' }); await sl(3000); console.log('opened', f, '->', await tabs(), '|', wins()); }
   await closeAll(); await each('same window');
   await stop(); await start(); await each('after closing');
   await stop(); await start(); await each('third start');
