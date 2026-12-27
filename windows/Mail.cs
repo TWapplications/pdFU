@@ -55,7 +55,24 @@ namespace PdFU {
             try { using (Process.Start(new ProcessStartInfo("mailto:?subject=" + Uri.EscapeDataString(subject)) { UseShellExecute = true })) return true; } catch (Exception) { return false; }
         }
         // 0 = the message was made (or sent), 1 = closed without sending, anything else = no email program could take it
+        // Is there a program that takes messages this way? Without one Windows shows a notice of its own and waits for it to be closed
+        static bool Taker() {
+            foreach (var hive in new[] { RegistryHive.CurrentUser, RegistryHive.LocalMachine })
+                try {
+                    using (var k = RegistryKey.OpenBaseKey(hive, RegistryView.Registry64))
+                    using (var mail = k.OpenSubKey(@"SOFTWARE\Clients\Mail")) {
+                        var name = mail?.GetValue(null) as string; if (string.IsNullOrEmpty(name)) continue;
+                        foreach (var at in new[] { RegistryHive.CurrentUser, RegistryHive.LocalMachine })
+                            using (var h = RegistryKey.OpenBaseKey(at, RegistryView.Registry64))
+                            using (var c = h.OpenSubKey(@"SOFTWARE\Clients\Mail\" + name))
+                                if (c?.GetValue("DLLPathEx") != null || c?.GetValue("DLLPath") != null) return true;
+                        return false;
+                    }
+                } catch (Exception) { /* can't look: let Windows try */ return true; }
+            return false;
+        }
         public static Task<int> Send(IntPtr owner, string file, string subject) {
+            if (!Taker()) return Task.FromResult(2);
             var done = new TaskCompletionSource<int>();
             var t = new System.Threading.Thread(() => {
                 IntPtr f = IntPtr.Zero;
