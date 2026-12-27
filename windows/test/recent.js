@@ -1,5 +1,5 @@
 // Recent files, in every place and after every kind of start
-const { chromium } = require('playwright'), fs = require('fs'), path = require('path'), { spawn, spawnSync } = require('child_process');
+const { chromium } = require('playwright-core'), fs = require('fs'), path = require('path'), { spawn, spawnSync } = require('child_process');
 const exe = process.argv[2], live = process.argv[3] === 'live', out = process.argv[4];
 const ps = (c) => spawnSync('powershell', ['-NoProfile', '-Command', c], { encoding: 'utf8' }).stdout.trim();
 const desk = ps("[Environment]::GetFolderPath('Desktop')"), docs = ps("[Environment]::GetFolderPath('MyDocuments')"), dl = path.join(process.env.USERPROFILE, 'Downloads');
