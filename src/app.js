@@ -54,7 +54,7 @@ const soloPar = (id) => (soloKey(id) ? ` (${soloKey(id)})` : '');
 // where there are no words to select (a scan): the tool to use there
 const drawName = (sel) => { const t = [...HIDES, ...HLS].find((x) => x[0] === HIDE_SEL[sel]); return t[1] + soloPar(t[0]); };
 // a hover card with a line for each thing, where the one line of the status bar says too little
-const TOOL_CARDS = { edittext: "Edit: Click a line of the PDF's text to change it\nClick a picture to move, resize, turn or replace it\nThe boxes button shows all editable text\nDrag an edited line to move it\nUses same font/size whenever possible" };
+const TOOL_CARDS = { edittext: "Edit: Click PDF text to change it\nDrag edited text to move it\nKeeps the original font and size when possible\nBoxes button: Show all editable text\n\nClick a picture to move, resize, rotate or replace it" };
 const TOOL_TIPS = {
   field: 'Add a form field: click on the page, or drag a box. Click a field to pick it. Esc stops',
   select: 'Select: click an item, drag to move, drag a corner to resize, Del to delete, double-click text to edit',
@@ -14979,7 +14979,7 @@ function showTip(el) {
   el.dataset.tipTitle = el.title; el.title = '';            // no browser tooltip on top of ours
   const ico = el.querySelector?.(':scope > .ico svg, :scope > svg');
   ttip.innerHTML = (t.name ? `<b>${ico ? `<span class="ti">${ico.outerHTML}</span>` : ''}<span>${esc(t.name)}</span></b>` : '') +
-    (t.d ? `<span class="d">${esc(t.d).replace('The boxes button ', () => `<span class="tb">${$('#f-boxes').innerHTML}</span>`)}</span>` : '') + (t.key ? `<span class="k"><em>Shortcut</em>${keyCaps(t.key)}</span>` : '');
+    (t.d ? `<span class="d">${esc(t.d).replace('Boxes button: ', () => `<span class="tb">${$('#f-boxes').innerHTML}</span>`).replace('\n\n', '<span class="gap"></span>')}</span>` : '') + (t.key ? `<span class="k"><em>Shortcut</em>${keyCaps(t.key)}</span>` : '');
   const host = el.closest('dialog[open]') || document.body;
   if (ttip.parentNode !== host) host.appendChild(ttip);
   ttip.classList.add('on');
