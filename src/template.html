@@ -300,8 +300,9 @@ body.side-bm #thumbs, body.side-edits #thumbs { display: none; }
 #ed-panel { display: none; flex: 1; min-height: 0; flex-direction: column; } body.side-edits #ed-panel { display: flex; }
 #ed-bar { display: flex; align-items: center; gap: 7px; flex: none; padding: 9px 12px; font-size: 12.5px; color: #dfe3e9; border-bottom: 1px solid #1b1e23; flex-wrap: wrap; } #ed-bar .seg { flex: 1 0 auto; } #ed-bar .seg label { flex: 1; } #ed-bar .seg span { padding: 4px 9px; font-size: 12.5px; text-align: center; }
 /* the switch in the marks' own orange */ #ed-bar .seg input:checked + span { background: #f57c00; color: #1d1200 !important; font-weight: 600; }
+.ed-new { flex: none; align-self: center; margin-left: auto; width: 8px; height: 8px; border-radius: 50%; background: #ffa726; }      /* as on the tab and the Save icon */
 #ed-list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 8px 40px; color-scheme: dark; scrollbar-width: thin; scrollbar-color: #555c67 transparent; }
-.nl-item.ed-item { grid-template-columns: 54px 1fr; gap: 0 10px; align-items: center; padding: 6px 8px; }
+.nl-item.ed-item { grid-template-columns: 54px minmax(0, 1fr) auto; gap: 0 10px; align-items: center; padding: 6px 8px; }
 .ed-pic { display: flex; align-items: center; justify-content: center; width: 54px; height: 36px; box-sizing: border-box; padding: 3px; background: #fff; color: #555; border: 1px solid #c9ced6; border-radius: 4px; overflow: hidden; } .ed-pic svg { width: 100%; height: 100%; } .ed-pic.g { background: #aab2be; }
 .ed-t { min-width: 0; } .ed-t > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .ed-w { color: #d3d8df; } .ed-was { color: #98a1ad; font-size: 11.5px; }
 .nl-item.ed-item.on { box-shadow: 0 0 0 1px var(--accent); }

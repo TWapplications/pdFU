@@ -2059,7 +2059,11 @@ function updateButtons() {
   ['#b-save', '#b-saveas', '#b-saveas2', '#b-noedit', '#b-print', '#b-quickprint', '#b-redacted', '#b-pages', '#b-form', '#b-ocr', '#b-more', '#b-loupe', '#nav-find'].forEach((s) => ($(s).disabled = !has));
   document.body.classList.toggle('nofile', !has);     // the tools and style bar look switched off (still hover cards, and a click says to open a PDF)
 }
+// The edits as they were when the file was opened or last saved: what differs has a dot in the Edits list
+const asSaved = () => { S.savedAs = { items: new Map(S.items.map((i) => [i.id, JSON.stringify(i)])), hf: JSON.stringify(S.hf || null), wm: JSON.stringify(S.wm || null) }; };
+const notSaved = (it) => !!S.dirty && !!S.savedAs && (typeof it === 'string' ? S.savedAs[it] !== JSON.stringify(S[it] || null) : S.savedAs.items.get(it.id) !== JSON.stringify(it));
 function updateTitle() {
+  if (!S.dirty) asSaved();
   document.title = (S.dirty ? '• ' : '') + (S.fileName || 'pdFU') + (S.fileName ? ' - pdFU' : '');
   $('#unsaved').classList.toggle('on', !!(S.dirty && S.fileName));
   $('#b-save').classList.toggle('dirty', !!S.dirty);
@@ -13674,6 +13678,8 @@ function editName(it) {
 }
 const editWords = (it) => (it.kind === 'marker' ? `No. ${it.n}` : it.kind === 'stamp' ? it.main || '' : it.text || '') || '';
 function renderEdits() {
+  if (!S.dirty) asSaved();
+  const dot = (it) => (notSaved(it) ? '<span class="ed-new" title="Not saved yet" aria-label="Not saved yet"></span>' : '');
   const list = S.pdf ? S.items.filter(isEdit) : [], n = list.length + (S.hf ? 1 : 0) + (S.wm ? 1 : 0), b = $('#b-edits');
   b.hidden = !n && !editsOpen(); b.classList.toggle('on', editsOpen());
   b.querySelector('.n').textContent = n; b.querySelector('.w').textContent = n === 1 ? ' edit' : ' edits';
@@ -13681,12 +13687,12 @@ function renderEdits() {
   $(`#ed-bar [value=${EDITS.mark}]`).checked = true;
   const sorted = list.map((it) => [it, outerBox(it)]).sort((p, q) => p[0].page - q[0].page || p[1].y - q[1].y || p[1].x - q[1].x);
   let html = '', last = -1, i = 0;
-  if (S.hf || S.wm) html += '<div class="nl-page">Every page</div>' + (S.hf ? '<button class="nl-item ed-item" data-doc="hf"><span class="ed-pic">☰</span><b>Header &amp; footer</b></button>' : '') + (S.wm ? '<button class="nl-item ed-item" data-doc="wm"><span class="ed-pic">W</span><b>Watermark</b></button>' : '');
+  if (S.hf || S.wm) html += '<div class="nl-page">Every page</div>' + (S.hf ? '<button class="nl-item ed-item" data-doc="hf"><span class="ed-pic">☰</span><b>Header &amp; footer</b>' + dot('hf') + '</button>' : '') + (S.wm ? '<button class="nl-item ed-item" data-doc="wm"><span class="ed-pic">W</span><b>Watermark</b>' + dot('wm') + '</button>' : '');
   for (const [it, b] of sorted) {
     if (it.page !== last) { html += `<div class="nl-page">Page ${it.page + 1}</div>`; last = it.page; }
     const p = Math.max(1.5, (it.width || 0)), pw = it.kind === 'text' ? Math.min(b.w, (it.size || 12) * 4) : b.w, ph = it.kind === 'text' ? Math.min(b.h, (it.size || 12) * 2.6) : b.h, words = editWords(it), was = it.cover && it.orig && it.orig.trim() !== it.text.trim() ? it.orig : '';
     html += `<button class="nl-item ed-item" data-id="${it.id}"><span class="ed-pic${it.kind === 'whiteout' || it.color === '#ffffff' ? ' g' : ''}">${i++ < 400 ? `<svg viewBox="${b.x - p} ${b.y - p} ${pw + 2 * p} ${ph + 2 * p}" aria-hidden="true">${itemSvg(it, 1)}</svg>` : ''}</span>` +
-      `<span class="ed-t"><b>${editName(it)}</b>${words.trim() ? `<span class="ed-w">${esc(words.slice(0, 160))}</span>` : ''}${was ? `<span class="ed-was">was: ${esc(was.slice(0, 160))}</span>` : ''}</span></button>`;
+      `<span class="ed-t"><b>${editName(it)}</b>${words.trim() ? `<span class="ed-w">${esc(words.slice(0, 160))}</span>` : ''}${was ? `<span class="ed-was">was: ${esc(was.slice(0, 160))}</span>` : ''}</span>${dot(it)}</button>`;
   }
   html ||= '<div class="nl-empty">Nothing added yet.<br><br>Text, highlights, signatures, stamps and edits you make show here, page by page.</div>';
   if (html !== EDITS.html) { EDITS.html = html; $('#ed-list').innerHTML = html; }
@@ -14959,7 +14965,7 @@ async function stashCurrent() {
   await writeDraft();                              // its recovery copy is up to date before it is put aside
   e.stash = { bytes: S.baseBytes, name: S.fileName, handle: S.fileHandle, lock: S.lock, items: S.items, hf: S.hf, wm: S.wm,
               form: { ...S.formVals }, fill: Object.fromEntries(Object.keys(S.formVals).map((id) => [id, S.pdf.annotationStorage.getRawValue(id) || { value: S.formVals[id] }])), bm: S.bm, bmTouched: S.bmTouched, undo: S.undo, redo: S.redo, nextId: S.nextId,
-              page: currentPage(), zoom: S.zoom, signedOk: S.signedOk, redactOk: S.redactOk, disk: S.disk, pictures: S.fromPictures, drafted: DRAFT.written };
+              page: currentPage(), zoom: S.zoom, signedOk: S.signedOk, redactOk: S.redactOk, disk: S.disk, savedAs: S.savedAs, pictures: S.fromPictures, drafted: DRAFT.written };
   S.dirty = false;
   DRAFT.written = false; DRAFT.bytes = null;       // the next tab's copy starts fresh
 }
@@ -14999,7 +15005,7 @@ async function openEntryAt(i) {
     if (st.bmTouched) { S.bm = st.bm; S.bmTouched = true; bmUid = Math.max(bmUid, ...[...bmWalk()].map(([b]) => b.id)); }
     renderBookmarks();
     await loadFormFields(st.form);
-    S.dirty = true; DRAFT.written = st.drafted; DRAFT.bytes = null;
+    S.dirty = true; S.savedAs = st.savedAs; DRAFT.written = st.drafted; DRAFT.bytes = null;
     setTimeout(() => { if (S.list[S.listIdx] === e) { S.signedOk = st.signedOk; S.redactOk = st.redactOk; } }, 1500);   // after the signature check resets them
     if (st.zoom && st.zoom !== S.zoom) setZoom(st.zoom);
     showLock(); renderAllAnnots(); updateTitle(); updateButtons();
