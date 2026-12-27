@@ -1434,6 +1434,18 @@ function currentPage() {
   }
   return best;
 }
+// Where the window's top is: the page there and how far down it (page pixels). A last strip of a page is not what you
+// are reading: then it is the top of the next one
+function viewSpot() {
+  const v = viewer.getBoundingClientRect(), h = v.height;
+  for (const pg of S.pages) {
+    const r = pg.el.getBoundingClientRect(), left = Math.min(r.bottom, v.bottom) - Math.max(r.top, v.top);
+    if (left <= 0) continue;
+    if (pg.index < S.pages.length - 1 && r.bottom - v.top < Math.min(r.height, h) * 0.12) continue;
+    return { page: pg.index, vy: Math.max(0, (v.top - r.top) / (r.width / pg.w)) };
+  }
+  return { page: currentPage(), vy: 0 };
+}
 function goToPage(i) {
   if (!S.pages.length) return;
   i = clamp(i, 0, S.pages.length - 1);
@@ -2397,6 +2409,7 @@ viewer.addEventListener('pointerup', (e) => {
     if (d.kind === 'stamp') { Object.assign(it, stampFromDesign(curStamp(), true, pg.index)); stampTilt = Math.random() * 2 - 1; }
     S.items.push(it);
     if (d.kind === 'stamp' && it.num !== undefined) takeNumbers(it.design, 1, [it.id], it.num);
+    if (d.kind === 'stamp') { setTool('select'); S.selected = new Set([it.id]); }        // one stamp at a time, ready to move or resize
     changed();
     if (d.kind === 'stamp' && (S.pages.length > 1 || stampAsks(it).length)) { S.drag = null; stampDialog(it, true); }
     updateGhost(pg, e);
@@ -3680,15 +3693,19 @@ function toggleStampMenu() {
   m.style.left = Math.max(6, Math.min(r.left, window.innerWidth - 262)) + 'px';
   m.style.top = r.bottom + 6 + 'px';
   m.classList.add('open'); $('#b-stamp').classList.add('menu-open');
+  const l = m.querySelector('.st-list'), on = l.querySelector('.pick.on')?.parentNode;      // opens at the stamp in use
+  if (on) l.scrollTop = on.offsetTop - l.offsetTop - (l.clientHeight - on.offsetHeight) / 2;
+  stampListEdges(l);
 }
 // the six dots of everything that can be dragged, as on the floating bars
 const GRIP_DOTS = '<svg viewBox="0 0 10 16" width="10" height="16" fill="currentColor" aria-hidden="true">' + [2.5, 7.5].map((x) => [3, 8, 13].map((y) => `<circle cx="${x}" cy="${y}" r="1.25"/>`).join('')).join('') + '</svg>';
 function renderStampMenu() {
   const m = $('#stamp-menu'), cur = curStamp(), item = stampFromDesign(cur, false), h = designH(cur);
-  m.innerHTML = S.stamps.map((d) =>
+  const top = m.querySelector('.st-list')?.scrollTop || 0;
+  m.innerHTML = '<div class="st-list">' + S.stamps.map((d) =>
     `<div class="st-item" draggable="true" data-drag="${esc(d.id)}"><span class="grip" title="Drag to reorder">${GRIP_DOTS}</span>` +
     `<button data-id="${esc(d.id)}" class="pick${d === cur ? ' on' : ''}" title="${esc(designName(d))}">${stampPreviewSvg(d, 160, d.sigLine || ['round', 'seal', 'oval', 'octagon'].includes(d.shape) || d.rows?.length > 1 ? 46 : d.pic ? 34 : 22)}</button>` +
-    `<button class="edit" data-edit="${esc(d.id)}" title="Change this stamp">✎</button></div>`).join('') +
+    `<button class="edit" data-edit="${esc(d.id)}" title="Change this stamp">✎</button></div>`).join('') + '</div>' +
     '<button data-act="new" class="wide"><span class="name">+ New stamp…</span></button>' +
     `<div class="sep"></div><div class="st-size-cap">Size of ${esc(cur.pic ? 'the picture' : cur.main || 'this stamp')}${cur.date || cur.time || cur.sigLine || cur.extra || cur.rows?.length > 1 ? ' (with extras)' : ''}: ${sizeText(h)} tall</div><div class="st-size-row">` +
     STAMP_SIZES.map(([n, s1]) => { const v = stampHFor(item, s1); return `<button data-h="${v.toFixed(1)}" class="${Math.abs(v - h) < 0.6 ? 'on' : ''}" title="${n}">${n === 'Extra large' ? 'XL' : n[0]}</button>`; }).join('') +
@@ -3696,6 +3713,11 @@ function renderStampMenu() {
     (S.stamps.some((d) => stampHas(d, 'date')) ? `<div class="sep"></div><div class="st-date-row${S.stampDate && S.stampDate !== todayISO() ? ' other' : ''}"><span>Date on stamps</span>` +
       `<input type="date" id="st-date" value="${S.stampDate || todayISO()}" title="Change to back-date or post-date stamps (until pdFU closes)">` +
       (S.stampDate && S.stampDate !== todayISO() ? '<button data-act="today" title="Back to today">Today</button>' : '') + '</div>' : '');
+  const l = m.querySelector('.st-list'); l.scrollTop = top; l.onscroll = () => stampListEdges(l); stampListEdges(l);
+}
+// a long list scrolls by itself, New stamp, the sizes and the date stay put; it fades where there is more
+function stampListEdges(l) {
+  l.classList.toggle('up', l.scrollTop > 2); l.classList.toggle('down', l.scrollTop + l.clientHeight < l.scrollHeight - 2);
 }
 function closeStampMenu() { $('#stamp-menu').classList.remove('open'); $('#b-stamp')?.classList.remove('menu-open'); }
 $('#stamp-menu').onclick = (e) => {
@@ -7085,7 +7107,7 @@ async function saveLocked() {
 // Teams, Nearby sharing… Nothing is uploaded by pdFU. Only shown where the browser can share files.
 const canShareFiles = () => { try { return !!navigator.canShare?.({ files: [new File(['%PDF'], 'x.pdf', { type: 'application/pdf' })] }); } catch (e) { return false; } };
 $('#mm-share').hidden = !canShareFiles();
-$('#mm-email').hidden = !SHELL;
+$('#mm-email').hidden = !SHELL; $('#mm-copy').hidden = !(SHELL?.version >= 4);
 // Before sharing: is anything still there under a Redact or Whiteout box? 'redact', 'whiteout', 'both' or ''.
 // A Whiteout over empty paper hides nothing, so the page is looked at without pdFU's own marks: any ink there counts.
 async function coveredWords() {
@@ -7158,15 +7180,26 @@ async function shareFile(mail = false) {       // mail: a new message in your em
     busy(false);
   }
   const data = { files: [new File([bytes], name, { type: 'application/pdf' })], title: name };
+  if (mail === 'copy') {
+    let ok = false;
+    try { const h = (await SHELL.call('mailfile', { name })).handles[0]; await writeFile(h, bytes); ok = (await SHELL.call('copy', {}, [h])).copied; } catch (e) { console.error(e); }
+    if (!ok) { alert('The PDF could not be copied\n\nAnother program may be using the clipboard. Try once more.'); return; }
+    toast('✓ Copied', `${redacted ? 'A redacted copy: ' : ''}press Ctrl+V in an email, a chat or a folder`);
+    return;
+  }
   if (mail) {
-    let how = 2;
+    let how = 2, copied = false;
+    const subject = name.replace(/\.pdf$/i, '');
     try {
       const h = (await SHELL.call('mailfile', { name })).handles[0];
       await writeFile(h, bytes);
       status('Opening a new message in your email program…', 6000);
-      how = (await SHELL.call('mail', { subject: name.replace(/\.pdf$/i, '') }, [h])).result;
+      ({ result: how, copied = false } = await SHELL.call('mail', { subject }, [h]));
     } catch (e) { console.error(e); }
-    if (how > 1) alert('Your email program could not be opened with the PDF attached.\n\nSave the PDF and drag it into your email instead.');
+    if (how > 1 && copied) {                       // the new Outlook and email in a browser take no files from other programs, but they can be pasted
+      const r = await msgBox({ kind: 'info', ok: 'Open a new email', cancel: 'Cancel', text: 'One more step: paste the PDF\n\nYour email program doesn\'t let pdFU attach files, so the PDF is copied. Click in the new email and press Ctrl+V.' });
+      if (r.ok && !(await SHELL.call('newmail', { subject }).catch(() => ({}))).opened) alert('Your email program could not be opened\n\nOpen it yourself and press Ctrl+V in a new email: the PDF is still copied.');
+    } else if (how > 1) alert('Your email program could not be opened with the PDF attached.\n\nSave the PDF and drag it into your email instead.');
     else if (redacted) status('Attached a redacted copy: what was under the boxes is not in it. Your working file is unchanged.', 7000);
     else if (S.dirty) status('Attached a copy with your changes. The file on your computer is not saved yet.', 7000);
     return;
@@ -10191,7 +10224,7 @@ function wireHeaderFooter() {
   $('#b-more').onclick = toggleMoreMenu;
   $('#toolmore-menu').onclick = (e) => { const b = e.target.closest('[data-t]'); if (!b) return; closeToolMore(); if (S.pdf) setTool(b.dataset.t); else status('Open a PDF first.', 3000); };
   $('#more-menu').addEventListener('click', (e) => { const b = e.target.closest('[data-fold]'); if (b && !b.disabled) { closeMoreMenu(); $('#' + b.dataset.fold).click(); } });
-  $('#more-menu').onclick = (e) => { const b = e.target.closest('[data-act]'); if (!b) return; closeMoreMenu(); ({ hf: openHeaderFooter, wm: openWatermark, shrink: openShrink, lock: saveLocked, share: () => shareFile(), email: () => shareFile(true), compare: openCompare, export: openExport })[b.dataset.act](); };
+  $('#more-menu').onclick = (e) => { const b = e.target.closest('[data-act]'); if (!b) return; closeMoreMenu(); ({ hf: openHeaderFooter, wm: openWatermark, shrink: openShrink, lock: saveLocked, share: () => shareFile(), copyfile: () => shareFile('copy'), email: () => shareFile(true), compare: openCompare, export: openExport })[b.dataset.act](); };
   wireCompare();
   $('#hf-form').addEventListener('submit', (e) => e.preventDefault());
   $('#hf-form').addEventListener('input', hfRead);
@@ -13701,14 +13734,22 @@ async function bmGo(b) {
   }
   viewer.scrollTop += r.top + vy * sc - v.top - 6;
   if (vx != null) { const dx = r.left + vx * sc - v.left; if (dx < 0 || dx > v.width - 60) viewer.scrollLeft += dx - 30; }
-  bmCur = b.id; bmMarkCurrent(true);
+  bmCur = b.id; bmHeld = viewer.scrollTop; bmMarkCurrent(true);
 }
+let bmHeld = null;                               // where a bookmark took you: it stays the marked one until you scroll away
+const bmTop = (b) => { const pg = S.pages[b.page]; return !pg || b.y == null ? 0 : clamp(apply6(pg.transform, b.x ?? 0, b.y)[1], 0, pg.h); };
 function bmMarkCurrent(force = false) {
   if (sideTab() !== 'bm' || !S.pdf || !S.bm?.length) return;
-  if (!force) {                              // the section the page in view belongs to: the last bookmark at or before it
-    const cur = currentPage();
-    let best = null;
-    for (const [b] of bmWalk()) if (b.page != null && b.page <= cur && (!best || b.page >= best.page)) best = b;
+  if (!force) {                              // the section in view: the last bookmark at or before the window's top
+    if (bmHeld != null && Math.abs(viewer.scrollTop - bmHeld) < 3 && bmFind(bmCur)) return;
+    bmHeld = null;
+    const at = viewSpot(), dn = at.vy + 40;
+    let best = null, by = 0;
+    for (const [b] of bmWalk()) {
+      if (b.page == null || b.page > at.page) continue;
+      const y = bmTop(b); if (b.page === at.page && y > dn) continue;
+      if (!best || b.page > best.page || (b.page === best.page && y >= by)) { best = b; by = y; }
+    }
     if (!best || best.id === bmCur) return;
     bmCur = best.id;
   }
@@ -13745,11 +13786,15 @@ function renderBookmarks() {
 function bmSelect(id) { bmSel = id; renderBookmarks(); }
 function addBookmark() {
   if (!S.pdf || FORM.on || ORG.on) return;
-  const pi = currentPage(), pg = S.pages[pi];
-  const r = pg.el.getBoundingClientRect(), v = viewer.getBoundingClientRect(), sc = r.width / pg.w;
-  const vy = Math.max(0, (v.top - r.top) / sc);
-  const y = vy < 2 ? null : apply6(invert(pg.transform), 0, vy)[1];
   const sel = window.getSelection(), words = (sel && !sel.isCollapsed && viewer.contains(sel.anchorNode) ? sel.toString() : '').replace(/\s+/g, ' ').trim().slice(0, 120);
+  // with words selected: where they are, a little above them. Otherwise the view as it is now
+  let { page: pi, vy } = viewSpot();
+  if (words) {
+    const q = [...sel.getRangeAt(0).getClientRects()].find((x) => x.width > 0 && x.height > 0), y = q && q.top + q.height / 2;
+    const on = q && S.pages.find((x) => { const e = x.el.getBoundingClientRect(); return y >= e.top && y <= e.bottom && q.left < e.right && q.right > e.left; });
+    if (on) { const e = on.el.getBoundingClientRect(); pi = on.index; vy = Math.max(0, (q.top - e.top) / (e.width / on.w) - 10); }
+  }
+  const pg = S.pages[pi], y = vy < 2 ? null : apply6(invert(pg.transform), 0, vy)[1];
   const b = { id: ++bmUid, title: words || `Page ${pi + 1}`, page: pi, x: null, y, open: true, bold: false, italic: false, url: null, kids: [] };
   bmSnap();
   const s = bmSel && bmFind(bmSel);
@@ -13883,7 +13928,7 @@ if (['notes', 'bm'].includes(loadJson(SIDE_KEY, 'pages'))) setSideTab(loadJson(S
 function fitToolbar() {
   const bar = $('.bar1');
   if (!bar || !$('#b-settings')) return;
-  bar.classList.remove('snug', 'words', 'compact', 'tiny', 'fold1', 'fold2', 'tfold1', 'tfold2');
+  bar.classList.remove('snug', 'words', 'compact', 'tiny', 'fold1', 'fold2', 'tfold1', 'tfold2', 'two');
   const wrapped = () => $('#b-settings').getBoundingClientRect().top > $('#b-file').getBoundingClientRect().top + 8;
   // step down only as far as needed: tighter, then names without icons, then icons without names
   if (wrapped()) bar.classList.add('snug');
@@ -13897,13 +13942,18 @@ function fitToolbar() {
   const rows = () => [...bar.querySelectorAll(':scope > .grp, :scope > #corner')].map((g) => g.getBoundingClientRect().top)
     .sort((a, b) => a - b).filter((t, i, a) => i === 0 || t - a[i - 1] > 8).length;   // a pixel or two apart is the same row
   const STEPS = ['fold1', 'fold2', 'tfold1', 'tfold2'];
-  let best = 0, bestRows = rows();
-  for (let n = 1; n <= STEPS.length; n++) {
-    bar.classList.add(STEPS[n - 1]);
-    const r = rows();
-    if (r < bestRows) { best = n; bestRows = r; }
-  }
-  bar.classList.remove(...STEPS.slice(best));
+  const fold = () => {
+    let best = 0, bestRows = rows();
+    for (let n = 1; n <= STEPS.length; n++) {
+      bar.classList.add(STEPS[n - 1]);
+      const r = rows();
+      if (r < bestRows) { best = n; bestRows = r; }
+    }
+    bar.classList.remove(...STEPS.slice(best));
+    return bestRows;
+  };
+  // two rows whatever is folded: then the tools have the second one to themselves, with Find, Settings and Help beside File
+  if (fold() > 1) { bar.classList.remove(...STEPS); bar.classList.add('two'); fold(); }
 }
 
 // pdFU's own hover card, in place of the browser's slow plain tooltip: the name (with the button's icon) on top,
@@ -14198,10 +14248,13 @@ const SHOW = {
   compress: { in: 'more', at: '#more-menu [data-act=shrink]', pdf: 1 }, noedit: { in: 'file', at: '#b-noedit', pdf: 1 }, compare: { in: 'more', at: '#more-menu [data-act=compare]', pdf: 1 },
   newsig: { in: 'sign', at: '#sig-menu [data-act=new]', name: '+ New signature…', pdf: 1 }, redacted: { in: 'hide', at: '#hide-menu [data-act=redacted]', name: 'Save redacted copy…', pdf: 1 },
   insert: { in: 'pages', at: '#org-insert', pdf: 1 }, remove: { in: 'pages', at: '#org-del', pdf: 1 }, extract: { in: 'pages', at: '#org-extract', pdf: 1 }, findfields: { in: 'form', at: '#fp-auto', name: 'Find the fields for me', pdf: 1 },
+  bookmarks: { at: '#side-tabs [data-side=bm]', where: 'Side panel at the right, at the top', name: 'Bookmarks', pdf: 1 }, bmadd: { in: 'bookmarks', at: '#bm-add', name: '+ Add', pdf: 1 },
   setsaving: { in: 'settings', at: '#dlg-settings .set-tab[data-pane=saving]', pane: 'saving' }, folders: { in: 'settings', at: '#set-folders', pane: 'saving' },
   setbackup: { in: 'settings', at: '#dlg-settings .set-tab[data-pane=backup]', pane: 'backup' }, backup: { in: 'settings', at: '#set-backup', pane: 'backup' }, restore: { in: 'settings', at: '#set-restore', pane: 'backup' },
 };
-const SHOW_MENUS = { file: ['#file-menu', toggleFileMenu, closeFileMenu], more: ['#more-menu', toggleMoreMenu, closeMoreMenu], sign: ['#sig-menu', toggleSigMenu, closeSigMenu], hide: ['#hide-menu', toggleHideMenu, closeHideMenu] };
+const SHOW_MENUS = { file: ['#file-menu', toggleFileMenu, closeFileMenu], more: ['#more-menu', toggleMoreMenu, closeMoreMenu], sign: ['#sig-menu', toggleSigMenu, closeSigMenu], hide: ['#hide-menu', toggleHideMenu, closeHideMenu],
+  bookmarks: ['#bm-panel', () => setSideTab('bm'), () => { if (bmShown) { setSideTab(bmShown.side); setThumbsShown(bmShown.panel); } bmShown = null; }] };
+let bmShown = null;
 const showIcon = (t) => $(t.at)?.querySelector('.ico svg, :scope > svg')?.outerHTML || '';
 { const card = document.createElement('div'); card.id = 'bcard'; card.setAttribute('role', 'tooltip'); $('#help').append(card);
   const words = Object.fromEntries([...document.querySelectorAll('#help .bw')].map((b) => [b.dataset.show, b.textContent]));
@@ -14264,6 +14317,13 @@ function showSteps(k) {
     const fold = () => $(`#more-menu [data-fold=${b?.id}]`);        // no room for it on the bar: it is in More ▾
     return [{ el: () => $('#b-more'), open: () => { if (!$('#more-menu').classList.contains('open')) toggleMoreMenu(); } }, { el: fold, open: async () => { closeMoreMenu(); await open?.(); } }];
   }, last = { el: () => $(t.at) };
+  bmShown = null;
+  if (k === 'bookmarks' || t.in === 'bookmarks') {           // the side panel may be hidden
+    bmShown = { side: sideTab(), panel: thumbsShown() };      // (put back after showing)
+    const go = [{ el: () => $(SHOW.bookmarks.at), open: SHOW_MENUS.bookmarks[1] }];
+    if (!thumbsShown()) go.unshift({ el: () => $('#nav-thumbs'), open: () => setThumbsShown(true) });
+    return t.in ? [...go, last] : go;
+  }
   if (!t.in) return top(k);
   if (t.pane) {
     const tab = () => $(`#dlg-settings .set-tab[data-pane=${t.pane}]`), way = [...top('settings', openSettings), { el: tab, open: () => tab().click() }];
@@ -14281,6 +14341,7 @@ async function showMe(k, name) {               // → 'stay' when you did someth
   if (t.pdf && !S.pdf) {
     only(k === 'password' ? 'Open a PDF first: Add password is then at the bottom here.' : t.in ? `Open a PDF first. You'll find ${label} in here.` : 'Open a PDF first, then this works.');
     if (k === 'password') steps = [{ el: () => $('#statusbar') }];
+    if (k === 'bookmarks' || t.in === 'bookmarks') { only('Open a PDF first: Bookmarks is then in the side panel at the right.'); steps = [{ el: () => $('#statusbar') }]; }
   } else if (steps.length > 1 && (t.in === 'pages' || t.in === 'form')) {
     if (ORG.on || FORM.on) only(`Finish what you have open first (Done or Cancel), then click ${name(t.in)}`);
     else if (t.in === 'form' && (Object.keys(S.formVals).length || S.signed || S.lock)) only(`Click ${name(t.in)} first, then you'll see ${label}`);      // opening it would touch your answers, or raise a warning

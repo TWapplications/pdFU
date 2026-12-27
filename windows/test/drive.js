@@ -30,6 +30,10 @@ const sl = (t) => new Promise((r) => setTimeout(r, t));
     const mails = path.join(process.env.PDFU_TEST_DATA, 'Mail'), at = path.join(mails, fs.readdirSync(mails)[0], m);
     check(m === 'PO_ 1_.pdf' && fs.readFileSync(at, 'utf8') === '%PDF test', 'the copy for an email can be written', m);
     const left = await p.evaluate(async () => (await pdfuShell.call('forget')).left); check(left === 0 && !fs.readdirSync(mails).length, 'and Clear in Settings deletes it', String(left));
+    // Copy the PDF: Windows has the file itself on its clipboard
+    const cb = await p.evaluate(async () => { const h = (await pdfuShell.call('mailfile', { name: 'Copied.pdf' })).handles[0]; const w = await h.createWritable(); await w.write('%PDF copy'); await w.close(); return (await pdfuShell.call('copy', {}, [h])).copied; });
+    const on = require('child_process').spawnSync('powershell', ['-STA', '-NoProfile', '-Command', 'Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.Clipboard]::GetFileDropList()'], { encoding: 'utf8' }).stdout.trim();
+    check(cb && /Copied\.pdf$/.test(on) && fs.readFileSync(on, 'utf8') === '%PDF copy', 'Copy puts the file on the clipboard', on);
     // the window buttons, pressed as a person does (run.ps1 looks at the window)
     const g = await p.evaluate(() => { const r = document.querySelector('.w-max').getBoundingClientRect(); return { x: screenX + (outerWidth - innerWidth) / 2 + r.x + 23, y: screenY + r.y + 15, dpr: devicePixelRatio }; }); console.log('max button', JSON.stringify(g));
   } else if (step === 'open') {
@@ -78,6 +82,9 @@ const sl = (t) => new Promise((r) => setTimeout(r, t));
     check(/not saved/.test(q), 'the X with unsaved work: it asks', q);
     await p.click('#dlg-msg button:has-text("Cancel")').catch(() => {}); await sl(4500);        // past "isn't answering"
     await p.keyboard.press('Control+s'); await sl(1500); check(!(await p.evaluate(() => QuickPDF.S.dirty)), 'Cancel stays, and it can be saved');
+  } else if (step === 'mail') {                         // no email program here: it is ready to paste instead
+    const r = await Promise.race([p.evaluate(async () => { const h = (await pdfuShell.call('mailfile', { name: 'To send.pdf' })).handles[0]; const w = await h.createWritable(); await w.write('%PDF mail'); await w.close(); return pdfuShell.call('mail', { subject: 'To send' }, [h]); }), sl(20000).then(() => null)]);
+    check(r && r.result > 1 && r.copied, 'no email program: the PDF is copied to paste', JSON.stringify(r));
   } else {
     await sl(1500); await p.waitForSelector('.rc-row', { timeout: 10000 }).catch(() => {});
     const n = await p.evaluate(() => document.querySelectorAll('.rc-row').length); check(n >= 1, 'recent files are remembered', String(n));

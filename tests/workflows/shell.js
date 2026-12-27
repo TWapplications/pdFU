@@ -23,14 +23,16 @@ let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' :
       if (m.what === 'open') return next === 'cancel' ? say({ id: m.id, error: 'AbortError', message: 'cancelled' }) : say({ id: m.id }, [await file('C.pdf')]);
       if (m.what === 'save' || m.what === 'mailfile') { lastName = m.name; return say({ id: m.id }, [await file('out.pdf', true)]); }
       if (m.what === 'folder') return say({ id: m.id }, [await (await navigator.storage.getDirectory()).getDirectoryHandle('Documents', { create: true })]);
-      if (m.what === 'mail') { mailed = { subject: m.subject, size: (await hs[0].getFile()).size }; return say({ id: m.id, result: 0 }); }
+      if (m.what === 'mail') { mailed = { subject: m.subject, size: (await hs[0].getFile()).size }; return say(next === 'nomail' ? { id: m.id, result: 2, said: 2, copied: true } : { id: m.id, result: 0 }); }
+      if (m.what === 'copy') { copied = (await hs[0].getFile()).size; return say({ id: m.id, copied: true }); }
+      if (m.what === 'newmail') { opened = m.subject; return say({ id: m.id, opened: true }); }
       if (m.what === 'printers') return say({ id: m.id, usual: printers[0] || null, names: printers });
       if (m.what === 'printpage') return say({ id: m.id }, [await file(`page${++sheets}.png`, true)]);
       if (m.what === 'print') { const got = []; for (const h of hs) { const f = await h.getFile(), i = await createImageBitmap(f); got.push([h.name, i.width, i.height]); } jobs.push({ ...m, got });
         return next === 'cancel' ? say({ id: m.id, error: 'AbortError', message: 'cancelled' }) : say({ id: m.id, printer: m.printer }); }
       if (m.what === 'colour') { colour = m; say({ id: m.id }); }
     };
-    Object.assign(window, { asked: [], next: '', lastName: '', mailed: null, colour: null, sayTo: say, printers: ['Office <1>', 'Shop printer'], jobs: [], sheets: 0 });
+    Object.assign(window, { asked: [], next: '', lastName: '', mailed: null, copied: 0, opened: '', colour: null, sayTo: say, printers: ['Office <1>', 'Shop printer'], jobs: [], sheets: 0 });
     window.chrome = window.chrome || {};
     window.chrome.webview = { addEventListener: (n, f) => hear.push(f), postMessage: (m) => got(m, []), postMessageWithAdditionalObjects: (m, h) => got(m, [...h]) };
   }, pdf);
@@ -49,6 +51,10 @@ let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' :
   await p.click('#b-more'); await p.waitForTimeout(200);
   check(await p.isVisible('#mm-email'), 'More has Email'); await p.click('#mm-email'); await p.waitForFunction(() => mailed, null, { timeout: 8000 }).catch(() => {});
   const m = await p.evaluate(() => ({ mailed, lastName })); check(m.mailed?.subject === 'C' && m.mailed.size > 500 && m.lastName === 'C.pdf', 'Email hands over the whole PDF, with its name', JSON.stringify(m));
+  // an email program that takes no files: the PDF is copied, a new message opens on OK
+  await p.evaluate(() => { next = 'nomail'; }); await p.click('#b-more'); await p.click('#mm-email'); await p.waitForSelector('#dlg-msg[open]', { timeout: 8000 }).catch(() => {}); const nm = await p.innerText('#dlg-msg').catch(() => '');
+  check(/paste the PDF/.test(nm) && /Ctrl\+V/.test(nm), 'no program takes the file: it says to paste it', nm); await p.click('#dlg-msg button:has-text("Open a new email")').catch(() => {}); await p.waitForTimeout(200); check(await p.evaluate(() => opened) === 'C', 'and opens a new email', await p.evaluate(() => opened));
+  await p.evaluate(() => { next = ''; }); await p.click('#b-more'); await p.click('#mm-copy'); await p.waitForFunction(() => copied, null, { timeout: 8000 }).catch(() => {}); await p.waitForTimeout(200); check(await p.evaluate(() => copied) > 500 && /Ctrl\+V/.test(await p.innerText('#toast')), 'Copy the PDF copies the whole file', await p.innerText('#toast'));
   // quick print: one click, straight to the printer
   const qp = await p.evaluate(() => { const b = document.querySelector('#b-quickprint'), r = b.getBoundingClientRect(), u = document.querySelector('#b-saveas2').getBoundingClientRect(); return { next: Math.round(r.x - u.right), y: Math.round(r.y - u.y), w: r.width, tip: b.title || b.dataset.tip }; });
   check(qp.next >= 0 && qp.next < 8 && qp.y === 0 && qp.w > 20 && await p.evaluate(() => document.querySelector('#b-quickprint').parentNode.id === 'tb-edit'), 'the printer icon is beside Save as', JSON.stringify(qp));

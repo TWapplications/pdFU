@@ -1,7 +1,11 @@
 using System;
+using System.Collections.Specialized;
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
+using System.Windows.Forms;
+using Microsoft.Win32;
 
 namespace PdFU {
     // A new message in the person's own email program with the PDF attached. Nothing is sent until they press Send there.
@@ -24,6 +28,31 @@ namespace PdFU {
             int left = 0;
             try { foreach (var d in new DirectoryInfo(Temp).GetDirectories()) try { d.Delete(true); } catch (Exception) { left++; } } catch (DirectoryNotFoundException) { /* none */ }
             return left;
+        }
+        // Outlook (classic) can be asked itself: it attaches the file also when Windows' own way (below) finds no program for it
+        static string Outlook() {
+            foreach (var hive in new[] { RegistryHive.CurrentUser, RegistryHive.LocalMachine })
+                foreach (var view in new[] { RegistryView.Registry64, RegistryView.Registry32 })
+                    try {
+                        using (var k = RegistryKey.OpenBaseKey(hive, view))
+                        using (var o = k.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\OUTLOOK.EXE")) {
+                            var exe = (o?.GetValue(null) as string)?.Trim('"');
+                            if (!string.IsNullOrEmpty(exe) && File.Exists(exe)) return exe;
+                        }
+                    } catch (Exception) { /* not allowed to look: as if it isn't there */ }
+            return null;
+        }
+        public static bool WithOutlook(string file) {
+            var exe = Outlook(); if (exe == null) return false;
+            try { using (Process.Start(new ProcessStartInfo(exe, "/c ipm.note /a \"" + file + "\"") { UseShellExecute = false })) return true; } catch (Exception) { return false; }
+        }
+        // the file itself on the clipboard, as Copy in Explorer does: to paste into an email, a chat or a folder (on the window's own thread)
+        public static bool Copy(string file) {
+            try { Clipboard.SetFileDropList(new StringCollection { file }); return true; } catch (ExternalException) { return false; }      // another program is holding it
+        }
+        // an empty message in whatever does the person's email, the web page of one too
+        public static bool Blank(string subject) {
+            try { using (Process.Start(new ProcessStartInfo("mailto:?subject=" + Uri.EscapeDataString(subject)) { UseShellExecute = true })) return true; } catch (Exception) { return false; }
         }
         // 0 = the message was made (or sent), 1 = closed without sending, anything else = no email program could take it
         public static Task<int> Send(IntPtr owner, string file, string subject) {

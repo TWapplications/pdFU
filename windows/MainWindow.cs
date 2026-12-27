@@ -170,8 +170,16 @@ namespace PdFU {
                     case "mailfile": Answer(id, new List<string> { Mail.NewFile(S("name") ?? "document.pdf") }); break;
                     case "mail": {
                         if (at == null || !Mail.Ours(at)) throw new InvalidOperationException("no file");
-                        int r = await Mail.Send(Handle, at, S("subject") ?? ""); Tell(new { id, result = r }); break;
+                        int r = await Mail.Send(Handle, at, S("subject") ?? ""), said = r;
+                        if (r > 1 && Mail.WithOutlook(at)) r = 0;
+                        // no program takes it (the new Outlook, email in a browser): it is ready to paste
+                        Tell(new { id, result = r, said, copied = r > 1 && Mail.Copy(at) }); break;
                     }
+                    case "copy": {
+                        if (at == null || !Mail.Ours(at)) throw new InvalidOperationException("no file");
+                        Tell(new { id, copied = Mail.Copy(at) }); break;
+                    }
+                    case "newmail": Tell(new { id, opened = Mail.Blank(S("subject") ?? "") }); break;
                     case "forget": Tell(new { id, left = Mail.Forget() }); break;
                     case "printers": Tell(new { id, usual = Paper.Usual(), names = Paper.Names() }); break;
                     case "printpage": Answer(id, new List<string> { Paper.NewFile() }); break;
