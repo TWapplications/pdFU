@@ -11399,7 +11399,7 @@ pagesEl.addEventListener('focusin', (e) => { const el = e.target.closest('.qp-fi
 pagesEl.addEventListener('focusout', (e) => { if (e.target.closest('.qp-field') && sideTab() === 'fields') { markField(null); if (FF.only) fieldsSoon(); } });
 $('#ff-change').onclick = $('#ff-place').onclick = () => enterFormMode();
 $('#ff-find').onclick = async () => { await enterFormMode(); if (FORM.on) autoDetectFields(); };
-$('#ff-show').onclick = () => showMe('form', () => 'Make form');
+$('#ff-show').onclick = async () => { await enterFormMode(); if (FORM.on) showMe('form', () => 'Make form'); };      // opens it, and its button glows for a moment: next time you know where it is
 
 /* ============================== Watermark ============================== */
 // One watermark for the whole document (S.wm), like the header & footer: drawn on every page it applies to,
@@ -15239,7 +15239,7 @@ const TIP_NAMES = { 'b-toolmore': 'More tools', 'b-undo': 'Undo', 'b-redo': 'Red
   'nav-next': 'Next page', 'lb-out': 'Weaker', 'lb-in': 'Stronger', 'lb-close': 'Close the magnifier', 'sw-cur': 'Colour', 'tab-add': 'Open more files' };
 const ttip = document.createElement('div');
 ttip.id = 'ttip'; ttip.setAttribute('role', 'tooltip'); document.body.appendChild(ttip);
-let tipBtn = null, tipTimer = 0;
+let tipBtn = null, tipTimer = 0, tipItem = null, tipWait = null;           // tipItem: something on the page that has the card now, tipWait: is about to; see itemTip
 function tipText(el) {
   const raw = (el.dataset.tipTitle ?? el.title ?? '').trim();
   if (!raw) return null;
@@ -15264,7 +15264,7 @@ function keyCaps(k) {                         // "Ctrl+Shift+S" → three little
 function hideTip() {
   clearTimeout(tipTimer);
   if (tipBtn && tipBtn.dataset.tipTitle != null) { tipBtn.title = tipBtn.dataset.tipTitle; delete tipBtn.dataset.tipTitle; }
-  tipBtn = null; ttip.classList.remove('on');
+  tipBtn = tipItem = tipWait = null; ttip.classList.remove('on', 'item');
 }
 function showTip(el) {
   const t = tipText(el);
@@ -15295,6 +15295,31 @@ document.addEventListener('pointerover', (e) => {
   const now = el.closest('#titlebar, #bar1, #statusbar, #loupebar, #rail, #g-style, #find-grip');
   tipTimer = setTimeout(() => { if (el.isConnected && el.matches(':hover')) showTip(el); }, now ? 60 : 350);
 });
+// The same card under a stamp or a numbered marker the mouse rests on: nothing on the page shows that a double-click changes it
+function itemTip(it) {
+  const pages = S.pages.length > 1, d = it.kind === 'marker' ? 'its number' : it.pic ? `its size${pages ? ' or pages' : ''}` : pages ? 'its wording, size or pages' : 'its wording or size';
+  ttip.innerHTML = `<b><span class="ti">${it.kind === 'marker' ? SHAPE_ICONS.marker : TOOL_ICONS.stamp}</span><span>${it.kind === 'marker' ? 'Numbered marker' : 'Stamp'}</span></b><span class="d">Double-click to change ${d}</span>`;
+  if (ttip.parentNode !== document.body) document.body.appendChild(ttip);
+  ttip.classList.remove('beside'); ttip.classList.add('on', 'item'); tipItem = it;
+  const p = S.pages[it.page].el.getBoundingClientRect(), v = viewer.getBoundingClientRect(), o = outerBox(it), z = p.width / S.pages[it.page].w, w = ttip.offsetWidth, h = ttip.offsetHeight;
+  const mid = p.left + (o.x + o.w / 2) * z, top = p.top + o.y * z, bottom = p.top + (o.y + o.h) * z, above = S.selected.has(it.id) ? 40 : 12;       // (clear of its corners, and of the round handle over it)
+  const below = bottom + 14 + h < v.bottom || top - above - h < v.top, left = clamp(mid - w / 2, 6, innerWidth - w - 6);
+  ttip.classList.toggle('up', !below);
+  Object.assign(ttip.style, { left: left + 'px', top: Math.min(below ? bottom + 14 : top - above - h, v.bottom - h - 8) + 'px' }); ttip.style.setProperty('--ax', clamp(mid - left, 14, w - 14) + 'px');
+}
+function itemUnder(e) {
+  if (e.pointerType === 'touch' || e.buttons || !S.pdf || !['select', 'text'].includes(S.tool) || S.drag || S.editor || FORM.on || !e.target.closest?.('.page') || e.target.closest('.item-dots, .qp-field, .editor') || document.querySelector('dialog[open], #ctx-menu.open')) return null;
+  const pg = pageAt(e.clientX, e.clientY), it = pg && hitItem(pg.index, ...toPage(pg, e)); return it && (it.kind === 'stamp' || it.kind === 'marker') ? it : null;
+}
+viewer.addEventListener('pointermove', (e) => {
+  if (tipBtn) return;
+  const it = itemUnder(e); if (it && it === tipItem) return;
+  if (it && it === tipWait?.it && Math.hypot(e.clientX - tipWait.x, e.clientY - tipWait.y) < 4) return;       // still enough
+  if (tipItem || tipWait) hideTip();
+  if (it) { tipWait = { it, x: e.clientX, y: e.clientY }; tipTop = viewer.scrollTop + viewer.scrollLeft; clearTimeout(tipTimer); tipTimer = setTimeout(() => { tipWait = null; if (S.items.includes(it) && itemUnder(e) === it) itemTip(it); }, 500); }          // (once the mouse is still)
+}, { passive: true });
+viewer.addEventListener('pointerleave', () => { if (tipItem || tipWait) hideTip(); });
+let tipTop = 0; viewer.addEventListener('scroll', () => { if ((tipItem || tipWait) && Math.abs(viewer.scrollTop + viewer.scrollLeft - tipTop) > 2) hideTip(); }, { passive: true });      // (choosing something sends a scroll that goes nowhere)
 document.addEventListener('pointerdown', hideTip, true);         // clicking: the menu or the tool takes over
 window.addEventListener('blur', hideTip);
 document.addEventListener('keydown', hideTip, true);
