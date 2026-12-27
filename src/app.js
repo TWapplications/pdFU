@@ -2056,6 +2056,7 @@ function changed() { S.dirty = true; renderAllAnnots(); updateTitle(); }
 let notesListTimer = 0;
 function notesChanged() { cancelAnimationFrame(notesListTimer); notesListTimer = requestAnimationFrame(() => { renderNotesList(); renderEdits(); renderFields(); }); }
 function undo() {
+  if (PASTING && PASTING.tab === openTab()) { PASTING = null; status('Nothing was pasted.', 4000); return; }      // still being read: that is what you take back
   if (S.editor) commitEditor();
   if (FORM.on && S.undo.length <= FORM.undoLen) { status('That is where the form changes started. Cancel (top right) throws them all away.', 5000); return; }
   if (!S.undo.length) return;
@@ -6612,7 +6613,7 @@ async function coveredWordList(S, flat) {
       const inv = invert(S.pages[i].transform);
       for (const it of S.items) if (it.page === i && (it.text || it.label) && it.kind !== 'redact') { const q = bbox(it); if (over(boxAt(inv, [q.x, q.y, q.x + q.w, q.y + q.h]))) under.push(it.text, it.label, it.sub); }
       for (const w of [...wordsIn(all), ...wordsIn(under.join(' '))]) if (!seen.has(w)) out.add(w);
-      for (const b of boxes) if (!out.blind && b.box && (await pageText(S.pdf, i, [b])).replace(/\s/g, '').length === all.replace(/\s/g, '').length && await inkUnder(i, b.on, S.pdfjs.AnnotationMode.DISABLE)) out.blind = true;
+      for (const b of boxes) if (!out.blind && b.box && (await pageText(S.pdf, i, [b])).replace(/\s/g, '').length === all.replace(/\s/g, '').length && await inkUnder(i, b.on, APP.pdfjs.AnnotationMode.DISABLE, S)) out.blind = true;
     } catch (e) { console.warn('covered words', e); out.blind = true; }
   }
   return out;
@@ -7265,7 +7266,10 @@ function unlinkFiles(doc, gone = null, stay = []) {
   const P = PDFLib, N = (n) => P.PDFName.of(n), c = doc.context, dict = (v) => { const d = c.lookup(v); return d instanceof P.PDFDict ? d : null; };
   const inside = (v) => { const e = dict(dict(v)?.get(N('EF'))), l = e ? ['F', 'UF', 'DOS', 'Mac', 'Unix'].map((k) => e.get(N(k))).filter((r) => c.lookup(r) instanceof P.PDFStream) : []; return l; };
   const kept = new Set(stay.flatMap((v) => [v, ...inside(v)])), out = new Set((gone || []).flatMap((v) => [v, ...inside(v)]).filter((v) => v instanceof P.PDFRef && !kept.has(v)));
-  const isGone = (v) => !gone || out.has(v) || inside(v).some((r) => out.has(r)), isFile = (v) => inside(v).length > 0;
+  // the same file: by reference, or a second copy of it under the same name
+  const name = (v) => { const d = dict(v), t = d && (c.lookup(d.get(N('UF'))) || c.lookup(d.get(N('F')))); return t?.decodeText ? t.decodeText() : ''; }, read = (v) => { const o = c.lookup(inside(v)[0]); try { return o instanceof P.PDFRawStream ? P.decodePDFRawStream(o).decode() : o?.getUnencodedContents?.() || null; } catch (e) { return null; } };
+  const twin = (v) => gone.some((g) => { if (name(g) !== name(v)) return false; const a = read(g), z = read(v); return !!a && !!z && a.length === z.length && a.every((x, i) => x === z[i]); });
+  const isFile = (v) => inside(v).length > 0, isGone = (v) => !gone || out.has(v) || inside(v).some((r) => out.has(r)) || (!kept.has(v) && !inside(v).some((r) => kept.has(r)) && twin(v));
   const each = (f) => { for (const [, o] of c.enumerateIndirectObjects()) { const todo = [o]; while (todo.length) { let v = todo.pop(); if (v instanceof P.PDFStream) v = v.dict; if (v instanceof P.PDFDict) { f(v); todo.push(...v.values()); } else if (v instanceof P.PDFArray) todo.push(...v.asArray()); } } };
   each((d) => {
     const v = d.get(N('AF')), l = c.lookup(v); if (!v) return;
@@ -7273,12 +7277,10 @@ function unlinkFiles(doc, gone = null, stay = []) {
     else if (isFile(v) && isGone(v)) d.delete(N('AF'));
   });
   if (!gone) { each((d) => { if (!isFile(d)) return; for (const k of ['EF', 'RF']) d.delete(N(k)); }); return []; }
-  // the same file as a paperclip on a page: by reference, or a second copy of it under the same name
-  const name = (v) => { const d = dict(v), t = d && (c.lookup(d.get(N('UF'))) || c.lookup(d.get(N('F')))); return t?.decodeText ? t.decodeText() : ''; }, read = (v) => { const o = c.lookup(inside(v)[0]); try { return o instanceof P.PDFRawStream ? P.decodePDFRawStream(o).decode() : o?.getUnencodedContents?.() || null; } catch (e) { return null; } };
-  const twin = (v) => gone.some((g) => { if (name(g) !== name(v)) return false; const a = read(g), z = read(v); return !!a && !!z && a.length === z.length && a.every((x, i) => x === z[i]); }), on = [];
+  const on = [];                                   // the same file as a paperclip on a page
   doc.getPages().forEach((p, i) => {
     const l = c.lookup(p.node.get(N('Annots'))); if (!(l instanceof P.PDFArray)) return;
-    const clip = (v) => { const d = dict(v), f = d && d.get(N('Subtype')) === N('FileAttachment') && d.get(N('FS')); return !!f && !kept.has(f) && !inside(f).some((r) => kept.has(r)) && (isGone(f) || twin(f)); };
+    const clip = (v) => { const d = dict(v), f = d && d.get(N('Subtype')) === N('FileAttachment') && d.get(N('FS')); return !!f && !kept.has(f) && !inside(f).some((r) => kept.has(r)) && isGone(f); };
     const all = l.asArray(), out = new Set(all.filter(clip)); if (!out.size) return;
     on.push(i); const tied = (v) => { const d = dict(v); return out.has(v) || !!d && (out.has(d.get(N('IRT'))) || (d.get(N('Subtype')) === N('Popup') && out.has(d.get(N('Parent'))))); };      // (with its remarks)
     p.node.set(N('Annots'), c.obj(all.filter((v) => !tied(v))));
@@ -8132,8 +8134,8 @@ async function coveredWords() {
   }
   return red && white ? 'both' : red ? 'redact' : white ? 'whiteout' : '';
 }
-async function inkUnder(pi, r, marks = AM()) {
-  const pg = S.pages[pi], scale = Math.min(2, 3000 / Math.max(r.w, r.h, 1)), c = document.createElement('canvas');
+async function inkUnder(pi, r, marks = AM(), of = S) {     // of: the PDF it is about, when that is not the one showing
+  const pg = of.pages[pi], scale = Math.min(2, 3000 / Math.max(r.w, r.h, 1)), c = document.createElement('canvas');
   const w = c.width = Math.max(1, Math.round(r.w * scale)), h = c.height = Math.max(1, Math.round(r.h * scale)), g = c.getContext('2d', { willReadFrequently: true });
   g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
   try { await pg.proxy.render({ canvasContext: g, viewport: pg.proxy.getViewport({ scale, offsetX: -r.x * scale, offsetY: -r.y * scale }), annotationMode: marks }).promise; }
@@ -8711,24 +8713,42 @@ document.addEventListener('paste', (e) => {
   if (ORG.on) { orgInsertFiles([...pdfs, ...pics.map(named)]); return; }
   if (!S.pdf || !pics.length) { addEntries([...pdfs, ...pics.map(named)].map((f) => ({ file: f, name: f.name }))); return; }
   if (pdfs.length) addEntries(pdfs.map((f) => ({ file: f, name: f.name })));
-  (async () => {                                 // several at once (copied in Explorer): each a little lower, all picked
-    const ids = [], tab = openTab();
-    for (const f of pics) { const id = await pastePicture(f, ids.length, tab); if (id) ids.push(id); if (tab !== openTab() || !S.pdf) return; }
-    if (ids.length > 1) { S.selected = new Set(ids); changed(); status(`${ids.length} pictures pasted, all picked: click an empty spot, then drag them one by one.`, 8000); }
-  })();
+  pastePictures(pics);
 });
-async function pastePicture(file, nth = 0, tab = openTab()) {      // nth: how many came before it (one Ctrl+Z takes them all out)
-  let bmp;
-  try { bmp = await createImageBitmap(file); } catch (e) { alert('That picture could not be read.'); return; }
-  if (tab !== openTab() || !S.pdf) { bmp.close(); status('Another file was opened, so the picture was not pasted. Go back and paste it again.', 7000); return; }
+// All of them are read first and then put on together, so one Ctrl+Z takes them all out. Ctrl+Z before they are there: they stay out
+let PASTING = null;                              // { tab } while pictures are being read
+async function pastePictures(files) {
+  const job = PASTING = { tab: openTab(), pdf: S.pdf }, got = [], still = () => PASTING === job && job.tab === openTab() && !!S.pdf && (job.tab || S.pdf === job.pdf);
+  if (files.length > 1) status(`Pasting ${files.length} pictures…`, 60000);
+  try {
+    for (const f of files) {
+      const r = await readPicture(f);
+      if (PASTING !== job) return;               // taken back with Ctrl+Z, or something else was pasted meanwhile
+      if (!still()) { status(`Another file was opened, so the ${files.length > 1 ? 'pictures were' : 'picture was'} not pasted. Go back and paste ${files.length > 1 ? 'them' : 'it'} again.`, 7000); return; }
+      if (r) got.push(r); else alert(files.length > 1 ? `${f.name} could not be read, so it was not pasted.` : 'That picture could not be read.');
+    }
+  } finally { if (PASTING === job) PASTING = null; }
+  if (!got.length) return;
+  if (FORM.on || ORG.on) { status('Finish what you have open first (Done or Cancel), then paste again.', 6000); return; }
+  if (S.editor) commitEditor();
+  snapshot();
+  const ids = got.map(putPicture); setTool('select'); S.selected = new Set(ids); changed();
+  if (ids.length > 1) status(`${ids.length} pictures pasted, all picked: click an empty spot, then drag them one by one.`, 8000);
+  else status('Picture pasted. Drag it to move it, drag a corner to resize it, Del removes it.', 6000);
+}
+async function readPicture(file) {               // → { w, h, url }, or null
+  let bmp; try { bmp = await createImageBitmap(file); } catch (e) { return null; }
   const { width: w, height: h } = bmp, s0 = Math.min(1, 3000 / Math.max(w, h));     // very big pictures are scaled down a little
   const c = document.createElement('canvas');
   c.width = Math.round(w * s0); c.height = Math.round(h * s0);
   c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
   bmp.close();
+  const url = c.toDataURL('image/png'); c.width = c.height = 0;
+  return { w, h, url };
+}
+function putPicture({ w, h, url }, nth) {        // in the middle of what you see of the page, each a little lower than the one before
   const key = 'pic' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-  S.images[key] = c.toDataURL('image/png');
-  c.width = c.height = 0;
+  S.images[key] = url;
   const pi = currentPage(), pg = S.pages[pi];
   let pw = w * 0.75, ph = h * 0.75;                     // the size it has on screen, but at most 60% of the page
   const fit = Math.min(1, pg.w * 0.6 / pw, pg.h * 0.6 / ph); pw *= fit; ph *= fit;
@@ -8736,14 +8756,9 @@ async function pastePicture(file, nth = 0, tab = openTab()) {      // nth: how m
   const r = pg.el.getBoundingClientRect(), v = viewer.getBoundingClientRect(), sc = r.width / pg.w;
   const cx = ((Math.max(r.left, v.left) + Math.min(r.right, v.right)) / 2 - r.left) / sc;     // the middle of what you can see of the page
   const cy = ((Math.max(r.top, v.top) + Math.min(r.bottom, v.bottom)) / 2 - r.top) / sc;
-  if (!nth) snapshot();
   const it = { id: S.nextId++, page: pi, kind: 'signature', pic: true, img: key, x: clamp(cx - pw / 2 + step, 0, Math.max(0, pg.w - pw)), y: clamp(cy - ph / 2 + step, 0, Math.max(0, pg.h - ph)),
                w: pw, h: ph, color: S.colors.signature, width: Math.max(1, pw / 110) };
   S.items.push(it);
-  setTool('select');
-  S.selected = new Set([it.id]);
-  changed();
-  status('Picture pasted. Drag it to move it, drag a corner to resize it, Del removes it.', 6000);
   return it.id;
 }
 
@@ -9067,7 +9082,7 @@ function renderOrg() {
     const h = Math.round(z * Math.min(e.h / e.w, 1.6));
     const tag = e.src === 'ext' ? `<span class="org-tag" title="${esc(orgTitle(e))}">+ ${esc(ORG.ext.get(e.ext)?.name.replace(/\.pdf$/i, '') || 'added')}</span>`
               : e.src === 'blank' ? '<span class="org-tag">Blank</span>' : '';
-    const ins = (at, end = '') => `<button class="org-ins${end}" data-ins="${at}" style="top:${6 + h / 2 - 12}px" title="Add pages here, ${at === 0 ? 'before page 1' : at === ORG.list.length ? 'after the last page' : `between pages ${at} and ${at + 1}`}"><svg viewBox="0 0 12 12" width="12" height="12"><path d="M6 1.5v9M1.5 6h9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>`;
+    const ins = (at, end = '') => `<button class="org-ins${end}" data-ins="${at}" style="top:${6 + h / 2 - 12}px;--h:${h}px" title="Add pages here, ${at === 0 ? 'before page 1' : at === ORG.list.length ? 'after the last page' : `between pages ${at} and ${at + 1}`}"><svg viewBox="0 0 12 12" width="12" height="12"><path d="M6 1.5v9M1.5 6h9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>`;
     return `<div class="org-card${ORG.sel.has(e.id) ? ' sel' : ''}" data-id="${e.id}" title="${esc(orgTitle(e))}">` + ins(n) + (n === ORG.list.length - 1 ? ins(n + 1, ' end') : '') +
       `<div class="org-pv" style="width:${z}px;height:${h}px">${tag}</div>` +
       `<div class="org-foot"><button class="org-b" data-a="rl" title="Turn left ([)">↺</button><button class="org-b" data-a="rr" title="Turn right (])">↻</button><span class="org-n">${n + 1}</span>` +
@@ -9109,7 +9124,7 @@ async function orgSaveSelected() {
   busy(true, 'Making the new PDF…');
   try {
     // a redacted one: every file its pages come from is cleaned the same way, also where nothing is covered, and what is covered in one counts for all
-    const from = [...new Set(picked.filter((e) => e.src === 'ext').map((e) => e.ext))], of = (k) => { const x = ORG.ext.get(k); return { ...S, baseBytes: x.bytes, items: x.items, pages: x.pages, pdf: x.pdf, hf: null, wm: null, bg: null, bm: [], bmTouched: false }; };
+    const from = [...new Set(picked.filter((e) => e.src === 'ext').map((e) => e.ext))], of = (k) => { const x = ORG.ext.get(k); return { ...S, baseBytes: x.bytes, items: x.items, pages: x.pages, pdf: x.pdf, hf: null, wm: null, bg: null, bm: [], bmTouched: false, formVals: {}, fields: new Map(), fieldById: new Map() }; };      // (its answers are in its bytes; what is typed in this one is not about it)
     const more = new Set(), into = (k) => new Set(picked.filter((e) => (k === 'doc' ? e.src === 'doc' : e.src === 'ext' && e.ext === k)).map((e) => e.i));
     if (redacted) for (const k of ['doc', ...from]) { const X = k === 'doc' ? S : of(k), on = into(k), l = await coveredWordList(X, [...new Set(X.items.filter((it) => on.has(it.page) && (it.kind === 'redact' || it.kind === 'whiteout' || it.cover)).map((it) => it.page))]); for (const w of l) more.add(w); if (l.blind) more.blind = true; }
     const flat = new Map([['doc', {}]]), full = await P.PDFDocument.load(await buildPdf({ redacted, tell: flat.get('doc'), more, into: into('doc') }), { updateMetadata: false }), out = await P.PDFDocument.create({ updateMetadata: false }), docs = new Map([['doc', full]]);
@@ -9442,6 +9457,10 @@ function openOrgIns(btn) {
   const w = m.offsetWidth, hgt = m.offsetHeight;
   m.style.left = Math.max(8, Math.min(innerWidth - w - 8, at === 'sel' ? r.left : r.left + r.width / 2 - w / 2)) + 'px';
   m.style.top = Math.max(8, r.bottom + 6 + hgt > innerHeight - 8 ? r.top - 6 - hgt : r.bottom + 6) + 'px';
+  if (btn.dataset.ins) {                         // next to the line down the gap, not over it
+    m.style.left = (r.right + 8 + w < innerWidth - 8 ? r.right + 8 : Math.max(8, r.left - 8 - w)) + 'px';
+    m.style.top = Math.max($('#org-scroll').getBoundingClientRect().top + 8, Math.min(innerHeight - 8 - hgt, r.top + r.height / 2 - hgt / 2)) + 'px';
+  }
   btn.classList.add('open');
 }
 function closeOrgIns() { $('#org-ins-menu').classList.remove('open'); document.querySelectorAll('.org-ins.open, #org-fit.open, #org-insert.open').forEach((b) => b.classList.remove('open')); }

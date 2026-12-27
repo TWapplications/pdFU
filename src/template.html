@@ -814,6 +814,10 @@ body.organizing #pagenav { visibility: hidden; }   /* the Pages view has its own
            color: #c4cad3; display: flex; align-items: center; justify-content: center; cursor: pointer; opacity: .55; transition: opacity .12s, transform .12s; }
 .org-ins.end { left: auto; right: -28px; }
 .org-ins:hover, .org-ins.open, .org-ins:focus-visible { opacity: 1; background: var(--accent-fill); border-color: var(--accent-fill); color: #fff; transform: scale(1.12); }
+/* a dashed line down the gap: that is where they go (pointed at, or while its menu is open) */
+.org-ins::before, .org-ins::after { content: ''; position: absolute; pointer-events: none; left: calc(50% - 1px); width: 2px; height: calc(var(--h) / 2.24 - 17px); color: var(--accent); opacity: 0; transition: opacity .12s; }   /* (2.24: half of it, and the button is 1.12 times its size then) */
+.org-ins::before { bottom: calc(50% + 17px); background: linear-gradient(currentColor 58%, transparent 0) 0 0 / 2px 14px round; } .org-ins::after { top: calc(50% + 17px); background: linear-gradient(transparent 42%, currentColor 0) 0 0 / 2px 14px round; }
+.org-ins:is(:hover, .open, :focus-visible)::before, .org-ins:is(:hover, .open, :focus-visible)::after { opacity: 1; }
 #org-ins-menu { width: 290px; box-sizing: border-box; } #org-ins-menu > button > svg, #org-ins-menu .tabs svg { flex: none; opacity: .75; }
 #org-ins-menu .sep { height: 1px; background: var(--tln); margin: 4px 2px; } #org-ins-menu .hd { padding: 5px 9px 3px; font-size: 12px; color: var(--tdim); } #org-ins-menu .tabs { display: flex; flex-direction: column; gap: 2px; max-height: min(300px, 45vh); overflow-y: auto; }
 #org-ins-menu .tabs .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #org-ins-menu .ed { flex: none; font-size: 11px; font-weight: 600; line-height: 1; padding: 3px 7px; border-radius: 9px; color: var(--tacc); background: color-mix(in srgb, var(--tacc) 14%, transparent); }

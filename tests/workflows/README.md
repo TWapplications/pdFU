@@ -43,6 +43,7 @@ files with independent tools (qpdf through pikepdf, pypdf, pdftotext, pdffonts) 
 | `fields.js` | The Form fields panel: finds or places fields, lists them by page, marks the empty ones, goes to one on a click, follows Tab, counts signatures, leaves tick boxes out of the count |
 | `review312.js` | What the independent review of build 312 found: leftovers in redacted copies (background, attached files, link addresses, spots on flat pages), attachments taken out for good, touching pictures, slow attaching, copied links, cropped pictures, unsigned fields |
 | `review315.js` | What the review of build 315 found: a sliced photo next to another picture, redacted pages from several PDFs, pasting while switching tabs, logos on signature fields, paperclips, one-way link spots, which links are left out and said so |
+| `review316.js` | What the review of build 316 found: a covered scan in one PDF when pages of two are saved together, an attachment tied to a page by its own copy, Ctrl+Z while pictures are being pasted |
 | `stamphover.js` | The hover card under a stamp or numbered marker on the page: a double-click changes it; when it shows, where, and when it goes |
 | `wmangle.js` | Watermark direction: Diagonal, Straight or any angle typed in, on the page, in the saved file and when opened again |
 | `rail.js` | The strip of icons down the right: opens and closes the panels, Settings and Help at the bottom, hover cards beside it, small windows, and what the next file opens with |

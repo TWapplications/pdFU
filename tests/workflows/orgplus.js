@@ -20,6 +20,8 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
   // between pages 2 and 3: a blank page
   await p.hover('#org-grid .org-card >> nth=2'); await p.click('#org-grid [data-ins="2"]'); await p.waitForTimeout(200);
   check(await p.isVisible('#org-ins-menu.open'), 'clicking it opens the little menu');
+  const line = await p.evaluate(() => { const b = document.querySelector('.org-ins.open'), m = document.querySelector('#org-ins-menu').getBoundingClientRect(), r = b.getBoundingClientRect(), v = b.closest('.org-card').querySelector('.org-pv').getBoundingClientRect(), [t, z] = ['::before', '::after'].map((k) => getComputedStyle(b, k)), h = (parseFloat(t.height) * 2 + 34) * 1.12; return { on: t.opacity + z.opacity, tall: Math.abs(h - v.height) < 2, clear: m.left > r.right || m.right < r.left, bar: m.top >= document.querySelector('#org-scroll').getBoundingClientRect().top }; });
+  await p.waitForTimeout(200); check(await p.evaluate(() => getComputedStyle(document.querySelector('.org-ins.open'), '::before').opacity === '1' && getComputedStyle(document.querySelector('.org-ins:not(.open)'), '::before').opacity === '0') && line.tall && line.clear && line.bar, 'a line down that gap, as tall as the page, with the menu beside it', JSON.stringify(line));
   await p.screenshot({ path: process.env.QP_SHOT || '/dev/null' }).catch(() => {});
   await p.click('#org-ins-menu [data-k="blank"]'); await p.waitForTimeout(300);
   check(await order() === 'p p Blank p p p', 'Blank page lands between pages 2 and 3', await order());
