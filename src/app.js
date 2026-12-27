@@ -54,7 +54,7 @@ const soloPar = (id) => (soloKey(id) ? ` (${soloKey(id)})` : '');
 // where there are no words to select (a scan): the tool to use there
 const drawName = (sel) => { const t = [...HIDES, ...HLS].find((x) => x[0] === HIDE_SEL[sel]); return t[1] + soloPar(t[0]); };
 // a hover card with a line for each thing, where the one line of the status bar says too little
-const TOOL_CARDS = { edittext: "Edit: Click a line of the PDF's text to change it\nClick a picture to move, resize, turn or replace it\nThe boxes button shows all editable text\nDrag an edited line to move it\nSame font and size whenever possible" };
+const TOOL_CARDS = { edittext: "Edit: Click a line of the PDF's text to change it\nClick a picture to move, resize, turn or replace it\nThe boxes button shows all editable text\nDrag an edited line to move it\nUses same font/size whenever possible" };
 const TOOL_TIPS = {
   field: 'Add a form field: click on the page, or drag a box. Click a field to pick it. Esc stops',
   select: 'Select: click an item, drag to move, drag a corner to resize, Del to delete, double-click text to edit',
