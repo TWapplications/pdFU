@@ -4137,7 +4137,7 @@ function renderStampMenu() {
     `<button data-id="${esc(d.id)}" class="pick${d === cur ? ' on' : ''}" title="${esc(designName(d))}">${stampPreviewSvg(d, 160, d.sigLine || ['round', 'seal', 'oval', 'octagon'].includes(d.shape) || d.rows?.length > 1 ? 46 : d.pic ? 34 : 22)}</button>` +
     `<button class="edit" data-edit="${esc(d.id)}" title="Change this stamp">✎</button></div>`).join('') + '</div>' +
     '<button data-act="new" class="wide"><span class="name">+ New stamp…</span></button>' +
-    `<div class="sep"></div><div class="st-size-cap">Size of ${esc(cur.pic ? 'the picture' : cur.main || 'this stamp')}${cur.date || cur.time || cur.sigLine || cur.extra || cur.rows?.length > 1 ? ' (with extras)' : ''}: ${sizeText(h)} tall</div><div class="st-size-row">` +
+    `<div class="sep"></div><div class="st-size-cap">Size of ${esc(cur.pic ? 'the picture' : cur.main || 'this stamp')}${cur.date || cur.time || cur.sigLine || cur.extra || cur.rows?.length > 1 ? ' (with extras)' : ''}: ${sizeText(h)} tall</div><div class="seg st-size-row">` +
     STAMP_SIZES.map(([n, s1]) => { const v = stampHFor(item, s1); return `<button data-h="${v.toFixed(1)}" class="${Math.abs(v - h) < 0.6 ? 'on' : ''}" title="${n}">${n === 'Extra large' ? 'XL' : n[0]}</button>`; }).join('') +
     (STAMP_SIZES.some(([, s1]) => Math.abs(stampHFor(item, s1) - h) < 0.6) ? '' : '<span class="custom-size on" title="Set with the Size slider in ✎">Custom</span>') + '</div>' +
     (S.stamps.some((d) => stampHas(d, 'date')) ? `<div class="sep"></div><div class="st-date-row${S.stampDate && S.stampDate !== todayISO() ? ' other' : ''}"><span>Date on stamps</span>` +

@@ -60,6 +60,8 @@ d.save('${F}')`]);
     const on = () => p.evaluate((k) => $(`.egg.${k}`).classList.contains('go'), k);
     await p.click(`#set-theme [data-theme=${t}]`); await p.waitForTimeout(600); const one = await on(); await p.dblclick(`#set-theme [data-theme=${t}]`); const two = await on();
     await p.waitForTimeout(3900); check(!one && two && !await on(), `${t}: he drops by on a double click only, and leaves again`); }
+  // every one-out-of-a-few choice is the same switch: a track that shows against its window, the chosen one in colour, all alike
+  { const odd = await p.evaluate(() => { const was = document.documentElement.className, bad = []; for (const th of ['light', 'dark']) { document.documentElement.className = th; const seen = new Set(); for (const g of document.querySelectorAll('.seg')) { const c = getComputedStyle(g), on = g.querySelector('button.on, input:checked + span'); if (c.backgroundColor === 'rgba(0, 0, 0, 0)') bad.push(th + ' no track ' + (g.id || g.textContent)); seen.add(c.backgroundColor + c.borderRadius); if (on && !on.closest('#ed-bar') && getComputedStyle(on).color !== 'rgb(255, 255, 255)') bad.push(th + ' chosen ' + on.textContent); } if (seen.size !== 1) bad.push(th + ' ' + [...seen].join(' / ')); } document.documentElement.className = was; const loose = [...document.querySelectorAll('#set-theme, #st-sizes, #sig-tabs, .lk-kind, #sn-panes, #bl-dir')].filter((e) => !e.matches('.seg')); return [...bad, ...loose.map((e) => 'not a switch: ' + e.id)].join('; '); }); check(!odd, 'every pick-one choice is the same switch', odd); }
   check(!errs.length, 'no errors', errs.join(' | ')); await b.close();
   console.log(fails.length ? `${fails.length} FAILED` : 'ALL PASSED'); process.exit(fails.length ? 1 : 0);
 })();
