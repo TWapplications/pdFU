@@ -2581,7 +2581,7 @@ function itemMenu(it, cx, cy) {
   ctxItem = it;
 }
 let ctxItem = null;
-const closeCtx = () => { if ($('#ctx-menu').classList.contains('open')) ctxClosed = performance.now(); $('#ctx-menu').classList.remove('open'); };
+const closeCtx = () => { if ($('#ctx-menu').classList.contains('open')) ctxClosed = performance.now(); $('#ctx-menu').classList.remove('open', 'small'); };
 let ctxClosed = 0;
 /* ---- the ⋯ button beside an item: the same menu without right-clicking. It shows by the item under the mouse, else by
    the selected one, and by the blue grip while typing ---- */
@@ -2638,6 +2638,7 @@ $('#ctx-menu').onclick = (e) => {
   const a = e.target.closest('[data-a]')?.dataset.a, it = ctxItem;
   if (!a || !it) return;
   closeCtx();
+  if (it === 'folders') { if (a === 'edit') editFolders(); else reorderFolders(true); return; }
   if (it === 'selection') {
     if (a === 'copy') copyWords(window.getSelection().toString());
     else if (a === 'link') linkSelection();
@@ -2658,6 +2659,8 @@ $('#ctx-menu').onclick = (e) => {
     changed();
   } else if (a === 'del') deleteSelected();
 };
+async function editFolders() { await openSettings(); $('#dlg-settings .set-tab[data-pane=general]').click(); $('#set-splash').scrollIntoView({ block: 'center' }); }
+async function reorderFolders(on) { foldersMove = on; await renderRecent(); $('#recent [data-rcmove], #recent [data-rcgear]')?.focus({ preventScroll: true }); }
 function duplicateSelected() {
   const sel = S.items.filter((i) => S.selected.has(i.id));
   if (!sel.length) return;
@@ -7136,7 +7139,7 @@ async function renderRecent() {
   box.innerHTML = (list.length ? `<div class="rc-head"><span>Recent files</span><button class="rc-clear" title="Empty this list (the files stay where they are)">Clear</button></div>` +
     list.map((r, i) => `<div class="rc-row" data-rc="${i}" title="Open ${esc(r.name)}"><span class="rc-ico">${eico('page')}</span><span class="rc-name">${esc(r.name.replace(/\.pdf$/i, ''))}</span>` +
       `<span class="rc-when">${agoText(r.time)}</span><button class="rc-x" data-rcx="${i}" title="Take it off this list (the file stays where it is)">×</button></div>`).join('') : '') +
-    (folders.length ? `<div class="rc-head"><span>${SHELL ? 'Open from a folder' : 'Open from a quick saving folder'}</span><span class="rc-acts">${folders.length > 1 ? `<button class="rc-clear" data-rcmove aria-pressed="${foldersMove}">${foldersMove ? 'Done' : 'Reorder'}</button>` : ''}<button class="rc-clear" data-rcedit title="Choose the folders and give them nicknames">Edit</button></span></div>` +
+    (folders.length ? `<div class="rc-head"><span>${SHELL ? 'Open from a folder' : 'Open from a quick saving folder'}</span><span class="rc-acts">${foldersMove ? '<button class="rc-clear" data-rcmove>Done</button>' : `<button class="rc-gear" data-rcgear aria-haspopup="menu" aria-label="Folders" title="${folders.length > 1 ? 'Reorder or edit the folders' : 'Edit the folders'}">${$('#b-settings svg').outerHTML}</button>`}</span></div>` +
       `<div class="rc-folders${foldersMove && folders.length > 1 ? ' moving' : ''}"><div class="rc-frow">` + folders.map((f, n) => (n && ROW_STARTS.has(f.h) ? '</div><div class="rc-frow">' : '') +
         `<button class="rc-folder" draggable="${folders.length > 1}" data-rcf="${f.i}" title="${foldersMove ? 'Drag it anywhere, also to another row' : 'Open a file from ' + esc(f.h.name)}">${GRIP_DOTS}${eico('folder')}<span>${esc(folderName(f.h))}</span></button>`).join('') + '<button class="rc-folder rc-more" hidden></button></div>' +
       '<div class="rc-frow rc-newrow">New row</div></div>' : '');
@@ -7206,9 +7209,15 @@ window.addEventListener('resize', fitFolders); document.fonts?.ready.then(fitFol
 $('#recent')?.addEventListener('click', async (e) => {
   const x = e.target.closest('[data-rcx]'), row = e.target.closest('[data-rc]'), fo = e.target.closest('[data-rcf]');
   if (e.target.closest('.rc-more')) { foldersAll = !foldersAll; fitFolders(); return; }
-  if (e.target.closest('[data-rcmove]')) { foldersMove = !foldersMove; await renderRecent(); $('#recent [data-rcmove]')?.focus(); return; }
+  if (e.target.closest('[data-rcmove]')) { reorderFolders(false); return; }
+  { const g = e.target.closest('[data-rcgear]');      // the gear: Reorder, Edit folders (one folder: nothing to reorder)
+    if (g) {
+      if (document.querySelectorAll('#recent [data-rcf]').length < 2) { editFolders(); return; }
+      if (performance.now() - ctxClosed < 400) return;       // a second click closes the menu
+      const m = $('#ctx-menu'), r = g.getBoundingClientRect(); m.innerHTML = '<button data-a="reorder">Reorder</button><button data-a="edit">Edit folders…</button>'; m.classList.add('open', 'small'); ctxItem = 'folders';
+      m.style.left = Math.max(6, r.right - m.offsetWidth) + 'px'; m.style.top = Math.min(r.bottom + 6, innerHeight - m.offsetHeight - 6) + 'px'; return;
+    } }
   if (foldersMove && e.target.closest('[data-rcf]')) return;        // being put in order: a click doesn't open one
-  if (e.target.closest('[data-rcedit]')) { await openSettings(); $('#dlg-settings .set-tab[data-pane=general]').click(); $('#set-splash').scrollIntoView({ block: 'center' }); return; }
   if (e.target.closest('.rc-clear')) { await recentSave([]); renderRecent(); return; }
   if (x) { const l = await recentList(); l.splice(+x.dataset.rcx, 1); await recentSave(l); renderRecent(); return; }
   if (fo) {
@@ -15067,7 +15076,7 @@ if (appWindow()) {
 // Arrows go by where things are on screen, so menus with columns or a row of sizes work too.
 const MENU_KEYS = [['#file-menu', '#b-file', () => closeFileMenu()], ['#more-menu', '#b-more', () => closeMoreMenu()], ['#shapes-menu', '#b-shapes', () => closeShapesMenu()], ['#hl-menu', '#b-hl', () => closeHlMenu()],
   ['#hide-menu', '#b-hide', () => closeHideMenu()], ['#sig-menu', '#b-sign', () => closeSigMenu()], ['#stamp-menu', '#b-stamp', () => closeStampMenu()],
-  ['#toolmore-menu', '#b-toolmore', () => closeToolMore()], ['#zoom-menu', '#zoom-label', () => closeZoomMenu()], ['#ctx-menu', '', () => closeCtx()], ['#org-ins-menu', '.org-ins.open, #org-insert.open, #org-fit.open', () => closeOrgIns()]];
+  ['#toolmore-menu', '#b-toolmore', () => closeToolMore()], ['#zoom-menu', '#zoom-label', () => closeZoomMenu()], ['#ctx-menu', '#recent [data-rcgear]', () => closeCtx()], ['#org-ins-menu', '.org-ins.open, #org-insert.open, #org-fit.open', () => closeOrgIns()]];
 const openMenu = () => MENU_KEYS.find(([m]) => $(m).classList.contains('open'));
 const menuItems = (m) => [...$(m).querySelectorAll('button, input')].filter((b) => !b.disabled && b.offsetParent !== null);
 function menuStep(list, cur, key) {              // the item the arrow leads to
