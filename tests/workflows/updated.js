@@ -10,6 +10,8 @@ const srv = http.createServer((q, r) => { const n = q.url.split('?')[0].replace(
   await new Promise((ok) => srv.listen(0, '127.0.0.1', ok)); const URL = `http://127.0.0.1:${srv.address().port}/`, b = await chromium.launch(), errs = [];
   const run = async (name, { files = 1, edit = [0], press = '#msg-ok', typing = false, twice = false, ask = false }) => {
     const c = await b.newContext({ viewport: { width: 1300, height: 800 } }), p = await c.newPage(); p.on('pageerror', (e) => errs.push(name + ': ' + e.message));
+    // GitHub's small test browser dies when a file handle is kept in a database (recent files, recovery copies); here it is refused instead
+    await p.addInitScript(() => { const put = IDBObjectStore.prototype.put, holds = (v) => v instanceof FileSystemHandle || (v && typeof v === 'object' && !(v instanceof Blob) && !ArrayBuffer.isView(v) && Object.values(v).some(holds)); IDBObjectStore.prototype.put = function (v, ...k) { if (holds(v)) throw new DOMException('not in this test', 'DataCloneError'); return put.call(this, v, ...k); }; });
     await p.goto(URL); await p.waitForFunction(() => window.QuickPDF && navigator.serviceWorker.controller, null, { timeout: 20000 });
     const pdf = fs.readFileSync(FX).toString('base64');
     await p.evaluate(async ([b64, n]) => { const d = await navigator.storage.getDirectory(), l = []; for (let i = 0; i < n; i++) { const h = await d.getFileHandle(`f${i}.pdf`, { create: true }), w = await h.createWritable(); await w.write(Uint8Array.from(atob(b64), (x) => x.charCodeAt(0))); await w.close(); l.push(h); } window.hs = l; LAUNCH.wait.push(...l); takeLaunched(); }, [pdf, files]);
