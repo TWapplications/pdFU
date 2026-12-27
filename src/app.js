@@ -1742,6 +1742,7 @@ const thumbQueue = new Set();
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const thumbsWanted = () => { try { return JSON.parse(localStorage.getItem(THUMB_KEY)) ?? true; } catch (e) { return true; } };
 const thumbsShown = () => document.body.classList.contains('thumbs-on');
+const SIDE_LOOKS = ['edits', 'att', 'fields'];       // panels opened for a look: the next file doesn't open with them
 function railState() {                         // which of the strip's icons is open
   const now = thumbsShown() ? sideTab() : '';
   for (const b of document.querySelectorAll('#side-tabs button')) { b.classList.toggle('on', b.dataset.side === now); b.setAttribute('aria-expanded', b.dataset.side === now); }
@@ -1789,7 +1790,7 @@ function buildThumbs() {
   $('#nav-total').textContent = S.pages.length;
   // A one-page file has nothing to preview, so the panel stays shut unless Comments or Bookmarks was in use
   // (or the file asks to open with its bookmarks showing); the strip of icons is there either way.
-  setThumbsShown((thumbsWanted() && (many || sideTab() !== 'pages')) || (thumbsShown() && ['edits', 'att'].includes(sideTab())));
+  setThumbsShown((thumbsWanted() && (many || sideTab() !== 'pages')) || (thumbsShown() && SIDE_LOOKS.includes(sideTab())));
 }
 async function pumpThumbs() {
   if (thumbBusy) return;
@@ -1842,11 +1843,11 @@ function topPage() {                 // the page at the top of the window (prev/
 $('#nav-prev').onclick = () => goToPage(topPage() - 1);
 $('#nav-next').onclick = () => goToPage(topPage() + 1);
 // the strip down the right: an icon opens its panel, and closes it again. Remembered for the next file, except that
-// a look at the edits or the attached files doesn't make every file open with a panel
+// a look at the edits, attached files or form fields doesn't make every file open with a panel
 function railClick(t) {
   if (!S.pdf || FORM.on || ORG.on) return;
   const on = !(thumbsShown() && sideTab() === t);
-  if (!on || !['edits', 'att'].includes(t)) saveJson(THUMB_KEY, on);
+  if (!on || !SIDE_LOOKS.includes(t)) saveJson(THUMB_KEY, on);
   if (on) setSideTab(t);
   if (on !== thumbsShown()) setThumbsShown(on);
 }
@@ -2054,7 +2055,7 @@ function snapshot() {
 }
 function changed() { S.dirty = true; renderAllAnnots(); updateTitle(); }
 let notesListTimer = 0;
-function notesChanged() { cancelAnimationFrame(notesListTimer); notesListTimer = requestAnimationFrame(() => { renderNotesList(); renderEdits(); }); }
+function notesChanged() { cancelAnimationFrame(notesListTimer); notesListTimer = requestAnimationFrame(() => { renderNotesList(); renderEdits(); renderFields(); }); }
 function undo() {
   if (S.editor) commitEditor();
   if (FORM.on && S.undo.length <= FORM.undoLen) { status('That is where the form changes started. Cancel (top right) throws them all away.', 5000); return; }
@@ -7318,6 +7319,8 @@ async function saveFolders(list) {
   foldersCache = list;
   await idbDo('readwrite', (s) => { s.clear(); list.forEach((h, i) => s.put(NICKS.get(h) || ROW_STARTS.has(h) ? { handle: h, nick: NICKS.get(h), row: ROW_STARTS.has(h) } : h, i)); });
 }
+// taken off the list: the next one starts its row instead
+function folderOff(list, i) { const [h] = list.splice(i, 1); if (ROW_STARTS.delete(h) && list[i]) ROW_STARTS.add(list[i]); return list; }
 async function addFolder(h) {
   const list = await loadFolders();
   for (const f of list) if (await f.isSameEntry(h)) return;
@@ -7351,9 +7354,7 @@ async function renderFolderList() {
 $('#folder-list').onclick = async (e) => {
   const b = e.target.closest('button[data-i]');
   if (!b) return;
-  const list = [...(await loadFolders())];
-  list.splice(+b.dataset.i, 1);
-  await saveFolders(list); renderFolderList();
+  await saveFolders(folderOff([...(await loadFolders())], +b.dataset.i)); renderFolderList();
 };
 // the browser's own name in the Quick saving dialog (the rule on Windows' own folders is the same in Edge and Chrome)
 let foldersResolve = null;
@@ -7412,6 +7413,7 @@ async function splashFolders() {                   // [{ h, i }] to show, i = it
   return (await loadFolders()).map((h, i) => ({ h, i })).filter((f) => SHELL || !pref.off.includes(f.h.name));
 }
 const nickButton = (h, i) => `<button type="button" class="sf-nick" data-nick="${i}" title="Give it a shorter name in pdFU. The folder itself keeps its name">Nickname</button>`;
+const sfLine = (n) => `<div class="sf-line"><span>${n === 2 ? '2nd' : '3rd'} row</span></div>`;      // where the next row of the start screen begins
 const folderGrip = (n, i) => (n > 1 ? `<span class="grip" role="button" tabindex="0" data-grip="${i}" title="Drag to reorder (or Alt and the arrow keys)" aria-label="Move this folder">${GRIP_DOTS}</span>` : '');
 // the name turns into a box to type in; Enter or clicking away keeps it, Esc doesn't, empty takes it off
 function editNick(b) {
@@ -7428,18 +7430,19 @@ function editNick(b) {
   box.onblur = () => end(true);
 }
 async function renderSplashSetting() {
+  let line = 1; const rowLine = (h, i) => (i && ROW_STARTS.has(h) ? sfLine(++line) : '');
   const pref = splashPref(), folders = await loadFolders().catch(() => []), box = $('#set-splash');
   if (!box) return;
   if (SHELL) {                                     // the Windows app: any folders you like, just to open files from
     box.innerHTML = '<div class="set-h">Folders on the start screen</div><div class="set-info">A button for each one, to open a file from it</div>' +
-      folders.map((h, i) => `<div class="sf-row">${folderGrip(folders.length, i)}<span class="sf-name">${eico('folder')}${folderBoth(h)}</span>${nickButton(h, i)}<button data-sfx="${i}">Remove</button></div>`).join('') +
+      folders.map((h, i) => rowLine(h, i) + `<div class="sf-row">${folderGrip(folders.length, i)}<span class="sf-name">${eico('folder')}${folderBoth(h)}</span>${nickButton(h, i)}<button data-sfx="${i}">Remove</button></div>`).join('') +
       '<div class="set-row"><button id="sf-add">Add folder…</button></div>';
     return;
   }
   if (!folders.length) { box.innerHTML = ''; return; }
   box.innerHTML = `<label class="set-check"><input type="checkbox" id="set-splash-on"${pref.on ? ' checked' : ''}> Show my quick saving folders, to open a file from one</label>` +
     `<div class="set-splash-list${pref.on ? '' : ' off'}">` + folders.map((h, i) =>
-      `<div class="sf-row">${folderGrip(folders.length, i)}<label class="set-check"><input type="checkbox" data-splash="${esc(h.name)}"${pref.off.includes(h.name) ? '' : ' checked'}${pref.on ? '' : ' disabled'}> <span>${eico('folder')}${folderBoth(h)}</span></label>${nickButton(h, i)}</div>`).join('') + '</div>';
+      rowLine(h, i) + `<div class="sf-row">${folderGrip(folders.length, i)}<label class="set-check"><input type="checkbox" data-splash="${esc(h.name)}"${pref.off.includes(h.name) ? '' : ' checked'}${pref.on ? '' : ' disabled'}> <span>${eico('folder')}${folderBoth(h)}</span></label>${nickButton(h, i)}</div>`).join('') + '</div>';
 }
 $('#set-splash')?.addEventListener('click', async (e) => {
   const b = e.target.closest('button');
@@ -7447,36 +7450,45 @@ $('#set-splash')?.addEventListener('click', async (e) => {
   if (!b || !SHELL) return;
   if (b.id === 'sf-add') {
     try { await addFolder(await window.showDirectoryPicker()); } catch (err) { if (err.name !== 'AbortError') alert('That folder could not be used:\n' + err.message); return; }
-  } else { const l = [...(await loadFolders())]; l.splice(+b.dataset.sfx, 1); await saveFolders(l); }
+  } else { await saveFolders(folderOff([...(await loadFolders())], +b.dataset.sfx)); }
   renderSplashSetting(); renderRecent();
 });
 // put in another order here too: by the dots, or Alt and the arrow keys
 {
   const box = $('#set-splash'); let row = null;
+  const lines = () => [...box.querySelectorAll('.sf-line')], label = () => lines().filter((l) => l.previousElementSibling?.matches('.sf-row, .sf-line')).forEach((l, n) => { l.firstChild.textContent = `${n ? '3rd' : '2nd'} row`; });
   const keep = async (at) => {
-    const now = [...box.querySelectorAll('[data-grip]')].map((g) => +g.dataset.grip), old = await loadFolders();
-    if (now.some((v, i) => v !== i)) { await saveFolders(now.map((i) => old[i])); await renderSplashSetting(); renderRecent(); }
+    const old = await loadFolders(), now = [], starts = new Set(); let next = false;
+    for (const el of box.querySelectorAll('.sf-row, .sf-line')) { if (el.matches('.sf-line')) { next = !!now.length; continue; } const i = +el.querySelector('[data-grip]').dataset.grip; now.push(i); if (next) starts.add(old[i]); next = false; }
+    if (now.some((v, i) => v !== i) || old.some((h, i) => i && ROW_STARTS.has(h) !== starts.has(h))) { old.forEach((h) => { starts.has(h) ? ROW_STARTS.add(h) : ROW_STARTS.delete(h); }); await saveFolders(now.map((i) => old[i])); renderRecent(); }
+    await renderSplashSetting();
     if (at != null) box.querySelectorAll('[data-grip]')[now.indexOf(at)]?.focus();
   };
+  // a row of its own: possible while there are fewer than three, and it wouldn't leave an empty one behind
+  const room = (r) => { const all = [...box.querySelectorAll('.sf-row')], end = all.at(-1); return lines().length < FOLDER_ROWS - 1 && !(r === end && !r.previousElementSibling?.matches('.sf-row')) ? end : null; };
   box.addEventListener('pointerdown', (e) => {
     const g = e.target.closest('[data-grip]'); if (!g || e.button !== 0) return;
     e.preventDefault(); row = g.closest('.sf-row'); row.classList.add('moving'); box.setPointerCapture(e.pointerId);
+    room(row)?.insertAdjacentHTML('afterend', sfLine(lines().length + 2)); box.classList.add('sorting');
   });
   box.addEventListener('pointermove', (e) => {
     if (!row) return;
-    for (const o of box.querySelectorAll('.sf-row')) {
+    for (const o of box.querySelectorAll('.sf-row, .sf-line')) {
       if (o === row) continue;
       const r = o.getBoundingClientRect(), below = !!(row.compareDocumentPosition(o) & 4);      // it changes places once past the middle of the next one
-      if (below ? e.clientY > r.top + r.height / 2 : e.clientY < r.top + r.height / 2) { o[below ? 'after' : 'before'](row); if (!below) break; }
+      if (below ? e.clientY > r.top + r.height / 2 : e.clientY < r.top + r.height / 2) { o[below ? 'after' : 'before'](row); label(); if (!below) break; }
     }
   });
-  const drop = () => { if (!row) return; row.classList.remove('moving'); row = null; keep(); };
+  const drop = () => { if (!row) return; row.classList.remove('moving'); box.classList.remove('sorting'); row = null; keep(); };
   box.addEventListener('pointerup', drop); box.addEventListener('pointercancel', drop);
   box.addEventListener('keydown', (e) => {
     const g = e.altKey && e.target.closest('[data-grip]'), d = { ArrowUp: -1, ArrowDown: 1 }[e.key]; if (!g || !d) return;
     e.preventDefault(); e.stopPropagation();
-    const r = g.closest('.sf-row'), o = d < 0 ? r.previousElementSibling : r.nextElementSibling; if (!o?.classList.contains('sf-row')) return;
-    o[d < 0 ? 'before' : 'after'](r); keep(+g.dataset.grip);
+    const r = g.closest('.sf-row'), o = d < 0 ? r.previousElementSibling : r.nextElementSibling;
+    if (o?.matches('.sf-row, .sf-line')) o[d < 0 ? 'before' : 'after'](r);
+    else if (d > 0 && room(r)) r.insertAdjacentHTML('beforebegin', sfLine(2));
+    else return;
+    keep(+g.dataset.grip);
   });
 }
 $('#set-splash')?.addEventListener('change', (e) => {
@@ -7494,7 +7506,7 @@ const recentSave = (list) => idbTx(['recent'], 'readwrite', (tx) => tx.objectSto
 let recentChain = Promise.resolve();
 function rememberRecent(handle) { recentChain = recentChain.then(() => rememberRecentNow(handle)); return recentChain; }   // one at a time
 async function rememberRecentNow(handle) {
-  if (!handle || handle.kind !== 'file' || !/\.pdf$/i.test(handle.name)) return;
+  if (!handle || handle.kind !== 'file' || !(isPdfName(handle.name) || isImageName(handle.name))) return;
   try {
     const out = [{ handle, name: handle.name, time: Date.now(), path: await pathOf(handle) }];
     for (const r of await recentList()) {
@@ -7522,10 +7534,10 @@ async function renderRecent() {
   const rp = recentPref(), list = rp.on ? (await recentList()).slice(0, rp.n) : [], folders = await splashFolders();
   if (!list.length && !folders.length) { box.innerHTML = ''; return; }
   box.innerHTML = (list.length ? `<div class="rc-head"><span>Recent files</span><button class="rc-clear" title="Empty this list (the files stay where they are)">Clear</button></div>` +
-    list.map((r, i) => `<div class="rc-row" data-rc="${i}" title="Open ${esc(r.name)}"><span class="rc-ico">${eico('page')}</span><span class="rc-name">${esc(r.name.replace(/\.pdf$/i, ''))}</span>` +
+    list.map((r, i) => `<div class="rc-row" data-rc="${i}" title="Open ${esc(r.name)}"><span class="rc-ico">${eico(isImageName(r.name) ? 'picture' : 'page')}</span><span class="rc-name">${esc(r.name.replace(/\.pdf$/i, ''))}</span>` +
       `<span class="rc-when">${agoText(r.time)}</span><button class="rc-x" data-rcx="${i}" title="Take it off this list (the file stays where it is)">×</button></div>`).join('') : '') +
     (folders.length ? `<div class="rc-head"><span>${SHELL ? 'Open from a folder' : 'Open from a quick saving folder'}</span><span class="rc-acts">${foldersMove ? '<button class="rc-clear" data-rcmove>Done</button>' : `<button class="rc-gear" data-rcgear aria-haspopup="menu" aria-label="Folders" title="${folders.length > 1 ? 'Reorder or edit the folders' : 'Edit the folders'}">${$('#b-settings svg').outerHTML}</button>`}</span></div>` +
-      `<div class="rc-folders${foldersMove && folders.length > 1 ? ' moving' : ''}"><div class="rc-frow">` + folders.map((f, n) => (n && ROW_STARTS.has(f.h) ? '</div><div class="rc-frow">' : '') +
+      `<div class="rc-folders${foldersMove && folders.length > 1 ? ' moving' : ''}"><div class="rc-frow">` + folders.map((f, n) => (n && foldersCache.slice(folders[n - 1].i + 1, f.i + 1).some((h) => ROW_STARTS.has(h)) ? '</div><div class="rc-frow">' : '') +
         `<button class="rc-folder" draggable="${folders.length > 1}" data-rcf="${f.i}" title="${foldersMove ? 'Drag it anywhere, also to another row' : 'Open a file from ' + esc(f.h.name)}">${GRIP_DOTS}${eico('folder')}<span>${esc(folderName(f.h))}</span></button>`).join('') + '<button class="rc-folder rc-more" hidden></button></div>' +
       '<div class="rc-frow rc-newrow">New row</div></div>' : '');
   fitFolders();
@@ -7551,8 +7563,8 @@ window.addEventListener('resize', fitFolders); document.fonts?.ready.then(fitFol
   const keep = async () => {                       // folders that don't show here keep their place in the list
     const rows = rowsOf(), now = rows.flat().map((x) => +x.dataset.rcf), slots = [...now].sort((a, b) => a - b), old = await loadFolders(), list = [...old], starts = new Set(rows.slice(1).map((r) => old[+r[0].dataset.rcf]));
     now.forEach((from, n) => { list[slots[n]] = old[from]; });
-    const other = now.some((i) => ROW_STARTS.has(old[i]) !== starts.has(old[i]));
-    for (const i of now) starts.has(old[i]) ? ROW_STARTS.add(old[i]) : ROW_STARTS.delete(old[i]);
+    const other = old.some((h) => ROW_STARTS.has(h) !== starts.has(h));
+    for (const h of old) starts.has(h) ? ROW_STARTS.add(h) : ROW_STARTS.delete(h);
     if (other || list.some((h, i) => h !== old[i])) await saveFolders(list);
     await renderRecent();
     return now;
@@ -8551,6 +8563,7 @@ async function picturesToPdfs(entries) {
       made.push(await make(order.map(([f]) => f), picName(order[0][0].name)));
     } else for (const f of files) made.push(await make([f], picName(f.name)));
     const out = [];                                 // in the order they came, the combined PDF where the first picture was
+    for (const e of pics) if (e.handle) rememberRecent(e.handle);
     let first = true;
     for (const e of entries) {
       if (!pics.includes(e)) out.push(e);
@@ -11163,6 +11176,103 @@ function wireHeaderFooter() {
   $('#hf-ok').onclick = () => { hfRead(); if ($('#hf-ok').disabled) return; $('#dlg-hf').close(); hfApply({ ...hfEdit }); };
 }
 
+/* ============================== the Form fields panel ============================== */
+// Every field to fill in, page by page, in the order Tab goes. Fields with one name share an answer and are listed once.
+// Tick boxes and sums aren't "empty": they are listed, but don't count.
+const FF = { names: new Map(), html: '', only: false, timer: 0 };
+const fieldBox = (f) => { const t = S.pages[f.page].transform, a = apply6(t, f.rect[0], f.rect[1]), b = apply6(t, f.rect[2], f.rect[3]); return { x: Math.min(a[0], b[0]), y: Math.min(a[1], b[1]), w: Math.abs(b[0] - a[0]), h: Math.abs(b[1] - a[1]) }; };
+// The places to sign, and the words a form gives its fields for people ("Your family name"), rather than its own code name (topmostSubform[0].f1_01[0])
+async function fieldNames(sigPages) {
+  const pdf = S.pdf, mine = formToken, names = new Map(), sigs = [];
+  for (const i of [...new Set([...S.fields.keys(), ...sigPages])]) {
+    let list = []; try { list = await S.pages[i].proxy.getAnnotations(); } catch (e) { /* the code names will do */ }
+    if (pdf !== S.pdf || mine !== formToken) return;
+    for (const an of list) {
+      if (an.alternativeText) names.set(an.id, an.alternativeText);
+      if (an.fieldType === 'Sig' && !an.hidden && !(an.annotationFlags & 2) && an.rect && Math.abs(an.rect[2] - an.rect[0]) > 2 && Math.abs(an.rect[3] - an.rect[1]) > 2) sigs.push({ id: an.id, page: i, rect: an.rect, name: an.fieldName || 'Signature', value: an.fieldValue });      // (an invisible signature has no place on the page)
+    }
+  }
+  FF.names = names; S.sigFields = sigs; if (names.size || sigs.length) fieldsSoon();
+}
+const fieldLabel = (f) => (FF.names.get(f.id) || f.name.split('.').pop().replace(/\[\d+\]/g, '').replace(/_+/g, ' ')).replace(/\s+/g, ' ').trim() || 'Field';
+function fieldRows() {
+  const rows = [], seen = new Map();
+  for (const pg of S.pages) {
+    const here = [...(pg.forms?.children || [])].map((el) => S.fieldById.get(el.dataset.fid)).filter(Boolean).map((w) => ({ w, b: fieldBox(w) }));
+    for (const f of S.sigFields || []) if (f.page === pg.index) {
+      const b = fieldBox(f), at = here.findIndex((o) => o.b.y > b.y + b.h / 2 || (o.b.y + o.b.h > b.y && o.b.y < b.y + b.h && o.b.x > b.x));
+      here.splice(at < 0 ? here.length : at, 0, { w: f, b, sig: true });
+    }
+    for (const { w, b, sig } of here) {
+      const had = !sig && seen.get(w.name);
+      if (had) { had.ids.push(w.id); if (w.type === 'radiobutton' && fieldValue(w) === true) { had.value = String(w.exportValues); had.empty = false; } continue; }
+      const r = { id: w.id, ids: [w.id], page: pg.index, label: fieldLabel(w), kind: sig ? 'sig' : w.type === 'checkbox' ? 'tick' : w.type === 'radiobutton' ? 'radio' : w.type === 'text' ? (w.dateFmt ? 'date' : 'text') : 'list', value: '', empty: false, counts: true };
+      if (sig) {                                             // signed: something was put on it, here or in the file itself
+        const on = !!fieldSigned(w) || S.items.some((it) => { if (it.page !== pg.index || it.kind === 'note' || isField(it)) return false; const o = outerBox(it), x = o.x + o.w / 2, y = o.y + o.h / 2; return x > b.x - 4 && x < b.x + b.w + 4 && y > b.y - 8 && y < b.y + b.h + 8; });
+        r.empty = !on; r.value = on ? 'Signed' : 'Not signed';
+      } else {
+        const v = fieldValue(w);
+        if (r.kind === 'tick') { r.counts = false; r.value = v === true ? 'Ticked' : 'Not ticked'; }
+        else if (r.kind === 'radio') { r.empty = v !== true; r.value = v === true ? String(w.exportValues) : 'Nothing chosen'; }
+        else {
+          const s = String([v].flat().map((x) => (w.items || []).find((o) => o.exportValue === x)?.displayValue ?? x ?? '').join(', ')).trim();
+          r.empty = !s; r.value = w.password && s ? '•'.repeat(Math.min(12, s.length)) : s || 'Empty';
+          if (w.calc) { r.counts = false; r.empty = false; r.value = s || 'Worked out for you'; }
+        }
+        seen.set(w.name, r);
+      }
+      rows.push(r);
+    }
+  }
+  return rows;
+}
+const fieldSigned = (f) => !!S.signed && !!f.value;
+function fieldsSoon() { clearTimeout(FF.timer); FF.timer = setTimeout(renderFields, 60); }
+const FF_ICONS = { text: '<rect x="3" y="7" width="18" height="10" rx="2"/><path d="M7 10.2v3.6"/>', sig: '<path d="M3 17c3-7 5-9 6-7s-2 7 0 7 3-5 5-5 0 4 2 4 2-1 3-1M3 21h18"/>', date: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8 3v4M16 3v4"/>',
+  tick: '<rect x="4.5" y="4.5" width="15" height="15" rx="2.5"/><path d="M8 12.2l2.8 2.8 5-6"/>', radio: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.8" fill="currentColor"/>', list: '<rect x="3" y="7" width="18" height="10" rx="2"/><path d="M13.5 11l2 2 2-2"/>' };
+function renderFields() {
+  const rows = S.pdf && !FORM.on ? fieldRows() : [], count = rows.filter((r) => r.counts), left = count.filter((r) => r.empty).length;
+  $('#fields-count').textContent = left ? (left > 99 ? '99+' : left) : '';
+  if (sideTab() !== 'fields' || !S.pdf) { FF.html = ''; return; }
+  $('#ff-panel').classList.toggle('some', !!rows.length); $('#ff-panel').classList.toggle('done', !!count.length && !left);
+  if (!rows.length) return;
+  $('#ff-n').textContent = count.length ? `${count.length - left} of ${count.length} filled in` : `${rows.length} field${rows.length === 1 ? '' : 's'}`;
+  $('#ff-bar').hidden = !count.length; $('#ff-bar i').style.width = (count.length ? (100 * (count.length - left)) / count.length : 0) + '%';
+  const cur = document.activeElement?.closest?.('.qp-field')?.dataset.fid;
+  let html = '', last = -1;
+  for (const r of rows) {
+    if (FF.only && !r.empty && !r.ids.includes(cur)) continue;           // (the one being typed in stays until you leave it)
+    if (r.page !== last) { html += `<div class="nl-page">Page ${r.page + 1}</div>`; last = r.page; }
+    html += `<button type="button" class="nl-item ff${r.empty ? ' none' : ''}" data-id="${esc(r.id)}" data-ids="${esc(r.ids.join(' '))}"${r.label.length > 34 ? ` title="${esc(r.label)}"` : ''}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${FF_ICONS[r.kind]}</svg>` +
+      `<span class="ff-t"><b>${esc(r.label)}</b><span>${esc(r.value.slice(0, 160))}</span></span>${r.empty ? '<i class="ff-dot"></i>' : r.counts ? '<svg class="ff-ok" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 5"/></svg>' : ''}</button>`;
+  }
+  html ||= '<div class="nl-empty">Everything is filled in.</div>';
+  if (html !== FF.html || !$('#ff-list').firstChild) { FF.html = html; const y = $('#ff-list').scrollTop, had = document.activeElement?.closest?.('#ff-list [data-id]')?.dataset.id; $('#ff-list').innerHTML = html; $('#ff-list').scrollTop = y; if (had) $('#ff-list').querySelector(`[data-id="${CSS.escape(had)}"]`)?.focus({ preventScroll: true }); }
+  markField(cur);
+}
+function markField(id) {                          // the field you're in, in the list too
+  let on = null; for (const b of $('#ff-list').querySelectorAll('.ff')) { const is = !!id && b.dataset.ids.split(' ').includes(id); b.classList.toggle('on', is); if (is) on = b; }
+  on?.scrollIntoView({ block: 'nearest' });
+}
+function goToField(id) {
+  const w = S.fieldById.get(id), sig = !w && S.sigFields.find((f) => f.id === id);
+  if (S.editor) commitEditor();
+  if (w?.el) { if (S.tool !== 'select') setTool('select'); w.el.scrollIntoView({ block: 'center', inline: 'nearest' }); w.el.focus({ preventScroll: true }); }
+  else if (sig) {                                 // a place to sign: it glows, and Sign puts yours there
+    const pg = S.pages[sig.page], b = fieldBox(sig), el = document.createElement('div'); el.className = 'sig-spot';
+    Object.assign(el.style, { left: (b.x / pg.w) * 100 + '%', top: (b.y / pg.h) * 100 + '%', width: (b.w / pg.w) * 100 + '%', height: (b.h / pg.h) * 100 + '%' });
+    document.querySelectorAll('.sig-spot').forEach((x) => x.remove()); pg.el.append(el); el.addEventListener('animationend', () => el.remove()); el.scrollIntoView({ block: 'center', inline: 'nearest' });
+    status('Sign puts your signature here: click Sign ▾, pick one, then click this spot.', 6000);
+  }
+}
+$('#ff-list').onclick = (e) => { const b = e.target.closest('[data-id]'); if (b) goToField(b.dataset.id); };
+for (const id of ['#ff-all', '#ff-empty']) $(id).onchange = () => { FF.only = $('#ff-empty').checked; renderFields(); };
+pagesEl.addEventListener('focusin', (e) => { const el = e.target.closest('.qp-field'); if (el && sideTab() === 'fields') { if (FF.only) fieldsSoon(); markField(el.dataset.fid); } });
+pagesEl.addEventListener('focusout', (e) => { if (e.target.closest('.qp-field') && sideTab() === 'fields') { markField(null); if (FF.only) fieldsSoon(); } });
+$('#ff-change').onclick = $('#ff-place').onclick = () => enterFormMode();
+$('#ff-find').onclick = async () => { await enterFormMode(); if (FORM.on) autoDetectFields(); };
+$('#ff-show').onclick = () => showMe('form', () => 'Make form');
+
 /* ============================== Watermark ============================== */
 // One watermark for the whole document (S.wm), like the header & footer: drawn on every page it applies to,
 // on screen and when saving, over the page as see-through ink (multiply), so the page always shows through.
@@ -11184,13 +11294,15 @@ const wmOn = (wm, i, n) => {
   if (wm.skip?.includes(i)) return false;
   return pageChosen(wm, i, n);
 };
+// An angle typed in, in degrees ("45" slopes up to the right, "-45" down), or null: Diagonal, which follows the page's shape
+const wmDegrees = (v) => { const s = String(v ?? '').trim().replace(',', '.').replace(/[°\s]+$/, '').replace(/^[−–]/, '-'); return /^-?(\d+\.?\d*|\.\d+)$/.test(s) && Math.abs(+s) <= 360 ? +s : null; };
 // Where it goes on page i (page coordinates as shown): centre, turn (degrees), and the size of the
 // unturned text or picture. It fits inside its area whatever the angle, then Size scales it down.
 function wmLayout(wm, i, n, W, H) {
   if (!wmOn(wm, i, n)) return null;
   const top = wm.pos === 't', bot = wm.pos === 'b';
   const BW = W * 0.86, BH = top || bot ? H * 0.24 : H * 0.86, cx = W / 2, cy = top ? H * 0.16 : bot ? H * 0.84 : H / 2;
-  const rot = wm.angle === 'flat' ? 0 : -Math.atan2(BH, BW) * 180 / Math.PI, a = Math.abs(rot) * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
+  const own = wm.angle === 'flat' ? 0 : wmDegrees(wm.angle), rot = own === null ? -Math.atan2(BH, BW) * 180 / Math.PI : -own, a = rot * Math.PI / 180, c = Math.abs(Math.cos(a)), s = Math.abs(Math.sin(a));
   const k = clamp(+wm.size || 100, 10, 100) / 100;
   if (wm.kind === 'image') {
     const ar = wm.ar || 1, h = Math.min(BW / (ar * c + s), BH / (ar * s + c)) * k;
@@ -11249,14 +11361,14 @@ function openWatermark() {
 function wmFill() {
   $('#wm-text').value = wmEdit.text || '';
   $('#wm-font').value = wmEdit.font in STAMP_FONTS ? wmEdit.font : 'sans';
-  $(wmEdit.angle === 'flat' ? '#wm-a-flat' : '#wm-a-diag').checked = true;
+  const deg = wmDegrees(wmEdit.angle); $('#wm-a-flat').checked = wmEdit.angle === 'flat' || deg === 0; $('#wm-a-diag').checked = wmEdit.angle !== 'flat' && deg === null; if (deg !== null) $('#wm-deg').value = deg;
   $('#wm-p-' + (wmEdit.pos || 'c')).checked = true;
   $('#wm-size').value = wmEdit.size; $('#wm-opacity').value = Math.round(wmEdit.opacity * 100);
   $('#wm-apply').value = wmEdit.apply; $('#wm-range').value = wmEdit.range || '';
   $('#wm-color-any').value = wmEdit.color;
 }
 function wmRead() {
-  Object.assign(wmEdit, { text: $('#wm-text').value, font: $('#wm-font').value, angle: $('#wm-a-flat').checked ? 'flat' : 'diag',
+  Object.assign(wmEdit, { text: $('#wm-text').value, font: $('#wm-font').value, angle: $('#wm-a-flat').checked ? 'flat' : $('#wm-a-diag').checked ? 'diag' : $('#wm-deg').value.trim(),
     pos: $('#wm-p-t').checked ? 't' : $('#wm-p-b').checked ? 'b' : 'c', size: +$('#wm-size').value, opacity: +$('#wm-opacity').value / 100,
     apply: $('#wm-apply').value, range: $('#wm-range').value.trim() });
   const pic = wmEdit.kind === 'image' && S.images[wmEdit.img];
@@ -11268,7 +11380,10 @@ function wmRead() {
   if (!WM_COLORS.includes(wmEdit.color)) $('#wm-colors .custom').style.background = wmEdit.color; else $('#wm-colors .custom').style.background = '';
   $('#wm-size-val').textContent = wmEdit.size >= 100 ? 'Fills the area' : wmEdit.size + '%';
   $('#wm-opacity-val').textContent = wmEdit.opacity <= 0.15 ? 'Faint' : wmEdit.opacity <= 0.3 ? 'Light' : wmEdit.opacity <= 0.45 ? 'Medium' : 'Strong';
+  // Diagonal and Straight show their angle in the box. Diagonal's depends on the page in the preview and the position
+  if (document.activeElement !== $('#wm-deg') && /^(diag|flat)$/.test(wmEdit.angle)) $('#wm-deg').value = wmEdit.angle === 'flat' ? 0 : Math.round(-(wmLayout({ ...wmEdit, kind: 'text', text: 'x', apply: 'all', skip: null }, wmPrevPage, S.pages.length, S.pages[wmPrevPage].w, S.pages[wmPrevPage].h)?.rot ?? -45));
   let err = pagesProblem(wmEdit, 'wm');
+  if (!/^(diag|flat)$/.test(wmEdit.angle) && wmDegrees(wmEdit.angle) === null) { err = 'Type the angle as a number of degrees, like 45 or -30.'; $('#wm-err').classList.toggle('soft', !wmEdit.angle || wmEdit.angle === '-'); }
   if (!pic && !wmEdit.text.trim()) { err = 'Type the watermark\'s wording, or choose a picture.'; $('#wm-err').classList.remove('soft'); }
   $('#wm-err').textContent = err;
   $('#wm-ok').disabled = !!err;
@@ -11327,6 +11442,11 @@ function wireWatermark() {
     if (e.target.closest('#wm-pic-add')) $('#wm-pic-file').click();
   };
   $('#wm-text').addEventListener('input', () => { if (wmEdit.kind === 'image') wmEdit.kind = 'text'; }, true);
+  // a typed angle takes over from Diagonal and Straight; the arrow keys turn it one degree (Shift: fifteen)
+  const own = () => { $('#wm-a-diag').checked = false; $('#wm-a-flat').checked = wmDegrees($('#wm-deg').value) === 0; };
+  $('#wm-deg').addEventListener('input', own, true); $('#wm-deg').addEventListener('focus', () => $('#wm-deg').select());
+  $('#wm-deg').addEventListener('keydown', (e) => { const by = { ArrowUp: 1, ArrowDown: -1 }[e.key], v = wmDegrees($('#wm-deg').value); if (!by || v === null) return; e.preventDefault(); $('#wm-deg').value = clamp(Math.round(v + by * (e.shiftKey ? 15 : 1)), -360, 360); own(); wmRead(); });
+  $('#wm-deg').addEventListener('blur', () => { if (!$('#wm-deg').value.trim()) { $('#wm-a-diag').checked = true; wmRead(); } });      // left empty: Diagonal again
   $('#wm-pic-file').onchange = (e) => { wmUsePicture(e.target.files[0]); e.target.value = ''; };
   $('#wm-pic').onclick = (e) => { if (e.target.closest('#wm-pic-del')) { wmEdit.kind = 'text'; wmRead(); $('#wm-text').focus(); } };
   $('#dlg-wm').addEventListener('paste', (e) => {
@@ -12328,6 +12448,8 @@ async function loadFormFields(vals = null) {
   S.fieldTabs = S.fieldById.size ? await fieldTabOrder(S.baseBytes) : null;
   if (pdf !== S.pdf || token !== S.docToken || mine !== formToken) return 0;
   for (const pg of S.pages) placeFields(pg);
+  S.sigFields = []; FF.names = new Map();
+  fieldNames((objs instanceof Map ? [...objs.values()] : Object.values(objs || {})).flat().filter((f) => f.type === 'signature' && S.pages[f.page]).map((f) => f.page)); fieldsSoon();
   if (!FORM.on && await startScripts(pdf, objs, vals)) { if (pdf !== S.pdf) return 0; }
   else if (vals) runCalcs();
   if (Object.keys(S.formVals).length) refreshFieldPages(new Set([...S.fields.keys()]));
@@ -12341,7 +12463,7 @@ function fieldValue(w) {                      // what the field holds now: text,
 }
 function storeField(w, v) {                    // a number field keeps the number, and shows it formatted ("£1,234.50")
   if (msDate(w, v)) v = dateText(w.dateFmt, v);
-  S.formVals[w.id] = v;
+  S.formVals[w.id] = v; fieldsSoon();
   const n = w.num && typeof v === 'string' ? parseNum(v, w.num) : null;
   S.pdf.annotationStorage.setValue(w.id, n == null ? { value: v } : { value: scriptsOn() || /\p{L}/u.test(v.replace(w.num.cur || '', '')) ? v : plainNum(n), formattedValue: fmtNumber(n, w.num) });
 }
@@ -14486,16 +14608,16 @@ viewer.addEventListener('scroll', () => placeNotePop(), { passive: true });
 window.addEventListener('resize', () => placeNotePop());
 
 // ---- the Comments panel (beside the page previews) ----
-function sideTab() { return document.body.classList.contains('side-notes') ? 'notes' : document.body.classList.contains('side-bm') ? 'bm' : document.body.classList.contains('side-edits') ? 'edits' : document.body.classList.contains('side-att') ? 'att' : 'pages'; }
+function sideTab() { return document.body.classList.contains('side-notes') ? 'notes' : document.body.classList.contains('side-bm') ? 'bm' : document.body.classList.contains('side-edits') ? 'edits' : document.body.classList.contains('side-att') ? 'att' : document.body.classList.contains('side-fields') ? 'fields' : 'pages'; }
 function setSideTab(t) {
   document.body.classList.toggle('side-notes', t === 'notes');
-  document.body.classList.toggle('side-bm', t === 'bm'); document.body.classList.toggle('side-att', t === 'att');
+  document.body.classList.toggle('side-bm', t === 'bm'); document.body.classList.toggle('side-att', t === 'att'); document.body.classList.toggle('side-fields', t === 'fields');
   const was = document.body.classList.contains('side-edits');
   document.body.classList.toggle('side-edits', t === 'edits');
   railState();
-  if (t !== 'edits' && t !== 'att') saveJson(SIDE_KEY, t);        // (the edits and attached files are for a look: a file opens without them)
+  if (!SIDE_LOOKS.includes(t)) saveJson(SIDE_KEY, t);        // (a file opens without those)
   if (was !== (t === 'edits')) renderAllAnnots();
-  if (t === 'edits') renderEdits(); else if (t === 'att') renderAttached(); else if (t === 'notes') renderNotesList(); else if (t === 'bm') { bmCur = null; renderBookmarks(); bmMarkCurrent(); } else { navCur = -1; updatePageLabel(); pumpThumbs(); }
+  if (t === 'edits') renderEdits(); else if (t === 'att') renderAttached(); else if (t === 'fields') renderFields(); else if (t === 'notes') renderNotesList(); else if (t === 'bm') { bmCur = null; renderBookmarks(); bmMarkCurrent(); } else { navCur = -1; updatePageLabel(); pumpThumbs(); }
   scheduleRender(30);
   placeNotePop();
 }
