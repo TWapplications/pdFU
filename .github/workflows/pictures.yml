@@ -4,6 +4,7 @@ jobs:
   pics:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy: { fail-fast: false, matrix: { n: [1, 2, 3, 4] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -13,5 +14,5 @@ jobs:
       - run: ./get_libs.sh && python build.py
       - uses: ./.github/test-tools
       - run: |
-          python3 -m http.server 8125 --bind 127.0.0.1 --directory site >/dev/null 2>&1 &
-          sleep 2; for i in 1 2 3 4 5 6 7 8; do echo "== run $i"; timeout 200 node tests/workflows/pictures.js | grep -v "^  ok" || true; done
+          tests/workflows/run_all.sh 5/6 || true
+          echo "== first"; grep -h FAIL tests/workflows/out/logs/pictures.first-try.txt || true; echo "== last"; grep FAIL tests/workflows/out/logs/pictures.txt || true
