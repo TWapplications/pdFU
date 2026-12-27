@@ -53,6 +53,8 @@ const soloKey = (id) => (SOLOS.on && !SOLOS.off.has(id) ? SOLOS.keys[id] : ''); 
 const soloPar = (id) => (soloKey(id) ? ` (${soloKey(id)})` : '');
 // where there are no words to select (a scan): the tool to use there
 const drawName = (sel) => { const t = [...HIDES, ...HLS].find((x) => x[0] === HIDE_SEL[sel]); return t[1] + soloPar(t[0]); };
+// a hover card with a line for each thing, where the one line of the status bar says too little
+const TOOL_CARDS = { edittext: "Edit: Click a line of the PDF's text to change it\nClick a picture to move, resize, turn or replace it\nThe boxes button shows all editable text\nDrag an edited line to move it\nSame font and size whenever possible" };
 const TOOL_TIPS = {
   field: 'Add a form field: click on the page, or drag a box. Click a field to pick it. Esc stops',
   select: 'Select: click an item, drag to move, drag a corner to resize, Del to delete, double-click text to edit',
@@ -14977,7 +14979,7 @@ function showTip(el) {
   el.dataset.tipTitle = el.title; el.title = '';            // no browser tooltip on top of ours
   const ico = el.querySelector?.(':scope > .ico svg, :scope > svg');
   ttip.innerHTML = (t.name ? `<b>${ico ? `<span class="ti">${ico.outerHTML}</span>` : ''}<span>${esc(t.name)}</span></b>` : '') +
-    (t.d ? `<span class="d">${esc(t.d)}</span>` : '') + (t.key ? `<span class="k"><em>Shortcut</em>${keyCaps(t.key)}</span>` : '');
+    (t.d ? `<span class="d">${esc(t.d).replace('The boxes button ', () => `<span class="tb">${$('#f-boxes').innerHTML}</span>`)}</span>` : '') + (t.key ? `<span class="k"><em>Shortcut</em>${keyCaps(t.key)}</span>` : '');
   const host = el.closest('dialog[open]') || document.body;
   if (ttip.parentNode !== host) host.appendChild(ttip);
   ttip.classList.add('on');
@@ -15034,7 +15036,7 @@ function buildToolbar() {
     : id === 'hide'
     ? `<button class="btn shapes-btn" id="b-hide" title="Hide things on the page: Whiteout covers in white, Redact in black. Draw a box, or select the words. Save redacted copy… removes them for good">` +
       `<span class="ico"></span><span class="lbl">Hide</span><span class="caret">▾</span></button>`
-    : `<button class="btn" data-tool="${id}" data-ktitle="${esc(TOOL_TIPS[id])}{${id}}"><span class="ico">${TOOL_ICONS[id] || SHAPE_ICONS[id].replace('width="20" height="20"', 'width="16" height="16"')}</span><span class="lbl">${label}</span><span class="k" data-key="${id}"></span></button>`).join('') +
+    : `<button class="btn" data-tool="${id}" data-ktitle="${esc(TOOL_CARDS[id] || TOOL_TIPS[id])}{${id}}"><span class="ico">${TOOL_ICONS[id] || SHAPE_ICONS[id].replace('width="20" height="20"', 'width="16" height="16"')}</span><span class="lbl">${label}</span><span class="k" data-key="${id}"></span></button>`).join('') +
     `<button class="btn" id="b-toolmore" title="More tools: the ones that don't fit on the bar"><span class="ico"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></span></button>`;
   $('#tools').onclick = (e) => {
     if (e.target.closest('#b-toolmore')) { closeSigMenu(); closeShapesMenu(); closeStampMenu(); closeHideMenu(); toggleToolMore(); return; }
