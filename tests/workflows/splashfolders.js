@@ -9,7 +9,7 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
   await p.goto(BASE + '/'); await p.waitForFunction(() => window.QuickPDF);
   await p.evaluate(async () => { const root = await navigator.storage.getDirectory(); for (const n of ['Job files', 'Reports']) await QuickPDF.addFolder(await root.getDirectoryHandle(n, { create: true })); });
   await p.reload(); await p.waitForFunction(() => window.QuickPDF); await p.waitForTimeout(800);
-  const shown = () => p.$$eval('#recent .rc-folder', (r) => r.map((x) => x.textContent.replace('📁', '').trim()).join(', '));
+  const shown = () => p.$$eval('#recent [data-rcf]', (r) => r.map((x) => x.textContent.replace('📁', '').trim()).join(', '));
   check(await shown() === '', 'off by default: no folders on the start screen', await shown());
   await p.click('#b-settings'); await p.waitForTimeout(400);
   check(await p.isDisabled('#set-splash [data-splash="Reports"]'), 'the folder tick boxes wait for the main one');
@@ -20,6 +20,18 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
   check(await shown() === 'Reports', 'on: the ticked folders show, unticked ones don\'t', await shown());
   await p.reload(); await p.waitForFunction(() => window.QuickPDF); await p.waitForTimeout(800);
   check(await shown() === 'Reports', 'remembered after a restart', await shown());
+  // order, nicknames, and no more than three rows
+  await p.evaluate(async () => { const root = await navigator.storage.getDirectory(); for (const n of ['Global2', 'Quotes']) await QuickPDF.addFolder(await root.getDirectoryHandle(n, { create: true })); }); await p.reload(); await p.waitForFunction(() => window.QuickPDF); await p.waitForTimeout(600);
+  await p.click('#recent [data-rcedit]'); await p.waitForTimeout(400); await p.locator('#set-splash .sf-row', { hasText: 'Global2' }).locator('.sf-nick').click(); await p.keyboard.type('MTR'); await p.keyboard.press('Enter'); await p.waitForTimeout(300);
+  check(/MTR\s+Global2/.test(await p.innerText('#set-splash')), 'Edit opens Settings; a nickname shows with the real name'); await p.locator('#set-splash .sf-row', { hasText: 'Quotes' }).locator('.sf-nick').click(); await p.keyboard.type('zzz'); await p.keyboard.press('Escape'); await p.waitForTimeout(200); check(await p.isVisible('#dlg-settings') && !/zzz/.test(await p.innerText('#set-splash')), 'Esc keeps the old name, and Settings open');
+  await p.click('#set-close'); check(await shown() === 'Reports, MTR, Quotes', 'the start screen shows the nickname', await shown());
+  const chip = (t) => p.locator('#recent .rc-folder', { hasText: t }); await chip('Quotes').dragTo(chip('Reports'), { targetPosition: { x: 5, y: 10 } }); await p.waitForTimeout(400); check(await shown() === 'Quotes, Reports, MTR', 'dragged to the front', await shown());
+  await chip('MTR').focus(); await p.keyboard.press('Alt+ArrowLeft'); await p.waitForTimeout(300); check(await shown() === 'Quotes, MTR, Reports' && await p.evaluate(() => document.activeElement.textContent) === 'MTR', 'Alt and an arrow key too', await shown());
+  await p.reload(); await p.waitForFunction(() => window.QuickPDF); await p.waitForTimeout(800); check(await shown() === 'Quotes, MTR, Reports', 'order and nickname stay after a restart', await shown());
+  check(await p.evaluate(async () => (await QuickPDF.loadFolders()).map((h) => h.name).join()) === 'Job files,Quotes,Global2,Reports', 'the one that is not shown keeps its place; the folders keep their names');
+  await p.evaluate(async () => { const root = await navigator.storage.getDirectory(); for (let i = 0; i < 12; i++) await QuickPDF.addFolder(await root.getDirectoryHandle('A folder with quite a long name ' + i, { create: true })); }); await p.reload(); await p.waitForFunction(() => window.QuickPDF); await p.waitForTimeout(800);
+  const rows = () => p.evaluate(() => new Set([...document.querySelectorAll('.rc-folder')].filter((x) => !x.hidden).map((x) => x.offsetTop)).size), more = await p.innerText('.rc-more'); check(await rows() === 3 && /^\+ \d+ more$/.test(more), 'three rows at most', more);
+  await p.click('.rc-more'); check(await rows() > 3 && await p.innerText('.rc-more') === 'Show fewer', 'the rest on a click'); await p.click('.rc-more'); check(await rows() === 3, 'and back');
   check(!errs.length, 'no page errors', errs.join(' | '));
   await b.close();
   console.log(fails.length ? 'FAILED: ' + fails.join('; ') : 'ALL PASSED');

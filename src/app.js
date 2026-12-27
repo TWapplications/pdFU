@@ -6463,12 +6463,15 @@ async function idbDo(mode, fn) {
 let foldersCache = null;
 async function loadFolders() {
   if (foldersCache) return foldersCache;
-  try { foldersCache = (await idbDo('readonly', (s) => s.getAll())) || []; } catch (e) { foldersCache = []; }
+  try { foldersCache = ((await idbDo('readonly', (s) => s.getAll())) || []).map((r) => { if (!r.handle) return r; NICKS.set(r.handle, r.nick); return r.handle; }); } catch (e) { foldersCache = []; }
   return foldersCache;
 }
+// a folder can have a nickname, for in pdFU only: its own name on the computer stays
+const NICKS = new WeakMap(), folderName = (h) => NICKS.get(h) || h.name;
+const folderBoth = (h) => (NICKS.get(h) ? `${esc(NICKS.get(h))} <small>${esc(h.name)}</small>` : esc(h.name));
 async function saveFolders(list) {
   foldersCache = list;
-  await idbDo('readwrite', (s) => { s.clear(); list.forEach((h, i) => s.put(h, i)); });
+  await idbDo('readwrite', (s) => { s.clear(); list.forEach((h, i) => s.put(NICKS.get(h) ? { handle: h, nick: NICKS.get(h) } : h, i)); });
 }
 async function addFolder(h) {
   const list = await loadFolders();
@@ -6496,7 +6499,7 @@ async function renderFolderList() {
   ul.innerHTML = list.length ? '' : '<li class="empty">No folders yet.</li>';
   list.forEach((h, i) => {
     const li = document.createElement('li');
-    li.innerHTML = `<span>${eico('folder')}${esc(h.name)}</span><button data-i="${i}">Remove</button>`;
+    li.innerHTML = `<span>${eico('folder')}<span class="f-name">${folderBoth(h)}</span></span><button data-i="${i}">Remove</button>`;
     ul.appendChild(li);
   });
 }
@@ -6563,22 +6566,38 @@ async function splashFolders() {                   // [{ h, i }] to show, i = it
   if (!pref.on && !SHELL) return [];
   return (await loadFolders()).map((h, i) => ({ h, i })).filter((f) => SHELL || !pref.off.includes(f.h.name));
 }
+const nickButton = (h, i) => `<button type="button" class="sf-nick" data-nick="${i}" title="Give it a shorter name in pdFU. The folder itself keeps its name">Nickname</button>`;
+// the name turns into a box to type in; Enter or clicking away keeps it, Esc doesn't, empty takes it off
+function editNick(b) {
+  const row = b.closest('.sf-row'), i = +b.dataset.nick, h = foldersCache[i], box = document.createElement('input');
+  Object.assign(box, { type: 'text', className: 'sf-in', maxLength: 40, value: NICKS.get(h) || '', placeholder: h.name }); box.setAttribute('aria-label', 'Nickname for ' + h.name);
+  row.classList.add('naming'); row.prepend(box); box.focus(); box.select();
+  let done = false;
+  const end = async (keep) => {
+    if (done) return; done = true;
+    if (keep) { const v = box.value.trim(); if (v && v !== h.name) NICKS.set(h, v); else NICKS.delete(h); await saveFolders(foldersCache); renderRecent(); }
+    await renderSplashSetting(); $(`#set-splash [data-nick="${i}"]`)?.focus();
+  };
+  box.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); end(e.key === 'Enter'); } };
+  box.onblur = () => end(true);
+}
 async function renderSplashSetting() {
   const pref = splashPref(), folders = await loadFolders().catch(() => []), box = $('#set-splash');
   if (!box) return;
   if (SHELL) {                                     // the Windows app: any folders you like, just to open files from
     box.innerHTML = '<div class="set-h">Folders on the start screen</div><div class="set-info">A button for each one, to open a file from it</div>' +
-      folders.map((h, i) => `<div class="sf-row"><span>${eico('folder')}${esc(h.name)}</span><button data-sfx="${i}">Remove</button></div>`).join('') +
+      folders.map((h, i) => `<div class="sf-row"><span>${eico('folder')}${folderBoth(h)}</span>${nickButton(h, i)}<button data-sfx="${i}">Remove</button></div>`).join('') +
       '<div class="set-row"><button id="sf-add">Add folder…</button></div>';
     return;
   }
   if (!folders.length) { box.innerHTML = ''; return; }
   box.innerHTML = `<label class="set-check"><input type="checkbox" id="set-splash-on"${pref.on ? ' checked' : ''}> Show my quick saving folders, to open a file from one</label>` +
-    `<div class="set-splash-list${pref.on ? '' : ' off'}">` + folders.map((h) =>
-      `<label class="set-check"><input type="checkbox" data-splash="${esc(h.name)}"${pref.off.includes(h.name) ? '' : ' checked'}${pref.on ? '' : ' disabled'}> ${eico('folder')}${esc(h.name)}</label>`).join('') + '</div>';
+    `<div class="set-splash-list${pref.on ? '' : ' off'}">` + folders.map((h, i) =>
+      `<div class="sf-row"><label class="set-check"><input type="checkbox" data-splash="${esc(h.name)}"${pref.off.includes(h.name) ? '' : ' checked'}${pref.on ? '' : ' disabled'}> <span>${eico('folder')}${folderBoth(h)}</span></label>${nickButton(h, i)}</div>`).join('') + '</div>';
 }
 $('#set-splash')?.addEventListener('click', async (e) => {
   const b = e.target.closest('button');
+  if (b?.dataset.nick) { editNick(b); return; }
   if (!b || !SHELL) return;
   if (b.id === 'sf-add') {
     try { await addFolder(await window.showDirectoryPicker()); } catch (err) { if (err.name !== 'AbortError') alert('That folder could not be used:\n' + err.message); return; }
@@ -6630,11 +6649,58 @@ async function renderRecent() {
   box.innerHTML = (list.length ? `<div class="rc-head"><span>Recent files</span><button class="rc-clear" title="Empty this list (the files stay where they are)">Clear</button></div>` +
     list.map((r, i) => `<div class="rc-row" data-rc="${i}" title="Open ${esc(r.name)}"><span class="rc-ico">${eico('page')}</span><span class="rc-name">${esc(r.name.replace(/\.pdf$/i, ''))}</span>` +
       `<span class="rc-when">${agoText(r.time)}</span><button class="rc-x" data-rcx="${i}" title="Take it off this list (the file stays where it is)">×</button></div>`).join('') : '') +
-    (folders.length ? `<div class="rc-head"><span>${SHELL ? 'Open from a folder' : 'Open from a quick saving folder'}</span></div><div class="rc-folders">` +
-      folders.map((f) => `<button class="rc-folder" data-rcf="${f.i}" title="Open a file from ${esc(f.h.name)}">${eico('folder')}${esc(f.h.name)}</button>`).join('') + '</div>' : '');
+    (folders.length ? `<div class="rc-head"><span>${SHELL ? 'Open from a folder' : 'Open from a quick saving folder'}</span><button class="rc-clear" data-rcedit title="Choose the folders and give them nicknames">Edit</button></div><div class="rc-folders">` +
+      folders.map((f) => `<button class="rc-folder" draggable="true" data-rcf="${f.i}" title="Open a file from ${esc(f.h.name)}${folders.length > 1 ? '&#10;Drag to reorder' : ''}">${eico('folder')}<span>${esc(folderName(f.h))}</span></button>`).join('') + '<button class="rc-folder rc-more"></button></div>' : '');
+  fitFolders();
+}
+// up to three rows of folders; the rest behind a "+ 4 more"
+const FOLDER_ROWS = 3;
+let foldersAll = false;
+function fitFolders() {
+  const box = $('#recent .rc-folders'); if (!box) return;
+  const all = [...box.querySelectorAll('[data-rcf]')], more = box.querySelector('.rc-more');
+  const rows = () => new Set([...box.children].filter((x) => !x.hidden).map((x) => x.offsetTop)).size;
+  all.forEach((x) => { x.hidden = false; }); more.hidden = true;
+  if (rows() <= FOLDER_ROWS) return;
+  more.hidden = false; more.textContent = 'Show fewer';
+  if (foldersAll) return;
+  for (let n = all.length - 1; n > 0; n--) { all[n].hidden = true; more.textContent = `+ ${all.length - n} more`; if (rows() <= FOLDER_ROWS) break; }
+}
+window.addEventListener('resize', fitFolders); document.fonts?.ready.then(fitFolders);
+// drag a folder to another place (or Alt and the arrow keys)
+{
+  const box = $('#recent'); let drag = null;
+  const keep = async () => {                       // folders that don't show here keep their place in the list
+    const now = [...box.querySelectorAll('[data-rcf]')].map((x) => +x.dataset.rcf), slots = [...now].sort((a, b) => a - b), old = await loadFolders(), list = [...old];
+    now.forEach((from, n) => { list[slots[n]] = old[from]; });
+    if (list.some((h, i) => h !== old[i])) { await saveFolders(list); await renderRecent(); }
+    return now;
+  };
+  box.addEventListener('dragstart', (e) => {
+    const el = e.target.closest?.('[data-rcf]'); if (!el) return;
+    drag = el; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', el.textContent); setTimeout(() => el.classList.add('dragging'), 0);
+  });
+  box.addEventListener('dragover', (e) => {
+    if (!drag) return;
+    e.preventDefault(); e.dataTransfer.dropEffect = 'move';
+    const el = e.target.closest('[data-rcf]'); if (!el || el === drag) return;
+    const r = el.getBoundingClientRect(), after = e.clientX > r.left + r.width / 2;
+    if ((after ? el.nextElementSibling : el.previousElementSibling) !== drag) el[after ? 'after' : 'before'](drag);
+  });
+  box.addEventListener('drop', (e) => { if (drag) e.preventDefault(); });
+  box.addEventListener('dragend', async () => { const el = drag; drag = null; if (el) { el.classList.remove('dragging'); await keep(); } });
+  box.addEventListener('keydown', async (e) => {
+    const el = e.altKey && e.target.closest('[data-rcf]'), d = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key]; if (!el || !d) return;
+    e.preventDefault(); e.stopPropagation();
+    const o = d < 0 ? el.previousElementSibling : el.nextElementSibling; if (!o?.dataset.rcf || o.hidden) return;
+    o[d < 0 ? 'before' : 'after'](el); const at = (await keep()).indexOf(+el.dataset.rcf);
+    box.querySelectorAll('[data-rcf]')[at]?.focus();
+  });
 }
 $('#recent')?.addEventListener('click', async (e) => {
   const x = e.target.closest('[data-rcx]'), row = e.target.closest('[data-rc]'), fo = e.target.closest('[data-rcf]');
+  if (e.target.closest('.rc-more')) { foldersAll = !foldersAll; fitFolders(); return; }
+  if (e.target.closest('[data-rcedit]')) { await openSettings(); $('#dlg-settings .set-tab[data-pane=general]').click(); $('#set-splash').scrollIntoView({ block: 'center' }); return; }
   if (e.target.closest('.rc-clear')) { await recentSave([]); renderRecent(); return; }
   if (x) { const l = await recentList(); l.splice(+x.dataset.rcx, 1); await recentSave(l); renderRecent(); return; }
   if (fo) {
@@ -6654,13 +6720,13 @@ $('#recent')?.addEventListener('click', async (e) => {
       const viaFolder = await folderHandleFor(h);
       if (viaFolder) { h = viaFolder; ok = 'granted'; } else ok = await h.requestPermission({ mode: 'read' });
     }
-    if (ok !== 'granted') return;
+    if (ok !== 'granted') { if (SHELL) alert(`${r.name} could not be opened from here\n\nOpen it once with Open a PDF, or from its folder.`); return; }
     await h.getFile();                                       // still there?
   } catch (err) {
     if (err.name === 'NotFoundError') {
       list.splice(+row.dataset.rc, 1); await recentSave(list); renderRecent();
       alert(`${r.name} isn't where it was any more (moved, renamed or deleted), so it was taken off the list.`);
-    } else console.warn(err);
+    } else { console.warn(err); alert(`Could not open ${r.name}\n\n${err.message}`); }
     return;
   }
   openFiles([{ handle: h, name: h.name }]);

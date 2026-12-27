@@ -702,7 +702,8 @@ body.tool-draw .page { cursor: crosshair; }
 #recent .rc-row:hover .rc-x { visibility: visible; }
 #recent .rc-x:hover { background: #dde3ec; color: #111; }
 #recent .rc-folders { display: flex; flex-wrap: wrap; gap: 6px; }
-#recent .rc-folder { border: 1px solid #d3d8df; background: #f7f8fa; color: #1f2937; border-radius: 7px; padding: 5px 10px; font: inherit; font-size: 13px; cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#recent .rc-folder { border: 1px solid #d3d8df; background: #f7f8fa; color: #1f2937; border-radius: 7px; padding: 5px 10px; font: inherit; font-size: 13px; cursor: pointer; max-width: 190px; display: inline-flex; align-items: center; }
+#recent .rc-folder[hidden] { display: none; } #recent .rc-folder span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #recent .rc-folder .ei { flex: none; } #recent .rc-folder.dragging { opacity: .4; } #recent .rc-more { background: none; border-color: transparent; color: #6b7280; }
 #recent .rc-folder:hover { border-color: var(--accent); background: #eceef1; }
 body.dragover #viewer::after { content: "Drop the PDF to open it"; position: absolute; inset: 10px; border: 3px dashed #fff;
    border-radius: 14px; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 22px; background: #0004; }
@@ -1283,7 +1284,7 @@ html.light .egg .mo, html.dark .egg .mo { fill: #5b3440; } html.light .egg .to, 
 #dlg-folders .hint { color: #666; font-size: 12.5px; }
 #folder-list { list-style: none; margin: 10px 0 0; padding: 0; border: 1px solid #e1e5eb; border-radius: 8px; max-height: 200px; overflow: auto; }
 #folder-list li { display: flex; align-items: center; justify-content: space-between; padding: 7px 10px; border-bottom: 1px solid #eef0f4; }
-#folder-list li span { display: flex; align-items: center; gap: 2px; min-width: 0; overflow-wrap: anywhere; } #folder-list li span > * { flex: none; } #folder-list li button { flex: none; margin-left: 10px; }
+#folder-list li span { display: flex; align-items: center; gap: 2px; min-width: 0; overflow-wrap: anywhere; } #folder-list li span > * { flex: none; } #folder-list li .f-name { flex: 0 1 auto; display: block; } #folder-list li button { flex: none; margin-left: 10px; }
 #folder-list li:last-child { border-bottom: 0; }
 #folder-list li.empty { color: #888; }
 #folder-list button { padding: 3px 10px; }
@@ -1311,7 +1312,7 @@ body.wco #titlebar { height: max(40px, env(titlebar-area-height, 33px)); padding
 body.wco { background: var(--tstrip); } body.wco #main { background: var(--bg); }        /* behind the browser's own window buttons */
 /* Somewhere to take hold of the window, however many tabs are open: the end of this strip is always kept free, and the empty
    parts of the toolbar move the window too. What opens on top of them must still take clicks */
-body.wco #titlebar { padding-right: clamp(70px, 12vw, 150px); } body.shell #titlebar { padding-right: calc(138px + clamp(70px, 12vw, 150px)); }
+body.wco #titlebar { padding-right: clamp(110px, 16vw, 240px); } body.shell #titlebar { padding-right: calc(138px + clamp(110px, 16vw, 240px)); }
 body.wco #bar1:not(:has(.menu-open)) { app-region: drag; -webkit-app-region: drag; }
 body.wco :is(#bar1 .grp, #corner, dialog, #cmp, #tb-tip.on, #update, #nudge, #busy, #toast.on, #note-pop, #sw-wrap, #more-menu, #file-menu, #stamp-menu, #ctx-menu, #sig-menu, #shapes-menu, #hide-menu, #hl-menu, #toolmore-menu, #org-ins-menu, #sel-menu) { app-region: no-drag; -webkit-app-region: no-drag; }
 /* Compare covers the whole window: its own bar takes over, clear of the window's buttons */
@@ -1338,7 +1339,8 @@ body.shell #tb-win { display: flex; position: absolute; top: 0; right: 0; height
 #tb-win i:hover { background: var(--thov); } #tb-win .w-close:hover { background: #c42b1c; color: #fff; }
 #tb-win .down, body.win-full #tb-win .up { display: none; } body.win-full #tb-win .down { display: block; }
 body.shell #set-folders-sec { display: none; }                /* nothing to allow: the Windows app saves anywhere */
-body.shell #set-splash { margin-top: 14px; } #set-splash .sf-row { display: flex; align-items: center; gap: 8px; padding: 3px 0; } #set-splash .sf-row span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body.shell #set-splash { margin-top: 14px; } #set-splash .sf-row { display: flex; align-items: center; gap: 8px; padding: 3px 0; } #set-splash .sf-row > span, #set-splash .sf-row label { flex: 1; min-width: 0; margin: 0; } #set-splash .sf-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #set-splash .sf-row label span { min-width: 0; } #set-splash small, #folder-list small { color: #8a919c; font-size: 12px; margin-left: 5px; }
+#set-splash .sf-nick { flex: none; padding: 3px 10px; font-size: 12.5px; } #set-splash .sf-in { flex: 1; min-width: 0; padding: 4px 8px; font: inherit; } #set-splash .sf-row.naming > :not(.sf-in) { display: none; }
 #ttip b { display: flex; align-items: center; gap: 7px; font-size: 13.5px; font-weight: 650; color: #fff; }
 #ttip .ti { display: inline-flex; color: #8fb0f2; } #ttip .ti svg { width: 16px; height: 16px; }
 #ttip .d { color: #b9c1cd; white-space: pre-line; }
@@ -1364,7 +1366,7 @@ html.dark #recent .rc-name, html.dark #recent .rc-folder { color: #e3e6ea; }
 html.dark #recent .rc-when { color: #8d949e; }
 html.dark #recent .rc-row:hover, html.dark #recent .rc-folder:hover { background: #3d424a; }
 html.dark #recent .rc-x:hover { background: #4a505a; color: #fff; }
-html.dark #recent .rc-folder { background: #3a3f47; border-color: #4a505a; }
+html.dark #recent .rc-folder { background: #3a3f47; border-color: #4a505a; } html.dark #recent .rc-more { background: none; border-color: transparent; color: #9aa1ab; }
 /* light: the style bar's boxes white like Word's, and their open lists too (Edge colours a list from its box) */
 html.light #i-font, html.light #i-dash, html.light #i-size, html.light #i-width, html.light #i-radius, html.light #i-mark { background: #fff; color: #1b1e23; border-color: #c4c9d1; color-scheme: light; }
 html.light #i-font option, html.light #i-font optgroup, html.light #i-dash option { background: #fff; color: #1b1e23; }
