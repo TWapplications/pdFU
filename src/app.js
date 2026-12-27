@@ -1163,7 +1163,7 @@ async function openFile(file, handle = null) {
 // ---- what comes from a file someone else could have changed: a PDF's own list of pdFU's markups, a backup ----
 // Only plain values get through. Words people typed may hold anything (they are escaped where they are shown); any other text
 // (a colour, a font, a kind…) must be free of the signs that could make it part of the app's own page
-const WORDS = new Set(['text', 't', 'main', 'label', 'lines', 'sub', 'arcT', 'arcB', 'author', 'name', 'title', 'p', 'q', 'l', 'n', 'extra', 'css', 'hl', 'hc', 'hr', 'fl', 'fc', 'fr', 'range', 'url']);
+const WORDS = new Set(['text', 't', 'main', 'label', 'lines', 'sub', 'arcT', 'arcB', 'author', 'name', 'title', 'p', 'q', 'l', 'n', 'extra', 'css', 'hl', 'hc', 'hr', 'fl', 'fc', 'fr', 'range', 'url', 'toName']);
 const COLOUR = /^(#[0-9a-f]{3,8}|rgba?\([\d., %]{3,40}\)|[a-z]{3,20})$/i, PICTURE = /^data:image\/(png|jpeg|webp|gif);base64,[a-z0-9+/=]*$/i;
 const MARK_NUMS = new Set(['id', 'page', 'x', 'y', 'w', 'h', 'x1', 'y1', 'x2', 'y2', 'width', 'size', 'rot', 'prot', 'ink', 'tex', 'picA', 'logoA', 'opacity', 'ar', 'margin', 'start']);
 const MARK_DOTS = new Set(['points', 'strokes', 'sigStrokes']);         // lists of numbers, however deep
@@ -5647,7 +5647,7 @@ async function buildPdf({ redacted = false, editable = false, notes = true, of: 
     const there = {}, at = (key) => { const r = copied.map.get(P.PDFRef.of(...key.split(' ').map(Number))); return r && refKey(r); };
     for (const [pi, keys] of Object.entries(layer)) there[pi] = keys.map(at);
     const flat = tell.flat;
-    const items = S.items.filter((it) => !redactPages.has(it.page)), skip = (v) => v && { ...v, skip: flat };       // (a flat page has its header and watermark in the picture)
+    const items = S.items.filter((it) => !redactPages.has(it.page)).map((it) => { if (it.kind !== 'link' || !it.toName || (safe(it.toName) && !redactPages.has(it.to))) return it; const { toName, ...rest } = it; return rest; }), skip = (v) => v && { ...v, skip: flat };       // (a flat page has its header and watermark in the picture)
     putList(out, there, items, skip(S.hf), skip(S.wm), skip(S.bg));
     addNoteAnnots(out, out.getPages(), { ...S, items: items.filter((it) => it.kind === 'note' && safe(noteWords(it))) });
     const only = (list) => list.flatMap((b) => (safe(b.title) ? [{ ...b, kids: only(b.kids), ...(redactPages.has(b.page) ? { x: null, y: null } : {}) }] : only(b.kids)));
@@ -6528,10 +6528,10 @@ $('#lock-badge').onclick = openProtect;
 /* ============================== links ============================== */
 // A link of pdFU's own is a markup, a box that goes to a web page, an email address (url) or a page of this file (to). Each
 // line of linked text has a box; those of one link share a group. In the PDF they are ordinary links (lk: which are ours).
-// The links that came with the file work too: a click follows them
-const GOOD_LINK = /^(https?:\/\/|mailto:)[^\s<>"'`]+$/i, linkOf = (it) => (it.url ? { url: it.url } : Number.isInteger(it.to) ? { page: it.to } : null);
+// A link to a bookmark keeps the bookmark's name and spot (toName, toX, toY: as in S.bm). The links that came with the file work too: a click follows them
+const GOOD_LINK = /^(https?:\/\/|mailto:)[^\s<>"'`]+$/i, linkOf = (it) => (it.url ? { url: it.url } : Number.isInteger(it.to) ? { page: it.to, x: it.toX ?? null, y: it.toY ?? null, name: it.toName } : null);
 const linkParts = (it) => (it.group ? S.items.filter((i) => i.kind === 'link' && i.group === it.group) : [it]);
-const linkWords = (l) => (!l ? 'goes nowhere: its page was removed' : l.url ? l.url.replace(/^mailto:/i, '') : l.act ? 'another page' : `page ${l.page + 1}`);
+const linkWords = (l) => (!l ? 'goes nowhere: its page was removed' : l.url ? l.url.replace(/^mailto:/i, '') : l.act ? 'another page' : l.name ? `${l.name} (page ${l.page + 1})` : `page ${l.page + 1}`);
 function linkLine(it) {                            // under the words, also when the page was turned: x1, y1, x2, y2, thickness
   const q = it.turn || 0, t = clamp((q % 2 ? it.w : it.h) * 0.06, 0.6, 2), { x, y, w, h } = it, e = t / 2;
   return [...(q === 1 ? [x + e, y, x + e, y + h] : q === 2 ? [x, y + e, x + w, y + e] : q === 3 ? [x + w - e, y, x + w - e, y + h] : [x, y + h - e, x + w, y + h - e]), t];
@@ -6543,7 +6543,7 @@ function addLinkAnnots(doc, pages, S) {
     if (l.page !== undefined && !pages[l.page]) continue;
     const b = boxAt(invert(pg.transform), [it.x, it.y, it.x + it.w, it.y + it.h]);
     page.node.addAnnot(doc.context.register(doc.context.obj({ Type: 'Annot', Subtype: 'Link', Rect: b, Border: [0, 0, 0], F: 4, QPLink: P.PDFHexString.fromText(it.lk || ''),
-      ...(l.url ? { A: { Type: 'Action', S: 'URI', URI: P.PDFString.of(l.url.replace(/[^\x21-\x7e]+/g, encodeURIComponent).replace(/[()\\]/g, '\\$&')) } } : { Dest: [pages[l.page].ref, 'XYZ', null, null, null] }) })));
+      ...(l.url ? { A: { Type: 'Action', S: 'URI', URI: P.PDFString.of(l.url.replace(/[^\x21-\x7e]+/g, encodeURIComponent).replace(/[()\\]/g, '\\$&')) } } : { Dest: [pages[l.page].ref, 'XYZ', l.x, l.y, null] }) })));
   }
 }
 function addLinkTool() {
@@ -6567,12 +6567,16 @@ function linkDialog(parts, fresh = false) {
   let kind = it.url ? (/^mailto:/i.test(it.url) ? 'mail' : 'web') : it.to !== undefined ? 'page' : 'web';
   const web = $('#lk-web'), mail = $('#lk-mail'), page = $('#lk-page'), field = () => ({ web, mail, page })[kind];
   web.value = kind === 'web' ? it.url || '' : ''; mail.value = kind === 'mail' ? it.url.slice(7) : ''; page.value = it.to !== undefined ? it.to + 1 : ''; page.max = n; $('#lk-of').textContent = `of ${n}`; $('#lk-line').checked = !!it.line;
+  const marks = [...bmWalk()].filter(([b]) => b.page != null).slice(0, 2000), pick = $('#lk-bm');
+  pick.innerHTML = '<option value="">Top of the page</option>' + marks.map(([b, depth], i) => `<option value="${i}">${'\u2003'.repeat(Math.min(depth, 6))}${esc(b.title.length > 60 ? b.title.slice(0, 58) + '…' : b.title)}</option>`).join('');
+  const now = it.toName ? marks.findIndex(([b]) => b.title === it.toName && b.page === it.to) : -1; pick.value = now < 0 ? '' : now; $('#lk-bmrow').hidden = !marks.length;
+  pick.onchange = () => { if (pick.value !== '') page.value = marks[pick.value][0].page + 1; }; page.oninput = () => { pick.value = ''; };
   const look = () => { for (const b of d.querySelectorAll('.lk-kind button')) { b.classList.toggle('on', b.dataset.k === kind); b.setAttribute('aria-pressed', b.dataset.k === kind); } for (const r of d.querySelectorAll('[data-for]')) r.hidden = r.dataset.for !== kind; $('#lk-err').textContent = ''; };
   d.querySelector('.lk-kind').onclick = (e) => { const b = e.target.closest('button'); if (b) { kind = b.dataset.k; look(); field().focus(); } };
   d.oninput = () => ($('#lk-err').textContent = '');
   const read = () => {
     const v = field().value.trim(), bad = (m) => { $('#lk-err').textContent = m; field().focus(); return null; };
-    if (kind === 'page') { const k = Number(v); return Number.isInteger(k) && k >= 1 && k <= n ? { to: k - 1 } : bad(`Type a page number from 1 to ${n}.`); }
+    if (kind === 'page') { const k = Number(v); const b = pick.value !== '' && marks[pick.value][0]; return b ? { to: b.page, toName: b.title, ...(b.x != null ? { toX: b.x } : {}), ...(b.y != null ? { toY: b.y } : {}) } : Number.isInteger(k) && k >= 1 && k <= n ? { to: k - 1 } : bad(`Type a page number from 1 to ${n}.`); }
     if (kind === 'mail') { const m = v.replace(/^mailto:/i, ''); return /^[^\s@<>"'`]+@[^\s@<>"'`]+\.[^\s@<>"'`]+$/.test(m) ? { url: 'mailto:' + m } : bad('Type an email address, like name@example.com.'); }
     const full = /^[a-z][a-z0-9+.-]*:\/\//i.test(v) ? v : 'https://' + v; let u = null; try { u = new URL(full); decodeURI(u.href); } catch (e) { u = null; }
     return u && v && /^https?:$/.test(u.protocol) && (/\.[^.]/.test(u.hostname) || u.hostname === 'localhost') && GOOD_LINK.test(u.href.replaceAll("'", '%27')) ? { url: u.href.replaceAll("'", '%27') } : bad('Type a web address, like www.example.com.');
@@ -6582,7 +6586,7 @@ function linkDialog(parts, fresh = false) {
     d.close(); snapshot();
     const line = $('#lk-line').checked;
     if (fresh) { const group = parts.length > 1 ? 'lk' + S.nextId : ''; parts = parts.map((p) => ({ ...p, id: S.nextId++, ...(group ? { group } : {}) })); S.items.push(...parts); }
-    for (const p of parts) { delete p.url; delete p.to; Object.assign(p, to, { line, lk: p.lk || Math.random().toString(36).slice(2, 12) }); }
+    for (const p of parts) { for (const k of ['url', 'to', 'toName', 'toX', 'toY']) delete p[k]; Object.assign(p, to, { line, lk: p.lk || Math.random().toString(36).slice(2, 12) }); }
     if (fresh) { window.getSelection()?.removeAllRanges(); setTool('select'); S.selected = new Set(parts.map((p) => p.id)); }
     changed(); status(`Link to ${linkWords(linkOf(parts[0]))}. Ctrl+click tries it, double-click changes it.`, 7000);
   };
@@ -9186,7 +9190,7 @@ async function rebuildPages(list, goTo, before = null, doneMsg = '') {
       for (const it of own ? old : extItems(e)) if (it.page === e.i) {
         const c = again ? { ...JSON.parse(JSON.stringify(it)), id: S.nextId++ } : JSON.parse(JSON.stringify(it));
         c.page = n;
-        if (c.kind === 'link' && Number.isInteger(c.to)) { const at = list.findIndex((f) => f.src === e.src && f.ext === e.ext && f.i === c.to); if (at < 0) delete c.to; else c.to = at; }      // its page moved, too
+        if (c.kind === 'link' && Number.isInteger(c.to)) { const at = list.findIndex((f) => f.src === e.src && f.ext === e.ext && f.i === c.to); if (at < 0) delete c.to; else { c.to = at; const k = list[at].fit?.s || 1; if (c.toY != null) c.toY *= k; if (c.toX != null) c.toX *= k; } }      // its page moved, too
         if (!own && c.group) c.group += '-' + e.ext;       // stamps that belong together: not with ones already here
         if (e.fit) fitItem(c, e.fit);
         if (e.rot) turnItemWithPage(c, e.rot, e.fit?.w ?? pg.w, e.fit?.h ?? pg.h);    // annotations turn with their page
