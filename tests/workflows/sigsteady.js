@@ -20,7 +20,7 @@ let bad = 0; const check = (ok, what, d = '') => { console.log((ok ? '  ok   ' :
     };
     await p.click('#b-sign'); await p.click('#sig-menu [data-act=new]'); await p.click('#sig-tabs [data-mode=type]'); await p.fill('#sig-text', 'Jordan Ellis'); await p.waitForSelector('#sig-fit .sf-r'); await p.waitForTimeout(400);
     await turn('#sig-fit', '#dlg-sig', 'new'); await p.click('#sig-ok'); await p.waitForTimeout(300); await p.keyboard.press('Escape');
-    await p.evaluate(() => document.querySelector('#set-sig-manage').onclick()); await p.waitForSelector('#sigs-fit .sf-r'); await p.waitForTimeout(300); await turn('#sigs-fit', '#dlg-sigs', 'list');
+    await p.evaluate(() => openSigManager()); await p.waitForSelector('#sigs-fit .sf-r'); await p.waitForTimeout(300); await turn('#sigs-fit', '#dlg-sigs', 'list');
     await c.close();
   }));
   check(!errs.length, 'no page errors', errs); await b.close(); console.log(bad ? bad + ' FAILED' : 'ALL PASSED'); process.exit(bad ? 1 : 0);

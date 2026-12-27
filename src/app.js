@@ -534,7 +534,6 @@ const ST = { padY: 0.393, padX: 0.607, sub: 0.5, gap: 0.3, sigH: 1.25, sigMinW: 
 const STAMP_H1 = 2 * ST.padY + 1;                // height of a one-line stamp, in units
 const stampPads = (it) => (it.dbl ? [ST.padX + 0.22, ST.padY + 0.12] : [ST.padX, ST.padY]);   // a double border needs more room
 function stampDefaultH() { const v = +localStorage.getItem(STAMP_SIZE_KEY); return v >= 8 && v <= 200 ? v : 36; }
-function setStampDefaultH(h) { try { localStorage.setItem(STAMP_SIZE_KEY, String(h)); } catch (e) { /* ignore */ } }
 const stampLabel = (it) => stampLines(it)[0];
 const stampLines = (it) => (it.lines?.length ? it.lines : [it.label || 'COPY']);
 const STAMP_FONTS = { sans: ['Helvetica, Arial, sans-serif', 'Helvetica-Bold'], narrow: ["'QP Oswald', 'Arial Narrow', sans-serif", 'Oswald-Bold'], serif: ["'Times New Roman', Times, 'Liberation Serif', serif", 'Times-Bold'],
@@ -3414,7 +3413,7 @@ function picSelect(pg, g) {
   if (old && old !== pg) renderAnnots(old.index); if (pg) renderAnnots(pg.index);
   if (!s) { PIC.bar?.remove(); document.body.classList.remove('pic-over'); return; }
   const c = pg.base && document.createElement('canvas'), f = g.f;               // what follows the mouse: the page's own picture of it
-  if (c) { const k = pg.base.width / pg.w, q = Math.min(1, 2400 / (Math.max(f.w, f.h) * k)), t = c.getContext('2d'); c.width = Math.max(1, Math.round(f.w * k * q)); c.height = Math.max(1, Math.round(f.h * k * q)); t.scale(c.width / f.w, c.height / f.h); t.translate(f.w / 2, f.h / 2); t.rotate(-f.rot * Math.PI / 180); t.translate(-f.x - f.w / 2, -f.y - f.h / 2); t.drawImage(pg.base, 0, 0, pg.w, pg.h); c.toBlob((b) => { if (PIC.sel === s && b) { s.ghost = URL.createObjectURL(b); if (s.moved) renderAnnots(pg.index); } }); }
+  if (c) { const k = pg.base.width / pg.w, q = Math.min(1, 2400 / (Math.max(f.w, f.h) * k)), t = c.getContext('2d'); c.width = Math.max(1, Math.round(f.w * k * q)); c.height = Math.max(1, Math.round(f.h * k * q)); t.fillStyle = '#fff'; t.fillRect(0, 0, c.width, c.height); t.scale(c.width / f.w, c.height / f.h); t.translate(f.w / 2, f.h / 2); t.rotate(-f.rot * Math.PI / 180); t.translate(-f.x - f.w / 2, -f.y - f.h / 2); t.drawImage(pg.base, 0, 0, pg.w, pg.h); c.toBlob((b) => { if (PIC.sel === s && b) { s.ghost = URL.createObjectURL(b); if (s.moved) renderAnnots(pg.index); } }, 'image/jpeg', 0.92); }      // (JPEG: ready three times sooner than PNG)
   status('Drag to move the picture, drag a corner to resize it, the round handle turns it. Del deletes it');
 }
 const picDrop = () => { if (PIC.sel || PIC.over) picSelect(null, null); };
@@ -4071,7 +4070,7 @@ async function useLastSig() {
   if (s) status(`${s.name}: click to place it, or drag to set the size. Esc to cancel.`);
 }
 const currentSig = () => sigById(S.activeSig) || sigById(S.sigs.fav) || S.sigs.items[0] || null;
-function refreshSigSelect() {                 // the Sign button's menu (and the Settings summary)
+function refreshSigSelect() {                 // the Sign button's menu
   const cur = currentSig();
   $('#sig-menu').innerHTML = (S.sigs.items.length ? S.sigs.items.map((s) =>
     `<button data-sig="${esc(s.id)}" class="${cur && s.id === cur.id ? 'on' : ''}"><canvas width="150" height="40"></canvas><span class="name">${esc(s.name)}</span><span class="star">${s.id === S.sigs.fav ? '★' : ''}</span></button>`).join('')
@@ -4079,9 +4078,6 @@ function refreshSigSelect() {                 // the Sign button's menu (and the
     '<div class="sep"></div><button data-act="new"><span class="name">+ New signature…</span></button>' +
     '<button data-act="manage"><span class="name">Manage, rename, choose ★ favourite…</span></button>';
   $('#sig-menu').querySelectorAll('[data-sig] canvas').forEach((c, i) => drawSigPreview(c, S.sigs.items[i]));
-  const fav = sigById(S.sigs.fav);
-  if ($('#set-sig-info')) $('#set-sig-info').textContent = S.sigs.items.length
-    ? `${S.sigs.items.length} signature${S.sigs.items.length === 1 ? '' : 's'}${fav ? ` · ★ favourite: ${fav.name}` : ''}` : 'No signatures yet';
 }
 function toggleSigMenu() {
   const m = $('#sig-menu');
@@ -7882,12 +7878,7 @@ $('#rec-list').addEventListener('click', async (e) => {
 $('#rec-later').onclick = () => $('#dlg-recover').close();
 
 /* ============================== settings ============================== */
-function renderSettingsStamp() {
-  const h = stampDefaultH();
-  $('#set-stamp').innerHTML = STAMP_SIZES.map(([n, v]) => `<button data-h="${v}" class="${Math.abs(v - h) < 0.5 ? 'on' : ''}">${n}</button>`).join('');
-}
 async function openSettings() {
-  refreshSigSelect(); renderSettingsStamp();
   $('#set-author').value = noteAuthor(); $('#set-print-notes').checked = !!loadJson(PRINT_NOTES_KEY, false);
   $('#set-scripts').checked = scriptsWanted();
   const today = new Date(), ex = (f) => f.replace('yyyy', today.getFullYear()).replace('mmm', MONTH3[today.getMonth()][0].toUpperCase() + MONTH3[today.getMonth()].slice(1))
@@ -7925,10 +7916,7 @@ $('#set-scripts').onchange = async (e) => {
     toast(e.target.checked ? 'Form scripts on' : 'Form scripts off', scriptsOn() ? 'this form\'s scripts are running' : e.target.checked ? 'this file has none' : 'pdFU does plain sums itself', 3500);
   }
 };
-$('#set-sig-manage').onclick = () => { $('#dlg-settings').close(); openSigManager(); };
-$('#set-sig-new').onclick = () => { $('#dlg-settings').close(); newSignature(); };
 $('#set-folders').onclick = () => { $('#dlg-settings').close(); openFoldersDialog(false); };
-$('#set-stamp').onclick = (e) => { const b = e.target.closest('[data-h]'); if (b) { setStampDefaultH(+b.dataset.h); renderSettingsStamp(); } };
 // A non-editable copy, for sending: form answers and markups become part of the page, so they can't be changed (or
 // lifted back into editable markups by pdFU). Every annotation's own picture is pressed into the page, then the
 // annotations and the form go. Links stay; comments (sticky notes) only if asked.
