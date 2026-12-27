@@ -6531,7 +6531,7 @@ $('#lock-badge').onclick = openProtect;
 // A link to a bookmark keeps the bookmark's name and spot (toName, toX, toY: as in S.bm). The links that came with the file work too: a click follows them
 const GOOD_LINK = /^(https?:\/\/|mailto:)[^\s<>"'`]+$/i, linkOf = (it) => (it.url ? { url: it.url } : Number.isInteger(it.to) ? { page: it.to, x: it.toX ?? null, y: it.toY ?? null, name: it.toName } : null);
 const linkParts = (it) => (it.group ? S.items.filter((i) => i.kind === 'link' && i.group === it.group) : [it]);
-const linkWords = (l) => (!l ? 'goes nowhere: its page was removed' : l.url ? l.url.replace(/^mailto:/i, '') : l.act ? 'another page' : l.name ? `${l.name} (page ${l.page + 1})` : `page ${l.page + 1}`);
+const linkWords = (l) => (!l ? 'goes nowhere: its page was removed' : l.url ? l.url.replace(/^mailto:/i, '') : l.act ? 'another page' : l.name ? `${l.name} (page ${l.page + 1})` : l.y != null && !l.box ? `a spot on page ${l.page + 1}` : `page ${l.page + 1}`);
 function linkLine(it) {                            // under the words, also when the page was turned: x1, y1, x2, y2, thickness
   const q = it.turn || 0, t = clamp((q % 2 ? it.w : it.h) * 0.06, 0.6, 2), { x, y, w, h } = it, e = t / 2;
   return [...(q === 1 ? [x + e, y, x + e, y + h] : q === 2 ? [x, y + e, x + w, y + e] : q === 3 ? [x + w - e, y, x + w - e, y + h] : [x, y + h - e, x + w, y + h - e]), t];
@@ -6562,21 +6562,42 @@ async function drawnLink(d) {
     linkDialog([newLink(d.pg, { x: u.x, y: u.top, w: u.w, h: u.bottom - u.top })], true);
   } else linkDialog([{ ...newLink(d.pg, it), line: false }], true);
 }
-function linkDialog(parts, fresh = false) {
-  const d = $('#dlg-link'), it = parts[0], n = S.pages.length; if (!it || document.querySelector('dialog[open]')) return;
-  let kind = it.url ? (/^mailto:/i.test(it.url) ? 'mail' : 'web') : it.to !== undefined ? 'page' : 'web';
+// Picking a spot: the window steps aside, a line follows the mouse, a click sets it. then(null) after Esc or Cancel
+let pickEnd = null;
+function pickSpot(then) {
+  pickEnd?.(null, true);
+  const bar = $('#lk-pick'), line = document.createElement('div'), token = S.docToken, ac = new AbortController(), on = { capture: true, signal: ac.signal }; line.className = 'lk-guide';
+  const end = pickEnd = (spot, drop) => { pickEnd = null; ac.abort(); clearInterval(watch); bar.hidden = true; line.remove(); document.body.classList.remove('lk-picking'); if (!drop && token === S.docToken) then(spot); };
+  const watch = setInterval(() => { if (token !== S.docToken || ORG.on || FORM.on || document.querySelector('dialog[open]')) end(null, true); }, 300);      // gone on to something else
+  viewer.addEventListener('pointermove', (e) => { const pg = pageAt(e.clientX, e.clientY); if (!pg) { line.remove(); return; } if (line.parentNode !== pg.el) pg.el.appendChild(line); line.style.top = toPage(pg, e)[1] * S.zoom + 'px'; }, on);
+  viewer.addEventListener('pointerdown', (e) => {
+    const r = viewer.getBoundingClientRect(); if (e.button !== 0 || e.clientX > r.left + viewer.clientWidth || e.clientY > r.top + viewer.clientHeight) return;      // (the scroll bars work)
+    e.preventDefault(); e.stopImmediatePropagation(); const pg = pageAt(e.clientX, e.clientY); if (!pg) return;
+    const [x, y] = apply6(invert(pg.transform), 0, Math.max(0, toPage(pg, e)[1] - 10)); end({ to: pg.index, toX: +x.toFixed(1), toY: +y.toFixed(1) });
+  }, on);
+  for (const t of ['dblclick', 'contextmenu']) viewer.addEventListener(t, (e) => { e.preventDefault(); e.stopImmediatePropagation(); }, on);
+  window.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); end(null); } else if (e.key.length === 1 || e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); e.stopImmediatePropagation(); } }, on);
+  $('#lk-pick-no').onclick = () => end(null);
+  $('#toast').classList.remove('on'); { const g = $('#g-style').getBoundingClientRect(); bar.style.top = (g.height && !STYBAR.at ? g.bottom + 10 : $('#main').getBoundingClientRect().top + 14) + 'px'; }
+  document.body.classList.add('lk-picking'); bar.hidden = false; viewer.focus({ preventScroll: true });
+}
+function linkDialog(parts, fresh = false, over = null) {      // over: what was chosen before a spot was picked
+  const d = $('#dlg-link'), n = S.pages.length; if (!parts.length || (!fresh && !S.items.includes(parts[0])) || document.querySelector('dialog[open]')) return;
+  const it = { ...parts[0], ...over };
+  let kind = over ? 'page' : it.url ? (/^mailto:/i.test(it.url) ? 'mail' : 'web') : it.to !== undefined ? 'page' : 'web';
   const web = $('#lk-web'), mail = $('#lk-mail'), page = $('#lk-page'), field = () => ({ web, mail, page })[kind];
   web.value = kind === 'web' ? it.url || '' : ''; mail.value = kind === 'mail' ? it.url.slice(7) : ''; page.value = it.to !== undefined ? it.to + 1 : ''; page.max = n; $('#lk-of').textContent = `of ${n}`; $('#lk-line').checked = !!it.line;
   const marks = [...bmWalk()].filter(([b]) => b.page != null).slice(0, 2000), pick = $('#lk-bm');
-  pick.innerHTML = '<option value="">Top of the page</option>' + marks.map(([b, depth], i) => `<option value="${i}">${'\u2003'.repeat(Math.min(depth, 6))}${esc(b.title.length > 60 ? b.title.slice(0, 58) + '…' : b.title)}</option>`).join('');
-  const now = it.toName ? marks.findIndex(([b]) => b.title === it.toName && b.page === it.to) : -1; pick.value = now < 0 ? '' : now; $('#lk-bmrow').hidden = !marks.length;
-  pick.onchange = () => { if (pick.value !== '') page.value = marks[pick.value][0].page + 1; }; page.oninput = () => { pick.value = ''; };
+  const spot = !it.toName && it.toY != null ? { to: it.to, toX: it.toX, toY: it.toY } : null;
+  pick.innerHTML = '<option value="">Top of the page</option>' + (spot ? '<option value="spot">The spot you picked</option>' : '') + marks.map(([b, depth], i) => `<option value="${i}">${'\u2003'.repeat(Math.min(depth, 6))}${esc(b.title.length > 60 ? b.title.slice(0, 58) + '…' : b.title)}</option>`).join('');
+  const now = it.toName ? marks.findIndex(([b]) => b.title === it.toName && b.page === it.to) : -1; pick.value = spot ? 'spot' : now < 0 ? '' : now; $('#lk-bmrow').hidden = !marks.length && !spot;
+  pick.onchange = () => { if (pick.value !== '') page.value = (pick.value === 'spot' ? spot.to : marks[pick.value][0].page) + 1; }; page.oninput = () => { pick.value = ''; };
   const look = () => { for (const b of d.querySelectorAll('.lk-kind button')) { b.classList.toggle('on', b.dataset.k === kind); b.setAttribute('aria-pressed', b.dataset.k === kind); } for (const r of d.querySelectorAll('[data-for]')) r.hidden = r.dataset.for !== kind; $('#lk-err').textContent = ''; };
   d.querySelector('.lk-kind').onclick = (e) => { const b = e.target.closest('button'); if (b) { kind = b.dataset.k; look(); field().focus(); } };
   d.oninput = () => ($('#lk-err').textContent = '');
   const read = () => {
     const v = field().value.trim(), bad = (m) => { $('#lk-err').textContent = m; field().focus(); return null; };
-    if (kind === 'page') { const k = Number(v); const b = pick.value !== '' && marks[pick.value][0]; return b ? { to: b.page, toName: b.title, ...(b.x != null ? { toX: b.x } : {}), ...(b.y != null ? { toY: b.y } : {}) } : Number.isInteger(k) && k >= 1 && k <= n ? { to: k - 1 } : bad(`Type a page number from 1 to ${n}.`); }
+    if (kind === 'page') { const k = Number(v); if (pick.value === 'spot') return spot; const b = pick.value !== '' && marks[pick.value][0]; return b ? { to: b.page, toName: b.title, ...(b.x != null ? { toX: b.x } : {}), ...(b.y != null ? { toY: b.y } : {}) } : Number.isInteger(k) && k >= 1 && k <= n ? { to: k - 1 } : bad(`Type a page number from 1 to ${n}.`); }
     if (kind === 'mail') { const m = v.replace(/^mailto:/i, ''); return /^[^\s@<>"'`]+@[^\s@<>"'`]+\.[^\s@<>"'`]+$/.test(m) ? { url: 'mailto:' + m } : bad('Type an email address, like name@example.com.'); }
     const full = /^[a-z][a-z0-9+.-]*:\/\//i.test(v) ? v : 'https://' + v; let u = null; try { u = new URL(full); decodeURI(u.href); } catch (e) { u = null; }
     return u && v && /^https?:$/.test(u.protocol) && (/\.[^.]/.test(u.hostname) || u.hostname === 'localhost') && GOOD_LINK.test(u.href.replaceAll("'", '%27')) ? { url: u.href.replaceAll("'", '%27') } : bad('Type a web address, like www.example.com.');
@@ -6589,6 +6610,10 @@ function linkDialog(parts, fresh = false) {
     for (const p of parts) { for (const k of ['url', 'to', 'toName', 'toX', 'toY']) delete p[k]; Object.assign(p, to, { line, lk: p.lk || Math.random().toString(36).slice(2, 12) }); }
     if (fresh) { window.getSelection()?.removeAllRanges(); setTool('select'); S.selected = new Set(parts.map((p) => p.id)); }
     changed(); status(`Link to ${linkWords(linkOf(parts[0]))}. Ctrl+click tries it, double-click changes it.`, 7000);
+  };
+  $('#lk-spot').onclick = () => {
+    const back = { to: undefined, toName: undefined, toX: undefined, toY: undefined, ...(page.value ? read() || {} : {}), line: $('#lk-line').checked }; d.close();
+    pickSpot((s) => linkDialog(parts, fresh, s ? { ...back, toName: undefined, ...s } : back));
   };
   $('#lk-cancel').onclick = () => d.close();
   look(); d.showModal(); field().focus(); field().select?.();
