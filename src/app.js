@@ -76,16 +76,17 @@ const TOOL_TIPS = {
   note: 'Comment: click to add a sticky note and type. Click a note to open it. Saved as real PDF comments: Adobe, Bluebeam and Edge show them too',
   whiteout: 'Whiteout: drag a white box to cover something (you can type on top of it). It only hides it from view: the words underneath can still be searched and copied. Hide ▾ → "Save redacted copy…" removes them',
   redact: 'Redact: drag a black box. This covers content; use "Save redacted…" to permanently remove it',
+  link: 'Link: click a line of text, or drag a box over what people should click. Esc stops',
   whiteoutsel: 'Whiteout – Select text: drag across words (double-click a word, triple-click a line) and they are covered in the page colour. They can still be searched and copied: Hide ▾ → "Save redacted copy…" removes them',
   redactsel: 'Redact – Select text: drag across words (double-click a word, triple-click a line) and they get a black box. Use "Save redacted copy…" to permanently remove them',
 };
 const DEFAULT_COLORS = {
   text: '#000000', highlight: '#ffeb3b', rect: '#e53935', rrect: '#e53935', cloud: '#e53935', hlpen: '#ffeb3b', ellipse: '#e53935', line: '#e53935', arrow: '#e53935',
   underline: '#e53935', strike: '#e53935', bubble: '#000000', pen: '#1e88e5', check: '#43a047', cross: '#e53935', marker: '#e53935', stamp: '#d32f2f',
-  signature: '#0d2a8a', whiteout: '#ffffff', redact: '#000000', note: '#ffd200',
+  signature: '#0d2a8a', whiteout: '#ffffff', redact: '#000000', note: '#ffd200', link: '#1a56c4',
 };
 const SWATCHES = ['#000000', '#e53935', '#1e88e5', '#43a047', '#ffeb3b', '#ff9800', '#ec407a', '#8e24aa', '#ffffff'];
-const BOX_KINDS = new Set(['rect', 'rrect', 'cloud', 'ellipse', 'highlight', 'whiteout', 'redact']);
+const BOX_KINDS = new Set(['rect', 'rrect', 'cloud', 'ellipse', 'highlight', 'whiteout', 'redact', 'link']);
 const LINE_KINDS = new Set(['line', 'arrow', 'underline', 'strike']);
 const STAMP_KINDS = new Set(['check', 'cross', 'marker', 'stamp']);     // click to place, keep proportions
 const SQUARE_KINDS = new Set(['signature', ...STAMP_KINDS]);            // resize keeps proportions
@@ -163,6 +164,7 @@ function turnItemWithPage(it, q, W, H) {
   } else if (it.x !== undefined) {                    // boxes
     const [ax, ay] = T(it.x, it.y), [bx, by] = T(it.x + it.w, it.y + it.h);
     it.x = Math.min(ax, bx); it.y = Math.min(ay, by); it.w = Math.abs(bx - ax); it.h = Math.abs(by - ay);
+    if (it.kind === 'link') it.turn = ((it.turn || 0) + q) % 4;
   }
 }
 function protPt(it, x, y, sign = 1) {
@@ -1161,7 +1163,7 @@ async function openFile(file, handle = null) {
 // ---- what comes from a file someone else could have changed: a PDF's own list of pdFU's markups, a backup ----
 // Only plain values get through. Words people typed may hold anything (they are escaped where they are shown); any other text
 // (a colour, a font, a kind…) must be free of the signs that could make it part of the app's own page
-const WORDS = new Set(['text', 't', 'main', 'label', 'lines', 'sub', 'arcT', 'arcB', 'author', 'name', 'title', 'p', 'q', 'l', 'n', 'extra', 'css', 'hl', 'hc', 'hr', 'fl', 'fc', 'fr', 'range']);
+const WORDS = new Set(['text', 't', 'main', 'label', 'lines', 'sub', 'arcT', 'arcB', 'author', 'name', 'title', 'p', 'q', 'l', 'n', 'extra', 'css', 'hl', 'hc', 'hr', 'fl', 'fc', 'fr', 'range', 'url']);
 const COLOUR = /^(#[0-9a-f]{3,8}|rgba?\([\d., %]{3,40}\)|[a-z]{3,20})$/i, PICTURE = /^data:image\/(png|jpeg|webp|gif);base64,[a-z0-9+/=]*$/i;
 const MARK_NUMS = new Set(['id', 'page', 'x', 'y', 'w', 'h', 'x1', 'y1', 'x2', 'y2', 'width', 'size', 'rot', 'prot', 'ink', 'tex', 'picA', 'logoA', 'opacity', 'ar', 'margin', 'start']);
 const MARK_DOTS = new Set(['points', 'strokes', 'sigStrokes']);         // lists of numbers, however deep
@@ -1180,7 +1182,7 @@ function cleanData(v, k = '', mark = false, depth = 0) {                 // unde
   return Object.fromEntries(Object.entries(v).filter(([n]) => !['__proto__', 'constructor', 'prototype'].includes(n)).map(([n, x]) => [n, cleanData(x, n, mark, depth + 1)]).filter(([, x]) => x !== undefined));
 }
 const goodDots = (l) => Array.isArray(l) && l.length > 0 && l.every((s) => Array.isArray(s) && s.length > 0 && s.every((p) => Array.isArray(p) && p.length >= 2 && p.every(Number.isFinite)));      // a drawn signature: lines of points
-const FILE_MARKS = new Set(['highlight', 'whiteout', 'redact', 'cloud', 'rect', 'rrect', 'ellipse', 'line', 'underline', 'strike', 'arrow', 'bubble', 'pen', 'check', 'cross', 'marker', 'stamp', 'signature', 'text']);
+const FILE_MARKS = new Set(['link', 'highlight', 'whiteout', 'redact', 'cloud', 'rect', 'rrect', 'ellipse', 'line', 'underline', 'strike', 'arrow', 'bubble', 'pen', 'check', 'cross', 'marker', 'stamp', 'signature', 'text']);
 function cleanMarks(list, pages) {                                       // the ones that can be drawn, on a page there is
   const ids = new Set(); let next = 1;
   return list.map((o) => {
@@ -1189,6 +1191,7 @@ function cleanMarks(list, pages) {                                       // the 
     if (!Number.isInteger(it.page) || it.page < 0 || it.page >= pages) return null;
     if ((o.strokes && !goodDots(it.strokes)) || (o.sigStrokes && !goodDots(it.sigStrokes))) return null;
     it.color ??= '#000000';
+    if (it.kind === 'link') { if (!GOOD_LINK.test(it.url || '')) delete it.url; if (!Number.isInteger(it.to) || it.to < 0 || it.to >= pages) delete it.to; }
     if (it.cover) { const c = it.cover; if (![c.x, c.y, c.w, c.h].every(Number.isFinite)) return null; c.c ??= '#ffffff'; }
     if ('width' in o) it.width = it.width === undefined ? 2 : clamp(it.width, 0.1, 200);
     if ('size' in o) it.size = it.size === undefined ? 12 : clamp(it.size, 1, 2000);
@@ -1254,6 +1257,8 @@ async function liftLayer(bytes, meta) {
       for (const [name] of d.entries()) if (name.asString().replace(/^\//, '').startsWith('QP')) d.delete(name);
     }
   }
+  { const N = (n) => P.PDFName.of(n), mine = new Set(meta.items.map((i) => i?.lk).filter(Boolean));     // the links pdFU made: made again when saved
+    for (const p of mine.size ? pages : []) { const a = doc.context.lookup(p.node.get(N('Annots'))); if (a instanceof P.PDFArray) p.node.set(N('Annots'), doc.context.obj(a.asArray().filter((v) => { const d = doc.context.lookup(v), k = d instanceof P.PDFDict && doc.context.lookup(d.get(N('QPLink'))); return !(k?.decodeText && mine.has(k.decodeText())); }))); } }
   const info = doc.getInfoDict(), images = {};
   const imgRef = doc.catalog.get(P.PDFName.of(META_KEY + 'Images'));
   const imgDict = imgRef ? doc.context.lookup(imgRef) : null;
@@ -1859,6 +1864,7 @@ function itemSvg(it, z, inline = false) {
   if (editing && it.kind !== 'bubble') return '';
   const k = it.kind, c = esc(it.color);
   switch (k) {
+    case 'link': { const l = it.line && linkLine(it); return `<rect class="lk-box" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" fill="none"/>` + (l ? `<path d="M${l[0]} ${l[1]}L${l[2]} ${l[3]}" stroke="${c}" stroke-width="${l[4]}"/>` : ''); }
     case 'highlight': return `<rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" fill="${c}" fill-opacity="0.5"/>`;
     case 'whiteout': case 'redact': return `<rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" fill="${c}"/>`;
     case 'cloud': {
@@ -1971,7 +1977,7 @@ function selectionSvg(it, z) {
 }
 // Most office printers can't reach the outer quarter inch of the sheet: while something is being moved, resized or placed
 // past that line, the line shows on the sides it crosses. Only a hint: it stops nothing, and is never saved or printed
-const PRINT_EDGE = 18, GUIDE = { pg: null, svg: '' }, NOT_PRINTED = new Set(['note', 'highlight', 'whiteout', 'redact']);      // (points; marks that belong to the page's own words don't count)
+const PRINT_EDGE = 18, GUIDE = { pg: null, svg: '' }, NOT_PRINTED = new Set(['note', 'link', 'highlight', 'whiteout', 'redact']);      // (points; marks that belong to the page's own words don't count)
 function printGuide(pg, items) {
   const was = GUIDE.pg; GUIDE.pg = null;
   if (!pg || Math.min(pg.w, pg.h) < 360) return;       // (a label or a card isn't a sheet of office paper)
@@ -2454,6 +2460,8 @@ viewer.addEventListener('pointerup', (e) => {
   } else if (d.type === 'draw' && d.it.kind === 'field') {
     pushBefore(d.before);
     finishNewField(d.it);
+  } else if (d.type === 'draw' && d.it.kind === 'link') {
+    drawnLink(d);
   } else if (d.type === 'draw') {
     const it = d.it, tiny = 4 / S.zoom;
     const small = BOX_KINDS.has(it.kind) ? (it.w < tiny || it.h < tiny) : Math.hypot(it.x2 - it.x1, it.y2 - it.y1) < tiny;
@@ -2501,7 +2509,7 @@ viewer.addEventListener('dblclick', (e) => {
   const it = hitItem(pg.index, x, y);
   if (it) editItem(it);
 });
-const EDITABLE = new Set(['text', 'bubble', 'marker', 'stamp']);
+const EDITABLE = new Set(['link', 'text', 'bubble', 'marker', 'stamp']);
 async function editItem(it) {
   if (it.kind === 'field') { $('#form-panel [data-p=name]')?.select(); return; }
   const pg = S.pages[it.page];
@@ -2510,7 +2518,8 @@ async function editItem(it) {
     const v = await askText('Number for this marker', it.n);
     const n = parseInt(v, 10);
     if (v !== null && n >= 0 && n !== it.n) { snapshot(); it.n = n; changed(); }
-  } else if (it.kind === 'stamp') stampDialog(it, false);
+  } else if (it.kind === 'link') linkDialog(linkParts(it));
+  else if (it.kind === 'stamp') stampDialog(it, false);
   else if (it.kind === 'note') openNote(it);
 }
 
@@ -2538,7 +2547,7 @@ viewer.addEventListener('contextmenu', (e) => {
     e.preventDefault();
     const m = $('#ctx-menu');
     m.innerHTML = '<button data-a="copy">Copy<span class="k">Ctrl+C</span></button><div class="sep"></div>' +
-      '<button data-a="hl">Highlight selected text</button><button data-a="hidew">Whiteout selected text</button><button data-a="hider">Redact selected text</button>';
+      '<button data-a="hl">Highlight selected text</button><button data-a="hidew">Whiteout selected text</button><button data-a="hider">Redact selected text</button><button data-a="link">Link selected text…</button>';
     m.classList.add('open');
     const r = m.getBoundingClientRect();
     m.style.left = Math.min(e.clientX, window.innerWidth - r.width - 6) + 'px';
@@ -2556,9 +2565,10 @@ function itemMenu(it, cx, cy) {
   if (!S.selected.has(it.id)) S.selected = new Set([it.id]);
   renderAllAnnots();
   const one = S.selected.size === 1, rot = one && ROT_KINDS.has(it.kind);
-  const editLabel = { text: 'Edit text', bubble: 'Edit text', marker: 'Change number…', stamp: 'Wording, size and pages…' }[it.kind];
+  const editLabel = { text: 'Edit text', bubble: 'Edit text', marker: 'Change number…', stamp: 'Wording, size and pages…', link: 'Change the link…' }[it.kind];
   const m = $('#ctx-menu');
   m.innerHTML = (one && editLabel ? `<button data-a="edit">${editLabel}</button>` : '') +
+    (one && it.kind === 'link' ? '<button data-a="follow">Open the link<span class="k">Ctrl+click</span></button>' : '') +
     (one && it.kind === 'stamp' && it.design && S.stamps.some((d) => d.id === it.design) ? '<button data-a="design">Change this stamp design…</button>' : '') +
     (rot ? '<div class="sep"></div><button data-a="rl">↺ Turn 5° left</button><button data-a="rr">↻ Turn 5° right</button>' +
            (it.rot ? '<button data-a="r0">Straighten</button>' : '') : '') +
@@ -2630,11 +2640,13 @@ $('#ctx-menu').onclick = (e) => {
   closeCtx();
   if (it === 'selection') {
     if (a === 'copy') copyWords(window.getSelection().toString());
+    else if (a === 'link') linkSelection();
     else coverSelection(a === 'hl' ? 'highlight' : a === 'hidew' ? 'whiteout' : 'redact');
     return;
   }
   const sel = S.items.filter((i) => S.selected.has(i.id));
   if (a === 'edit') editItem(it);
+  else if (a === 'follow') followLink(linkOf(it));
   else if (a === 'design') openStampCreator(S.stamps.find((d) => d.id === it.design));
   else if (a === 'rl' || a === 'rr' || a === 'r0') {
     snapshot(); it.rot = a === 'r0' ? 0 : +(((it.rot || 0) + (a === 'rl' ? -5 : 5) + 540) % 360 - 180).toFixed(1); changed();
@@ -2668,9 +2680,10 @@ function hover(e) {
       if (hitHandle(pg.index, x, y)) cur = 'nwse-resize';
       else if (hitItem(pg.index, x, y)) cur = 'move';
     }
+    if (linkHover(pg, e) && !cur) cur = 'pointer';
     viewer.style.cursor = cur;
     if (!S.drag) document.body.classList.toggle('over-item', !!cur);    // the text I-beam only where there's no item
-  } else viewer.style.cursor = '';
+  } else viewer.style.cursor = S.tool === 'hand' && linkHover(pg, e) ? 'pointer' : '';
   if (S.tool === 'signature' || STAMP_KINDS.has(S.tool)) updateGhost(pg, e);
 }
 function updateGhost(pg, e) {
@@ -3615,7 +3628,7 @@ function applyStyleToSelection() {
     if (i.kind === 'text') i.size = S.fontSize;
     else if (i.kind === 'bubble') { i.size = S.fontSize; i.width = Math.min(S.width, 6); i.h = Math.max(i.h, bubbleTextHeight(i)); }
     else if (i.hl) i.width = S.hlWidth;
-    else if (!SQUARE_KINDS.has(i.kind) && !['highlight', 'whiteout', 'redact'].includes(i.kind)) i.width = S.width;
+    else if (!SQUARE_KINDS.has(i.kind) && !['highlight', 'whiteout', 'redact', 'link'].includes(i.kind)) i.width = S.width;
   }
   changed();
 }
@@ -5079,6 +5092,7 @@ function itemOps(it, ctx) {
   const poly = (pts) => { ops.push(P.moveTo(...pts[0])); for (const p of pts.slice(1)) ops.push(P.lineTo(...p)); };
   const rect = (x, y, w, h) => { poly([[x, y], [x + w, y], [x + w, y + h], [x, y + h]]); ops.push(P.closePath()); };
   switch (it.kind) {
+    case 'link': if (it.line) { const l = linkLine(it); ops.push(P.setLineCap(P.LineCapStyle.Butt), P.setStrokingRgbColor(r, g, b), P.setLineWidth(l[4]), P.moveTo(l[0], l[1]), P.lineTo(l[2], l[3]), P.stroke()); } break;      // (what makes it a link: addLinkAnnots)
     case 'highlight':
       ops.push(P.setGraphicsState(ctx.hlState()), P.setFillingRgbColor(r, g, b)); rect(it.x, it.y, it.w, it.h); ops.push(P.fill()); break;
     case 'whiteout': case 'redact':
@@ -5588,6 +5602,7 @@ async function buildPdf({ redacted = false, editable = false, notes = true, of: 
     page.pushOperators(...ops);
     layer[pi] = contentRefs(page.node).map(refKey).filter((k) => !before.includes(k));
   }
+  addLinkAnnots(doc, pages, S);
   const putList = (doc, layer, items, hf, wm, bg) => {             // our own list of markups, read back on reopening
     const info = doc.getInfoDict();
     const keys = Object.keys(usedImages);
@@ -6509,6 +6524,115 @@ async function openProtect() {
   toast(limitsNew && !(res.user !== L.user) ? (res.perms ? '🔒 Limits set' : '🔓 Limits removed') : res.user ? '🔒 Password set' : '🔓 Password removed', 'save to apply it to the file', 4000);
 }
 $('#lock-badge').onclick = openProtect;
+
+/* ============================== links ============================== */
+// A link of pdFU's own is a markup, a box that goes to a web page, an email address (url) or a page of this file (to). Each
+// line of linked text has a box; those of one link share a group. In the PDF they are ordinary links (lk: which are ours).
+// The links that came with the file work too: a click follows them
+const GOOD_LINK = /^(https?:\/\/|mailto:)[^\s<>"'`]+$/i, linkOf = (it) => (it.url ? { url: it.url } : Number.isInteger(it.to) ? { page: it.to } : null);
+const linkParts = (it) => (it.group ? S.items.filter((i) => i.kind === 'link' && i.group === it.group) : [it]);
+const linkWords = (l) => (!l ? 'goes nowhere: its page was removed' : l.url ? l.url.replace(/^mailto:/i, '') : l.act ? 'another page' : `page ${l.page + 1}`);
+function linkLine(it) {                            // under the words, also when the page was turned: x1, y1, x2, y2, thickness
+  const q = it.turn || 0, t = clamp((q % 2 ? it.w : it.h) * 0.06, 0.6, 2), { x, y, w, h } = it, e = t / 2;
+  return [...(q === 1 ? [x + e, y, x + e, y + h] : q === 2 ? [x, y + e, x + w, y + e] : q === 3 ? [x + w - e, y, x + w - e, y + h] : [x, y + h - e, x + w, y + h - e]), t];
+}
+function addLinkAnnots(doc, pages, S) {
+  const P = PDFLib;
+  for (const it of S.items) {
+    const l = it.kind === 'link' && linkOf(it), pg = S.pages[it.page], page = pages[it.page]; if (!l || !pg || !page) continue;
+    if (l.page !== undefined && !pages[l.page]) continue;
+    const b = boxAt(invert(pg.transform), [it.x, it.y, it.x + it.w, it.y + it.h]);
+    page.node.addAnnot(doc.context.register(doc.context.obj({ Type: 'Annot', Subtype: 'Link', Rect: b, Border: [0, 0, 0], F: 4, QPLink: P.PDFHexString.fromText(it.lk || ''),
+      ...(l.url ? { A: { Type: 'Action', S: 'URI', URI: P.PDFString.of(l.url.replace(/[^\x21-\x7e]+/g, encodeURIComponent).replace(/[()\\]/g, '\\$&')) } } : { Dest: [pages[l.page].ref, 'XYZ', null, null, null] }) })));
+  }
+}
+function addLinkTool() {
+  linkSelection().then((done) => { if (done) return; setTool('link'); toast('Click a line of text to link it', 'or drag a box over what people should click', 4000); });
+}
+async function linkSelection() {
+  const boxes = await selectionBoxes(); if (!boxes.length) return false;
+  linkDialog(boxes.map((b) => newLink(b.pg, b)), true); return true;
+}
+const newLink = (pg, b) => ({ id: 0, page: pg.index, kind: 'link', color: S.colors.link || DEFAULT_COLORS.link, x: b.x, y: b.y, w: b.w, h: b.h, line: true });
+async function drawnLink(d) {
+  const it = d.it; S.items = S.items.filter((i) => i !== it); renderAnnots(d.pg.index);
+  if (it.w < 4 / S.zoom || it.h < 4 / S.zoom) {    // a click: the line of text there
+    const u = (await pageRuns(d.pg)).find((u) => d.x >= u.x - 2 && d.x <= u.x + u.w + 2 && d.y >= u.top - 2 && d.y <= u.bottom + 2);
+    if (!u) { status('No text there. Drag a box over what people should click.', 5000); return; }
+    linkDialog([newLink(d.pg, { x: u.x, y: u.top, w: u.w, h: u.bottom - u.top })], true);
+  } else linkDialog([{ ...newLink(d.pg, it), line: false }], true);
+}
+function linkDialog(parts, fresh = false) {
+  const d = $('#dlg-link'), it = parts[0], n = S.pages.length; if (!it || document.querySelector('dialog[open]')) return;
+  let kind = it.url ? (/^mailto:/i.test(it.url) ? 'mail' : 'web') : it.to !== undefined ? 'page' : 'web';
+  const web = $('#lk-web'), mail = $('#lk-mail'), page = $('#lk-page'), field = () => ({ web, mail, page })[kind];
+  web.value = kind === 'web' ? it.url || '' : ''; mail.value = kind === 'mail' ? it.url.slice(7) : ''; page.value = it.to !== undefined ? it.to + 1 : ''; page.max = n; $('#lk-of').textContent = `of ${n}`; $('#lk-line').checked = !!it.line;
+  const look = () => { for (const b of d.querySelectorAll('.lk-kind button')) { b.classList.toggle('on', b.dataset.k === kind); b.setAttribute('aria-pressed', b.dataset.k === kind); } for (const r of d.querySelectorAll('[data-for]')) r.hidden = r.dataset.for !== kind; $('#lk-err').textContent = ''; };
+  d.querySelector('.lk-kind').onclick = (e) => { const b = e.target.closest('button'); if (b) { kind = b.dataset.k; look(); field().focus(); } };
+  d.oninput = () => ($('#lk-err').textContent = '');
+  const read = () => {
+    const v = field().value.trim(), bad = (m) => { $('#lk-err').textContent = m; field().focus(); return null; };
+    if (kind === 'page') { const k = Number(v); return Number.isInteger(k) && k >= 1 && k <= n ? { to: k - 1 } : bad(`Type a page number from 1 to ${n}.`); }
+    if (kind === 'mail') { const m = v.replace(/^mailto:/i, ''); return /^[^\s@<>"'`]+@[^\s@<>"'`]+\.[^\s@<>"'`]+$/.test(m) ? { url: 'mailto:' + m } : bad('Type an email address, like name@example.com.'); }
+    const full = /^[a-z][a-z0-9+.-]*:\/\//i.test(v) ? v : 'https://' + v; let u = null; try { u = new URL(full); decodeURI(u.href); } catch (e) { u = null; }
+    return u && v && /^https?:$/.test(u.protocol) && (/\.[^.]/.test(u.hostname) || u.hostname === 'localhost') && GOOD_LINK.test(u.href.replaceAll("'", '%27')) ? { url: u.href.replaceAll("'", '%27') } : bad('Type a web address, like www.example.com.');
+  };
+  $('#lk-form').onsubmit = (e) => {
+    e.preventDefault(); const to = read(); if (!to) return;
+    d.close(); snapshot();
+    const line = $('#lk-line').checked;
+    if (fresh) { const group = parts.length > 1 ? 'lk' + S.nextId : ''; parts = parts.map((p) => ({ ...p, id: S.nextId++, ...(group ? { group } : {}) })); S.items.push(...parts); }
+    for (const p of parts) { delete p.url; delete p.to; Object.assign(p, to, { line, lk: p.lk || Math.random().toString(36).slice(2, 12) }); }
+    if (fresh) { window.getSelection()?.removeAllRanges(); setTool('select'); S.selected = new Set(parts.map((p) => p.id)); }
+    changed(); status(`Link to ${linkWords(linkOf(parts[0]))}. Ctrl+click tries it, double-click changes it.`, 7000);
+  };
+  $('#lk-cancel').onclick = () => d.close();
+  look(); d.showModal(); field().focus(); field().select?.();
+}
+// ---- following them ----
+function fileLinks(pg) {                          // the links the file came with, once known (asked for as the mouse passes)
+  if (!pg.links) {
+    pg.links = []; const find = placeFinder(S.pdf);
+    pg.proxy.getAnnotations().then(async (l) => {
+      const out = [];
+      for (const a of l) if (a.subtype === 'Link' && !(a.annotationFlags & 2)) {
+        const to = a.url || a.unsafeUrl ? { url: a.url || a.unsafeUrl } : a.dest ? await find(a.dest).catch(() => null) : /^(Next|Prev|First|Last)Page$/.test(a.action || '') ? { act: a.action } : null; if (!to) continue;
+        const b = boxAt(pg.transform, a.rect); out.push({ ...to, box: b });
+      }
+      pg.links = out;
+    }).catch(() => {});
+  }
+  return pg.links;
+}
+function linkAt(pg, e) {                          // [link, one of our own]
+  if (!pg || FORM.on || S.editor || e.target.closest?.('.qp-field, .item-dots, .editor')) return [];
+  const [x, y] = toPage(pg, e), it = hitItem(pg.index, x, y);
+  if (it) return it.kind === 'link' ? [linkOf(it), true] : [];
+  return [fileLinks(pg).findLast(({ box: b }) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3]), false];
+}
+let linkSaid = '';
+function linkHover(pg, e) {                       // says where it goes; true when a click would follow it
+  const [l, own] = linkAt(pg, e), say = l || own ? 'Link: ' + linkWords(l) + (own && S.tool === 'select' ? '. Ctrl+click opens it, double-click changes it' : '') : '';
+  if (say !== linkSaid) { if (say || $('#status').textContent === linkSaid) status(say || TOOL_TIPS[S.tool]); linkSaid = say; }
+  return !!l && (!own || S.tool === 'hand' || e.ctrlKey);
+}
+const linkTrust = new Set();                      // web sites said yes to, until pdFU is closed
+async function followLink(l) {
+  if (!l) { status('This link goes nowhere: its page was removed.', 4000); return; }
+  if (l.act) { const c = currentPage(); goToPage({ NextPage: c + 1, PrevPage: c - 1, FirstPage: 0, LastPage: S.pages.length - 1 }[l.act]); return; }
+  if (!l.url) { bmGo({ id: null, x: null, y: null, ...l }); return; }
+  let u = null; try { u = new URL(l.url); } catch (e) { /* not one */ }
+  if (!u || !/^(https?|mailto):$/.test(u.protocol)) { say(`pdFU doesn't open this kind of link\n\n${l.url}\n\nOnly web pages and email addresses.`); return; }
+  if (u.protocol !== 'mailto:' && !linkTrust.has(u.host)) {
+    const r = await msgBox({ text: `Open this web page?\n\n${l.url}`, kind: 'ask', ok: 'Open', cancel: 'Cancel', check: { label: `Don't ask again for ${esc(u.host)} until pdFU closes` } });
+    if (!r.ok) return; if (r.checked) linkTrust.add(u.host);
+  }
+  window.open(u.href, '_blank', 'noopener');
+}
+{ let down = null;
+  viewer.addEventListener('pointerdown', (e) => { down = null; if (e.button !== 0 || !S.pdf || !['select', 'hand'].includes(S.tool) || e.shiftKey) return; const [l, own] = linkAt(pageAt(e.clientX, e.clientY), e); if (l && (!own || S.tool === 'hand' || e.ctrlKey)) down = { l, x: e.clientX, y: e.clientY }; }, true);
+  viewer.addEventListener('pointerup', (e) => { const d = down; down = null; if (d && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 4 && window.getSelection()?.isCollapsed !== false) setTimeout(() => followLink(d.l), 0); });
+}
 
 /* ============================== Properties and attached files ============================== */
 // Both live in the PDF itself. A change is made to the document underneath (as page changes are), with one step of undo
@@ -9062,6 +9186,7 @@ async function rebuildPages(list, goTo, before = null, doneMsg = '') {
       for (const it of own ? old : extItems(e)) if (it.page === e.i) {
         const c = again ? { ...JSON.parse(JSON.stringify(it)), id: S.nextId++ } : JSON.parse(JSON.stringify(it));
         c.page = n;
+        if (c.kind === 'link' && Number.isInteger(c.to)) { const at = list.findIndex((f) => f.src === e.src && f.ext === e.ext && f.i === c.to); if (at < 0) delete c.to; else c.to = at; }      // its page moved, too
         if (!own && c.group) c.group += '-' + e.ext;       // stamps that belong together: not with ones already here
         if (e.fit) fitItem(c, e.fit);
         if (e.rot) turnItemWithPage(c, e.rot, e.fit?.w ?? pg.w, e.fit?.h ?? pg.h);    // annotations turn with their page
@@ -10560,7 +10685,7 @@ function wireHeaderFooter() {
   $('#b-more').onclick = toggleMoreMenu;
   $('#toolmore-menu').onclick = (e) => { const b = e.target.closest('[data-t]'); if (!b) return; closeToolMore(); if (S.pdf) setTool(b.dataset.t); else status('Open a PDF first.', 3000); };
   $('#more-menu').addEventListener('click', (e) => { const b = e.target.closest('[data-fold]'); if (b && !b.disabled) { closeMoreMenu(); $('#' + b.dataset.fold).click(); } });
-  $('#more-menu').onclick = (e) => { const b = e.target.closest('[data-act]'); if (!b) return; closeMoreMenu(); ({ hf: openHeaderFooter, wm: openWatermark, bg: openBackground, shrink: openShrink, lock: saveLocked, share: () => shareFile(), copyfile: () => shareFile('copy'), email: () => shareFile(true), compare: openCompare, export: openExport })[b.dataset.act](); };
+  $('#more-menu').onclick = (e) => { const b = e.target.closest('[data-act]'); if (!b) return; closeMoreMenu(); ({ hf: openHeaderFooter, wm: openWatermark, bg: openBackground, link: addLinkTool, shrink: openShrink, lock: saveLocked, share: () => shareFile(), copyfile: () => shareFile('copy'), email: () => shareFile(true), compare: openCompare, export: openExport })[b.dataset.act](); };
   wireCompare();
   $('#hf-form').addEventListener('submit', (e) => e.preventDefault());
   $('#hf-form').addEventListener('input', hfRead);
@@ -14021,12 +14146,12 @@ function editMark(it, z) {
   const b = outerBox(it), p = 4 / z;
   return `<rect class="edit-mark" x="${b.x - p}" y="${b.y - p}" width="${b.w + 2 * p}" height="${b.h + 2 * p}" rx="${3 / z}" fill="#ff8a00" fill-opacity=".16" stroke="#f57c00" stroke-width="2" vector-effect="non-scaling-stroke" pointer-events="none"/>`;
 }
-const EDIT_NAMES = { text: 'Text', highlight: 'Highlight', whiteout: 'Whiteout', redact: 'Redaction', pen: 'Pen', rrect: 'Box', signature: 'Signature', stamp: 'Stamp', note: 'Comment', image: 'Picture' };
+const EDIT_NAMES = { text: 'Text', highlight: 'Highlight', whiteout: 'Whiteout', redact: 'Redaction', pen: 'Pen', rrect: 'Box', signature: 'Signature', stamp: 'Stamp', note: 'Comment', image: 'Picture', link: 'Link' };
 function editName(it) {
   if (it.kind === 'text' && it.cover) return isBack(it) ? 'Original text' : it.text.trim() ? 'Edited text' : 'Removed text';
   return EDIT_NAMES[it.kind] || SHAPES.find((s) => s?.[0] === it.kind)?.[1] || 'Markup';
 }
-const editWords = (it) => (it.kind === 'marker' ? `No. ${it.n}` : it.kind === 'stamp' ? it.main || '' : it.text || '') || '';
+const editWords = (it) => (it.kind === 'marker' ? `No. ${it.n}` : it.kind === 'stamp' ? it.main || '' : it.kind === 'link' ? linkWords(linkOf(it)) : it.text || '') || '';
 function renderEdits() {
   if (!S.dirty) asSaved();
   const dot = (it) => (notSaved(it) ? '<span class="ed-new" title="Not saved yet" aria-label="Not saved yet"></span>' : '');
@@ -14098,12 +14223,9 @@ function bmFind(id) {
   return null;
 }
 const bmCount = () => { let n = 0; for (const _ of bmWalk()) n++; return n; };
-async function readOutline(pdf) {
-  let raw = null;
-  try { raw = await pdf.getOutline(); } catch (e) { return []; }
-  if (!raw?.length) return [];
-  const refIdx = new Map(), named = new Map(), jobs = [];
-  let n = 0;
+// where a place in the file ('destination') is: { page, x, y } or null
+function placeFinder(pdf) {
+  const refIdx = new Map(), named = new Map();
   const pageOf = (ref) => {
     if (Number.isInteger(ref)) return Promise.resolve(ref);
     if (!ref || typeof ref !== 'object') return Promise.resolve(null);
@@ -14120,6 +14242,14 @@ async function readOutline(pdf) {
     const [x, y] = k === 'XYZ' ? [a[0], a[1]] : k === 'FitH' || k === 'FitBH' ? [null, a[0]] : k === 'FitR' ? [a[0], a[3]] : k === 'FitV' || k === 'FitBV' ? [a[0], null] : [null, null];
     return { page, x: num(x), y: num(y) };
   };
+  return destOf;
+}
+async function readOutline(pdf) {
+  let raw = null;
+  try { raw = await pdf.getOutline(); } catch (e) { return []; }
+  if (!raw?.length) return [];
+  const destOf = placeFinder(pdf), jobs = [];
+  let n = 0;
   const conv = (items, depth) => items.slice(0, 20000).filter(() => ++n <= 20000).map((o) => {
     const b = { id: ++bmUid, title: String(o.title || '').replace(/\s+/g, ' ').trim() || '(no title)', page: null, x: null, y: null,
                 open: o.count > 0, bold: !!o.bold, italic: !!o.italic, url: o.url || o.unsafeUrl || null, kids: [] };
@@ -14717,6 +14847,7 @@ const SHOW = {
   compress: { in: 'more', at: '#more-menu [data-act=shrink]', pdf: 1 }, noedit: { in: 'file', at: '#b-noedit', pdf: 1 }, compare: { in: 'more', at: '#more-menu [data-act=compare]', pdf: 1 },
   newsig: { in: 'sign', at: '#sig-menu [data-act=new]', name: '+ New signature…', pdf: 1 }, redacted: { in: 'hide', at: '#hide-menu [data-act=redacted]', name: 'Save redacted copy…', pdf: 1 },
   insert: { in: 'pages', at: '#org-insert', pdf: 1 }, remove: { in: 'pages', at: '#org-del', pdf: 1 }, extract: { in: 'pages', at: '#org-extract', pdf: 1 }, findfields: { in: 'form', at: '#fp-auto', name: 'Find the fields for me', pdf: 1 },
+  link: { in: 'more', at: '#more-menu [data-act=link]', name: 'Link', pdf: 1 },
   bookmarks: { at: '#side-tabs [data-side=bm]', where: 'Side panel at the right, at the top', name: 'Bookmarks', pdf: 1 }, bmadd: { in: 'bookmarks', at: '#bm-add', name: '+ Add', pdf: 1 },
   setsaving: { in: 'settings', at: '#dlg-settings .set-tab[data-pane=saving]', pane: 'saving' }, folders: { in: 'settings', at: '#set-folders', pane: 'saving' },
   setbackup: { in: 'settings', at: '#dlg-settings .set-tab[data-pane=backup]', pane: 'backup' }, backup: { in: 'settings', at: '#set-backup', pane: 'backup' }, restore: { in: 'settings', at: '#set-restore', pane: 'backup' },

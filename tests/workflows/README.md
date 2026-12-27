@@ -43,6 +43,7 @@ files with independent tools (qpdf through pikepdf, pypdf, pdftotext, pdffonts) 
 | `bookmarks.js` | Bookmarks go to the words you selected or the view as it was, also at the end of a page; the how-to finds the buttons, also with the side panel hidden |
 | `textboxes.js` | Edit text's button for a thin box round every piece of text that can be changed: off to begin with, remembered, also on pages scrolled to and round text already changed |
 | `background.js` | A colour or a picture behind the pages: on screen, saved, reopened, in a redacted copy |
+| `links.js` | Links on words, a line or a box; followed, changed, saved, reopened, after pages move, in a redacted copy |
 | `properties.js` | Properties (details, edits, password) and attached files: kept, saved, taken out, undo |
 | `updated.js` | A new version while files are open: Save and restart saves every one and restarts, also when the browser asks, refuses at first or wants another click; Restart without saving and Cancel do what they say |
 | `everyday.js` | Everyday use: Undo and Redo for form answers, saving with a field still in use (totals up to date, a date that doesn't exist stops it), Space and Enter on the button the keyboard is on, Find in added text and form answers, what tabs and tools tell screen readers, moving pages with the keyboard. With slow or hanging form scripts, nothing typed is lost when saving or changing tabs |
