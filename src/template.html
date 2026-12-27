@@ -277,7 +277,7 @@ html.dark .cmp-t s { color: #ffb4ab; background: #5a2527; text-decoration-color:
 #dlg-msg .row button:focus-visible { outline: 3px solid #436cc055; outline-offset: 1px; }
 #dlg-msg:not(.has-cancel) #msg-cancel, #dlg-msg:not(.has-other) #msg-other { display: none; }
 #dlg-msg.has-other { width: min(460px, 92vw); } #dlg-msg #msg-other { background: none; border-color: transparent; color: #c62f2f; padding: 7px 10px; margin-left: -10px; } #dlg-msg #msg-other:hover { background: #fde7e7; }
-html:not(.light) #dlg-msg #msg-other { color: #ff8f88; } html:not(.light) #dlg-msg #msg-other:hover { background: #ff8f8822; }
+html:not(.light) #dlg-msg #msg-other { color: #ff8f88; } html:not(.light) #dlg-msg #msg-other:hover { background: #ff8f8822; } #dlg-msg.other-plain #msg-other { color: inherit; } #dlg-msg.other-plain #msg-other:hover { background: #8882; }
 #dlg-msg .m-text b { font-weight: 600; color: #1d2128; }
 #dlg-msg.k-danger #msg-ok { background: #d33a3a; border-color: #d33a3a; }
 :is(#dlg-redact, #dlg-sharecov) { width: min(540px, 94vw); border-top: 5px solid #d32f2f; }
@@ -1201,7 +1201,7 @@ html.dark :is(#dlg-settings, #help) .set-tab-about { background: #323945; } html
 #dlg-hf .hf-grid > span { font-weight: 600; font-size: 13px; }
 #dlg-hf .hf-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
 #hf-start { width: 74px; } #hf-size { width: 70px; } #hf-range { width: 120px; } #hf-margin { width: 160px; }
-#hf-err { color: #c62828; font-size: 12.5px; min-height: 16px; margin-top: 8px; }
+#hf-err { color: #c62828; font-size: 12.5px; min-height: 16px; margin-top: 8px; } #dlg-hf #hf-err.soft, #dlg-wm #wm-err.soft, #dlg-bg #bg-err.soft { color: #666; }
 #dlg-hf .hf-side { flex: none; width: 300px; }
 #hf-preview { position: relative; background: #fff; box-shadow: 0 1px 6px #0003; border: 1px solid #d5dae2; }
 #hf-preview canvas, #hf-preview svg { position: absolute; inset: 0; width: 100%; height: 100%; }
@@ -1752,7 +1752,7 @@ html:not(.light) #g-style.side #i-dash { background-image: url("data:image/svg+x
       <input type="file" id="hf-pic-file" accept="image/png,image/jpeg,image/gif,image/webp,image/bmp,image/svg+xml" hidden></div>
     <div id="hf-pics"></div>
     <div class="hf-grid">
-      <span>Pages</span><div class="hf-inline"><select id="hf-apply"><option value="all">All pages</option><option value="skip">All except the first (title page)</option><option value="list">These pages…</option></select>
+      <span>Pages</span><div class="hf-inline"><select id="hf-apply"><option value="all">All pages</option><option value="list">Choose pages…</option><option value="skip">All but the first page</option><option value="even">Even pages</option><option value="odd">Odd pages</option></select>
         <input id="hf-range" placeholder="e.g. 2-5, 8"></div>
       <span>Numbering</span><div class="hf-inline">Start at <input type="number" id="hf-start" aria-label="First number" min="0" max="99999" step="1">
         <label id="hf-skiprow"><input type="checkbox" id="hf-skipcount"> Exclude title page from numbering (page 2 becomes page 1)</label></div>
@@ -1805,7 +1805,7 @@ html:not(.light) #g-style.side #i-dash { background-image: url("data:image/svg+x
       <span class="bg-p">Picture</span><div class="bg-p wm-inline"><div id="bg-pic"></div><button type="button" id="bg-pic-add"></button><input type="file" id="bg-pic-file" accept="image/png,image/jpeg,image/gif,image/webp,image/bmp,image/svg+xml" hidden></div>
       <span class="bg-p">Size</span><div class="bg-p wm-seg"><label><input type="radio" name="bg-fit" id="bg-f-fill"><span>Fill the page</span></label><label><input type="radio" name="bg-fit" id="bg-f-fit"><span>Whole picture</span></label></div>
       <span class="bg-p">Strength</span><div class="bg-p wm-inline"><input type="range" id="bg-opacity" aria-label="Strength" min="5" max="100" step="1"><span id="bg-opacity-val" class="hint"></span></div>
-      <span>Pages</span><div class="wm-inline"><select id="bg-apply"><option value="all">All pages</option><option value="list">These pages…</option></select><input id="bg-range" placeholder="e.g. 2-5, 8"></div>
+      <span>Pages</span><div class="wm-inline"><select id="bg-apply"><option value="all">All pages</option><option value="list">Choose pages…</option><option value="skip">All but the first page</option><option value="even">Even pages</option><option value="odd">Odd pages</option></select><input id="bg-range" placeholder="e.g. 2-5, 8"></div>
     </div>
     <p class="hint" id="bg-dark" hidden>Black words are hard to read on a colour this dark.</p>
     <div id="bg-err"></div>
@@ -1831,7 +1831,7 @@ html:not(.light) #g-style.side #i-dash { background-image: url("data:image/svg+x
       <span>Position</span><div class="wm-seg"><label><input type="radio" name="wm-pos" id="wm-p-t"><span>Top</span></label><label><input type="radio" name="wm-pos" id="wm-p-c"><span>Centre</span></label><label><input type="radio" name="wm-pos" id="wm-p-b"><span>Bottom</span></label></div>
       <span>Size</span><div class="wm-inline"><input type="range" id="wm-size" aria-label="Size" min="20" max="100" step="1"><span id="wm-size-val" class="hint"></span></div>
       <span>Strength</span><div class="wm-inline"><input type="range" id="wm-opacity" aria-label="Strength" min="6" max="60" step="1"><span id="wm-opacity-val" class="hint"></span></div>
-      <span>Pages</span><div class="wm-inline"><select id="wm-apply"><option value="all">All pages</option><option value="list">These pages…</option></select><input id="wm-range" placeholder="e.g. 2-5, 8"></div>
+      <span>Pages</span><div class="wm-inline"><select id="wm-apply"><option value="all">All pages</option><option value="list">Choose pages…</option><option value="skip">All but the first page</option><option value="even">Even pages</option><option value="odd">Odd pages</option></select><input id="wm-range" placeholder="e.g. 2-5, 8"></div>
     </div>
     <div id="wm-err"></div>
     <p class="hint">The watermark goes over the page as see-through ink, so the words underneath stay readable. On All pages, pages added later get it too.</p>

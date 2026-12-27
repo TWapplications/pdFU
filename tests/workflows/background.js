@@ -1,5 +1,5 @@
 // More → Background: a colour or a picture behind the pages. On screen, in the saved file, in a flat (redacted) copy, after
-// reopening, undo, "These pages…", and the edits list.
+// reopening, undo, "Choose pages…", and the edits list.
 const { chromium } = require('playwright'); const path = require('path'), fs = require('fs'); const BASE = process.env.QP_URL || 'http://127.0.0.1:8125';
 let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' : ' FAIL '} ${n}${ok || !d ? '' : '  → ' + d}`); if (!ok) fails++; }; const FX = (n) => path.join(__dirname, 'fixtures', n);
 (async () => { const b = await chromium.launch();

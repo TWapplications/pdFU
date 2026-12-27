@@ -320,7 +320,7 @@ function msgBox({ text, kind, ok = 'OK', cancel = null, input = null, check = nu
   const run = () => new Promise((done) => {
     const d = $('#dlg-msg'), { title, body } = msgParts(text);
     kind ||= msgKind(title);
-    d.className = 'k-' + kind + (cancel ? ' has-cancel' : '') + (input !== null ? ' has-input' : '') + (check ? ' has-check' : '') + (check2 ? ' has-check2' : '') + (other ? ' has-other' : '');
+    d.className = 'k-' + kind + (cancel ? ' has-cancel' : '') + (input !== null ? ' has-input' : '') + (check ? ' has-check' : '') + (check2 ? ' has-check2' : '') + (other ? ' has-other' : '') + (other === 'Try again' ? ' other-plain' : '');
     d.querySelector('.m-ico').innerHTML = MSG_ICONS[kind] || 'i';
     $('#msg-title').textContent = title; $('#msg-text').innerHTML = body;
     $('#msg-ok').textContent = ok; $('#msg-cancel').textContent = cancel || 'Cancel'; $('#msg-other').textContent = other || '';
@@ -358,8 +358,9 @@ async function askUnsaved(names, what = 'Close') {
 async function saveBefore(what) {
   for (;;) {
     let why = '';
-    try { S.notSaved = ''; await (S.list.length && S.list[S.listIdx] ? saveAll() : save()); if (S.dirty && !S.list[S.listIdx]) await save(); why = S.notSaved; } catch (e) { console.warn(e); why = e?.message || String(e); }
+    try { S.saveStopped = false; await (S.list.length && S.list[S.listIdx] ? saveAll() : save()); if (S.dirty && !S.list[S.listIdx]) await save(); } catch (e) { console.warn(e); why = e?.message || String(e); }
     if (!anyUnsaved()) return true;
+    if (S.saveStopped) return false;              // it was said already, and the answer was Cancel
     const names = unsavedTabs().map((i) => S.list[i].name);
     if (!(await msgBox({ kind: 'warn', ok: 'Try again', cancel: `Don't ${what}`, text: `Not saved yet\n\n${names.length === 1 || !names.length ? `${bold(names[0] || S.fileName || 'This file')} still has changes that are not saved` : `${names.length} files still have changes that are not saved`}, so pdFU stays open.${why ? '\n\n' + why : ''}` })).ok) return false;
   }
@@ -949,6 +950,21 @@ function parsePages(txt, n) {                 // "1-3, 5" -> Set of page indexes
   }
   return out.size ? out : 'Type the pages, e.g. 1-3, 5';
 }
+// Header & footer, Watermark and Background share one list of pages: o is one of them, i a page (from 0) of n
+function pageChosen(o, i, n) {
+  if (o.apply === 'skip') return i > 0;
+  if (o.apply === 'even' || o.apply === 'odd') return i % 2 === (o.apply === 'even' ? 1 : 0);
+  if (o.apply !== 'list') return true;
+  const set = parsePages(o.range || '', n);
+  return set instanceof Set && set.has(i);
+}
+function pagesProblem(o, id) {                 // what to say about the choice, '' when it is fine; nothing typed yet is no mistake, so it isn't red
+  $(`#${id}-range`).style.display = o.apply === 'list' ? '' : 'none';
+  const r = o.apply === 'list' && parsePages(o.range, S.pages.length), one = S.pages.length === 1 && (o.apply === 'skip' || o.apply === 'even');
+  $(`#${id}-err`).classList.toggle('soft', o.apply === 'list' && !o.range);
+  return one ? 'This file has only one page' : typeof r === 'string' ? r : '';
+}
+for (const id of ['hf', 'wm', 'bg']) $(`#${id}-apply`).addEventListener('change', (e) => { if (e.target.value === 'list') $(`#${id}-range`).focus(); });
 function stampGroup(it) { return it.group ? S.items.filter((i) => i.kind === 'stamp' && i.group === it.group) : [it]; }
 // The questions a stamp asks: [{ q, l: answers to pick from }], each once
 const stampAsks = (it) => { const m = new Map(); for (const r of it.tpl || []) for (const p of r?.p || []) if (p.k === 'ask' && !m.has(p.q)) m.set(p.q, p); return [...m.values()]; };
@@ -6554,8 +6570,13 @@ async function save() {
       if (choice === 'added' && !target) status(`"${S.fileHandle.name}" is not inside the folder you chose, so ${br} asks for this file.`, 8000);
     }
     if (!target && !(await mayWrite(S.fileHandle))) {
-      S.notSaved = `${BR} was not allowed to change the file.`;
-      status('Not saved: ' + S.notSaved, 6000); toast('Not saved', S.notSaved, 5000, true);
+      // asking again can give the same no for ever, so there is always a way that works: the Save window allows the file it picks
+      status(`Not saved: ${BR} was not allowed to change the file.`, 6000);
+      const r = await msgBox({ kind: 'warn', ok: 'Save as…', other: 'Try again', cancel: 'Cancel',
+        text: `Not saved yet\n\n${BR} was not allowed to change ${bold(S.fileName)}. Your changes are still here.\n\n• ${bold('Save as')} always works: pick the same file to replace it, or give it a new name\n• ${bold('Try again')} asks once more` });
+      if (r.ok) return saveAs(false, S.fileHandle);
+      if (r.other) return save();
+      S.saveStopped = true;
       return;
     }
   }
@@ -8053,7 +8074,7 @@ async function shareFile(mail = false) {       // mail: a new message in your em
   if (redacted) status('Shared a redacted copy: what was under the boxes is not in it. Your working file is unchanged.', 7000);
   else if (S.dirty) status('Shared a copy with your changes. The file on your computer is not saved yet.', 7000);
 }
-async function saveAs(redacted = false) {
+async function saveAs(redacted = false, startIn = null) {
   if (!S.pdf) return;
   const base = (S.fileName || 'document.pdf').replace(/\.pdf$/i, '');
   const suggested = redacted ? `${base} (redacted).pdf` : `${base}.pdf`;
@@ -8087,7 +8108,7 @@ async function saveAs(redacted = false) {
   let handle = null, sent = null;
   if (window.showSaveFilePicker) {
     try {
-      handle = await window.showSaveFilePicker({ suggestedName: suggested, types: [{ description: 'PDF', accept: { 'application/pdf': ['.pdf'] } }] });
+      handle = await window.showSaveFilePicker({ suggestedName: suggested, ...(startIn && { startIn }), types: [{ description: 'PDF', accept: { 'application/pdf': ['.pdf'] } }] });
     } catch (e) { if (e.name === 'AbortError') return; handle = null; }
   }
   const ok = await writeOut(async () => {
@@ -10770,9 +10791,7 @@ function hfLastUsed() { try { const v = JSON.parse(localStorage.getItem(HF_KEY))
 // skip: pages that are flat pictures (a redacted copy), with the header already in the picture
 function hfPageInfo(hf, i, n) {
   if (hf.skip?.includes(i)) return null;
-  let on = hf.apply === 'all' || (hf.apply === 'skip' && i > 0);
-  if (hf.apply === 'list') { const set = parsePages(hf.range || '', n); on = set instanceof Set && set.has(i); }
-  if (!on) return null;
+  if (!pageChosen(hf, i, n)) return null;
   const skipped = hf.apply === 'skip' && hf.skipCount, start = Math.max(0, Math.round(+hf.start || 1));
   return { num: start + i - (skipped ? 1 : 0), total: start + (n - (skipped ? 1 : 0)) - 1 };
 }
@@ -10969,14 +10988,12 @@ function hfRead() {
   Object.assign(hfEdit, { apply: $('#hf-apply').value, range: $('#hf-range').value.trim(), start: Math.max(0, Math.round(+$('#hf-start').value || 1)),
     skipCount: $('#hf-skipcount').checked, dateMode: $('#hf-dm-today').checked ? 'today' : 'fixed', date: $('#hf-date').value || todayISO(), dateFmt: $('#hf-datefmt').value, font: $('#hf-font').value,
     bold: $('#hf-bold').checked, size: clamp(+$('#hf-size').value || 9, 4, 72), color: $('#hf-color').value, margin: clamp(+$('#hf-margin').value || 24, 4, 144) });
-  $('#hf-range').style.display = hfEdit.apply === 'list' ? '' : 'none';
   $('#hf-skiprow').style.display = hfEdit.apply === 'skip' ? '' : 'none';
   $('#hf-date').disabled = hfEdit.dateMode === 'today';
   // most office printers can't print the outer 0.17–0.25″, and "Fit to page" shrinks the page a little more
   $('#hf-margin-val').textContent = ptLen(hfEdit.margin) + (hfEdit.margin < 22 ? ' – too close for many printers' : '');
   $('#hf-margin-val').classList.toggle('warn', hfEdit.margin < 22);
-  let err = '';
-  if (hfEdit.apply === 'list') { const r = parsePages(hfEdit.range, S.pages.length); if (!(r instanceof Set)) err = r; }
+  const err = pagesProblem(hfEdit, 'hf');
   $('#hf-err').textContent = err;
   $('#hf-ok').disabled = !!err;
   hfPreview();
@@ -11140,9 +11157,7 @@ function wmLastUsed() {
 const wmOn = (wm, i, n) => {
   if (!wm || (wm.kind === 'image' ? !S.images[wm.img] : !(wm.text || '').trim())) return false;
   if (wm.skip?.includes(i)) return false;
-  if (wm.apply !== 'list') return true;
-  const set = parsePages(wm.range || '', n);
-  return set instanceof Set && set.has(i);
+  return pageChosen(wm, i, n);
 };
 // Where it goes on page i (page coordinates as shown): centre, turn (degrees), and the size of the
 // unturned text or picture. It fits inside its area whatever the angle, then Size scales it down.
@@ -11228,10 +11243,8 @@ function wmRead() {
   if (!WM_COLORS.includes(wmEdit.color)) $('#wm-colors .custom').style.background = wmEdit.color; else $('#wm-colors .custom').style.background = '';
   $('#wm-size-val').textContent = wmEdit.size >= 100 ? 'Fills the area' : wmEdit.size + '%';
   $('#wm-opacity-val').textContent = wmEdit.opacity <= 0.15 ? 'Faint' : wmEdit.opacity <= 0.3 ? 'Light' : wmEdit.opacity <= 0.45 ? 'Medium' : 'Strong';
-  $('#wm-range').style.display = wmEdit.apply === 'list' ? '' : 'none';
-  let err = '';
-  if (wmEdit.apply === 'list') { const r = parsePages(wmEdit.range, S.pages.length); if (!(r instanceof Set)) err = r; }
-  if (!pic && !wmEdit.text.trim()) err = 'Type the watermark\'s wording, or choose a picture.';
+  let err = pagesProblem(wmEdit, 'wm');
+  if (!pic && !wmEdit.text.trim()) { err = 'Type the watermark\'s wording, or choose a picture.'; $('#wm-err').classList.remove('soft'); }
   $('#wm-err').textContent = err;
   $('#wm-ok').disabled = !!err;
   wmPreview();
@@ -11310,9 +11323,7 @@ const BG_KEY = 'quickpdf.bg.v1', BG_COLORS = ['#fdf6e3', '#fff3c4', '#e8f4e5', '
 const bgDefaults = () => ({ kind: 'color', color: BG_COLORS[0], img: null, ar: 1, fit: 'fill', opacity: 0.4, apply: 'all', range: '' });
 const bgOn = (bg, i, n) => {
   if (!bg || (bg.kind === 'image' && !S.images[bg.img]) || bg.skip?.includes(i)) return false;
-  if (bg.apply !== 'list') return true;
-  const set = parsePages(bg.range || '', n);
-  return set instanceof Set && set.has(i);
+  return pageChosen(bg, i, n);
 };
 const bgStrength = (bg) => (bg.kind === 'image' ? clamp(+bg.opacity || 0.4, 0.05, 1) : 1);
 function bgBox(bg, W, H) {                         // the picture: over the whole page (cut at the sides), or all of it inside
@@ -11359,9 +11370,7 @@ function bgRead() {
   const own = !BG_COLORS.includes(bgEdit.color), any = $('#bg-colors .custom');
   any.classList.toggle('on', own); any.style.background = own ? bgEdit.color : ''; $('#bg-color-any').value = bgEdit.color;
   $('#bg-opacity-val').textContent = bgEdit.opacity <= 0.2 ? 'Faint' : bgEdit.opacity <= 0.45 ? 'Light' : bgEdit.opacity <= 0.75 ? 'Medium' : 'Full';
-  $('#bg-range').style.display = bgEdit.apply === 'list' ? '' : 'none';
-  let err = '';
-  if (bgEdit.apply === 'list') { const r = parsePages(bgEdit.range, S.pages.length); if (!(r instanceof Set)) err = r; }
+  const err = pagesProblem(bgEdit, 'bg');
   $('#bg-err').textContent = err; $('#bg-ok').disabled = !!err || (pic && !has);
   $('#bg-dark').hidden = pic || lightness(bgEdit.color) > 0.55;
   bgPreview();
