@@ -52,7 +52,7 @@ namespace PdFU {
             s.AreDevToolsEnabled = page != Home; s.AreHostObjectsAllowed = false;
             w.WebMessageReceived += Asked;
             w.PermissionRequested += (x, e) => {
-                bool ours = Ours(e.Uri) && (e.PermissionKind == CoreWebView2PermissionKind.FileReadWrite || e.PermissionKind == CoreWebView2PermissionKind.ClipboardRead);
+                bool ours = OurSite(e.Uri) && (e.PermissionKind == CoreWebView2PermissionKind.FileReadWrite || e.PermissionKind == CoreWebView2PermissionKind.ClipboardRead);
                 e.State = ours ? CoreWebView2PermissionState.Allow : CoreWebView2PermissionState.Deny; e.Handled = true;
             };
             w.NewWindowRequested += (x, e) => { e.Handled = true; Outside(e.Uri); };
@@ -73,6 +73,8 @@ namespace PdFU {
         }
 
         bool Ours(string uri) => uri != null && uri.StartsWith(page, StringComparison.Ordinal);
+        // a question about permission names the site only, without the folder pdFU is in (…github.io/, not …github.io/pdFU/)
+        bool OurSite(string uri) => Uri.TryCreate(uri, UriKind.Absolute, out Uri u) && u.GetLeftPart(UriPartial.Authority) == new Uri(page).GetLeftPart(UriPartial.Authority);
         static void Outside(string uri) {                      // a link in a document: in the person's own browser
             if (Uri.TryCreate(uri, UriKind.Absolute, out Uri u) && (u.Scheme == "https" || u.Scheme == "http" || u.Scheme == "mailto"))
                 try { Process.Start(new ProcessStartInfo(u.AbsoluteUri) { UseShellExecute = true }); } catch (Exception) { }
