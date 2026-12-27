@@ -54,6 +54,7 @@ namespace PdFU {
             w.PermissionRequested += (x, e) => {
                 bool ours = OurSite(e.Uri) && (e.PermissionKind == CoreWebView2PermissionKind.FileReadWrite || e.PermissionKind == CoreWebView2PermissionKind.ClipboardRead);
                 e.State = ours ? CoreWebView2PermissionState.Allow : CoreWebView2PermissionState.Deny; e.Handled = true;
+                e.SavesInProfile = false;                       // asked each time: a no is never remembered
             };
             w.NewWindowRequested += (x, e) => { e.Handled = true; Outside(e.Uri); };
             w.NavigationStarting += (x, e) => { if (!Ours(e.Uri)) { e.Cancel = true; Outside(e.Uri); } else ready = false; };
@@ -67,6 +68,8 @@ namespace PdFU {
             w.DocumentTitleChanged += (x, e) => Text = string.IsNullOrEmpty(w.DocumentTitle) ? "pdFU" : w.DocumentTitle;
             using (var r = new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("bridge.js")))
                 await w.AddScriptToExecuteOnDocumentCreatedAsync(r.ReadToEnd());
+            // an early test copy said no to files by mistake, and Windows' web part keeps such an answer for good: put it right
+            try { await w.Profile.SetPermissionStateAsync(CoreWebView2PermissionKind.FileReadWrite, page, page != Home && Environment.GetEnvironmentVariable("PDFU_TEST_NO") != null ? CoreWebView2PermissionState.Deny : CoreWebView2PermissionState.Allow); } catch (Exception) { /* an old web part: it asks */ }
             w.Navigate(page);
             web.Focus();
             if (!Native.FromStore() && Environment.GetEnvironmentVariable("PDFU_TEST_PAGE") == null) FirstTime();
@@ -139,9 +142,29 @@ namespace PdFU {
         // Each file given to pdFU gets a key, and pdFU sends the key back with it: Windows' web part does not say reliably
         // which file on disk a handle from the page is
         readonly Dictionary<string, string> given = new Dictionary<string, string>();
+        // Files opened with pdFU before, newest last: one of them opened again from the recent files may be read and saved without
+        // Windows' web part being asked, which now and then says no. Only files the person opened or saved themselves get in here
+        static readonly string KnownNote = Path.Combine(Program.Data, "files.txt");
+        List<string> known;
+        List<string> Known() { if (known == null) try { known = File.ReadAllLines(KnownNote).ToList(); } catch (Exception) { known = new List<string>(); } return known; }
+        void Know(IEnumerable<string> files) {
+            var add = files.Where((f) => !Mail.Ours(f) && !Paper.Ours(f)).ToList();
+            if (add.Count == 0) return;
+            Known().RemoveAll((k) => add.Contains(k, StringComparer.OrdinalIgnoreCase)); known.AddRange(add);
+            if (known.Count > 1000) known.RemoveRange(0, known.Count - 1000);
+            try { File.WriteAllLines(KnownNote, known); } catch (Exception) { /* only for this start then */ }
+        }
+        // the ones with these names that are still there; a server that is gone doesn't hold pdFU up
+        async Task<List<string>> KnownAs(List<string> names) {
+            var some = Known().Where((k) => names.Contains(Path.GetFileName(k), StringComparer.OrdinalIgnoreCase)).Reverse().Take(20).ToList();
+            var look = some.Select((f) => Task.Run(() => File.Exists(f) || Directory.Exists(f))).ToList();
+            await Task.WhenAny(Task.WhenAll(look), Task.Delay(2000));
+            return some.Where((f, i) => look[i].Status == TaskStatus.RanToCompletion && look[i].Result).ToList();
+        }
         void Tell(object what, List<string> files = null, bool folder = false) {
             var m = json.Serialize(what);
             if (files == null || files.Count == 0) { web.CoreWebView2.PostWebMessageAsJson(m); return; }
+            Know(files);
             var keys = files.Select((f) => { var k = "f" + given.Count; given[k] = f; return k; }).ToList();
             web.CoreWebView2.PostWebMessageAsJson(m.Substring(0, m.Length - 1) + ",\"keys\":" + json.Serialize(keys) + "}", files.Select((f) => Handle_(f, folder || Directory.Exists(f))).ToList());
         }
@@ -166,7 +189,10 @@ namespace PdFU {
                         if (f != null && !File.Exists(f)) File.WriteAllBytes(f, new byte[0]);     // as a browser does: the file is there, then filled
                         Answer(id, f == null ? null : new List<string> { f }); break;
                     }
-                    case "grant": Tell(new { id }, paths); break;
+                    case "grant": {
+                        if (paths.Count == 0) paths = await KnownAs((m.TryGetValue("names", out object ns) ? ns as IEnumerable : null)?.OfType<string>().ToList() ?? new List<string>());
+                        Tell(new { id }, paths); break;
+                    }
                     case "mailfile": Answer(id, new List<string> { Mail.NewFile(S("name") ?? "document.pdf") }); break;
                     case "mail": {
                         if (at == null || !Mail.Ours(at)) throw new InvalidOperationException("no file");
@@ -186,6 +212,7 @@ namespace PdFU {
                         if (f == null || !f.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) || !File.Exists(f)) throw new FileNotFoundException();
                         Process.Start(new ProcessStartInfo("explorer.exe", "/select,\"" + Path.GetFullPath(f) + "\"") { UseShellExecute = false }); Tell(new { id }); break;
                     }
+                    case "forgetfiles": known = new List<string>(); try { File.Delete(KnownNote); } catch (Exception) { } Tell(new { id }); break;
                     case "forget": Tell(new { id, left = Mail.Forget() }); break;
                     case "printers": Tell(new { id, usual = Paper.Usual(), names = Paper.Names() }); break;
                     case "printpage": Answer(id, new List<string> { Paper.NewFile() }); break;

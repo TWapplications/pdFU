@@ -22,7 +22,7 @@
       if (m.error) w.fail(new DOMException(m.message || m.error, m.error)); else w.ok({ ...m, handles });
     } else (hears[m.event] || []).forEach((f) => f({ ...m, handles }));
   });
-  window.pdfuShell = Object.freeze({ version: 5, call, on: (event, f) => { (hears[event] = hears[event] || []).push(f); } });
+  window.pdfuShell = Object.freeze({ version: 6, call, on: (event, f) => { (hears[event] = hears[event] || []).push(f); } });
 
   // Open, Save and folder windows: Windows' own, with no folder off limits and nothing to allow afterwards
   const kinds = (types) => (types || []).map((t) => ({ name: t.description || '', ext: Object.values(t.accept || {}).flat() }));
@@ -38,7 +38,12 @@
     const query = proto.queryPermission, request = proto.requestPermission;
     const sure = async function (o) {
       let r = await query.call(this, o);
-      if (r !== 'granted') { try { await call('grant', {}, [this]); r = await query.call(this, o); } catch (e) { /* as before */ } }
+      if (r !== 'granted') { try {
+        // it can come from pdFU's own storage, where it lost its key: then Windows' side looks for it among the files opened before, by name
+        const { handles } = await call('grant', { names: [this.name] }, [this]);
+        if (!keys.has(this)) for (const h of handles) if (await this.isSameEntry(h)) { keys.set(this, keys.get(h)); break; }
+        r = await query.call(this, o);
+      } catch (e) { /* as before */ } }
       return r;
     };
     proto.queryPermission = sure;

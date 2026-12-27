@@ -39,6 +39,10 @@ const sl = (t) => new Promise((r) => setTimeout(r, t));
     const g = await p.evaluate(() => { const r = document.querySelector('.w-max').getBoundingClientRect(); return { x: screenX + (outerWidth - innerWidth) / 2 + r.x + 23, y: screenY + r.y + 15, dpr: devicePixelRatio }; }); console.log('max button', JSON.stringify(g));
   } else if (step === 'open') {
     const t = await has(4); check(/PO 1.*PO 2.*PO 3.*PO 4/.test(t) && t.split(',').length === 4, 'pdFU open, 2 more (one of them already open): 4 tabs', t);
+  } else if (step === 'no') {                            // Windows' web part remembers a no to files (an early test copy did that) ...
+    await has(1); check(await p.evaluate(() => S.fileHandle.queryPermission({ mode: 'readwrite' })) === 'denied', 'the no is there'); await p.evaluate(() => { S.dirty = false; pdfuShell.call('close'); }).catch(() => {});
+  } else if (step === 'yes') {                           // ... and the next start puts it right
+    await has(1); await saves(path.join(F, 'PO 1.pdf'), 'a remembered no is put right: it saves with nothing asked');
   } else if (step === 'desktop') {
     const t = await has(5); check(/On the Desktop/.test(t), 'a file right on the Desktop opens', t);
     await p.waitForFunction(() => /On the Desktop/.test(QuickPDF.S.fileName), null, { timeout: 8000 }).catch(() => {});

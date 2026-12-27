@@ -133,6 +133,11 @@ node "$PSScriptRoot\drive.js" update; $bad += $LASTEXITCODE
 Shot 'update2'
 node "$PSScriptRoot\drive.js" mail; $bad += $LASTEXITCODE
 Shot 'mail'
+Get-Process pdFU -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
+$env:PDFU_TEST_DATA = Join-Path $env:TEMP 'pdfu-no'; $env:PDFU_TEST_NO = '1'; $one = '"' + (Join-Path $folder 'PO 1.pdf') + '"'
+$app = Start-Process $Exe -ArgumentList $one -PassThru; node "$PSScriptRoot\drive.js" no; $bad += $LASTEXITCODE
+if (-not $app.WaitForExit(8000)) { $app.Kill() }; Start-Sleep 2; $env:PDFU_TEST_NO = $null
+Start-Process $Exe -ArgumentList $one; node "$PSScriptRoot\drive.js" yes; $bad += $LASTEXITCODE
 Get-Process pdFU -ErrorAction SilentlyContinue | Stop-Process -Force
 Stop-Process $site -Force
 if ($bad) { "$bad FAILED"; exit 1 } else { 'ALL PASSED' }

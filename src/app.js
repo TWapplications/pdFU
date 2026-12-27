@@ -6562,7 +6562,7 @@ async function save() {
   let target = null;
   try { target = await folderHandleFor(S.fileHandle); } catch (e) { console.warn(e); }
   if (!target && (await S.fileHandle.queryPermission?.({ mode: 'readwrite' })) !== 'granted') {
-    if (!S.folderTipShown && window.showDirectoryPicker && !loadJson(FOLDERS_NEVER_KEY, false) && !(await loadFolders()).length) {
+    if (!SHELL && !S.folderTipShown && window.showDirectoryPicker && !loadJson(FOLDERS_NEVER_KEY, false) && !(await loadFolders()).length) {
       S.folderTipShown = true;
       const choice = await openFoldersDialog(true);
       if (choice === 'cancel') return;
