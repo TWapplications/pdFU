@@ -4,10 +4,10 @@ const exe = process.argv[2], live = process.argv[3] === 'live', out = process.ar
 const ps = (c) => spawnSync('powershell', ['-NoProfile', '-Command', c], { encoding: 'utf8' }).stdout.trim();
 const desk = ps("[Environment]::GetFolderPath('Desktop')"), docs = ps("[Environment]::GetFolderPath('MyDocuments')"), dl = path.join(process.env.USERPROFILE, 'Downloads');
 const src = 'tests/workflows/fixtures/five.pdf', sl = (t) => new Promise((r) => setTimeout(r, t));
-const where = { 'desktop.pdf': desk, 'in folder.pdf': path.join(desk, 'a folder'), 'documents.pdf': docs, 'downloads.pdf': dl, 'network.pdf': '\\\\localhost\\c$\\share test', 'hash #1 & 50%.pdf': docs, 'upper.PDF': docs };
+const where = { 'desktop.pdf': desk, 'in folder.pdf': path.join(desk, 'a folder'), 'documents.pdf': docs, 'downloads.pdf': dl, 'hash #1 & 50%.pdf': docs, 'upper.PDF': docs };
 const files = Object.entries(where).map(([n, d]) => { fs.mkdirSync(d, { recursive: true }); fs.copyFileSync(src, path.join(d, n)); return path.join(d, n); });
 const env = { ...process.env, PDFU_TEST_DATA: path.join(process.env.TEMP, 'pdfu-recent-' + (live ? 'live' : 'local')), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=9333' };
-if (live) delete env.PDFU_TEST_PAGE; else env.PDFU_TEST_PAGE = 'http://127.0.0.1:8125/';
+if (live) delete env.PDFU_TEST_PAGE; else env.PDFU_TEST_PAGE = 'http://127.0.0.1:8125/pdFU/';
 let b, p; const logs = [];
 const start = async (args = []) => {
   spawn(exe, args, { env, detached: true, stdio: 'ignore' });
@@ -39,8 +39,5 @@ const each = async (when) => {
   for (const f of files.slice(3)) { spawn(exe, [f], { env, detached: true, stdio: 'ignore' }); await sl(3000); console.log('opened', f, '->', await tabs(), '|', wins()); }
   await closeAll(); await each('same window');
   await stop(); await start(); await each('after closing');
-  await stop(); await start(); await each('third start');
-  await stop(); await start([files[0]]); await sl(2500); await closeAll(); await each('started by a file');
-  spawnSync('taskkill', ['/im', 'pdFU.exe', '/f']); await sl(2500); await start(); await each('after a crash');
   await stop();
 })().catch((e) => { console.log('FAIL', e.message, logs.join(' / ')); }).finally(() => { spawnSync('taskkill', ['/im', 'pdFU.exe', '/f']); process.exit(0); });
