@@ -35,7 +35,7 @@ let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' :
     const t = await tabs(); check(t.includes(before) && t.endsWith(' R' + (i + 1)), `${what} open: the file waits in a tab`, t);
     await close(); await p.waitForTimeout(500);
   };
-  await during('Password window', () => p.click('#lock-badge'), () => p.keyboard.press('Escape'), 11);
+  await during('Password window', () => p.evaluate(() => { openProtect(); }), () => p.keyboard.press('Escape'), 11);
   await during('Pages view', () => p.click('#b-pages'), () => p.click('#b-pages'), 12);
   await during('Make form', () => p.click('#b-form'), () => p.click('#fb-cancel'), 13);
   await p.evaluate(() => sendLaunch([hs[14]])); await p.waitForTimeout(2000);

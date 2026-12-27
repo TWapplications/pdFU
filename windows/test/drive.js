@@ -25,6 +25,7 @@ const sl = (t) => new Promise((r) => setTimeout(r, t));
     const name = await p.evaluate(() => QuickPDF.S.fileName); await saves(path.join(F, name), 'Ctrl+S saves to a Desktop folder with nothing asked');
     const u = await p.evaluate(() => ({ undo: !!document.querySelector('#titlebar #b-undo'), win: document.querySelector('#tb-win').offsetWidth, w: innerWidth, h: innerHeight, mail: !document.querySelector('#mm-email').hidden, share: !document.querySelector('#mm-share').hidden, region: getComputedStyle(document.querySelector('.w-max')).getPropertyValue('app-region') }));
     check(u.undo && u.win > 100 && u.mail, 'title bar and Email are there', JSON.stringify(u));
+    const at0 = await p.evaluate(() => pathOf(QuickPDF.S.fileHandle)), odd = await p.evaluate(() => pdfuShell.call('showfile', { path: 'C:\\Windows\\notepad.exe' }).then(() => 'shown', () => 'no')); check(at0 === path.join(F, name) && odd === 'no', 'Properties knows where the file is; only PDFs are shown in their folder', at0 + ' ' + odd);
     // email: the copy Windows would attach
     const m = await p.evaluate(async () => { const h = (await pdfuShell.call('mailfile', { name: 'PO: 1?.pdf' })).handles[0]; const w = await h.createWritable(); await w.write('%PDF test'); await w.close(); return h.name; });
     const mails = path.join(process.env.PDFU_TEST_DATA, 'Mail'), at = path.join(mails, fs.readdirSync(mails)[0], m);
@@ -103,6 +104,7 @@ const sl = (t) => new Promise((r) => setTimeout(r, t));
     const n = await p.evaluate(() => document.querySelectorAll('.rc-row').length); check(n >= 1, 'recent files are remembered', String(n));
     await p.click('.rc-row >> nth=0').catch(() => {}); const t = await has(1); check(!!t, 'a recent file opens with nothing asked', t);
     const name = await p.evaluate(() => QuickPDF.S.fileName).catch(() => ''); const f = [path.join(D, name || '-'), path.join(F, name || '-'), path.join(process.env.PDFU_DOCS, name || '-')].find((x) => fs.existsSync(x));
+    { await p.click('#b-props'); await p.waitForSelector('#dlg-props[open]'); const w = await p.evaluate(() => [document.querySelector('#pp-where').hidden, document.querySelector('#pp-path').textContent]); check(!w[0] && !!f && w[1] === path.dirname(f), 'Properties: its folder, also from the recent files', w.join()); await p.click('#pp-folder'); await sl(2500); check(await p.evaluate(() => !document.querySelector('#dlg-msg[open]')), 'Show in folder opens it'); await p.keyboard.press('Escape'); await p.bringToFront(); await sl(500); }
     if (f) await saves(f, 'and saves with nothing asked'); else check(false, 'found the recent file', name);
   }
   await p.screenshot({ path: path.join(O, step + '-page.png') }).catch(() => {});

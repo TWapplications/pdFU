@@ -1141,6 +1141,7 @@ async function openFile(file, handle = null) {
            ((n) => (n ? `, ${n} editable markup${n === 1 ? '' : 's'}` : ''))(items.filter((it) => it.kind !== 'note').length) +
            (noteCount() ? `, ${noteCount()} comment${noteCount() === 1 ? '' : 's'} (see the Comments tab at the right)` : '') +
            '', 5000);
+    loadAttached();
     loadFormFields().then((n) => {
       if (n && token === S.docToken) toast('This PDF is a form you can fill in', 'Click a field and type · Tab goes to the next field', 5000);
     }).then(() => { if (token === S.docToken) checkSigned(); })
@@ -6416,7 +6417,8 @@ function permsText(p) {
 }
 function showLock() {
   const b = $('#lock-badge'), L = S.lock;
-  b.classList.toggle('on', !!S.pdf);
+  b.classList.toggle('on', !!(S.pdf && (L?.user || L?.perms)));
+  $('#b-props').hidden = !S.pdf;
   b.classList.toggle('locked', !!(L?.user || L?.perms));
   const lock = (shut) => `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9.5" rx="2"/><path d="${shut ? 'M8 11V8a4 4 0 0 1 8 0v3' : 'M8 11V7a4 4 0 0 1 7.6-1.7'}"/></svg>`;
   b.innerHTML = L?.user ? lock(true) + ' Password' : L?.perms ? lock(true) + ' Limited' : lock(false) + '<span class="w"> Add password</span>';
@@ -6507,6 +6509,166 @@ async function openProtect() {
   toast(limitsNew && !(res.user !== L.user) ? (res.perms ? '🔒 Limits set' : '🔓 Limits removed') : res.user ? '🔒 Password set' : '🔓 Password removed', 'save to apply it to the file', 4000);
 }
 $('#lock-badge').onclick = openProtect;
+
+/* ============================== Properties and attached files ============================== */
+// Both live in the PDF itself. A change is made to the document underneath (as page changes are), with one step of undo
+async function editBase(what, fn) {
+  if (S.editor) commitEditor();
+  busy(true, what);
+  try {
+    const src = await currentBytes(), doc = await PDFLib.PDFDocument.load(src, { updateMetadata: false });
+    await fn(doc);
+    const bytes = await doc.save({ useObjectStreams: false, updateFieldAppearances: false });
+    const entry = { doc: src, items: JSON.stringify(S.items), bm: JSON.stringify(S.bm), bmT: S.bmTouched, skip: [S.hf?.skip, S.wm?.skip, S.bg?.skip] }, top = viewer.scrollTop, left = viewer.scrollLeft;
+    await loadBaseBytes(bytes, JSON.parse(entry.items));
+    viewer.scrollTop = top; viewer.scrollLeft = left;
+    S.undo.push(entry); S.redo = []; updateButtons();
+    return true;
+  } catch (e) { console.error(e); alert('Could not change this PDF:\n' + e.message); return false; } finally { busy(false); }
+}
+
+// ---- Properties: what the file is, its details, your edits and the password ----
+const DETAILS = [['Title', '#pp-title'], ['Subject', '#pp-subject'], ['Author', '#pp-author'], ['Keywords', '#pp-keys']];
+// where a file is on the computer: only Windows can say, and only for a file it gave to pdFU (the recent files keep it)
+const PATHS = new WeakMap();
+async function pathOf(h) {
+  if (!SHELL || !(SHELL.version >= 5) || !h) return '';
+  if (!PATHS.has(h)) try { PATHS.set(h, (await SHELL.call('where', {}, [h])).path || ''); } catch (e) { return ''; }
+  return PATHS.get(h);
+}
+function sizeWords() {                             // "4 · Letter, portrait"
+  const name = (pg) => {
+    const [w, h] = [Math.min(pg.w, pg.h), Math.max(pg.w, pg.h)], k = PAPERS.find(([, a, b]) => Math.abs(a - w) < 3 && Math.abs(b - h) < 3), mm = paperSize()[0] !== 612, u = (v) => (mm ? Math.round(v / 72 * 25.4) : +(v / 72).toFixed(2));
+    return (k ? k[0] : `${u(pg.w)} × ${u(pg.h)} ${mm ? 'mm' : 'in'}`) + (Math.abs(w - h) < 1 ? '' : pg.w > pg.h ? ', landscape' : ', portrait');
+  };
+  const all = [...new Set(S.pages.map(name))];
+  return `${S.pages.length} · ${all.length === 1 ? all[0] : 'different sizes'}`;
+}
+function editWordsAll() {                          // "7 edits: 3 text, 2 stamps"
+  const by = new Map(), add = (n) => by.set(n, (by.get(n) || 0) + 1);
+  for (const it of S.items.filter(isEdit)) add(editName(it).toLowerCase());
+  if (S.hf) add('header & footer'); if (S.wm) add('watermark'); if (S.bg) add('background');
+  const n = [...by.values()].reduce((a, b) => a + b, 0), many = (k, c) => (c === 1 || /(s|text)$/.test(k) ? k : /(x|sh|ch)$/.test(k) ? k + 'es' : k + 's');
+  if (!n) return 'None yet.';
+  const l = [...by].sort((a, b) => b[1] - a[1]), left = S.items.filter((i) => isEdit(i) && notSaved(i)).length;
+  return `${n} edit${n === 1 ? '' : 's'}: ${l.slice(0, 5).map(([k, c]) => `${c} ${many(k, c)}`).join(', ')}${l.length > 5 ? ' and more' : ''}` + (S.dirty && left ? ` <span class="pp-soft">· ${left} not saved yet</span>` : '');
+}
+async function openProperties() {
+  if (!S.pdf || FORM.on) { if (!S.pdf) status('Open a PDF first.', 3000); return; }
+  if (S.editor) commitEditor();
+  const d = $('#dlg-props'), token = S.docToken; let info = {}, xmp = null, file = null;
+  try { const m = await S.pdf.getMetadata(); info = m?.info || {}; xmp = m?.metadata; } catch (e) { /* none */ }
+  try { file = await S.fileHandle?.getFile(); } catch (e) { /* moved */ }
+  const path = await pathOf(S.fileHandle);
+  if (token !== S.docToken || document.querySelector('dialog[open]')) return;
+  const day = (v) => { let t = v; if (typeof v === 'string') try { t = S.pdfjs.PDFDateString.toDateObject(v); } catch (e) { t = null; } return t && !isNaN(t) ? t.toLocaleString([], { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''; };
+  const of = (k, x) => { const v = info[k] || xmp?.get?.(x) || ''; return String(Array.isArray(v) ? v.join(', ') : v).trim(); };
+  const was = { Title: of('Title', 'dc:title'), Subject: of('Subject', 'dc:description'), Author: of('Author', 'dc:creator'), Keywords: of('Keywords', 'pdf:keywords') };
+  const rows = [['Name', S.fileName || 'Not saved yet'], ['Created', day(info.CreationDate) || 'Not known'], ['Size', fmtSize(file?.size || S.baseBytes.length)], ['Changed', day(file ? new Date(file.lastModified) : info.ModDate) || 'Not known'], ['Pages', sizeWords()], ['Made with', of('Creator', 'xmp:creatortool') || of('Producer', 'pdf:producer') || 'Not known']];
+  $('#pp-file').innerHTML = rows.map(([k, v]) => `<span>${k}</span><b title="${esc(v)}">${esc(v)}</b>`).join('');
+  $('#pp-where').hidden = !path; $('#pp-path').textContent = $('#pp-path').title = path.replace(/\\[^\\]*$/, '');
+  for (const [k, el] of DETAILS) $(el).value = was[k];
+  $('#pp-edits').innerHTML = editWordsAll(); $('#pp-show').hidden = $('#b-edits').hidden;
+  const L = S.lock;
+  $('#pp-lock').textContent = L?.user ? 'Opens with a password.' : L?.perms ? 'No password, but the author has limited what can be done with it.' : 'None. Anyone with the file can open it.';
+  $('#pp-pass').textContent = L?.user || L?.perms ? 'Change…' : 'Add password…';
+  const now = () => Object.fromEntries(DETAILS.map(([k, el]) => [k, $(el).value.trim()])), differs = () => DETAILS.some(([k]) => now()[k] !== was[k]);
+  const look = () => { $('#pp-ok').disabled = !differs(); $('#pp-clear').disabled = !DETAILS.some(([k]) => now()[k]); };
+  const keep = async () => {
+    const v = now(); if (!differs()) return true;
+    const P = PDFLib, done = await editBase('Changing the details…', (doc) => {
+      const i = doc.getInfoDict();
+      for (const [k] of DETAILS) if (v[k]) i.set(P.PDFName.of(k), P.PDFHexString.fromText(v[k])); else i.delete(P.PDFName.of(k));
+      // the same details are often kept a second time, as XMP: gone, so an old name or title doesn't stay behind
+      const m = P.PDFName.of('Metadata'), at = doc.catalog.get(m); doc.catalog.delete(m); if (at instanceof P.PDFRef) doc.context.delete(at);
+    });
+    if (done) status('Details changed. Save to keep them, Ctrl+Z to undo.', 6000);
+    return done;
+  };
+  d.oninput = look;
+  $('#pp-clear').onclick = () => { for (const [, el] of DETAILS) $(el).value = ''; look(); $('#pp-ok').focus(); };
+  $('#pp-cancel').onclick = () => d.close();
+  $('#pp-form').onsubmit = (e) => { e.preventDefault(); if (!$('#pp-ok').disabled) { d.close(); keep(); } };
+  $('#pp-show').onclick = () => { d.close(); if (!editsOpen()) $('#b-edits').onclick(); };
+  $('#pp-pass').onclick = async () => { d.close(); if (await keep()) openProtect(); };
+  $('#pp-folder').onclick = () => SHELL.call('showfile', { path }).catch(() => alert(`${S.fileName} isn't there any more\n\nIt was moved, renamed or deleted.`));
+  look(); d.showModal(); $('#pp-cancel').focus({ preventScroll: true }); d.scrollTop = 0;
+}
+$('#b-props').onclick = openProperties; $('#b-props2').onclick = () => { closeFileMenu(); openProperties(); };
+
+// ---- Attached files: any file can travel inside a PDF. The list is the side panel's Attached tab ----
+const ATT = { list: [], sized: null };             // list: { key, name, size }
+async function loadAttached() {
+  const pdf = S.pdf; let m = null;
+  try { m = await pdf?.getAttachments(); } catch (e) { console.warn('attached files', e); }
+  if (pdf !== S.pdf) return;
+  ATT.list = [...(m || [])].map(([key, v]) => ({ key, name: (v.filename || 'File').replace(/[\u0000-\u001f<>:"/\\|?*]/g, '_'), size: 0 })); ATT.sized = null;
+  renderAttached();
+}
+const attBytes = (a) => S.pdf.getAttachmentContent(a.key);
+function renderAttached() {
+  const n = S.pdf ? ATT.list.length : 0;
+  $('#att-count').textContent = n || '';
+  if (sideTab() !== 'att') return;
+  const tint = { xls: '#1d7044', xlsx: '#1d7044', csv: '#1d7044', doc: '#2b579a', docx: '#2b579a', ppt: '#b7472a', pptx: '#b7472a', pdf: '#c62828', zip: '#8a6d1f', png: '#6a4bb0', jpg: '#6a4bb0', jpeg: '#6a4bb0' };
+  $('#att-list').innerHTML = n ? ATT.list.map((a, i) => { const x = (/\.([a-z0-9]{1,5})$/i.exec(a.name)?.[1] || 'file').toLowerCase(), pdf = x === 'pdf';
+    return `<div class="nl-item att" data-i="${i}"><button type="button" class="att-go" title="${pdf ? 'Open it in a new tab' : 'Save a copy of it, to open it'}"><span class="att-x" style="background:${tint[x] || '#5b6573'}">${esc(x)}</span><span class="att-t"><b>${esc(a.name)}</b><span class="att-s">${a.size ? fmtSize(a.size) : '&nbsp;'}</span></span></button>` +
+      `<button type="button" class="att-b" data-do="save" title="Save a copy"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2v8M5 7.5l3 3 3-3M3 13.5h10"/></svg></button>` +
+      `<button type="button" class="att-b" data-do="del" title="Take it out of this PDF">×</button></div>`; }).join('') + '<p class="att-hint">Attached files travel inside the PDF. Redacted copies leave them out.</p>'
+    : '<div class="nl-empty">No files attached.<br><br>Any file can travel inside a PDF: a spreadsheet, a drawing, a letter. Some email systems and simple PDF viewers hide or block attached files.</div>';
+  if (n && ATT.sized !== S.pdf) (async () => {      // the sizes: read once, when the list is looked at
+    const pdf = ATT.sized = S.pdf;
+    for (const a of ATT.list) { try { a.size = (await attBytes(a))?.length || 0; } catch (e) { /* unreadable */ } if (pdf !== S.pdf) return; }
+    renderAttached();
+  })();
+}
+// The list inside the PDF, written again as one plain sorted list (it can be a tree of lists)
+function attachedNames(doc, change) {
+  const P = PDFLib, N = (n) => P.PDFName.of(n), c = doc.context, dict = (v) => { const d = c.lookup(v); return d instanceof P.PDFDict ? d : null; }, list = [];
+  const walk = (node, depth) => { if (!node || depth > 20) return; const a = c.lookup(node.get(N('Names'))), k = c.lookup(node.get(N('Kids')));
+    if (a instanceof P.PDFArray) for (let i = 0; i + 1 < a.size(); i += 2) { const s = c.lookup(a.get(i)); if (s?.decodeText) list.push([s.decodeText(), a.get(i + 1)]); }
+    if (k instanceof P.PDFArray) for (const x of k.asArray()) walk(dict(x), depth + 1); };
+  let names = dict(doc.catalog.get(N('Names'))); if (!names) { names = c.obj({}); doc.catalog.set(N('Names'), names); }
+  walk(dict(names.get(N('EmbeddedFiles'))), 0);
+  const out = change(list, c, N).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  if (out.length) names.set(N('EmbeddedFiles'), c.obj({ Names: out.flatMap(([k, v]) => [P.PDFHexString.fromText(k), v]) })); else names.delete(N('EmbeddedFiles'));
+}
+async function attachFiles(files) {
+  files = [...files]; if (!files.length || !S.pdf) return;
+  const data = [];
+  for (const f of files) try { data.push([f, new Uint8Array(await f.arrayBuffer())]); } catch (e) { alert(`Could not read ${f.name}\n\n${e.message}`); return; }
+  const P = PDFLib, ok = await editBase('Attaching…', (doc) => attachedNames(doc, (list, c) => {
+    const used = new Set(list.map(([k]) => k));
+    for (const [f, bytes] of data) {
+      let k = f.name; for (let n = 2; used.has(k); n++) k = f.name.replace(/(\.[^.]*)?$/, ` (${n})$1`); used.add(k);
+      const at = c.register(c.flateStream(bytes, { Type: 'EmbeddedFile', ...(f.type ? { Subtype: f.type } : {}), Params: { Size: bytes.length, ModDate: P.PDFString.of(pdfDateStr(new Date(f.lastModified || Date.now()).toISOString())) } })), t = P.PDFHexString.fromText(k);
+      list.push([k, c.register(c.obj({ Type: 'Filespec', F: t, UF: t, EF: { F: at, UF: at }, AFRelationship: 'Unspecified' }))]);
+    }
+    return list;
+  }));
+  if (ok) status(`Attached ${files.length === 1 ? files[0].name : files.length + ' files'}. Save to keep ${files.length === 1 ? 'it' : 'them'}, Ctrl+Z to undo.`, 6000);
+}
+async function dropAttached(a) {
+  const ok = await editBase('Taking it out…', (doc) => { attachedNames(doc, (list) => list.filter(([k]) => k !== a.key)); pruneUnreferenced(doc); });
+  if (ok) status(`${a.name} was taken out. Ctrl+Z puts it back.`, 6000);
+}
+async function saveAttached(a) {
+  let bytes; try { bytes = await attBytes(a); } catch (e) { bytes = null; }
+  if (!bytes) { alert(`${a.name} could not be read from this PDF.`); return; }
+  if (window.showSaveFilePicker) try {
+    const ext = /\.[a-z0-9]{1,8}$/i.exec(a.name)?.[0], h = await window.showSaveFilePicker({ suggestedName: a.name, ...(ext ? { types: [{ description: ext.slice(1).toUpperCase() + ' file', accept: { 'application/octet-stream': [ext] } }] } : {}) });
+    await writeFile(h, bytes); status(`Saved a copy of ${h.name}.`, 5000); return;
+  } catch (e) { if (e.name === 'AbortError') return; if (e.name !== 'SecurityError' && e.name !== 'TypeError') { alert(saveError(e, `Could not save ${a.name}`)); return; } }
+  download(bytes, a.name, 'application/octet-stream');
+}
+$('#att-add').onclick = () => { if (S.pdf && !FORM.on) $('#att-file').click(); };
+$('#att-file').onchange = (e) => { const f = [...e.target.files]; e.target.value = ''; attachFiles(f); };
+$('#att-list').onclick = async (e) => {
+  const a = ATT.list[+e.target.closest('.att')?.dataset.i], b = e.target.closest('button'); if (!a || !b) return;
+  if (b.dataset.do === 'del') dropAttached(a);
+  else if (!b.dataset.do && /\.pdf$/i.test(a.name)) { const bytes = await attBytes(a).catch(() => null); if (bytes) addEntries([{ file: new File([bytes], a.name, { type: 'application/pdf' }), name: a.name }]); else saveAttached(a); }
+  else saveAttached(a);
+};
 $('#lock-badge').onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openProtect(); } };
 // recovery copies of a protected PDF are kept encrypted too: the changes with a key made from its password
 async function sealKey(pw, salt) {
@@ -6793,10 +6955,10 @@ function rememberRecent(handle) { recentChain = recentChain.then(() => rememberR
 async function rememberRecentNow(handle) {
   if (!handle || handle.kind !== 'file' || !/\.pdf$/i.test(handle.name)) return;
   try {
-    const out = [{ handle, name: handle.name, time: Date.now() }];
+    const out = [{ handle, name: handle.name, time: Date.now(), path: await pathOf(handle) }];
     for (const r of await recentList()) {
       if (out.length >= RECENT_MAX) break;
-      if (!(await r.handle.isSameEntry(handle).catch(() => false))) out.push(r);
+      if (!(await r.handle.isSameEntry(handle).catch(() => false))) out.push(r); else if (r.path && !out[0].path) { out[0].path = r.path; PATHS.set(handle, r.path); }
     }
     await recentSave(out);
   } catch (e) { console.warn('recent files', e); }
@@ -6922,6 +7084,7 @@ $('#recent')?.addEventListener('click', async (e) => {
     } else { console.warn(err); alert(`Could not open ${r.name}\n\n${err.message}`); }
     return;
   }
+  if (r.path) PATHS.set(h, r.path);
   openFiles([{ handle: h, name: h.name }]);
 });
 
@@ -7487,9 +7650,9 @@ function saveError(e, head) {
       : e?.name === 'NotAllowedError' ? `${BR} was not allowed to change the file.` : e?.message || String(e);
   return `${head}: ${why}\n\nThe file on disk was not changed, and your changes are still here. Free some space or close the file in the other program, then save again, or use Save as to save somewhere else.`;
 }
-function download(bytes, name) {
+function download(bytes, name, type = 'application/pdf') {
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+  a.href = URL.createObjectURL(new Blob([bytes], { type }));
   a.download = name;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
@@ -9034,6 +9197,7 @@ async function loadBaseBytes(bytes, items) {
   renderAllAnnots();
   updateTitle();
   if (S.list?.length) updateFileSwitcher();
+  loadAttached();
   await loadFormFields();
 }
 async function restoreDocState(entry, pushTo) {
@@ -13781,16 +13945,16 @@ viewer.addEventListener('scroll', () => placeNotePop(), { passive: true });
 window.addEventListener('resize', () => placeNotePop());
 
 // ---- the Comments panel (beside the page previews) ----
-function sideTab() { return document.body.classList.contains('side-notes') ? 'notes' : document.body.classList.contains('side-bm') ? 'bm' : document.body.classList.contains('side-edits') ? 'edits' : 'pages'; }
+function sideTab() { return document.body.classList.contains('side-notes') ? 'notes' : document.body.classList.contains('side-bm') ? 'bm' : document.body.classList.contains('side-edits') ? 'edits' : document.body.classList.contains('side-att') ? 'att' : 'pages'; }
 function setSideTab(t) {
   document.body.classList.toggle('side-notes', t === 'notes');
-  document.body.classList.toggle('side-bm', t === 'bm');
+  document.body.classList.toggle('side-bm', t === 'bm'); document.body.classList.toggle('side-att', t === 'att');
   const was = document.body.classList.contains('side-edits');
   document.body.classList.toggle('side-edits', t === 'edits');
   document.querySelectorAll('#side-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.side === t));
-  if (t !== 'edits') saveJson(SIDE_KEY, t);        // (the edits list is for a look: a file opens without it)
+  if (t !== 'edits' && t !== 'att') saveJson(SIDE_KEY, t);        // (the edits and attached files are for a look: a file opens without them)
   if (was !== (t === 'edits')) renderAllAnnots();
-  if (t === 'edits') renderEdits(); else if (t === 'notes') renderNotesList(); else if (t === 'bm') { bmCur = null; renderBookmarks(); bmMarkCurrent(); } else { navCur = -1; updatePageLabel(); pumpThumbs(); }
+  if (t === 'edits') renderEdits(); else if (t === 'att') renderAttached(); else if (t === 'notes') renderNotesList(); else if (t === 'bm') { bmCur = null; renderBookmarks(); bmMarkCurrent(); } else { navCur = -1; updatePageLabel(); pumpThumbs(); }
   scheduleRender(30);
   placeNotePop();
 }
@@ -14548,7 +14712,7 @@ const SHOW = {
   file: { at: '#b-file', where: 'Toolbar, first on the left' }, more: { at: '#b-more', where: 'Toolbar, on the left', pdf: 1 },
   pages: { at: '#b-pages', where: 'Toolbar, on the left', pdf: 1 }, form: { at: '#b-form', where: 'Toolbar, on the left', pdf: 1 }, ocr: { at: '#b-ocr', where: 'Toolbar, on the left', pdf: 1 },
   sign: { at: '#b-sign', where: 'Toolbar, towards the right', pdf: 1 }, hide: { at: '#b-hide', where: 'Toolbar, last of the tools', pdf: 1 },
-  save: { at: '#b-save', where: 'Top left: the disk', pdf: 1 }, settings: { at: '#b-settings', where: 'Toolbar, far right: the gear' }, password: { at: '#lock-badge', where: 'At the very bottom of the window', pdf: 1 },
+  save: { at: '#b-save', where: 'Top left: the disk', pdf: 1 }, settings: { at: '#b-settings', where: 'Toolbar, far right: the gear' }, password: { at: '#b-props', where: 'At the very bottom of the window', pdf: 1 },
   blank: { in: 'file', at: '#b-blank' }, saveas: { in: 'file', at: '#b-saveas', pdf: 1 },
   compress: { in: 'more', at: '#more-menu [data-act=shrink]', pdf: 1 }, noedit: { in: 'file', at: '#b-noedit', pdf: 1 }, compare: { in: 'more', at: '#more-menu [data-act=compare]', pdf: 1 },
   newsig: { in: 'sign', at: '#sig-menu [data-act=new]', name: '+ New signature…', pdf: 1 }, redacted: { in: 'hide', at: '#hide-menu [data-act=redacted]', name: 'Save redacted copy…', pdf: 1 },

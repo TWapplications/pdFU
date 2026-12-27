@@ -180,6 +180,12 @@ namespace PdFU {
                         Tell(new { id, copied = Mail.Copy(at) }); break;
                     }
                     case "newmail": Tell(new { id, opened = Mail.Blank(S("subject") ?? "") }); break;
+                    case "where": Tell(new { id, path = at ?? "" }); break;
+                    case "showfile": {                            // in its folder, picked out
+                        var f = S("path");
+                        if (f == null || !f.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) || !File.Exists(f)) throw new FileNotFoundException();
+                        Process.Start(new ProcessStartInfo("explorer.exe", "/select,\"" + Path.GetFullPath(f) + "\"") { UseShellExecute = false }); Tell(new { id }); break;
+                    }
                     case "forget": Tell(new { id, left = Mail.Forget() }); break;
                     case "printers": Tell(new { id, usual = Paper.Usual(), names = Paper.Names() }); break;
                     case "printpage": Answer(id, new List<string> { Paper.NewFile() }); break;
