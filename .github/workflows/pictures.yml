@@ -14,5 +14,5 @@ jobs:
       - run: ./get_libs.sh && python build.py
       - uses: ./.github/test-tools
       - run: |
-          tests/workflows/run_all.sh 5/6 || true
-          echo "== first"; grep -h FAIL tests/workflows/out/logs/pictures.first-try.txt || true; echo "== last"; grep FAIL tests/workflows/out/logs/pictures.txt || true
+          SHOWTIME=1 tests/workflows/run_all.sh 5/6 || true
+          echo "== first"; grep -hE "FAIL|copy took" tests/workflows/out/logs/pictures.first-try.txt || true; echo "== last"; grep -E "FAIL|copy took" tests/workflows/out/logs/pictures.txt || true
