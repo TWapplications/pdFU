@@ -821,11 +821,12 @@ body.organizing #pagenav { visibility: hidden; }   /* the Pages view has its own
 .org-pv canvas, .org-pv svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .org-tag { position: absolute; z-index: 2; left: 4px; top: 4px; max-width: calc(100% - 8px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
            background: #1e88e5; color: #fff; font-size: 10.5px; padding: 1px 6px; border-radius: 4px; }
-.org-foot { display: flex; align-items: center; gap: 4px; min-height: 22px; }
-.org-n { color: #e8ebef; font-size: 12.5px; font-weight: 600; min-width: 26px; text-align: center; }
-.org-b { visibility: hidden; width: 24px; height: 22px; padding: 0; border: 1px solid #5a616c; border-radius: 5px; background: #2a2f37; color: #dfe3e8; cursor: pointer; font-size: 12px; }
+.org-foot { display: flex; align-items: center; gap: 5px; min-height: 28px; }   /* two buttons on either side: the number is right in the middle */
+.org-n { color: #e8ebef; font-size: 13.5px; font-weight: 600; min-width: 30px; text-align: center; }
+.org-b { visibility: hidden; width: 30px; height: 28px; padding: 0; border: 1px solid #5a616c; border-radius: 5px; background: #2a2f37; color: #dfe3e8; cursor: pointer; font-size: 15px; } .org-b svg { width: 17px; height: 17px; }
+.small .org-foot { gap: 4px; min-height: 24px; } .small .org-n { min-width: 26px; font-size: 12.5px; } .small .org-b { width: 24px; height: 24px; font-size: 13px; } .small .org-b svg { width: 15px; height: 15px; }
 .org-card:hover .org-b, .org-card.sel .org-b { visibility: visible; }
-.org-b:hover { background: var(--accent-fill); border-color: var(--accent); }
+.org-b:hover { background: var(--accent-fill); border-color: var(--accent); color: #fff !important; }
 .org-b.del:hover { background: #e53935; border-color: #e53935; }
 #org-ins-menu.size { width: 270px; } #org-ins-menu .sub { display: block; font-size: 12px; opacity: .72; margin-top: 1px; }
 #org-fit.open, #org-insert.open { background: var(--thov); }

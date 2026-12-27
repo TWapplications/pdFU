@@ -13,6 +13,9 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
   await p.click('#b-pages'); await p.waitForTimeout(800);
   const plus = await p.$$eval('#org-grid .org-ins', (bs) => bs.map((x) => x.dataset.ins).join(','));
   check(plus === '0,1,2,3,4,5', 'a + before each page and after the last', plus);
+  // the number is in the middle under its page, whatever the page size, and the buttons never widen the tile
+  const under = await p.evaluate(() => { const was = ORG.size, out = [220, 140, 180].map((z) => { ORG.size = z; renderOrg(); const c = document.querySelector('.org-card'), r = (q) => c.querySelector(q).getBoundingClientRect(), n = r('.org-n'), v = r('.org-pv'); return [Math.abs(n.left + n.width / 2 - v.left - v.width / 2) < 1, r('.org-foot').width <= v.width, [...c.querySelector('.org-foot').children].map((e) => e.dataset.a || '#').join(' ') === 'rl rr # dup del'].join(); }); ORG.size = was; renderOrg(); return out.join(' | '); });
+  check(!under.includes('false'), 'turn, turn, number in the middle, duplicate, remove: at every page size', under);
   const order = () => p.evaluate(() => [...document.querySelectorAll('#org-grid .org-card')].map((c) => (c.querySelector('.org-tag')?.textContent || 'p')).join(' '));
   // between pages 2 and 3: a blank page
   await p.hover('#org-grid .org-card >> nth=2'); await p.click('#org-grid [data-ins="2"]'); await p.waitForTimeout(200);

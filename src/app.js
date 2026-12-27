@@ -9060,7 +9060,7 @@ function orgTitle(e) {
   return 'Blank page';
 }
 function renderOrg() {
-  const grid = $('#org-grid'), z = ORG.size;
+  const grid = $('#org-grid'), z = ORG.size; grid.classList.toggle('small', z < 180);          // (small pages: smaller buttons, or they'd be wider than the page)
   ORG.obs?.disconnect();
   grid.style.setProperty('--org-w', z + 'px');
   grid.innerHTML = ORG.list.map((e, n) => {
@@ -9070,8 +9070,8 @@ function renderOrg() {
     const ins = (at, end = '') => `<button class="org-ins${end}" data-ins="${at}" style="top:${6 + h / 2 - 12}px" title="Add pages here, ${at === 0 ? 'before page 1' : at === ORG.list.length ? 'after the last page' : `between pages ${at} and ${at + 1}`}"><svg viewBox="0 0 12 12" width="12" height="12"><path d="M6 1.5v9M1.5 6h9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>`;
     return `<div class="org-card${ORG.sel.has(e.id) ? ' sel' : ''}" data-id="${e.id}" title="${esc(orgTitle(e))}">` + ins(n) + (n === ORG.list.length - 1 ? ins(n + 1, ' end') : '') +
       `<div class="org-pv" style="width:${z}px;height:${h}px">${tag}</div>` +
-      `<div class="org-foot"><button class="org-b" data-a="rl" title="Turn left ([)">↺</button><span class="org-n">${n + 1}</span>` +
-      `<button class="org-b" data-a="rr" title="Turn right (])">↻</button><button class="org-b" data-a="dup" title="Duplicate this page (Ctrl+D)">⧉</button><button class="org-b del" data-a="del" title="Remove this page (Del)">${eico('bin')}</button></div></div>`;
+      `<div class="org-foot"><button class="org-b" data-a="rl" title="Turn left ([)">↺</button><button class="org-b" data-a="rr" title="Turn right (])">↻</button><span class="org-n">${n + 1}</span>` +
+      `<button class="org-b" data-a="dup" title="Duplicate this page (Ctrl+D)">⧉</button><button class="org-b del" data-a="del" title="Remove this page (Del)">${eico('bin')}</button></div></div>`;
   }).join('');
   ORG.obs = new IntersectionObserver((ents) => {
     for (const en of ents) if (en.isIntersecting) { ORG.queue.push(en.target); ORG.obs.unobserve(en.target); }
