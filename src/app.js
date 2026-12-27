@@ -7178,6 +7178,18 @@ async function saveAttached(a) {
   download(bytes, a.name, 'application/octet-stream');
 }
 $('#att-add').onclick = () => { if (S.pdf && !FORM.on) $('#att-file').click(); };
+// dropped on this side panel, a file goes into the PDF; anywhere else it opens in a tab (the window's own drop, below)
+{ const box = $('#att-panel'), over = (on) => document.body.classList.toggle('att-over', on), can = (e) => e.dataTransfer?.types?.includes('Files') && S.pdf && !FORM.on && !document.querySelector('dialog[open]');
+  box.addEventListener('dragover', (e) => { if (can(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; over(true); } });
+  box.addEventListener('dragleave', (e) => { if (!e.relatedTarget || !box.contains(e.relatedTarget)) over(false); });
+  box.addEventListener('drop', async (e) => {
+    over(false); if (!can(e)) return;
+    e.preventDefault(); e.stopPropagation(); dragDepth = 0; document.body.classList.remove('dragover');
+    const files = [...e.dataTransfer.items].filter((i) => i.kind === 'file' && !i.webkitGetAsEntry?.()?.isDirectory).map((i) => i.getAsFile()).filter(Boolean);
+    if (!files.length) { alert('A folder can\'t be attached\n\nDrop the files in it instead, or put the folder in a zip file first.'); return; }
+    while (isBusy()) await sleep(200);
+    attachFiles(files);
+  }); }
 $('#att-file').onchange = (e) => { const f = [...e.target.files]; e.target.value = ''; attachFiles(f); };
 $('#att-list').onclick = async (e) => {
   const a = ATT.list[+e.target.closest('.att')?.dataset.i], b = e.target.closest('button'); if (!a || !b) return;
@@ -7578,7 +7590,7 @@ $('#recent')?.addEventListener('click', async (e) => {
       m.style.left = Math.max(6, r.right - m.offsetWidth) + 'px'; m.style.top = Math.min(r.bottom + 6, innerHeight - m.offsetHeight - 6) + 'px'; return;
     } }
   if (foldersMove && e.target.closest('[data-rcf]')) return;        // being put in order: a click doesn't open one
-  if (e.target.closest('.rc-clear')) { await recentSave([]); renderRecent(); return; }
+  if (e.target.closest('.rc-clear')) { await recentSave([]); if (SHELL?.version >= 6) SHELL.call('forgetfiles').catch(() => {}); renderRecent(); return; }
   if (x) { const l = await recentList(); l.splice(+x.dataset.rcx, 1); await recentSave(l); renderRecent(); return; }
   if (fo) {
     const dir = (await loadFolders())[+fo.dataset.rcf];
@@ -15554,6 +15566,7 @@ $('#clr-go').onclick = async () => {
       const { left } = await SHELL.call('forget');
       if (left) alert(`Your email program is still using ${left === 1 ? 'a copy' : left + ' copies'} of a PDF\n\nClose the email, then clear unsaved work again. Otherwise it is deleted after a day.`);
     }
+    if (what.includes('recent') && SHELL?.version >= 6) await SHELL.call('forgetfiles');
     clearKeys(what); sessionStorage.setItem('quickpdf.cleared', JSON.stringify(what));
   } catch (e) { console.error(e); alert('Could not clear everything\n\n' + (e.message || e)); return; }
   S.restarting = true; location.reload();
