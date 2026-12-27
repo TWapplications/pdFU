@@ -314,7 +314,7 @@ body:is(.side-bm, .side-edits, .side-att) #thumbs { display: none; }
 #side-tabs .ico { display: none; } #side-tabs .ico svg { vertical-align: -4px; }
 #side-tabs button:not(.on) .lbl { display: none; }
 #side-tabs button:not(.on) .ico { display: inline; }
-body:not(.side-notes, .side-bm, .side-edits, .side-att) #side-tabs button { flex: 0 1 auto; padding-inline: 0; } body:not(.side-notes, .side-bm, .side-edits, .side-att) #side-tabs { justify-content: space-between; padding-inline: 10px; } body:not(.side-notes, .side-bm, .side-edits, .side-att) #side-tabs .ico svg { width: 15px; height: 15px; vertical-align: -3px; }
+body:not(.side-notes, .side-bm, .side-edits, .side-att) #side-tabs button { flex: 0 1 auto; padding-inline: 0; } body:not(.side-notes, .side-bm, .side-edits, .side-att) #side-tabs { justify-content: space-between; padding-inline: 8px; } body:not(.side-notes, .side-bm, .side-edits, .side-att) #side-tabs .ico svg { width: 15px; height: 15px; vertical-align: -3px; }
 #bm-panel { display: none; flex: 1; min-height: 0; flex-direction: column; }
 body.side-bm #bm-panel { display: flex; }
 #att-panel { display: none; flex: 1; min-height: 0; flex-direction: column; padding: 8px 8px 0; } body.side-att #att-panel { display: flex; } #att-list { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 40px; color-scheme: dark; scrollbar-width: thin; scrollbar-color: #555c67 transparent; } html.light #att-list { color-scheme: light; }
@@ -352,7 +352,7 @@ body.side-bm #bm-panel { display: flex; }
 #side-tabs :is(#notes-count, #bm-count, #att-count):not(:empty) { display: inline-block; min-width: 17px; padding: 0 5px; border-radius: 9px; background: #3b4250; color: #fff; font-size: 11px; line-height: 16px; margin-left: 3px; }
 #side-tabs button:not(.on) :is(#notes-count, #bm-count, #att-count):not(:empty) { margin-left: 1px; min-width: 14px; padding: 0 4px; font-size: 10px; line-height: 14px; }
 /* the narrow panel: the counts sit on the corners of the icons, so all five fit */
-body:not(.side-notes, .side-bm, .side-edits, .side-att) #side-tabs button { position: relative; } body:not(.side-notes, .side-bm, .side-edits, .side-att) #side-tabs button:not(.on) :is(#notes-count, #bm-count, #att-count):not(:empty) { position: absolute; left: 8px; top: 0; margin: 0; min-width: 12px; padding: 0 3px; font-size: 9px; line-height: 12px; box-sizing: border-box; text-align: center; }
+body:not(.side-notes, .side-bm, .side-edits, .side-att) #side-tabs button { position: relative; } body:not(.side-notes, .side-bm, .side-edits, .side-att) #side-tabs button:not(.on) :is(#notes-count, #bm-count, #att-count):not(:empty) { position: absolute; left: 6px; top: 0; margin: 0; min-width: 12px; padding: 0 2px; font-size: 9px; line-height: 12px; box-sizing: border-box; text-align: center; }
 #thumbs { display: block; flex: 1; min-height: 0; overflow-y: auto; padding: 12px 0 60px; }
 body.side-notes #thumbs { display: none; }
 #notes-list { display: none; flex: 1; min-height: 0; overflow-y: auto; padding: 6px 8px 60px; color-scheme: dark; scrollbar-width: thin; scrollbar-color: #555c67 transparent; }
