@@ -126,6 +126,11 @@ $p = Get-Process pdFU; PressX; if (-not $p.WaitForExit(8000)) { 'FAIL did not cl
 Start-Sleep 2; Start-Process $Exe
 node "$PSScriptRoot\drive.js" again; $bad += $LASTEXITCODE
 Shot 'again'
+node "$PSScriptRoot\drive.js" update; $bad += $LASTEXITCODE
+Shot 'update'
+Enter-Files @('PO 3.pdf'); Start-Sleep 4; $env:PDFU_TWO = $Exe
+node "$PSScriptRoot\drive.js" update; $bad += $LASTEXITCODE
+Shot 'update2'
 node "$PSScriptRoot\drive.js" mail; $bad += $LASTEXITCODE
 Shot 'mail'
 Get-Process pdFU -ErrorAction SilentlyContinue | Stop-Process -Force

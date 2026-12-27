@@ -82,6 +82,19 @@ const sl = (t) => new Promise((r) => setTimeout(r, t));
     check(/not saved/.test(q), 'the X with unsaved work: it asks', q);
     await p.click('#dlg-msg button:has-text("Cancel")').catch(() => {}); await sl(4500);        // past "isn't answering"
     await p.keyboard.press('Control+s'); await sl(1500); check(!(await p.evaluate(() => QuickPDF.S.dirty)), 'Cancel stays, and it can be saved');
+  } else if (step === 'update') {                       // a new version while files are open: Save and restart
+    const sw = path.join(process.env.TEMP, 'pdfu-site', 'pdFU', 'sw.js'), kept = await p.evaluate(() => QuickPDF.S.fileName), next = path.join(F, 'PO 2.pdf');
+    await p.waitForFunction(() => navigator.serviceWorker.controller, null, { timeout: 20000 });
+    if (process.env.PDFU_TWO) { require('child_process').spawn(process.env.PDFU_TWO, [next], { detached: true, stdio: 'ignore' }).unref(); await has(2); }
+    const all = await p.evaluate(() => S.list.map((e) => e.name)), at = all.map((n) => [path.join(D, n), path.join(F, n), path.join(process.env.PDFU_DOCS, n)].find((x) => fs.existsSync(x))), was = at.map((f) => fs.statSync(f).size);
+    for (let i = 0; i < all.length; i++) { await p.evaluate((i) => openEntry(i), i); await sl(500); await draw(); }
+    console.log('allowed', JSON.stringify(await p.evaluate(async () => { const o = []; for (const e of S.list) { const h = e.handle || S.fileHandle; o.push([e.name, h && await h.queryPermission({ mode: 'readwrite' })]); } return o; })));
+    fs.appendFileSync(sw, '\n// another version ' + Date.now());
+    await p.evaluate(async () => { window.wrong = []; addEventListener('unhandledrejection', (e) => wrong.push(String(e.reason))); (await navigator.serviceWorker.getRegistration()).update(); window.same = true; });
+    await p.waitForSelector('#update.on', { timeout: 20000 }); await p.click('#update-go'); await p.waitForSelector('#dlg-msg[open]'); await p.click('#msg-ok');
+    const again = await p.waitForFunction(() => !window.same && window.QuickPDF, null, { timeout: 15000 }).then(() => true, () => false);
+    const why = again ? '' : await p.evaluate(() => [document.querySelector('#status').textContent, document.querySelector('dialog[open]')?.innerText, S.dirty, anyUnsaved(), wrong.join()].join(' | ')).catch((e) => e.message);
+    check(again && at.every((f, i) => fs.statSync(f).size !== was[i]), `Save and restart with ${all.length} file${all.length > 1 ? 's' : ''}: saved, and restarted`, `${why} ${was} then ${at.map((f) => fs.statSync(f).size)}`);
   } else if (step === 'mail') {                         // no email program here: it is ready to paste instead
     const r = await Promise.race([p.evaluate(async () => { const h = (await pdfuShell.call('mailfile', { name: 'To send.pdf' })).handles[0]; const w = await h.createWritable(); await w.write('%PDF mail'); await w.close(); return pdfuShell.call('mail', { subject: 'To send' }, [h]); }), sl(20000).then(() => null)]);
     check(r && r.result > 1 && r.copied, 'no email program: the PDF is copied to paste', JSON.stringify(r));
