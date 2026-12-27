@@ -129,7 +129,7 @@ function loadJson(key, dflt) { try { const v = JSON.parse(localStorage.getItem(k
 function saveJson(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch (e) { /* ignore */ } }
 // Settings → Privacy → Clear my data: which of the stored names belong to what; every other one is a setting
 const CLEAR_KEYS = { sigs: ['quickpdf.signatures.v1', 'quickpdf.lastSig.v1'], folders: ['quickpdf-folders-never', 'quickpdf.splashFolders.v1'],
-  stamps: ['stamps.v1', 'stampCur.v1', 'stampWord.v1', 'stampHere.v1', 'stampState.v1', 'stampScope.v1', 'stampSize.v1', 'hf.v1', 'hfPresets.v1', 'wm.v1'].map((k) => 'quickpdf.' + k) };
+  stamps: ['stamps.v1', 'stampCur.v1', 'stampWord.v1', 'stampHere.v1', 'stampState.v1', 'stampScope.v1', 'stampSize.v1', 'hf.v1', 'hfPresets.v1', 'wm.v1', 'bg.v1'].map((k) => 'quickpdf.' + k) };
 function clearKeys(what) {
   const of = (k) => (k.startsWith('quickpdf.left.') ? 'drafts' : Object.keys(CLEAR_KEYS).find((g) => CLEAR_KEYS[g].includes(k)) || 'settings');
   for (const k of Object.keys(localStorage)) if (/^quickpdf[.-]/.test(k) && what.includes(of(k))) localStorage.removeItem(k);
@@ -266,6 +266,7 @@ function docParams(bytes) {
 
 /* ============================== small helpers ============================== */
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const isJpeg = (url) => /^data:image\/jpeg/.test(url);
 function dataUrlBytes(url) {
   const bin = atob(url.slice(url.indexOf(',') + 1)), out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
@@ -280,7 +281,7 @@ const imgUrls = new Map();             // short blob: URLs for the screen, so re
 function imgHref(key) {
   if (!imgUrls.has(key)) {
     if (!S.images[key]) return '';
-    imgUrls.set(key, URL.createObjectURL(new Blob([dataUrlBytes(S.images[key])], { type: 'image/png' })));
+    imgUrls.set(key, URL.createObjectURL(new Blob([dataUrlBytes(S.images[key])], { type: isJpeg(S.images[key]) ? 'image/jpeg' : 'image/png' })));
   }
   return imgUrls.get(key);
 }
@@ -1112,8 +1113,8 @@ async function openFile(file, handle = null) {
       if (!(await unlock())) return false;
       pdf = await S.pdfjs.getDocument(docParams(bytes.slice())).promise;
     }
-    let items, hf, wm, others;
-    ({ pdf, bytes, items, hf, wm, others } = await readMarks(pdf, bytes));
+    let items, hf, wm, bg, others;
+    ({ pdf, bytes, items, hf, wm, bg, others } = await readMarks(pdf, bytes));
     const bm = await readOutline(pdf);
     let outlineMode = false;
     try { outlineMode = (await pdf.getPageMode()) === 'UseOutlines'; } catch (e) { /* ignore */ }
@@ -1121,7 +1122,7 @@ async function openFile(file, handle = null) {
     if (S.pdf) closeDoc(S.pdf);
     if (NOTE) closeNote(true);
     rememberRecent(handle);
-    Object.assign(S, { pdf, baseBytes: bytes, fileName: file.name, fileHandle: handle, items, hf, wm, others, undo: [], redo: [],
+    Object.assign(S, { pdf, baseBytes: bytes, fileName: file.name, fileHandle: handle, items, hf, wm, bg, others, undo: [], redo: [],
                        dirty: false, selected: new Set(), lock: lock && { ...lock, plain: bytes }, bm, bmTouched: false, disk });
     bmSel = bmCur = null;
     if (bm.length && outlineMode && sideTab() !== 'bm') setSideTab('bm');      // the file asks to open with its bookmarks showing
@@ -1198,7 +1199,7 @@ function cleanMarks(list, pages) {                                       // the 
 
 // What pdFU put on a PDF earlier, and its comments, lifted off the pages so they are editable again
 async function readMarks(pdf, bytes) {
-  let items = [], hf = null, wm = null, others = [], custom = null;
+  let items = [], hf = null, wm = null, bg = null, others = [], custom = null;
   try {
     const c = (await pdf.getMetadata())?.info?.Custom;      // a Map in pdf.js 6, a plain object before
     custom = c instanceof Map ? c.get(META_KEY) : c?.[META_KEY];
@@ -1208,7 +1209,7 @@ async function readMarks(pdf, bytes) {
       const res = await liftLayer(bytes, JSON.parse(custom));
       if (res) {
         closeDoc(pdf);
-        bytes = res.bytes; items = res.items; hf = res.hf || null; wm = res.wm || null; Object.assign(S.images, res.images);
+        bytes = res.bytes; items = res.items; hf = res.hf || null; wm = res.wm || null; bg = res.bg || null; Object.assign(S.images, res.images);
         pdf = await S.pdfjs.getDocument(docParams(bytes.slice())).promise;
       }
     } catch (e) { console.warn('Could not restore annotations as editable', e); }
@@ -1221,7 +1222,7 @@ async function readMarks(pdf, bytes) {
     for (const n of imp.notes) { n.id = ++id; if (!n.nm?.startsWith('qp-')) n.was = noteSig(n); }
     items = items.concat(imp.notes); others = imp.others;
   } catch (e) { console.warn('Could not read the comments', e); }
-  return { pdf, bytes, items, hf, wm, others };
+  return { pdf, bytes, items, hf, wm, bg, others };
 }
 async function liftLayer(bytes, meta) {
   const P = PDFLib;
@@ -1258,7 +1259,7 @@ async function liftLayer(bytes, meta) {
   if (imgDict instanceof P.PDFDict) {
     for (const [name, ref] of imgDict.entries()) {
       const s = doc.context.lookup(ref);
-      if (s instanceof P.PDFRawStream) images[name.decodeText()] = 'data:image/png;base64,' + bytesToBase64(s.contents);
+      if (s instanceof P.PDFRawStream) images[name.decodeText()] = `data:image/${s.contents[0] === 0xff ? 'jpeg' : 'png'};base64,` + bytesToBase64(s.contents);
       if (ref instanceof P.PDFRef) doc.context.delete(ref);
     }
   }
@@ -1271,7 +1272,7 @@ async function liftLayer(bytes, meta) {
     const c = cleanData(v, 'item', true), d = defs(); for (const k of Object.keys(d)) if (k in v && !(k in c)) c[k] = d[k];      // a bad setting: the usual one
     return c;
   };
-  return { bytes: await doc.save({ useObjectStreams: false }), items: cleanMarks(meta.items, pages.length), images, hf: band(meta.hf, hfDefaults), wm: band(meta.wm, wmDefaults) };
+  return { bytes: await doc.save({ useObjectStreams: false }), items: cleanMarks(meta.items, pages.length), images, hf: band(meta.hf, hfDefaults), wm: band(meta.wm, wmDefaults), bg: band(meta.bg, bgDefaults) };
 }
 // Drop every object nothing in the file refers to any more (what we took out on reopening), so saving
 // again and again doesn't make the file grow.
@@ -1322,9 +1323,10 @@ async function buildPages() {
                    `<svg class="ann" viewBox="0 0 ${vp.width} ${vp.height}" preserveAspectRatio="none"></svg>` +
                    `<span class="num-badge">${i + 1}</span>` +
                    `<svg class="find" viewBox="0 0 ${vp.width} ${vp.height}" preserveAspectRatio="none"></svg>`;
+    el.children[1].insertAdjacentHTML('beforebegin', `<svg class="bg" viewBox="0 0 ${vp.width} ${vp.height}" preserveAspectRatio="none"></svg>`); el.children[2].after(el.children[1]);
     pagesEl.appendChild(el);
     S.pages.push({ index: i, proxy: p, w: vp.width, h: vp.height, transform: vp.transform.slice(), el,
-                   hl: el.children[0], ann: el.children[1], find: el.lastElementChild, base: null, baseScale: 0, detail: null, detailScale: 0,
+                   hl: el.children[0], ann: el.children[1], bg: el.children[2], find: el.lastElementChild, base: null, baseScale: 0, detail: null, detailScale: 0,
                    detailRect: null });
   }
   layoutPages();
@@ -1574,7 +1576,7 @@ async function renderDetail(pg, scale, vis) {
 const LOUPE = { on: false, power: 3, D: 240, pg: null, x: 0, y: 0, cx: 0, cy: 0, k: 0, tile: null, busy: false, base: null, dirty: true, raf: 0 };
 const loupeEl = document.createElement('div');
 loupeEl.id = 'loupe';
-loupeEl.innerHTML = '<div class="clip"><div class="stage"><canvas class="low"></canvas><canvas class="tile"></canvas><svg class="hl" preserveAspectRatio="none"></svg><svg class="ann" preserveAspectRatio="none"></svg></div></div><span class="pow"></span>';
+loupeEl.innerHTML = '<div class="clip"><div class="stage"><canvas class="low"></canvas><canvas class="tile"></canvas><svg class="hl" preserveAspectRatio="none"></svg><svg class="ann" preserveAspectRatio="none"></svg><svg class="bg" preserveAspectRatio="none"></svg></div></div><span class="pow"></span>';
 
 document.body.appendChild(loupeEl);
 function loupeBarShow() {                        // the pill at the top right: − 3× + and ×, while the lens is on
@@ -1609,7 +1611,7 @@ function drawLoupe() {
     LOUPE.base = pg.base;
   }
   if (pg !== LOUPE.pg || LOUPE.dirty) {                        // the markups, as vectors
-    for (const c of ['hl', 'ann']) {
+    for (const c of ['hl', 'ann', 'bg']) {
       const sv = st.querySelector('svg.' + c);
       sv.setAttribute('viewBox', pg[c].getAttribute('viewBox')); sv.innerHTML = pg[c].innerHTML;
     }
@@ -1733,7 +1735,7 @@ function buildThumbs() {
     el.className = 'thumb';
     el.dataset.index = pg.index;
     const h = Math.round(THUMB_W * Math.min(pg.h / pg.w, 2));
-    el.innerHTML = `<div class="pv" style="width:${THUMB_W}px;height:${h}px"></div><div class="n">${pg.index + 1}</div>`;
+    el.innerHTML = `<div class="pv" style="width:${THUMB_W}px;height:${h}px"><svg class="th-bg" viewBox="0 0 ${pg.w} ${pg.h}" aria-hidden="true">${pg.bgNow || ''}</svg></div><div class="n">${pg.index + 1}</div>`;
     pg.thumb = { el, pv: el.firstChild, canvas: null };
     frag.appendChild(el);
   }
@@ -1779,7 +1781,7 @@ async function pumpThumbs() {
       catch (e) { continue; }
       if (token !== S.docToken || !pg.thumb) break;
       pg.thumb.canvas = c;
-      pg.thumb.pv.appendChild(c);
+      pg.thumb.pv.prepend(c);
       await sleep(0);
     }
   } finally { thumbBusy = false; }
@@ -1999,6 +2001,8 @@ function renderAnnots(pi) {
   }
   const ed = S.editor?.item;
   if (ed?.cover && ed.page === pi && !S.items.includes(ed)) ann = itemSvg(ed, S.zoom) + ann;   // a new edit: cover the original while typing
+  const bg = bgSvg(S.bg, pi, S.pages.length, pg.w, pg.h);
+  if (pg.bgNow !== bg) { pg.bgNow = bg; pg.bg.innerHTML = bg; const t = pg.thumb?.el.querySelector('.th-bg'); if (t) t.innerHTML = bg; }
   pg.hl.innerHTML = wmSvg(S.wm, pi, S.pages.length, pg.w, pg.h) + hl;
   pg.ann.innerHTML = hfSvg(S.hf, pi, S.pages.length, pg.w, pg.h) + ann + (textBoxesOn() ? textBoxes(pg) : '') + sel + (pg.ghost || '') + (pg.preview || '') + (GUIDE.pg === pg ? GUIDE.svg : '');
   if (LOUPE.on && LOUPE.pg === pg) { LOUPE.dirty = true; drawLoupe(); }
@@ -2019,6 +2023,7 @@ function undo() {
   if (S.editor) commitEditor();
   if (FORM.on && S.undo.length <= FORM.undoLen) { status('That is where the form changes started. Cancel (top right) throws them all away.', 5000); return; }
   if (!S.undo.length) return;
+  if (S.undo.at(-1)?.bg !== undefined) { S.redo.push({ bg: JSON.stringify(S.bg || null) }); S.bg = JSON.parse(S.undo.pop().bg); changed(); return; }
   if (S.undo.at(-1)?.wm !== undefined) { S.redo.push({ wm: JSON.stringify(S.wm || null) }); S.wm = JSON.parse(S.undo.pop().wm); changed(); return; }
   if (S.undo.at(-1)?.hf !== undefined) { S.redo.push({ hf: JSON.stringify(S.hf || null) }); S.hf = JSON.parse(S.undo.pop().hf); changed(); return; }
   if (S.undo.at(-1)?.bm !== undefined && !S.undo.at(-1).doc) { bmRestore(S.undo.pop(), S.redo); return; }
@@ -2033,6 +2038,7 @@ function undo() {
 }
 function redo() {
   if (!S.redo.length) return;
+  if (S.redo.at(-1)?.bg !== undefined) { S.undo.push({ bg: JSON.stringify(S.bg || null) }); S.bg = JSON.parse(S.redo.pop().bg); changed(); return; }
   if (S.redo.at(-1)?.wm !== undefined) { S.undo.push({ wm: JSON.stringify(S.wm || null) }); S.wm = JSON.parse(S.redo.pop().wm); changed(); return; }
   if (S.redo.at(-1)?.hf !== undefined) { S.undo.push({ hf: JSON.stringify(S.hf || null) }); S.hf = JSON.parse(S.redo.pop().hf); changed(); return; }
   if (S.redo.at(-1)?.bm !== undefined && !S.redo.at(-1).doc) { bmRestore(S.redo.pop(), S.undo); return; }
@@ -2060,7 +2066,7 @@ function updateButtons() {
   document.body.classList.toggle('nofile', !has);     // the tools and style bar look switched off (still hover cards, and a click says to open a PDF)
 }
 // The edits as they were when the file was opened or last saved: what differs has a dot in the Edits list
-const asSaved = () => { S.savedAs = { items: new Map(S.items.map((i) => [i.id, JSON.stringify(i)])), hf: JSON.stringify(S.hf || null), wm: JSON.stringify(S.wm || null) }; };
+const asSaved = () => { S.savedAs = { items: new Map(S.items.map((i) => [i.id, JSON.stringify(i)])), hf: JSON.stringify(S.hf || null), wm: JSON.stringify(S.wm || null), bg: JSON.stringify(S.bg || null) }; };
 const notSaved = (it) => !!S.dirty && !!S.savedAs && (typeof it === 'string' ? S.savedAs[it] !== JSON.stringify(S[it] || null) : S.savedAs.items.get(it.id) !== JSON.stringify(it));
 function updateTitle() {
   if (!S.dirty) asSaved();
@@ -5427,7 +5433,7 @@ async function buildPdf({ redacted = false, editable = false, notes = true, of: 
   const P = PDFLib;
   commitNoteText();
   const src = S === APP ? currentBytes() : S.baseBytes, own = (v) => (v ? JSON.parse(JSON.stringify(v)) : v);
-  S = { ...S, items: own(S.items), hf: own(S.hf), wm: own(S.wm), bm: own(S.bm), images: { ...S.images }, pages: [...S.pages] };
+  S = { ...S, items: own(S.items), hf: own(S.hf), wm: own(S.wm), bg: own(S.bg), bm: own(S.bm), images: { ...S.images }, pages: [...S.pages] };
   let doc;
   try { doc = await P.PDFDocument.load(await src, { updateMetadata: false }); }
   catch (e) {
@@ -5523,11 +5529,15 @@ async function buildPdf({ redacted = false, editable = false, notes = true, of: 
     else wmFont = await doc.embedFont(face);
     wmSet = new Set(wmFont.getCharacterSet());
   }
+  // the background: over everything as see-through ink, so the page and what was added look printed on it
+  const bg = S.bg, bgPages = new Set();
+  for (let i = 0; bg && i < pages.length; i++) if (!redactPages.has(i) && bgOn(bg, i, pages.length)) { bgPages.add(i); if (!byPage.has(i)) byPage.set(i, []); }
   const usedImages = {}, embedded = {};
   for (const it of S.items) for (const k of [it.img, it.kind === 'stamp' && it.logo]) if (k && S.images[k] && !redactPages.has(it.page)) usedImages[k] = S.images[k];
   if (hfPages.size) for (const slot of HF_SLOTS) { const p = hfPic(hf, slot); if (p) usedImages[p.img] = S.images[p.img]; }
+  if (bgPages.size && bg.kind === 'image') usedImages[bg.img] = S.images[bg.img];
   if (wmPages.size && wm.kind === 'image') usedImages[wm.img] = S.images[wm.img];
-  for (const [key, url] of Object.entries(usedImages)) embedded[key] = await doc.embedPng(dataUrlBytes(url));
+  for (const [key, url] of Object.entries(usedImages)) embedded[key] = await (isJpeg(url) ? doc.embedJpg(dataUrlBytes(url)) : doc.embedPng(dataUrlBytes(url)));
   for (const [pi, list] of byPage) {
     if (redactPages.has(pi) || !pages[pi]) continue;
     const page = pages[pi];
@@ -5572,24 +5582,25 @@ async function buildPdf({ redacted = false, editable = false, notes = true, of: 
                                                  name: () => (ctx.fnames.wm ||= page.node.newFontDictionary('QPWM', wmFont.ref)) }));
     if (hfPages.has(pi)) ops.push(...hfOps(hf, pi, pages.length, S.pages[pi].w, S.pages[pi].h, hfFont, (ctx.fnames.hf ||= page.node.newFontDictionary('QPHF', hfFont.ref)), hfSet, ctx.imageName, extra, ctx.pg));
     for (const it of list) ops.push(...itemOps(it, ctx));
+    if (bgPages.has(pi)) ops.push(...bgOps(bg, S.pages[pi].w, S.pages[pi].h, ctx));
     ops.push(P.popGraphicsState());
     page.pushOperators(...ops);
     layer[pi] = contentRefs(page.node).map(refKey).filter((k) => !before.includes(k));
   }
-  const putList = (doc, layer, items, hf, wm) => {             // our own list of markups, read back on reopening
+  const putList = (doc, layer, items, hf, wm, bg) => {             // our own list of markups, read back on reopening
     const info = doc.getInfoDict();
     const keys = Object.keys(usedImages);
     // comments are real PDF annotations, read back from the page on reopening: not part of our own list
     const mine = items.filter((it) => it.kind !== 'note');
-    if ((mine.length || hf || wm) && keys.length) {
+    if ((mine.length || hf || wm || bg) && keys.length) {
       const dict = doc.context.obj({});
       for (const k of keys) dict.set(P.PDFName.of(k), doc.context.register(doc.context.stream(dataUrlBytes(usedImages[k]), { Type: 'QuickPDFImage' })));
       doc.catalog.set(P.PDFName.of(META_KEY + 'Images'), doc.context.register(dict));   // not in Info: viewers list Info entries
     }
-    if (mine.length || hf || wm) info.set(P.PDFName.of(META_KEY), P.PDFHexString.fromText(JSON.stringify({ v: 1, layer, ...(Object.keys(cut).length ? { cut } : {}), items: mine, ...(hf ? { hf } : {}), ...(wm ? { wm } : {}) })));
+    if (mine.length || hf || wm || bg) info.set(P.PDFName.of(META_KEY), P.PDFHexString.fromText(JSON.stringify({ v: 1, layer, ...(Object.keys(cut).length ? { cut } : {}), items: mine, ...(hf ? { hf } : {}), ...(wm ? { wm } : {}), ...(bg ? { bg } : {}) })));
   };
   if (!redacted) {
-    putList(doc, layer, S.items, S.hf, S.wm);
+    putList(doc, layer, S.items, S.hf, S.wm, S.bg);
     if (notes) addNoteAnnots(doc, pages, S);
     if (S.bmTouched) writeOutline(doc, S.bm);
     return doc.save({ useObjectStreams: false });
@@ -5621,7 +5632,7 @@ async function buildPdf({ redacted = false, editable = false, notes = true, of: 
     for (const [pi, keys] of Object.entries(layer)) there[pi] = keys.map(at);
     const flat = tell.flat;
     const items = S.items.filter((it) => !redactPages.has(it.page)), skip = (v) => v && { ...v, skip: flat };       // (a flat page has its header and watermark in the picture)
-    putList(out, there, items, skip(S.hf), skip(S.wm));
+    putList(out, there, items, skip(S.hf), skip(S.wm), skip(S.bg));
     addNoteAnnots(out, out.getPages(), { ...S, items: items.filter((it) => it.kind === 'note' && safe(noteWords(it))) });
     const only = (list) => list.flatMap((b) => (safe(b.title) ? [{ ...b, kids: only(b.kids), ...(redactPages.has(b.page) ? { x: null, y: null } : {}) }] : only(b.kids)));
     writeOutline(out, only(S.bm));
@@ -6141,11 +6152,10 @@ async function rasterPage(i, S = APP) {        // page + its annotations as one 
     for (const h of hls) { g.fillStyle = h.color; g.fillRect(h.x * scale, h.y * scale, h.w * scale, h.h * scale); }
     g.restore();
   }
-  const img = new Image();
-  img.src = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
-  await img.decode();
-  g.drawImage(img, 0, 0);
-  URL.revokeObjectURL(img.src);
+  const draw = async (svg) => { const img = new Image(); img.src = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' })); await img.decode(); g.drawImage(img, 0, 0); URL.revokeObjectURL(img.src); };
+  await draw(svg);
+  const bg = bgSvg(S.bg, i, S.pages.length, pg.w, pg.h, true);
+  if (bg) { g.save(); g.globalCompositeOperation = 'multiply'; await draw(`<svg xmlns="http://www.w3.org/2000/svg" width="${c.width}" height="${c.height}" viewBox="0 0 ${pg.w} ${pg.h}">${bg}</svg>`); g.restore(); }
   const blob = await new Promise((ok) => c.toBlob(ok, 'image/png'));
   return new Uint8Array(await blob.arrayBuffer());
 }
@@ -6357,7 +6367,7 @@ async function askOwner(why) {                   // the permissions password, ch
   }
 }
 function changeKind() {                          // what saving would change, for the author's limits
-  if (S.items.some((i) => i.kind !== 'note') || S.hf || S.wm || S.baseBytes !== S.lock?.plain || FORM.on) return 'other';
+  if (S.items.some((i) => i.kind !== 'note') || S.hf || S.wm || S.bg || S.baseBytes !== S.lock?.plain || FORM.on) return 'other';
   if (S.items.length) return 'annotate';
   if (Object.keys(S.formVals || {}).length) return 'forms';
   return 'none';
@@ -6989,7 +6999,7 @@ function historyTail(stack) {
   const out = []; let size = 0;
   for (let i = stack.length - 1; i >= 0 && out.length < 100; i--) {
     const e = stack[i];
-    const light = typeof e === 'string' || (e && !e.doc && (e.wm !== undefined || e.hf !== undefined || e.bm !== undefined || e.ans));
+    const light = typeof e === 'string' || (e && !e.doc && (e.wm !== undefined || e.bg !== undefined || e.hf !== undefined || e.bm !== undefined || e.ans));
     if (!light) break;
     size += typeof e === 'string' ? e.length : JSON.stringify(e).length;
     if (size > 8e6) break;
@@ -7009,7 +7019,7 @@ async function writeDraft() {
     if (L !== S.lock) { DRAFT.again = true; return; }          // the password was changed just now: again, all of it the new way
     const words = typing(), was = words && (NOTE ? NOTE.before : JSON.stringify(S.items));        // (Undo takes the words off again)
     let meta = { session: key, win: SESSION, name: S.fileName || 'document.pdf', time: Date.now(), items: JSON.stringify(words || S.items),
-                 images: { ...S.images }, hf: S.hf ? JSON.stringify(S.hf) : null, wm: S.wm ? JSON.stringify(S.wm) : null, form: { ...S.formVals },
+                 images: { ...S.images }, hf: S.hf ? JSON.stringify(S.hf) : null, wm: S.wm ? JSON.stringify(S.wm) : null, bg: S.bg ? JSON.stringify(S.bg) : null, form: { ...S.formVals },
                  handle: S.fileHandle || null, disk, page: currentPage(), pages: S.pages.length, formMode: FORM.on ? { orig: FORM.orig, tabSig: FORM.tabSig } : null,
                  bm: S.bmTouched ? JSON.stringify(S.bm) : null, lock };
     const u = historyTail(S.undo), r = historyTail(S.redo);   // so Undo and Redo carry on after a crash
@@ -7086,7 +7096,7 @@ async function offerRecovery() {
     const its = (() => { try { return JSON.parse(m.items || '[]'); } catch (e) { return []; } })(), f = Object.keys(m.form || {}).length;
     const c = its.filter((i) => i.kind === 'note').length, n = its.length - c;
     const what = [n ? `${n} markup${n === 1 ? '' : 's'}` : '', c ? `${c} comment${c === 1 ? '' : 's'}` : '', f ? 'form answers' : '',
-                  m.hf ? 'header & footer' : '', m.wm ? 'watermark' : ''].filter(Boolean).join(', ') || (m.sealed ? 'changes (needs its password)' : 'page changes');
+                  m.hf ? 'header & footer' : '', m.wm ? 'watermark' : '', m.bg ? 'background' : ''].filter(Boolean).join(', ') || (m.sealed ? 'changes (needs its password)' : 'page changes');
     return `<div class="rec-item"><div class="rec-txt"><b>${esc(m.name)}</b><span>Changed ${esc(whenText(m.time))} · ${esc(what)}</span></div>` +
            `<button class="primary" data-rec="${esc(m.session)}">Recover</button><button data-drop="${esc(m.session)}">Discard</button></div>`;
   }).join('');
@@ -7121,6 +7131,7 @@ async function recoverDraft(session) {
   S.items = JSON.parse(meta.items || '[]');
   S.hf = meta.hf ? JSON.parse(meta.hf) : null;
   S.wm = meta.wm ? JSON.parse(meta.wm) : null;
+  S.bg = meta.bg ? JSON.parse(meta.bg) : null;
   if (meta.bm) { S.bm = JSON.parse(meta.bm); S.bmTouched = true; bmUid = Math.max(bmUid, ...[...bmWalk()].map(([b]) => b.id)); renderBookmarks(); }
   S.nextId = S.items.reduce((m, it) => Math.max(m, it.id || 0), 0) + 1;
   S.undo = []; S.redo = []; S.selected = new Set();
@@ -7402,7 +7413,7 @@ async function saveAs(redacted = false) {
         (flat.length === S.pages.length ? `• ${one ? 'The page becomes a flat picture, so its' : 'All pages become flat pictures, so their'} words can't be selected or edited`
           : `• ${pages} ${one ? 'becomes a flat picture' : 'become flat pictures'}, so ${one ? 'its' : 'their'} words can't be selected or edited\n• Other pages keep their real text and form fields`) +
         (too.length ? `\n• Page${too.length === 1 ? '' : 's'} ${pageRanges(too)} ${too.length === 1 ? 'is' : 'are'} included because ${too.length === 1 ? 'it shares' : 'they share'} a picture or drawing with a covered page, and what you covered would still be in there` : ''),
-      check2: rest && (S.bm.length || S.hf || S.wm || S.items.some((i) => !flat.includes(i.page))) ? { on: loadJson(REDACT_KEEP_KEY, false), label: `<b>Keep the other pages editable</b><span>Markups, comments and bookmarks there can still be changed. Leave it off for a copy you're sending to someone</span>` } : null,
+      check2: rest && (S.bm.length || S.hf || S.wm || S.bg || S.items.some((i) => !flat.includes(i.page))) ? { on: loadJson(REDACT_KEEP_KEY, false), label: `<b>Keep the other pages editable</b><span>Markups, comments and bookmarks there can still be changed. Leave it off for a copy you're sending to someone</span>` } : null,
       check: { on: loadJson(REDACT_OCR_KEY, true), label: `<b>Make ${one ? 'the flat page' : 'the flat pages'} searchable (OCR)</b><span>Reads the words you can see, so Find and copy work again. What's under the boxes is already removed</span>` } });
     if (!r.ok) return;
     ocr = r.checked; localStorage.setItem(REDACT_OCR_KEY, JSON.stringify(ocr));
@@ -8257,7 +8268,7 @@ async function orgSaveSelected() {
     const flat = new Map([['doc', {}]]), full = await P.PDFDocument.load(await buildPdf({ redacted, tell: flat.get('doc') }), { updateMetadata: false }), out = await P.PDFDocument.create({ updateMetadata: false }), docs = new Map([['doc', full]]);
     for (const e of picked) if (e.src === 'ext' && !docs.has('x' + e.ext)) {
       const x = ORG.ext.get(e.ext), hid = redacted && x.items.some((it) => it.kind === 'redact' || it.kind === 'whiteout' || it.cover), tell = {}; flat.set('x' + e.ext, tell);
-      docs.set('x' + e.ext, await P.PDFDocument.load(x.items.length ? await buildPdf({ redacted: hid, tell, of: { ...S, baseBytes: x.bytes, items: x.items, pages: x.pages, pdf: x.pdf, hf: null, wm: null, bmTouched: false } }) : x.bytes, { updateMetadata: false }));
+      docs.set('x' + e.ext, await P.PDFDocument.load(x.items.length ? await buildPdf({ redacted: hid, tell, of: { ...S, baseBytes: x.bytes, items: x.items, pages: x.pages, pdf: x.pdf, hf: null, wm: null, bg: null, bmTouched: false } }) : x.bytes, { updateMetadata: false }));
     }
     await layPages(out, docs, picked);
     try { const t = full.getTitle(); if (t) out.setTitle(t); } catch (e) { /* ignore */ }
@@ -8371,7 +8382,7 @@ async function orgSource(name, bytes, st = null) {
       for (const [id, v] of Object.entries(st.fill)) pdf.annotationStorage.setValue(id, v);
       bytes = new Uint8Array(await pdf.saveDocument()); closeDoc(pdf); pdf = await open(bytes);
     }
-    src = { pdf, bytes, items: JSON.parse(JSON.stringify(st.items)), hf: st.hf, wm: st.wm };
+    src = { pdf, bytes, items: JSON.parse(JSON.stringify(st.items)), hf: st.hf, wm: st.wm, bg: st.bg };
   } else src = await readMarks(pdf, bytes);
   const sizes = async () => {
     const out = [];
@@ -8379,8 +8390,8 @@ async function orgSource(name, bytes, st = null) {
     return out;
   };
   src.pages = await sizes();
-  if (src.hf || src.wm) {                        // its header, footer and watermark go on for good: they count its own pages
-    src.bytes = await buildPdf({ notes: false, of: { ...S, baseBytes: src.bytes, items: [], hf: src.hf, wm: src.wm, pages: src.pages, bmTouched: false } });
+  if (src.hf || src.wm || src.bg) {                        // its header, footer and watermark go on for good: they count its own pages
+    src.bytes = await buildPdf({ notes: false, of: { ...S, baseBytes: src.bytes, items: [], hf: src.hf, wm: src.wm, bg: src.bg, pages: src.pages, bmTouched: false } });
     closeDoc(src.pdf); src.pdf = await open(src.bytes); src.pages = await sizes();
   }
   return { name, bytes: src.bytes, pdf: src.pdf, items: src.items, pages: src.pages };
@@ -8880,7 +8891,7 @@ async function rebuildPages(list, goTo, before = null, doneMsg = '') {
     await layPages(base, docs, list);
     const bytes = await base.save({ useObjectStreams: false, updateFieldAppearances: false });
     // annotations follow their page; a duplicated page gets its own copy
-    const undoEntry = { doc: src, items: JSON.stringify(S.items), bm: JSON.stringify(S.bm), bmT: S.bmTouched, skip: [S.hf?.skip, S.wm?.skip] };
+    const undoEntry = { doc: src, items: JSON.stringify(S.items), bm: JSON.stringify(S.bm), bmT: S.bmTouched, skip: [S.hf?.skip, S.wm?.skip, S.bg?.skip] };
     const old = JSON.parse(undoEntry.items), items = [], used = new Set();
     list.forEach((e, n) => {
       if (e.src === 'blank') return;
@@ -8896,7 +8907,7 @@ async function rebuildPages(list, goTo, before = null, doneMsg = '') {
     });
     const n = list.length, gone = old.length - old.filter((it) => used.has(it.page)).length;
     before?.();
-    for (const v of [S.hf, S.wm]) if (v?.skip) v.skip = list.flatMap((e, n) => (e.src === 'doc' && v.skip.includes(e.i) ? [n] : []));
+    for (const v of [S.hf, S.wm, S.bg]) if (v?.skip) v.skip = list.flatMap((e, n) => (e.src === 'doc' && v.skip.includes(e.i) ? [n] : []));
     remapBookmarks(list);                          // the new file has no outline of its own: written from S.bm when saved
     await loadBaseBytes(bytes, items);
     renderBookmarks();
@@ -9026,8 +9037,8 @@ async function loadBaseBytes(bytes, items) {
   await loadFormFields();
 }
 async function restoreDocState(entry, pushTo) {
-  pushTo.push({ doc: await currentBytes(), items: JSON.stringify(S.items), bm: JSON.stringify(S.bm), bmT: S.bmTouched, skip: [S.hf?.skip, S.wm?.skip] });
-  if (entry.skip) [S.hf, S.wm].forEach((v, k) => { if (v) v.skip = entry.skip[k] || undefined; });
+  pushTo.push({ doc: await currentBytes(), items: JSON.stringify(S.items), bm: JSON.stringify(S.bm), bmT: S.bmTouched, skip: [S.hf?.skip, S.wm?.skip, S.bg?.skip] });
+  if (entry.skip) [S.hf, S.wm, S.bg].forEach((v, k) => { if (v) v.skip = entry.skip[k] || undefined; });
   const cur = currentPage();
   if (entry.bm !== undefined) { S.bm = JSON.parse(entry.bm); S.bmTouched = entry.bmT ?? true; }
   await loadBaseBytes(entry.doc, JSON.parse(entry.items));
@@ -9719,11 +9730,11 @@ async function exportPictures(list, kind, { dpi, marks }, copy) {
   try {
     // without markups, the page's content changes still show: edited words, Whiteout and Redact boxes
     const content = (it) => it.kind === 'redact' || it.kind === 'whiteout' || (it.kind === 'text' && it.cover);
-    if (marks && (S.items.some((it) => it.kind !== 'note') || S.hf || S.wm)) { pdf = await S.pdfjs.getDocument(docParams(await buildPdf({ notes: false }))).promise; own = true; }
+    if (marks && (S.items.some((it) => it.kind !== 'note') || S.hf || S.wm || S.bg)) { pdf = await S.pdfjs.getDocument(docParams(await buildPdf({ notes: false }))).promise; own = true; }
     else if (!marks && S.items.some(content)) {
-      const keep = { items: S.items, hf: S.hf, wm: S.wm };
+      const keep = { items: S.items, hf: S.hf, wm: S.wm, bg: S.bg };
       let bytes;
-      try { S.items = keep.items.filter(content); S.hf = null; S.wm = null; bytes = await buildPdf({ notes: false }); } finally { S.items = keep.items; S.hf = keep.hf; S.wm = keep.wm; }
+      try { S.items = keep.items.filter(content); S.hf = null; S.wm = null; S.bg = null; bytes = await buildPdf({ notes: false }); } finally { S.items = keep.items; S.hf = keep.hf; S.wm = keep.wm; S.bg = keep.bg; }
       pdf = await S.pdfjs.getDocument(docParams(bytes)).promise; own = true;
     } else pdf = S.pdf;
     for (const [k, i] of list.entries()) {
@@ -10385,7 +10396,7 @@ function wireHeaderFooter() {
   $('#b-more').onclick = toggleMoreMenu;
   $('#toolmore-menu').onclick = (e) => { const b = e.target.closest('[data-t]'); if (!b) return; closeToolMore(); if (S.pdf) setTool(b.dataset.t); else status('Open a PDF first.', 3000); };
   $('#more-menu').addEventListener('click', (e) => { const b = e.target.closest('[data-fold]'); if (b && !b.disabled) { closeMoreMenu(); $('#' + b.dataset.fold).click(); } });
-  $('#more-menu').onclick = (e) => { const b = e.target.closest('[data-act]'); if (!b) return; closeMoreMenu(); ({ hf: openHeaderFooter, wm: openWatermark, shrink: openShrink, lock: saveLocked, share: () => shareFile(), copyfile: () => shareFile('copy'), email: () => shareFile(true), compare: openCompare, export: openExport })[b.dataset.act](); };
+  $('#more-menu').onclick = (e) => { const b = e.target.closest('[data-act]'); if (!b) return; closeMoreMenu(); ({ hf: openHeaderFooter, wm: openWatermark, bg: openBackground, shrink: openShrink, lock: saveLocked, share: () => shareFile(), copyfile: () => shareFile('copy'), email: () => shareFile(true), compare: openCompare, export: openExport })[b.dataset.act](); };
   wireCompare();
   $('#hf-form').addEventListener('submit', (e) => e.preventDefault());
   $('#hf-form').addEventListener('input', hfRead);
@@ -10618,6 +10629,130 @@ function wireWatermark() {
   $('#wm-cancel').onclick = () => $('#dlg-wm').close();
   $('#wm-remove').onclick = () => { $('#dlg-wm').close(); wmApply(null); };
   $('#wm-ok').onclick = () => { wmRead(); if ($('#wm-ok').disabled) return; $('#dlg-wm').close(); wmApply({ ...wmEdit }); };
+}
+
+/* ============================== Background ============================== */
+// A colour or a picture behind the pages (S.bg), kept like the watermark. It is put over the page as see-through ink
+// (multiply): white becomes the background and dark words stay dark, as if printed on coloured paper. That way it also
+// works on scans and on pages that paint their own white, where something really behind the page would never show.
+const BG_KEY = 'quickpdf.bg.v1', BG_COLORS = ['#fdf6e3', '#fff3c4', '#e8f4e5', '#e3eefb', '#fbe6ea', '#eee8f8', '#ececec'];
+const bgDefaults = () => ({ kind: 'color', color: BG_COLORS[0], img: null, ar: 1, fit: 'fill', opacity: 0.4, apply: 'all', range: '' });
+const bgOn = (bg, i, n) => {
+  if (!bg || (bg.kind === 'image' && !S.images[bg.img]) || bg.skip?.includes(i)) return false;
+  if (bg.apply !== 'list') return true;
+  const set = parsePages(bg.range || '', n);
+  return set instanceof Set && set.has(i);
+};
+const bgStrength = (bg) => (bg.kind === 'image' ? clamp(+bg.opacity || 0.4, 0.05, 1) : 1);
+function bgBox(bg, W, H) {                         // the picture: over the whole page (cut at the sides), or all of it inside
+  const ar = +bg.ar || 1, wide = W / H < ar, w = wide === (bg.fit === 'fit') ? W : H * ar, h = w / ar;
+  return [(W - w) / 2, (H - h) / 2, w, h];
+}
+function bgSvg(bg, i, n, W, H, inline) {
+  if (!bgOn(bg, i, n)) return '';
+  if (bg.kind !== 'image') return `<rect width="${W}" height="${H}" fill="${esc(bg.color)}"/>`;
+  const [x, y, w, h] = bgBox(bg, W, H);
+  return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" style="overflow:hidden"><image href="${inline ? S.images[bg.img] : imgHref(bg.img)}" x="${x}" y="${y}" width="${w}" height="${h}" opacity="${bgStrength(bg)}" preserveAspectRatio="none"/></svg>`;
+}
+function bgOps(bg, W, H, f) {
+  const P = PDFLib, ops = [P.beginMarkedContent('Artifact'), P.pushGraphicsState(), P.setGraphicsState(f.inkState(bgStrength(bg)))], page = [P.moveTo(0, 0), P.lineTo(W, 0), P.lineTo(W, H), P.lineTo(0, H), P.closePath()];
+  if (bg.kind !== 'image') ops.push(P.setFillingRgbColor(...hexRgb(bg.color)), ...page, P.fill());
+  else { const [x, y, w, h] = bgBox(bg, W, H); ops.push(...page, P.clip(), P.endPath(), P.concatTransformationMatrix(w, 0, 0, -h, x, y + h), P.drawObject(f.imageName(bg.img))); }
+  ops.push(P.popGraphicsState(), P.endMarkedContent());
+  return ops;
+}
+const lightness = (c) => { const [r, g, b] = hexRgb(c); return 0.299 * r + 0.587 * g + 0.114 * b; };
+
+let bgEdit = null, bgPrevPage = 0;
+function openBackground() {
+  if (FORM.on) return;
+  if (!S.pdf) { status('Open a PDF first.', 3000); return; }
+  if (S.editor) commitEditor();
+  const last = loadJson(BG_KEY, null);
+  bgEdit = S.bg ? { ...S.bg } : { ...bgDefaults(), ...(COLOUR.test(last?.color || '') ? { color: last.color } : {}) };
+  bgPrevPage = Math.min(currentPage(), S.pages.length - 1);
+  $('#bg-preview').dataset.key = '';
+  $(bgEdit.kind === 'image' ? '#bg-k-pic' : '#bg-k-col').checked = true; $(bgEdit.fit === 'fit' ? '#bg-f-fit' : '#bg-f-fill').checked = true;
+  $('#bg-opacity').value = Math.round(bgEdit.opacity * 100); $('#bg-apply').value = bgEdit.apply; $('#bg-range').value = bgEdit.range || '';
+  $('#bg-remove').style.display = S.bg ? '' : 'none';
+  $('#dlg-bg').showModal();
+  bgRead();
+}
+function bgRead() {
+  Object.assign(bgEdit, { kind: $('#bg-k-pic').checked ? 'image' : 'color', fit: $('#bg-f-fit').checked ? 'fit' : 'fill', opacity: +$('#bg-opacity').value / 100, apply: $('#bg-apply').value, range: $('#bg-range').value.trim() });
+  const pic = bgEdit.kind === 'image', has = pic && S.images[bgEdit.img];
+  $('#dlg-bg').classList.toggle('is-pic', pic);
+  $('#bg-pic').innerHTML = has ? `<img src="${imgHref(bgEdit.img)}" alt="">` : '';
+  $('#bg-pic-add').textContent = has ? 'Change…' : 'Choose a picture…';
+  $('#bg-colors').querySelectorAll('[data-c]').forEach((b) => b.classList.toggle('on', b.dataset.c === bgEdit.color));
+  const own = !BG_COLORS.includes(bgEdit.color), any = $('#bg-colors .custom');
+  any.classList.toggle('on', own); any.style.background = own ? bgEdit.color : ''; $('#bg-color-any').value = bgEdit.color;
+  $('#bg-opacity-val').textContent = bgEdit.opacity <= 0.2 ? 'Faint' : bgEdit.opacity <= 0.45 ? 'Light' : bgEdit.opacity <= 0.75 ? 'Medium' : 'Full';
+  $('#bg-range').style.display = bgEdit.apply === 'list' ? '' : 'none';
+  let err = '';
+  if (bgEdit.apply === 'list') { const r = parsePages(bgEdit.range, S.pages.length); if (!(r instanceof Set)) err = r; }
+  $('#bg-err').textContent = err; $('#bg-ok').disabled = !!err || (pic && !has);
+  $('#bg-dark').hidden = pic || lightness(bgEdit.color) > 0.55;
+  bgPreview();
+}
+async function bgPreview() {
+  const pg = S.pages[bgPrevPage], box = $('#bg-preview');
+  if (!pg) return;
+  const n = S.pages.length, dpr = window.devicePixelRatio || 1;
+  $('#bg-pv-label').innerHTML = `Page ${bgPrevPage + 1} of ${n}<small>${bgOn(bgEdit, bgPrevPage, n) ? '' : 'No background on this page'}</small>`;
+  $('#bg-pv-prev').disabled = bgPrevPage <= 0; $('#bg-pv-next').disabled = bgPrevPage >= n - 1;
+  const k = Math.min(300 / pg.w, 400 / pg.h), w = Math.round(pg.w * k), h = Math.round(pg.h * k), key = `${bgPrevPage}`;
+  if (box.dataset.key !== key) {
+    box.dataset.key = key;
+    const c = document.createElement('canvas'), vp = pg.proxy.getViewport({ scale: k * dpr });
+    c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
+    box.style.width = w + 'px'; box.style.height = h + 'px';
+    const svg = (cls) => `<svg class="${cls}" viewBox="0 0 ${pg.w} ${pg.h}" preserveAspectRatio="none"></svg>`;
+    box.innerHTML = svg('wm-ink') + svg('') + svg('wm-ink'); box.prepend(c);
+    const mine = S.items.filter((it) => it.page === bgPrevPage), ink = (it) => it.kind === 'highlight' || it.hl, [low, top] = box.querySelectorAll('svg');
+    low.innerHTML = wmSvg(S.wm, bgPrevPage, n, pg.w, pg.h) + mine.filter(ink).map((it) => itemSvg(it, 1, true)).join('');
+    top.innerHTML = hfSvg(S.hf, bgPrevPage, n, pg.w, pg.h) + mine.filter((it) => !ink(it)).map((it) => itemSvg(it, 1, true)).join('');
+    pg.proxy.render({ canvasContext: c.getContext('2d'), viewport: vp, annotationMode: AM() }).promise.catch(() => {});
+  }
+  box.lastElementChild.innerHTML = bgSvg(bgEdit, bgPrevPage, n, pg.w, pg.h);
+}
+// the picture, big enough for a printed page; a photo is kept as a photo, or it would make the file huge
+async function bgUsePicture(file) {
+  if (!file) return;
+  if (!/^image\//.test(file.type)) { alert('Please choose a picture file (PNG, JPG or SVG).'); return; }
+  const url = URL.createObjectURL(file), im = new Image();
+  try { im.src = url; await im.decode(); } catch (e) { alert('Could not read that picture. Try saving it as a PNG or JPG first.'); return; } finally { URL.revokeObjectURL(url); }
+  const w0 = im.naturalWidth || 1000, h0 = im.naturalHeight || 1000, k = Math.min(1, 2000 / Math.max(w0, h0)), c = document.createElement('canvas'), g = c.getContext('2d');
+  c.width = Math.max(1, Math.round(w0 * k)); c.height = Math.max(1, Math.round(h0 * k));
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);              // (see-through parts: white, which leaves the page as it is)
+  g.drawImage(im, 0, 0, c.width, c.height);
+  const img = newImgKey(); S.images[img] = c.toDataURL('image/jpeg', 0.88);
+  Object.assign(bgEdit, { img, ar: c.width / c.height }); $('#bg-k-pic').checked = true;
+  bgRead();
+}
+function bgApply(next) {
+  S.undo.push({ bg: JSON.stringify(S.bg || null) }); S.redo = [];
+  if (next) { if (next.kind !== 'image') { next.img = null; saveJson(BG_KEY, { color: next.color }); } if (S.bg?.skip) next.skip = S.bg.skip; }
+  S.bg = next;
+  changed();
+  status(next ? 'Background added. Ctrl+Z undoes; Background… again to change it.' : 'Background removed.', 6000);
+}
+function wireBackground() {
+  const d = $('#dlg-bg');
+  $('#bg-colors').innerHTML = BG_COLORS.map((c) => `<button type="button" class="swatch" data-c="${c}" style="background:${c}" title="${c}"></button>`).join('') + customSwatch('bg-color-any');
+  $('#bg-form').addEventListener('submit', (e) => e.preventDefault());
+  $('#bg-form').addEventListener('input', bgRead); $('#bg-form').addEventListener('change', bgRead);
+  $('#bg-colors').onclick = (e) => { const b = e.target.closest('[data-c]'); if (b) { bgEdit.color = b.dataset.c; bgRead(); } };
+  $('#bg-color-any').addEventListener('input', (e) => { e.stopPropagation(); bgEdit.color = e.target.value; bgRead(); });
+  $('#bg-k-pic').addEventListener('click', () => { if (!S.images[bgEdit.img]) $('#bg-pic-file').click(); });
+  $('#bg-pic-add').onclick = () => $('#bg-pic-file').click();
+  $('#bg-pic-file').onchange = (e) => { bgUsePicture(e.target.files[0]); e.target.value = ''; };
+  d.addEventListener('paste', (e) => { const f = [...(e.clipboardData?.files || [])].find((x) => /^image\//.test(x.type)); if (f) { e.preventDefault(); bgUsePicture(f); } });
+  $('#bg-pv-prev').onclick = () => { bgPrevPage = Math.max(0, bgPrevPage - 1); bgPreview(); };
+  $('#bg-pv-next').onclick = () => { bgPrevPage = Math.min(S.pages.length - 1, bgPrevPage + 1); bgPreview(); };
+  $('#bg-cancel').onclick = () => d.close();
+  $('#bg-remove').onclick = () => { d.close(); bgApply(null); };
+  $('#bg-ok').onclick = () => { bgRead(); if ($('#bg-ok').disabled) return; d.close(); bgApply({ ...bgEdit }); };
 }
 
 /* ============================== Find (Ctrl+F) ============================== */
@@ -13731,14 +13866,14 @@ const editWords = (it) => (it.kind === 'marker' ? `No. ${it.n}` : it.kind === 's
 function renderEdits() {
   if (!S.dirty) asSaved();
   const dot = (it) => (notSaved(it) ? '<span class="ed-new" title="Not saved yet" aria-label="Not saved yet"></span>' : '');
-  const list = S.pdf ? S.items.filter(isEdit) : [], n = list.length + (S.hf ? 1 : 0) + (S.wm ? 1 : 0), b = $('#b-edits');
+  const list = S.pdf ? S.items.filter(isEdit) : [], n = list.length + (S.hf ? 1 : 0) + (S.wm ? 1 : 0) + (S.bg ? 1 : 0), b = $('#b-edits');
   b.hidden = !n && !editsOpen(); b.classList.toggle('on', editsOpen());
   b.querySelector('.n').textContent = n; b.querySelector('.w').textContent = n === 1 ? ' edit' : ' edits';
   if (sideTab() !== 'edits') { EDITS.html = ''; return; }
   $(`#ed-bar [value=${EDITS.mark}]`).checked = true;
   const sorted = list.map((it) => [it, outerBox(it)]).sort((p, q) => p[0].page - q[0].page || p[1].y - q[1].y || p[1].x - q[1].x);
   let html = '', last = -1, i = 0;
-  if (S.hf || S.wm) html += '<div class="nl-page">Every page</div>' + (S.hf ? '<button class="nl-item ed-item" data-doc="hf"><span class="ed-pic">☰</span><b>Header &amp; footer</b>' + dot('hf') + '</button>' : '') + (S.wm ? '<button class="nl-item ed-item" data-doc="wm"><span class="ed-pic">W</span><b>Watermark</b>' + dot('wm') + '</button>' : '');
+  if (S.hf || S.wm || S.bg) html += '<div class="nl-page">Every page</div>' + (S.hf ? '<button class="nl-item ed-item" data-doc="hf"><span class="ed-pic">☰</span><b>Header &amp; footer</b>' + dot('hf') + '</button>' : '') + (S.wm ? '<button class="nl-item ed-item" data-doc="wm"><span class="ed-pic">W</span><b>Watermark</b>' + dot('wm') + '</button>' : '') + (S.bg ? `<button class="nl-item ed-item" data-doc="bg"><span class="ed-pic"><span class="ed-bg" style="background:${S.bg.kind === 'image' ? `center / cover url(${imgHref(S.bg.img)})` : esc(S.bg.color)}"></span></span><b>Background</b>${dot('bg')}</button>` : '');
   for (const [it, b] of sorted) {
     if (it.page !== last) { html += `<div class="nl-page">Page ${it.page + 1}</div>`; last = it.page; }
     const p = Math.max(1.5, (it.width || 0)), pw = it.kind === 'text' ? Math.min(b.w, (it.size || 12) * 4) : b.w, ph = it.kind === 'text' ? Math.min(b.h, (it.size || 12) * 2.6) : b.h, words = editWords(it), was = it.cover && it.orig && it.orig.trim() !== it.text.trim() ? it.orig : '';
@@ -13755,7 +13890,7 @@ function renderEdits() {
 $('#ed-list').addEventListener('click', (e) => {
   const r = e.target.closest('.ed-item');
   if (!r) return;
-  if (r.dataset.doc) { r.dataset.doc === 'hf' ? openHeaderFooter() : openWatermark(); return; }
+  if (r.dataset.doc) { ({ hf: openHeaderFooter, wm: openWatermark, bg: openBackground })[r.dataset.doc](); return; }
   const it = S.items.find((i) => i.id === +r.dataset.id);
   if (!it) return;
   if (S.editor) commitEditor();
@@ -14257,7 +14392,7 @@ function buildToolbar() {
   requestAnimationFrame(fitToolbar);
   wireOrganizer();
   wireHeaderFooter();
-  wireWatermark();
+  wireWatermark(); wireBackground();
   $('#hide-menu').innerHTML = HIDES.map(([id, label]) =>
     `<button data-hide="${id}" title="${esc(TOOL_TIPS[id])}"><span class="ico">${TOOL_ICONS[id]}</span><span class="name">${label}</span><span class="key" data-key="${id}"></span></button>`).join('') +
     '<div class="sep"></div><button data-act="redacted" title="Saves a separate copy with everything under the boxes gone for good. Pages with boxes become flat pictures, and OCR can make them searchable again. Other pages keep their text"><span class="ico"></span><span class="name">Save redacted copy…</span></button>';
@@ -15021,7 +15156,7 @@ async function stashCurrent() {
   if (!e || !S.dirty || !S.pdf) return;
   clearTimeout(DRAFT.timer);
   await writeDraft();                              // its recovery copy is up to date before it is put aside
-  e.stash = { bytes: S.baseBytes, name: S.fileName, handle: S.fileHandle, lock: S.lock, items: S.items, hf: S.hf, wm: S.wm,
+  e.stash = { bytes: S.baseBytes, name: S.fileName, handle: S.fileHandle, lock: S.lock, items: S.items, hf: S.hf, wm: S.wm, bg: S.bg,
               form: { ...S.formVals }, fill: Object.fromEntries(Object.keys(S.formVals).map((id) => [id, S.pdf.annotationStorage.getRawValue(id) || { value: S.formVals[id] }])), bm: S.bm, bmTouched: S.bmTouched, undo: S.undo, redo: S.redo, nextId: S.nextId,
               page: currentPage(), zoom: S.zoom, signedOk: S.signedOk, redactOk: S.redactOk, disk: S.disk, savedAs: S.savedAs, pictures: S.fromPictures, drafted: DRAFT.written };
   S.dirty = false;
@@ -15058,7 +15193,7 @@ async function openEntryAt(i) {
   if (!st && e.kept) S.disk = e.kept.disk;
   if (st) {
     e.stash = null;
-    Object.assign(S, { fileName: st.name, fileHandle: st.handle, lock: st.lock, items: st.items, hf: st.hf, wm: st.wm, undo: st.undo, redo: st.redo, disk: st.disk,
+    Object.assign(S, { fileName: st.name, fileHandle: st.handle, lock: st.lock, items: st.items, hf: st.hf, wm: st.wm, bg: st.bg, undo: st.undo, redo: st.redo, disk: st.disk,
                        nextId: st.nextId, selected: new Set(), fromPictures: st.pictures });
     if (st.bmTouched) { S.bm = st.bm; S.bmTouched = true; bmUid = Math.max(bmUid, ...[...bmWalk()].map(([b]) => b.id)); }
     renderBookmarks();

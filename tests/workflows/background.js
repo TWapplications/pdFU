@@ -1,0 +1,31 @@
+// More → Background: a colour or a picture behind the pages. On screen, in the saved file, in a flat (redacted) copy, after
+// reopening, undo, "These pages…", and the edits list.
+const { chromium } = require('playwright'); const path = require('path'), fs = require('fs'); const BASE = process.env.QP_URL || 'http://127.0.0.1:8125';
+let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' : ' FAIL '} ${n}${ok || !d ? '' : '  → ' + d}`); if (!ok) fails++; }; const FX = (n) => path.join(__dirname, 'fixtures', n);
+(async () => { const b = await chromium.launch();
+  await Promise.all(['light', 'dark'].map(async (theme) => {
+    const c = await b.newContext({ viewport: { width: 1300, height: 860 } }), p = await c.newPage(); p.on('pageerror', (e) => check(false, 'page error', e.message)); await c.addInitScript((t) => localStorage.setItem('quickpdf-theme', t), theme);
+    const shot = (n) => (process.env.SHOTS ? p.screenshot({ path: `${process.env.SHOTS}/bg_${theme}_${n}.png` }) : null), T = (n) => `${theme}: ${n}`;
+    const open = async (f) => { await p.goto(BASE + '/'); await p.waitForFunction(() => window.QuickPDF); await p.setInputFiles('#file-input', f); await p.waitForFunction(() => QuickPDF.S.pages.length); await p.waitForTimeout(700); };
+    // a dot of a page as any PDF program draws it: [r, g, b] at a corner and in the middle
+    const dots = (bytes) => p.evaluate(async (b64) => { const d = await QuickPDF.S.pdfjs.getDocument(QuickPDF.docParams(Uint8Array.from(atob(b64), (x) => x.charCodeAt(0)))).promise, out = []; for (let i = 1; i <= d.numPages; i++) { const pg = await d.getPage(i), v = pg.getViewport({ scale: 1 }), k = document.createElement('canvas'); k.width = v.width; k.height = v.height; const g = k.getContext('2d'); await pg.render({ canvasContext: g, viewport: v }).promise; const at = (x, y) => [...g.getImageData(x, y, 1, 1).data].slice(0, 3).join(); let dark = 255; const a = g.getImageData(0, 0, k.width, k.height).data; for (let j = 0; j < a.length; j += 4) dark = Math.min(dark, a[j + 1]); out.push({ corner: at(3, 3), low: at(v.width - 4, v.height - 4), dark }); } return out; }, Buffer.from(bytes).toString('base64'));
+    const build = async (o) => Buffer.from(await p.evaluate(async (o) => { const u = await buildPdf(o); let s = ''; for (let i = 0; i < u.length; i += 30000) s += String.fromCharCode(...u.subarray(i, i + 30000)); return btoa(s); }, o || {}), 'base64');
+    const menu = async () => { await p.click('#b-more'); await p.click('#more-menu [data-act=bg]'); await p.waitForSelector('#dlg-bg[open]'); await p.waitForTimeout(300); };
+    await open(FX('five.pdf')); await menu(); await p.click('#bg-colors [data-c="#e3eefb"]'); await p.waitForTimeout(300); await shot('colour'); await p.click('#bg-ok'); await p.waitForTimeout(300); await shot('page');
+    check(await p.evaluate(() => document.querySelectorAll('.page svg.bg rect').length === 5 && document.querySelectorAll('.th-bg rect').length === 5), T('a colour shows on every page, and in the previews'));
+    // a white patch over the page takes the colour too
+    await p.evaluate(() => { snapshot(); S.items.push({ id: S.nextId++, kind: 'whiteout', page: 0, x: 0, y: 0, w: 60, h: 40, color: '#ffffff' }); changed(); });
+    let f = await build(), d = await dots(f); check(d.every((x) => x.corner === '227,238,251' && x.low === '227,238,251' && x.dark < 60), T('saved: every page has it, words stay dark'), JSON.stringify(d));
+    const at = path.join(process.env.QP_OUT || path.join(__dirname, 'out'), `bg-${theme}.pdf`); fs.mkdirSync(path.dirname(at), { recursive: true }); fs.writeFileSync(at, f);
+    const flat = await dots(await p.evaluate(async () => { const u = await buildPdf({ redacted: true }); let s = ''; for (let i = 0; i < u.length; i += 30000) s += String.fromCharCode(...u.subarray(i, i + 30000)); return btoa(s); }).then((x) => Buffer.from(x, 'base64'))); check(flat.every((x) => /^22[67],23[78],25[01]$/.test(x.low)), T('a redacted copy: also on the page made into a picture'), JSON.stringify(flat));
+    await p.evaluate(async () => { clearTimeout(DRAFT.timer); S.dirty = false; await dropDraft(); }); await open(at); check(await p.evaluate(() => S.bg?.color === '#e3eefb' && document.querySelectorAll('.page svg.bg rect').length === 5), T('reopened: it can still be changed'));
+    d = await dots(await build()); check(d[1].corner === '227,238,251', T('saved again: once, not twice'), d[1].corner);
+    // a picture, on some pages
+    await menu(); const png = await p.evaluate(() => { const k = document.createElement('canvas'); k.width = 1200; k.height = 400; const g = k.getContext('2d'), q = g.createLinearGradient(0, 0, 1200, 400); q.addColorStop(0, '#2563eb'); q.addColorStop(1, '#f59e0b'); g.fillStyle = q; g.fillRect(0, 0, 1200, 400); return k.toDataURL().split(',')[1]; });
+    await p.setInputFiles('#bg-pic-file', { name: 'a.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') }); await p.waitForTimeout(500); await p.selectOption('#bg-apply', 'list'); await p.fill('#bg-range', '2-3'); await p.click('#bg-pv-next'); await p.waitForTimeout(400); await shot('picture'); await p.click('#bg-ok'); await p.waitForTimeout(300);
+    d = await dots(await build()); const on = d.map((x) => x.low !== '255,255,255'); check(on.join() === 'false,true,true,false,false', T('a picture, on pages 2 and 3 only'), JSON.stringify(d));
+    await p.click('#b-edits'); await p.waitForTimeout(200); await shot('edits'); check(await p.locator('#ed-list [data-doc=bg]').count() === 1, T('it is in the edits list')); await p.click('#ed-list [data-doc=bg]'); check(await p.isVisible('#dlg-bg') && await p.isChecked('#bg-k-pic') && await p.inputValue('#bg-range') === '2-3', T('which opens it as it was'));
+    await p.check('#bg-f-fit', { force: true }); await p.click('#bg-ok'); d = await dots(await build()); check(d[1].corner === '255,255,255', T('Whole picture leaves the rest white'), d[1].corner);
+    await menu(); await p.click('#bg-remove'); check(await p.evaluate(() => !S.bg), T('removed')); await p.keyboard.press('Control+z'); check(await p.evaluate(() => S.bg?.fit === 'fit'), T('Ctrl+Z brings it back'));
+    await c.close(); }));
+  await b.close(); console.log(fails ? `${fails} FAILED` : 'ALL PASSED'); process.exit(fails ? 1 : 0); })();

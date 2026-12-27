@@ -540,6 +540,8 @@ body.thumbs-on.side-notes #find, body.thumbs-on.side-bm #find, body.thumbs-on.si
 .page canvas.detail { width: auto; height: auto; }
 .page svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; }
 .page svg.hl { mix-blend-mode: multiply; pointer-events: none; }
+.th-bg { position: absolute; inset: 0; width: 100%; height: 100%; mix-blend-mode: multiply; pointer-events: none; } .page svg.bg, #loupe svg.bg { mix-blend-mode: multiply; pointer-events: none; }
+#dlg-bg:not(.is-pic) .bg-p, #dlg-bg.is-pic .bg-c { display: none !important; } #dlg-bg .wm-grid { margin-top: 4px; } #dlg-bg #bg-pic img { display: block; height: 44px; max-width: 120px; object-fit: contain; border-radius: 5px; border: 1px solid #d5dae2; } #bg-pic:empty { display: none; } #bg-dark { margin: 10px 0 0; } .ed-bg { display: block; width: 26px; height: 32px; border-radius: 3px; border: 1px solid #0003; }
 .page svg.ann { pointer-events: none; }
 /* no kerning for our own text: text written into a PDF isn't kerned, so the screen matches the saved file */
 .page svg text, .editor { font-kerning: none; }
@@ -992,7 +994,7 @@ dialog button:hover { background: #e2e7ef; }
 dialog select, dialog input[type=number], dialog input[type=date] { font: inherit; font-size: 13px; padding: 6px 9px; border: 1px solid #c5ccd6; border-radius: 8px; background-color: #fff; color: #222; box-sizing: border-box; }
 dialog select { appearance: none; padding-right: 27px !important; cursor: pointer; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%237a8494' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1l4 4 4-4'/%3E%3C/svg%3E") !important; background-repeat: no-repeat !important; background-position: right 9px center !important; background-size: 10px 6px !important; }
 dialog select:focus-visible, dialog input[type=number]:focus, dialog input[type=date]:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
-#set-author, #dlg-hf .hf-row3 input, #hf-range, #wm-range, #wm-text { font: inherit; font-size: 13px; padding: 6px 9px; border: 1px solid #c5ccd6; border-radius: 8px; background: #fff; color: #222; }
+#set-author, #dlg-hf .hf-row3 input, #hf-range, #wm-range, #bg-range, #wm-text { font: inherit; font-size: 13px; padding: 6px 9px; border: 1px solid #c5ccd6; border-radius: 8px; background: #fff; color: #222; }
 #hf-color { width: 34px; height: 28px; padding: 0; border: 0; border-radius: 8px; background: none; cursor: pointer; } #hf-color::-webkit-color-swatch-wrapper { padding: 0; } #hf-color::-webkit-color-swatch { border: 1px solid #8a93a1; border-radius: 8px; }
 dialog button.primary { background: var(--accent-fill); color: #fff; border-color: var(--accent-fill); }
 dialog .tabs { display: flex; gap: 4px; margin: 12px 0 8px; border-bottom: 1px solid #ccd3de; }
@@ -1173,7 +1175,7 @@ html.dark :is(#dlg-settings, #help) .set-tab-about { background: #323945; } html
 @media (max-width: 640px), (max-height: 470px) { .nav-art { visibility: hidden; } }
 @media (max-width: 640px) { :is(#dlg-settings, #help) .set-wrap { grid-template-columns: 150px minmax(0, 1fr); } :is(#dlg-settings, #help) .set-tab svg { display: none; } }
 #dlg-hf { width: 900px; max-width: 96vw; }
-@media (max-width: 800px) { :is(#dlg-hf, #dlg-wm) :is(.hf-body, .wm-body) { flex-direction: column; align-items: stretch !important; } :is(#dlg-hf, #dlg-wm) :is(.hf-side, .wm-side) { align-self: center; } }
+@media (max-width: 800px) { :is(#dlg-hf, #dlg-wm, #dlg-bg) :is(.hf-body, .wm-body) { flex-direction: column; align-items: stretch !important; } :is(#dlg-hf, #dlg-wm, #dlg-bg) :is(.hf-side, .wm-side) { align-self: center; } }
 #dlg-hf .hf-body { display: flex; gap: 22px; align-items: flex-start; }
 #dlg-hf .hf-opts { flex: 1; min-width: 0; }
 #dlg-hf .hf-h { font-weight: 700; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: #5a6270; margin: 10px 0 5px; }
@@ -1217,9 +1219,9 @@ html.dark :is(#dlg-settings, #help) .set-tab-about { background: #323945; } html
 #dlg-hf .hf-dates label { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 #dlg-hf .hf-dates .hint { color: #6a717c; font-size: 12px; }
 #dlg-hf .danger-btn { color: #c62828; }
-#dlg-wm { width: 760px; max-width: 96vw; }
-#dlg-wm .wm-body { display: flex; gap: 22px; align-items: flex-start; }
-#dlg-wm .wm-opts { flex: 1; min-width: 0; }
+:is(#dlg-wm, #dlg-bg) { width: 760px; max-width: 96vw; }
+:is(#dlg-wm, #dlg-bg) .wm-body { display: flex; gap: 22px; align-items: flex-start; }
+:is(#dlg-wm, #dlg-bg) .wm-opts { flex: 1; min-width: 0; }
 #wm-presets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 #wm-presets button { font-weight: 700; letter-spacing: .04em; padding: 5px 11px; }
 #wm-presets button.on { background: #e3ecfb; border-color: #436cc0; color: #23468f; }
@@ -1230,33 +1232,33 @@ html.dark :is(#dlg-settings, #help) .set-tab-about { background: #323945; } html
 #wm-pic:empty { display: none; }
 #wm-pic img { height: 34px; max-width: 110px; object-fit: contain; background: #fff; border: 1px solid #e1e5eb; border-radius: 4px; padding: 2px; }
 #wm-pic button { margin-left: auto; padding: 2px 9px; }
-#dlg-wm .wm-grid { display: grid; grid-template-columns: 82px 1fr; gap: 11px 10px; align-items: center; margin-top: 14px; }
-#dlg-wm .wm-grid > span { font-weight: 600; font-size: 13px; }
-#dlg-wm .wm-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
-#wm-size, #wm-opacity { width: 190px; } #wm-range { width: 120px; }
-#wm-colors { display: flex; gap: 7px; align-items: center; }
-#wm-colors .swatch { width: 22px; height: 22px; }
-#wm-colors .swatch.on { outline: 2px solid var(--accent); outline-offset: 2px; }
-#wm-colors .swatch.custom { position: relative; display: inline-flex; align-items: center; justify-content: center; background: conic-gradient(#e53935, #ffeb3b, #43a047, #1e88e5, #8e24aa, #e53935); overflow: hidden; }
-#wm-colors .swatch.custom span { color: #fff; font-weight: 800; font-size: 14px; text-shadow: 0 0 3px #000; pointer-events: none; }
-#wm-colors .swatch.custom.on span { display: none; }
-#wm-colors .swatch.custom input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; border: 0; padding: 0; }
-#dlg-wm .wm-seg { display: inline-flex; justify-self: start; border: 1px solid #c9cfd8; border-radius: 7px; overflow: hidden; font-size: 13px; }
-#dlg-wm .wm-seg label { cursor: pointer; }
-#dlg-wm .wm-seg input { position: absolute; opacity: 0; pointer-events: none; }
-#dlg-wm .wm-seg span { display: block; padding: 5px 12px; border-left: 1px solid #c9cfd8; background: #fff; }
-#dlg-wm .wm-seg label:first-child span { border-left: 0; }
-#dlg-wm .wm-seg input:checked + span { background: var(--accent-fill); color: #fff; }
-#dlg-wm .wm-seg input:focus-visible + span { outline: 2px solid #436cc0; outline-offset: -3px; }
-#wm-err { color: #c62828; font-size: 12.5px; min-height: 16px; margin-top: 8px; }
-#dlg-wm .wm-side { flex: none; width: 300px; }
-#wm-preview { position: relative; background: #fff; box-shadow: 0 1px 6px #0003; border: 1px solid #d5dae2; }
-#wm-preview canvas, #wm-preview svg { position: absolute; inset: 0; width: 100%; height: 100%; }
-#wm-preview svg.wm-ink { mix-blend-mode: multiply; }
-#dlg-wm .wm-pvnav { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 8px; font-size: 12.5px; }
-#wm-pv-label { min-width: 150px; text-align: center; line-height: 1.3; }
-#wm-pv-label small { display: block; color: #6a717c; font-size: 11.5px; min-height: 15px; }
-#dlg-wm .danger-btn { color: #c62828; }
+:is(#dlg-wm, #dlg-bg) .wm-grid { display: grid; grid-template-columns: 82px 1fr; gap: 11px 10px; align-items: center; margin-top: 14px; }
+:is(#dlg-wm, #dlg-bg) .wm-grid > span { font-weight: 600; font-size: 13px; }
+:is(#dlg-wm, #dlg-bg) .wm-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
+#wm-size, #wm-opacity, #bg-opacity { width: 190px; } #wm-range, #bg-range { width: 120px; }
+:is(#wm-colors, #bg-colors) { display: flex; gap: 7px; align-items: center; }
+:is(#wm-colors, #bg-colors) .swatch { width: 22px; height: 22px; }
+:is(#wm-colors, #bg-colors) .swatch.on { outline: 2px solid var(--accent); outline-offset: 2px; }
+:is(#wm-colors, #bg-colors) .swatch.custom { position: relative; display: inline-flex; align-items: center; justify-content: center; background: conic-gradient(#e53935, #ffeb3b, #43a047, #1e88e5, #8e24aa, #e53935); overflow: hidden; }
+:is(#wm-colors, #bg-colors) .swatch.custom span { color: #fff; font-weight: 800; font-size: 14px; text-shadow: 0 0 3px #000; pointer-events: none; }
+:is(#wm-colors, #bg-colors) .swatch.custom.on span { display: none; }
+:is(#wm-colors, #bg-colors) .swatch.custom input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; border: 0; padding: 0; }
+:is(#dlg-wm, #dlg-bg) .wm-seg { display: inline-flex; justify-self: start; border: 1px solid #c9cfd8; border-radius: 7px; overflow: hidden; font-size: 13px; }
+:is(#dlg-wm, #dlg-bg) .wm-seg label { cursor: pointer; }
+:is(#dlg-wm, #dlg-bg) .wm-seg input { position: absolute; opacity: 0; pointer-events: none; }
+:is(#dlg-wm, #dlg-bg) .wm-seg span { display: block; padding: 5px 12px; border-left: 1px solid #c9cfd8; background: #fff; }
+:is(#dlg-wm, #dlg-bg) .wm-seg label:first-child span { border-left: 0; }
+:is(#dlg-wm, #dlg-bg) .wm-seg input:checked + span { background: var(--accent-fill); color: #fff; }
+:is(#dlg-wm, #dlg-bg) .wm-seg input:focus-visible + span { outline: 2px solid #436cc0; outline-offset: -3px; }
+:is(#wm-err, #bg-err) { color: #c62828; font-size: 12.5px; min-height: 16px; margin-top: 8px; }
+:is(#dlg-wm, #dlg-bg) .wm-side { flex: none; width: 300px; }
+:is(#wm-preview, #bg-preview) { margin: 0 auto; position: relative; background: #fff; box-shadow: 0 1px 6px #0003; border: 1px solid #d5dae2; }
+:is(#wm-preview, #bg-preview) > :is(canvas, svg) { position: absolute; inset: 0; width: 100%; height: 100%; }
+:is(#wm-preview, #bg-preview) svg.wm-ink { mix-blend-mode: multiply; }
+:is(#dlg-wm, #dlg-bg) .wm-pvnav { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 8px; font-size: 12.5px; }
+:is(#wm-pv-label, #bg-pv-label) { min-width: 150px; text-align: center; line-height: 1.3; }
+:is(#wm-pv-label, #bg-pv-label) small { display: block; color: #6a717c; font-size: 11.5px; min-height: 15px; }
+:is(#dlg-wm, #dlg-bg) .danger-btn { color: #c62828; }
 #dlg-settings .set-sec { padding: 14px 16px 16px; margin-bottom: 12px; border: 1px solid #e3e7ee; border-radius: 10px; background: #fff; }
 #dlg-settings .set-h { font-weight: 650; font-size: 14px; }
 #dlg-settings .set-h + .set-row { margin-top: 9px; }
@@ -1451,7 +1453,7 @@ html:not(.light) #g-style.side #i-dash { background-image: url("data:image/svg+x
     <button class="btn" id="b-pages" title="Pages: put pages in order, add blank pages or pages from other PDFs, turn or remove pages">Pages</button>
     <button class="btn" id="b-form" title="Make form: add fill-in fields (text boxes, tick boxes, lists, dates, signature boxes) or change the ones there">Make form</button>
     <button class="btn" id="b-ocr" title="OCR, recognize text: read the words on scanned pages so you can find, select and copy them (the pages look the same)">OCR</button>
-    <button class="btn" id="b-more" title="More: header &amp; footer, watermark, compress (reduce the file size), share, compare two versions, export pages as pictures or text">More <span class="caret">▾</span></button>
+    <button class="btn" id="b-more" title="More: header &amp; footer, background, watermark, compress (reduce the file size), share, compare two versions, export pages as pictures or text">More <span class="caret">▾</span></button>
   </div>
   <div class="grp tools">
     <span id="tools"></span>
@@ -1743,6 +1745,26 @@ html:not(.light) #g-style.side #i-dash { background-image: url("data:image/svg+x
   </div></div></form>
   <div class="row"><button id="hf-remove" class="danger-btn">Remove header &amp; footer</button><span class="grow"></span><button id="hf-cancel">Cancel</button><button class="primary" id="hf-ok">Apply</button></div>
 </dialog>
+<dialog id="dlg-bg">
+  <h2>Background</h2>
+  <form id="bg-form"><div class="wm-body"><div class="wm-opts">
+    <div class="wm-grid">
+      <span>Use</span><div class="wm-seg"><label><input type="radio" name="bg-kind" id="bg-k-col"><span>Colour</span></label><label><input type="radio" name="bg-kind" id="bg-k-pic"><span>Picture</span></label></div>
+      <span class="bg-c">Colour</span><div class="bg-c" id="bg-colors"></div>
+      <span class="bg-p">Picture</span><div class="bg-p wm-inline"><div id="bg-pic"></div><button type="button" id="bg-pic-add"></button><input type="file" id="bg-pic-file" accept="image/png,image/jpeg,image/gif,image/webp,image/bmp,image/svg+xml" hidden></div>
+      <span class="bg-p">Size</span><div class="bg-p wm-seg"><label><input type="radio" name="bg-fit" id="bg-f-fill"><span>Fill the page</span></label><label><input type="radio" name="bg-fit" id="bg-f-fit"><span>Whole picture</span></label></div>
+      <span class="bg-p">Strength</span><div class="bg-p wm-inline"><input type="range" id="bg-opacity" aria-label="Strength" min="5" max="100" step="1"><span id="bg-opacity-val" class="hint"></span></div>
+      <span>Pages</span><div class="wm-inline"><select id="bg-apply"><option value="all">All pages</option><option value="list">These pages…</option></select><input id="bg-range" placeholder="e.g. 2-5, 8"></div>
+    </div>
+    <p class="hint" id="bg-dark" hidden>Black words are hard to read on a colour this dark.</p>
+    <div id="bg-err"></div>
+    <p class="hint">It looks as if the pages were printed on it: white takes the background, and words stay dark. It works on scans too.</p>
+  </div><div class="wm-side">
+    <div id="bg-preview"></div>
+    <div class="wm-pvnav"><button type="button" id="bg-pv-prev" title="Previous page">◀</button><span id="bg-pv-label"></span><button type="button" id="bg-pv-next" title="Next page">▶</button></div>
+  </div></div></form>
+  <div class="row"><button id="bg-remove" class="danger-btn">Remove background</button><span class="grow"></span><button id="bg-cancel">Cancel</button><button class="primary" id="bg-ok">Apply</button></div>
+</dialog>
 <dialog id="dlg-wm">
   <h2>Watermark</h2>
   <form id="wm-form"><div class="wm-body"><div class="wm-opts">
@@ -1997,6 +2019,7 @@ html:not(.light) #g-style.side #i-dash { background-image: url("data:image/svg+x
     <div class="sep"></div>
   </div>
   <button data-act="hf"><span class="ico"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><rect x="2.500" y="1.500" width="11" height="13" rx="1.200"/><path d="M5 4h6M5 12h6"/><path d="M5 7h3.500M5 9h5" opacity=".45"/></svg></span><span class="name">Header &amp; footer…<span class="sub">Page numbers, dates, your own text or a logo</span></span></button>
+  <button data-act="bg"><span class="ico"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><rect x="1.8" y="1.8" width="12.4" height="12.4" rx="2"/><path d="M2 11.5l3.5-3.5 3 3 2-2 3.5 3.5"/><circle cx="10.5" cy="5.5" r="1.1"/></svg></span><span class="name">Background…<span class="sub">A colour or a picture behind the pages</span></span></button>
   <button data-act="wm"><span class="ico"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><path d="M3 1.5h7l3 3v10H3z"/><path d="M5.5 11.5l5-5" stroke-dasharray="2 1.6"/></svg></span><span class="name">Watermark…<span class="sub">DRAFT, COPY, CONFIDENTIAL, your own text, or a logo or picture</span></span></button>
   <button data-act="shrink"><span class="ico"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><path d="M2 2l4.5 4.5M6.5 2.8v3.7H2.8M14 14l-4.5-4.5M9.5 13.2V9.5h3.7M14 2L9.5 6.5M13.2 6.5H9.5V2.8M2 14l4.5-4.5M2.8 9.5h3.7v3.7"/></svg></span><span class="name">Compress…<span class="sub">Reduce the file size<br><i>Helpful for email attachments</i></span></span></button>
   <button data-act="email" id="mm-email" hidden><span class="ico"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><rect x="1.5" y="3" width="13" height="10" rx="1.5"/><path d="M2 4.2l6 4.6 6-4.6"/></svg></span><span class="name">Email…<span class="sub">Opens a new message with this PDF attached</span></span></button>
