@@ -30,9 +30,9 @@ d.save('${F}')`]);
   check(z[0] > 1.2 && z[1] > 0 && Math.abs(z[1] - z[2]) < 20, 'a huge page doesn\'t make the others tiny, and page 1 is in the middle', z.join());
   await p.evaluate(() => { const it = S.items.find((i) => i.kind === 'note'); it.text += '!'; renderEdits(); });
   check(await n() === 'false,1', 'a comment you changed is an edit', await n());
-  const tabs = () => p.evaluate(() => { const box = $('#side-tabs').getBoundingClientRect(), bs = [...$('#side-tabs').children].map((e) => { const g = document.createRange(); g.selectNodeContents(e); return g.getBoundingClientRect(); }).filter((r) => r.width);
-    return bs.every((r, i) => r.right <= box.right && r.left >= box.left && (!i || r.left >= bs[i - 1].right)) + ' ' + bs.map((r) => Math.round(r.left - box.left) + '-' + Math.round(r.right - box.left)).join(' ') + ' of ' + box.width; });
-  for (const t of ['pages', 'notes', 'bm', 'edits', 'att']) { await p.evaluate((t) => $(`#side-tabs [data-tab="${t}"], #side-tabs [data-side="${t}"]`).click(), t); await p.waitForTimeout(120); const r = await tabs(); check(r.startsWith('true'), `side tabs fit with ${t} open`, r); }
+  const strip = () => p.evaluate(() => { const box = $('#rail').getBoundingClientRect(), bs = [...document.querySelectorAll('#rail button')].map((e) => e.getBoundingClientRect()), step = bs.slice(1, 5).map((r, i) => Math.round(r.top - bs[i].top));
+    return (bs.every((r, i) => r.left >= box.left && r.right <= box.right && r.bottom <= box.bottom && (!i || r.top >= bs[i - 1].bottom)) && new Set(step).size === 1) + ' ' + step.join(); });
+  for (const t of ['pages', 'notes', 'bm', 'edits', 'att']) { await p.evaluate((t) => { setSideTab(t); setThumbsShown(true); }, t); await p.waitForTimeout(120); const r = await strip(); check(r.startsWith('true'), `the strip's icons are evenly spaced with ${t} open`, r); }
   await p.evaluate(() => openNotePop(S.items.find((i) => i.kind === 'note'))).catch(() => {});
   const top = await p.evaluate(() => $('#note-pop textarea')?.scrollTop ?? -1); check(top === 0, 'a long comment opens at its start', top);
   await p.keyboard.press('Escape');

@@ -1742,9 +1742,14 @@ const thumbQueue = new Set();
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const thumbsWanted = () => { try { return JSON.parse(localStorage.getItem(THUMB_KEY)) ?? true; } catch (e) { return true; } };
 const thumbsShown = () => document.body.classList.contains('thumbs-on');
+function railState() {                         // which of the strip's icons is open
+  const now = thumbsShown() ? sideTab() : '';
+  for (const b of document.querySelectorAll('#side-tabs button')) { b.classList.toggle('on', b.dataset.side === now); b.setAttribute('aria-expanded', b.dataset.side === now); }
+  $('#side-name').textContent = $(`#side-tabs [data-side=${sideTab()}] .lbl`).textContent;
+}
 function setThumbsShown(on) {
   document.body.classList.toggle('thumbs-on', on);
-  $('#nav-thumbs').classList.toggle('on', on);
+  railState();
   if (sideTab() === 'edits') renderAllAnnots();
   if (on) { navCur = -1; updatePageLabel(); pumpThumbs(); }
   scheduleRender(30);
@@ -1782,9 +1787,9 @@ function buildThumbs() {
   $('#pagenav').classList.add('on');
   $('#pagenav').classList.toggle('single', !many);
   $('#nav-total').textContent = S.pages.length;
-  // A one-page file has nothing to preview, so the panel stays shut unless the Comments or Bookmarks
-  // tab was in use (or the file asks to open with its bookmarks showing); its button stays either way.
-  setThumbsShown(thumbsWanted() && (many || sideTab() !== 'pages'));
+  // A one-page file has nothing to preview, so the panel stays shut unless Comments or Bookmarks was in use
+  // (or the file asks to open with its bookmarks showing); the strip of icons is there either way.
+  setThumbsShown((thumbsWanted() && (many || sideTab() !== 'pages')) || (thumbsShown() && ['edits', 'att'].includes(sideTab())));
 }
 async function pumpThumbs() {
   if (thumbBusy) return;
@@ -1836,11 +1841,16 @@ function topPage() {                 // the page at the top of the window (prev/
 }
 $('#nav-prev').onclick = () => goToPage(topPage() - 1);
 $('#nav-next').onclick = () => goToPage(topPage() + 1);
-$('#nav-thumbs').onclick = () => {
-  const on = !thumbsShown();
-  try { localStorage.setItem(THUMB_KEY, JSON.stringify(on)); } catch (e) { /* ignore */ }
-  setThumbsShown(on);
-};
+// the strip down the right: an icon opens its panel, and closes it again. Remembered for the next file, except that
+// a look at the edits or the attached files doesn't make every file open with a panel
+function railClick(t) {
+  if (!S.pdf || FORM.on || ORG.on) return;
+  const on = !(thumbsShown() && sideTab() === t);
+  if (!on || !['edits', 'att'].includes(t)) saveJson(THUMB_KEY, on);
+  if (on) setSideTab(t);
+  if (on !== thumbsShown()) setThumbsShown(on);
+}
+$('#side-close').onclick = () => { const t = sideTab(); railClick(t); $(`#side-tabs [data-side=${t}]`).focus({ preventScroll: true }); };
 $('#nav-input').addEventListener('keydown', (e) => {
   e.stopPropagation();
   if (e.key === 'Enter') {
@@ -2089,6 +2099,7 @@ function updateButtons() {
   $('#b-undo').disabled = !S.undo.length; $('#b-redo').disabled = !S.redo.length;
   const has = !!S.pdf;
   ['#b-save', '#b-saveas', '#b-saveas2', '#b-noedit', '#b-print', '#b-quickprint', '#b-redacted', '#b-pages', '#b-form', '#b-ocr', '#b-more', '#b-loupe', '#nav-find'].forEach((s) => ($(s).disabled = !has));
+  document.querySelectorAll('#side-tabs button').forEach((b) => { b.disabled = !has; });
   document.body.classList.toggle('nofile', !has);     // the tools and style bar look switched off (still hover cards, and a click says to open a PDF)
 }
 // The edits as they were when the file was opened or last saved: what differs has a dot in the Edits list
@@ -14481,7 +14492,7 @@ function setSideTab(t) {
   document.body.classList.toggle('side-bm', t === 'bm'); document.body.classList.toggle('side-att', t === 'att');
   const was = document.body.classList.contains('side-edits');
   document.body.classList.toggle('side-edits', t === 'edits');
-  document.querySelectorAll('#side-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.side === t));
+  railState();
   if (t !== 'edits' && t !== 'att') saveJson(SIDE_KEY, t);        // (the edits and attached files are for a look: a file opens without them)
   if (was !== (t === 'edits')) renderAllAnnots();
   if (t === 'edits') renderEdits(); else if (t === 'att') renderAttached(); else if (t === 'notes') renderNotesList(); else if (t === 'bm') { bmCur = null; renderBookmarks(); bmMarkCurrent(); } else { navCur = -1; updatePageLabel(); pumpThumbs(); }
@@ -14536,7 +14547,7 @@ $('#notes-list').addEventListener('click', (e) => {
     if (o) scrollToSpot(o.page, o.x, o.y);
   }
 });
-$('#side-tabs').onclick = (e) => { const b = e.target.closest('[data-side]'); if (b) setSideTab(b.dataset.side); };
+$('#side-tabs').onclick = (e) => { const b = e.target.closest('[data-side]'); if (b) railClick(b.dataset.side); };
 
 /* ============================== Edits: everything added to the PDF, in a list, and marked on the pages ============================== */
 const EDIT_MARK_KEY = 'quickpdf.editMarks.v1';
@@ -14931,9 +14942,9 @@ if (['notes', 'bm'].includes(loadJson(SIDE_KEY, 'pages'))) setSideTab(loadJson(S
 // Full labels when the toolbar fits on one row on this computer (its fonts, zoom and window), otherwise icons only.
 function fitToolbar() {
   const bar = $('.bar1');
-  if (!bar || !$('#b-settings')) return;
+  if (!bar || !$('#nav-find')) return;
   bar.classList.remove('snug', 'words', 'compact', 'tiny', 'fold1', 'fold2', 'tfold1', 'tfold2', 'two');
-  const wrapped = () => $('#b-settings').getBoundingClientRect().top > $('#b-file').getBoundingClientRect().top + 8;
+  const wrapped = () => $('#nav-find').getBoundingClientRect().top > $('#b-file').getBoundingClientRect().top + 8;
   // step down only as far as needed: tighter, then names without icons, then icons without names
   if (wrapped()) bar.classList.add('snug');
   if (wrapped()) bar.classList.add('words');
@@ -14956,7 +14967,7 @@ function fitToolbar() {
     bar.classList.remove(...STEPS.slice(best));
     return bestRows;
   };
-  // two rows whatever is folded: then the tools have the second one to themselves, with Find, Settings and Help beside File
+  // two rows whatever is folded: then the tools have the second one to themselves, with Find and the magnifier beside File
   if (fold() > 1) { bar.classList.remove(...STEPS); bar.classList.add('two'); fold(); }
 }
 
@@ -14965,7 +14976,7 @@ function fitToolbar() {
 // everything else after a short pause. Inside an open dialog the card goes into the dialog, so it shows on top.
 const TIP_NAMES = { 'b-toolmore': 'More tools', 'b-undo': 'Undo', 'b-redo': 'Redo', 'b-quickprint': 'Quick print', 'sty-grip': 'Move this bar', 'find-grip': 'Move the search box', 'b-open': 'Open', 'b-save': 'Save', 'b-saveas2': 'Save as', 'b-print': 'Print', 'b-loupe': 'Magnifier', 'b-settings': 'Settings', 'b-help': 'Help',
   'nav-find': 'Find', 'b-zout': 'Zoom out', 'b-zin': 'Zoom in', 'zoom-label': 'Zoom', 'nav-rl': 'Turn left', 'nav-rr': 'Turn right', 'nav-prev': 'Previous page',
-  'nav-next': 'Next page', 'nav-thumbs': 'Side panel', 'lb-out': 'Weaker', 'lb-in': 'Stronger', 'lb-close': 'Close the magnifier', 'sw-cur': 'Colour', 'tab-add': 'Open more files' };
+  'nav-next': 'Next page', 'lb-out': 'Weaker', 'lb-in': 'Stronger', 'lb-close': 'Close the magnifier', 'sw-cur': 'Colour', 'tab-add': 'Open more files' };
 const ttip = document.createElement('div');
 ttip.id = 'ttip'; ttip.setAttribute('role', 'tooltip'); document.body.appendChild(ttip);
 let tipBtn = null, tipTimer = 0;
@@ -15013,15 +15024,15 @@ function showTip(el) {
   ttip.style.left = left + 'px';
   ttip.style.top = (below ? r.bottom + 9 : r.top - 9 - h) + 'px';
   ttip.style.setProperty('--ax', clamp(r.left + r.width / 2 - left, 14, w - 14) + 'px');
-  const at = besideStyle(el, w, h); ttip.classList.toggle('beside', !!at);
-  if (at) { ttip.style.left = at.left + 'px'; ttip.style.top = at.top + 'px'; }      // the standing style bar: next to it, not over its other buttons
+  const at = el.closest('#rail') ? { left: r.left - w - 12, top: clamp(r.top + r.height / 2 - h / 2, 6, innerHeight - h - 6) } : besideStyle(el, w, h); ttip.classList.toggle('beside', !!at);
+  if (at) { ttip.style.left = at.left + 'px'; ttip.style.top = at.top + 'px'; }      // the standing style bar and the strip at the right: next to it, not over its other buttons
 }
 document.addEventListener('pointerover', (e) => {
   const el = e.target.closest?.('[title]:not(dialog):not(input[type=text]):not(textarea):not(.page)');
   if (el === tipBtn) return;
   hideTip();
   if (!el || e.pointerType === 'touch' || !el.title.trim()) return;
-  const now = el.closest('#titlebar, #bar1, #statusbar, #loupebar, #g-style, #find-grip');
+  const now = el.closest('#titlebar, #bar1, #statusbar, #loupebar, #rail, #g-style, #find-grip');
   tipTimer = setTimeout(() => { if (el.isConnected && el.matches(':hover')) showTip(el); }, now ? 60 : 350);
 });
 document.addEventListener('pointerdown', hideTip, true);         // clicking: the menu or the tool takes over
@@ -15248,18 +15259,18 @@ const SHOW = {
   pages: { at: '#b-pages', where: 'Toolbar, on the left', pdf: 1 }, form: { at: '#b-form', where: 'Toolbar, on the left', pdf: 1 }, ocr: { at: '#b-ocr', where: 'Toolbar, on the left', pdf: 1 },
   edittext: { at: '#tools [data-tool=edittext]', where: 'Toolbar, among the tools', pdf: 1 },
   sign: { at: '#b-sign', where: 'Toolbar, towards the right', pdf: 1 }, hide: { at: '#b-hide', where: 'Toolbar, last of the tools', pdf: 1 },
-  save: { at: '#b-save', where: 'Top left: the disk', pdf: 1 }, settings: { at: '#b-settings', where: 'Toolbar, far right: the gear' }, password: { at: '#b-props', where: 'At the very bottom of the window', pdf: 1 },
+  save: { at: '#b-save', where: 'Top left: the disk', pdf: 1 }, settings: { at: '#b-settings', where: 'Bottom right: the gear' }, password: { at: '#b-props', where: 'At the very bottom of the window', pdf: 1 },
   blank: { in: 'file', at: '#b-blank' }, saveas: { in: 'file', at: '#b-saveas', pdf: 1 },
   compress: { in: 'more', at: '#more-menu [data-act=shrink]', pdf: 1 }, noedit: { in: 'file', at: '#b-noedit', pdf: 1 }, compare: { in: 'more', at: '#more-menu [data-act=compare]', pdf: 1 },
   newsig: { in: 'sign', at: '#sig-menu [data-act=new]', name: '+ New signature…', pdf: 1 }, redacted: { in: 'hide', at: '#hide-menu [data-act=redacted]', name: 'Save redacted copy…', pdf: 1 },
   insert: { in: 'pages', at: '#org-insert', pdf: 1 }, remove: { in: 'pages', at: '#org-del', pdf: 1 }, extract: { in: 'pages', at: '#org-extract', pdf: 1 }, findfields: { in: 'form', at: '#fp-auto', name: 'Find the fields for me', pdf: 1 },
   link: { in: 'more', at: '#more-menu [data-act=link]', name: 'Link', pdf: 1 },
-  bookmarks: { at: '#side-tabs [data-side=bm]', where: 'Side panel at the right, at the top', name: 'Bookmarks', pdf: 1 }, bmadd: { in: 'bookmarks', at: '#bm-add', name: '+ Add', pdf: 1 },
+  bookmarks: { at: '#side-tabs [data-side=bm]', where: 'Down the right side: the ribbon', name: 'Bookmarks', pdf: 1 }, bmadd: { in: 'bookmarks', at: '#bm-add', name: '+ Add', pdf: 1 },
   setsaving: { in: 'settings', at: '#dlg-settings .set-tab[data-pane=saving]', pane: 'saving' }, folders: { in: 'settings', at: '#set-folders', pane: 'saving' },
   setbackup: { in: 'settings', at: '#dlg-settings .set-tab[data-pane=backup]', pane: 'backup' }, backup: { in: 'settings', at: '#set-backup', pane: 'backup' }, restore: { in: 'settings', at: '#set-restore', pane: 'backup' },
 };
 const SHOW_MENUS = { file: ['#file-menu', toggleFileMenu, closeFileMenu], more: ['#more-menu', toggleMoreMenu, closeMoreMenu], sign: ['#sig-menu', toggleSigMenu, closeSigMenu], hide: ['#hide-menu', toggleHideMenu, closeHideMenu],
-  bookmarks: ['#bm-panel', () => setSideTab('bm'), () => { if (bmShown) { setSideTab(bmShown.side); setThumbsShown(bmShown.panel); } bmShown = null; }] };
+  bookmarks: ['#bm-panel', () => { setSideTab('bm'); setThumbsShown(true); }, () => { if (bmShown) { setSideTab(bmShown.side); setThumbsShown(bmShown.panel); } bmShown = null; }] };
 let bmShown = null;
 const showIcon = (t) => $(t.at)?.querySelector('.ico svg, :scope > svg')?.outerHTML || '';
 { const card = document.createElement('div'); card.id = 'bcard'; card.setAttribute('role', 'tooltip'); $('#help').append(card);
@@ -15324,10 +15335,9 @@ function showSteps(k) {
     return [{ el: () => $('#b-more'), open: () => { if (!$('#more-menu').classList.contains('open')) toggleMoreMenu(); } }, { el: fold, open: async () => { closeMoreMenu(); await open?.(); } }];
   }, last = { el: () => $(t.at) };
   bmShown = null;
-  if (k === 'bookmarks' || t.in === 'bookmarks') {           // the side panel may be hidden
+  if (k === 'bookmarks' || t.in === 'bookmarks') {           // the panel may be closed
     bmShown = { side: sideTab(), panel: thumbsShown() };      // (put back after showing)
     const go = [{ el: () => $(SHOW.bookmarks.at), open: SHOW_MENUS.bookmarks[1] }];
-    if (!thumbsShown()) go.unshift({ el: () => $('#nav-thumbs'), open: () => setThumbsShown(true) });
     return t.in ? [...go, last] : go;
   }
   if (!t.in) return top(k);
@@ -15347,7 +15357,7 @@ async function showMe(k, name) {               // → 'stay' when you did someth
   if (t.pdf && !S.pdf) {
     only(k === 'password' ? 'Open a PDF first: Add password is then at the bottom here.' : t.in ? `Open a PDF first. You'll find ${label} in here.` : 'Open a PDF first, then this works.');
     if (k === 'password') steps = [{ el: () => $('#statusbar') }];
-    if (k === 'bookmarks' || t.in === 'bookmarks') { only('Open a PDF first: Bookmarks is then in the side panel at the right.'); steps = [{ el: () => $('#statusbar') }]; }
+    if (k === 'bookmarks') only('Open a PDF first, then this shows its bookmarks.');
   } else if (steps.length > 1 && (t.in === 'pages' || t.in === 'form')) {
     if (ORG.on || FORM.on) only(`Finish what you have open first (Done or Cancel), then click ${name(t.in)}`);
     else if (t.in === 'form' && (Object.keys(S.formVals).length || S.signed || S.lock)) only(`Click ${name(t.in)} first, then you'll see ${label}`);      // opening it would touch your answers, or raise a warning
@@ -16067,7 +16077,7 @@ function closeDocument() {                    // the last tab was closed: back t
   Object.assign(S, { bm: [], bmTouched: false, lock: null, signed: null, fields: new Map(), fieldById: new Map(), formVals: {}, pdf: null, pages: [], baseBytes: null, fileName: null, fileHandle: null, disk: null, items: [], others: [], undo: [], redo: [],
                      dirty: false, selected: new Set(), list: [], listIdx: -1 });
   pagesEl.innerHTML = '';
-  document.body.classList.remove('thumbs-on');
+  document.body.classList.remove('thumbs-on'); railState();
   $('#pagenav').classList.remove('on');
   $('#empty').style.display = '';
   showSplash();

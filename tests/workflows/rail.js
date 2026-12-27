@@ -1,0 +1,32 @@
+// The strip down the right: always there, an icon opens its panel and closes it again, Settings and Help at the bottom.
+const { chromium } = require('playwright');
+const BASE = process.env.QP_URL || 'http://127.0.0.1:8125', FX = __dirname + '/fixtures/';
+let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' : ' FAIL '} ${n}${ok || !d ? '' : '  → ' + d}`); if (!ok) fails++; };
+(async () => { const b = await chromium.launch();
+  await Promise.all(['light', 'dark'].map(async (theme) => {
+    const c = await b.newContext({ viewport: { width: 1300, height: 760 } }), p = await c.newPage(), T = (n) => `${theme}: ${n}`; p.setDefaultTimeout(8000); p.on('pageerror', (e) => check(false, 'page error', e.message)); await c.addInitScript((t) => localStorage.setItem('quickpdf-theme', t), theme);
+    const shot = (n) => (process.env.SHOTS ? p.waitForTimeout(250).then(() => p.screenshot({ path: `${process.env.SHOTS}/rail_${theme}_${n}.png` })) : null), tab = (t) => `#side-tabs [data-side=${t}]`;
+    const start = async () => { await p.evaluate(async () => { if (!window.QuickPDF) return; clearTimeout(DRAFT.timer); S.dirty = false; await dropDraft(); }).catch(() => {}); await p.goto(BASE + '/'); await p.waitForFunction(() => window.QuickPDF); }, open = async (f) => { await p.setInputFiles('#file-input', FX + f); await p.waitForFunction(() => QuickPDF.S.pages[0]?.base); await p.waitForTimeout(300); };
+    const st = () => p.evaluate(() => { const on = [...document.querySelectorAll('#side-tabs button.on')].map((e) => e.dataset.side).join(); return (document.querySelector('#side').offsetWidth ? document.querySelector('#side-name').textContent : 'closed') + ' ' + (on || '-'); });
+    const is = async (want, n) => { const g = await st(); check(g === want, T(n), g); };
+    await start(); await shot('start');
+    check(await p.evaluate(() => [...document.querySelectorAll('#side-tabs button')].every((e) => e.disabled)) && await p.isEnabled('#b-settings') && await p.isEnabled('#b-help'), T('nothing open: the panels are greyed out, Settings and Help work'));
+    await open('five.pdf'); await is('Pages pages', 'several pages: the previews show');
+    await p.click(tab('notes')); await is('Comments notes', 'another icon changes the panel'); await p.click(tab('notes')); await is('closed -', 'the same icon closes it');
+    await p.click(tab('bm')); await is('Bookmarks bm', 'and an icon opens it again'); await p.click('#side-close'); await is('closed -', 'the X closes it'); check(await p.evaluate(() => document.activeElement?.dataset.side === 'bm'), T('and its icon has the focus'));
+    await p.click(tab('att')); await is('Attached att', 'the attached files'); await p.evaluate(async () => { await loadBaseBytes(S.baseBytes, S.items); }); await is('Attached att', 'a change to the pages leaves it open'); await p.click(tab('att'));
+    await p.click(tab('edits')); await is('Edits edits', 'the edits'); await shot('edits'); await p.click(tab('edits')); await is('closed -', 'closed again');
+    // hover card: beside the strip, not over the other icons
+    for (const [q, w] of [[tab('bm'), 'Bookmarks'], ['#b-settings', 'Settings'], ['#b-help', 'Help']]) { await p.hover(q); await p.waitForFunction((w) => document.querySelector('#ttip.on b')?.textContent === w, w); const g = await p.evaluate(() => { const a = document.querySelector('#ttip').getBoundingClientRect(), r = document.querySelector('#rail').getBoundingClientRect(); return [a.right <= r.left, a.top >= 0 && a.bottom <= innerHeight].join(); }); check(g === 'true,true', T(w + ': its hover card is beside the strip'), g); }
+    await shot('tip');
+    // Find and the magnifier's bar stay clear of the strip and the panel
+    for (const t of ['', 'pages', 'bm']) { await p.evaluate((t) => { if (t) setSideTab(t); setThumbsShown(!!t); openFind(); setLoupe(true); }, t); await p.waitForTimeout(150); const g = await p.evaluate(() => { const v = document.querySelector('#viewer').getBoundingClientRect().right; return ['#find', '#loupebar'].map((q) => Math.round(v - document.querySelector(q).getBoundingClientRect().right)); }); check(g.every((x) => x >= 8 && x < 40), T(`Find and the magnifier's bar are over the page with ${t || 'nothing'} open`), g.join()); } await shot('find');
+    await p.evaluate(() => { closeFind(); setLoupe(false); setThumbsShown(false); });
+    // the Pages view and Make form: the panels wait, Settings and Help still work
+    for (const [q, shut] of [['#b-pages', '#org-cancel'], ['#b-form', '#fp-cancel, #fb-cancel, #form-cancel']]) { await p.click(q); await p.waitForTimeout(300); await p.click(tab('bm'), { force: true }); check(await p.evaluate(() => !document.body.classList.contains('thumbs-on')), T(q + ': the panels wait')); await p.click('#b-help'); check(await p.isVisible('#help'), T(q + ': Help opens')); await p.keyboard.press('Escape'); await shot(q.slice(1)); await p.locator(shut).first().click(); await p.waitForTimeout(200); }
+    // remembered: closed stays closed, a look at the edits doesn't open every file with a panel, bookmarks do come back
+    await p.click(tab('edits')); await start(); await open('five.pdf'); await is('closed -', 'the next file opens without the edits'); await p.click(tab('bm')); await start(); await open('five.pdf'); await is('Bookmarks bm', 'the next file opens with the bookmarks');
+    // small windows: every icon stays inside the strip and can be clicked
+    for (const [w, h] of [[1000, 360], [430, 700], [640, 330]]) { await p.setViewportSize({ width: w, height: h }); await p.waitForTimeout(250); const g = await p.evaluate(() => { const r = document.querySelector('#rail').getBoundingClientRect(), bs = [...document.querySelectorAll('#rail button')]; return bs.filter((e) => { const q = e.getBoundingClientRect(), at = document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2); return q.top < r.top || q.bottom > r.bottom + 0.5 || q.right > innerWidth || !e.contains(at); }).map((e) => e.id || e.dataset.side).join(); }); check(!g, T(`${w} × ${h}: all seven fit`), g); await shot(w + ''); }
+    await p.setViewportSize({ width: 1300, height: 760 }); await p.evaluate(() => { clearTimeout(DRAFT.timer); S.dirty = false; }); await p.click('.tab.cur .x, .tab.cur [title^=Close]').catch(() => {}); await p.waitForTimeout(400); await is('closed -', 'the last file closed: nothing looks open'); await c.close();
+  })); await b.close(); console.log(fails ? `${fails} FAILED` : 'ALL OK'); process.exit(fails ? 1 : 0); })();

@@ -56,7 +56,6 @@ let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' :
     const same = await p.evaluate(async () => { const S = QuickPDF.S, pix = async () => new TextDecoder('latin1').decode(await buildPdf({})).replace(/D:\d{14}[^)]*|\/ID\s*\[[^\]]*\]/g, '');
       const on = await pix(); document.querySelector('#b-edits').click(); const off = await pix(); const i = [...on].findIndex((ch, k) => ch !== off[k]); return on === off ? '' : `${on.length} ${off.length} ${on.slice(i - 80, i + 60)} | ${off.slice(i - 20, i + 60)}`; });
     check(!same && await marks() === 0 && await p.evaluate(() => sideTab() === 'pages'), `${theme}: the saved PDF has no marks; the button puts it all back`, same);
-    if (!(await p.isVisible('#side'))) await p.click('#nav-thumbs');
     await p.click('#side-tabs [data-side=edits]'); check(await marks() === 7, `${theme}: also from the side panel`);
     // a dot on what isn't saved yet: all of it now, none once saved, then only what changes; Undo takes it away, another tab and back keeps it
     const news = () => p.evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(() => ok([...document.querySelectorAll('#ed-list .ed-item')].map((r) => (r.querySelector('.ed-new') ? 1 : 0)).join(''))))));

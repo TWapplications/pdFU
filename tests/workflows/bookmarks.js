@@ -30,7 +30,7 @@ d.save(r'${f}')`]);
   const o = execFileSync('python3', ['-c', `import fitz; print([(t,p) for l,t,p in fitz.open(r'${g}').get_toc()])`]).toString().trim(); check(o === "[('Bottom of 1', 1), ('Here', 2), ('Page 4', 4)]", 'saved, other readers go to the same pages', o);
   // the how-to: its blue names lead there, also with the side panel hidden
   for (const hidden of [false, true]) {
-    if (hidden) await p.evaluate(() => { document.querySelector('#side-tabs [data-side=pages]').click(); document.querySelector('#nav-thumbs').click(); });
+    if (hidden) await p.evaluate(() => { setSideTab('pages'); setThumbsShown(false); });
     await p.evaluate(() => { document.querySelector('#help').showModal(); document.querySelector('#help .set-tab[data-pane=how]').click(); document.querySelector('#help .bw[data-show=bmadd]').click(); });
     const ok = await p.waitForFunction(() => { const r = document.querySelector('.showring.last')?.getBoundingClientRect(), a = document.querySelector('#bm-add').getBoundingClientRect(); return r && a.width && Math.abs(r.left - a.left) < 8 && Math.abs(r.top - a.top) < 8; }, null, { timeout: 9000 }).then(() => true, () => false);
     check(ok, 'Help shows + Add' + (hidden ? ', with the side panel hidden' : '')); await p.waitForFunction(() => document.querySelector('#help').open, null, { timeout: 9000 }).catch(() => {}); await p.waitForTimeout(500); await p.keyboard.press('Escape'); await p.evaluate(() => document.querySelector('#help').close());
