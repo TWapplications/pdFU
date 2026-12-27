@@ -30,7 +30,7 @@ bad=0
 for f in "$LOGS"/*.failed; do
   [ -e "$f" ] || continue
   t=$(basename "$f" .failed); rm "$f"; cp "$LOGS/$t.txt" "$LOGS/$t.first-try.txt"
-  echo "again: $t"; one "$t" || { bad=$((bad + 1)); tail -40 "$LOGS/$t.txt"; }
+  echo "again: $t"; one "$t" || { bad=$((bad + 1)); echo "first try:"; grep "FAIL" "$LOGS/$t.first-try.txt" | cut -c1-600; echo "again:"; grep "FAIL" "$LOGS/$t.txt" | cut -c1-600; tail -40 "$LOGS/$t.txt"; }
 done
 echo "$(echo "$mine" | wc -l) tests, $bad failed"
 [ "$bad" = 0 ]
