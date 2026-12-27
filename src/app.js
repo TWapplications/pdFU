@@ -12,7 +12,7 @@
 
 /* ============================== constants ============================== */
 const TOOLS = [            // the toolbar; 'shapes' is the drop-down of SHAPES below
-  ['select', 'Select', 'V'], ['hand', 'Hand', 'H'], ['text', 'Add text', 'T'], ['edittext', 'Edit text', 'D'], ['highlight', 'Highlight', ''],
+  ['select', 'Select', 'V'], ['hand', 'Hand', 'H'], ['text', 'Add text', 'T'], ['edittext', 'Edit', 'D'], ['highlight', 'Highlight', ''],
   ['pen', 'Pen', 'P'], ['shapes', 'Shapes', ''], ['signature', 'Sign', 'S'], ['stamp', 'Stamp', 'C'], ['note', 'Comment', 'O'], ['hide', 'Hide', ''],
 ];
 const HIDES = [                       // the Hide ▾ drop-down: draw a box, or select the words to cover
@@ -32,7 +32,7 @@ const SHAPE_COL1 = 4, SHAPE_ROWS = 5;            // first column: the outlines; 
 // The one list of them: what it does (as Help says it) and its key to begin with. Help → Shortcuts → Customize changes keys
 // and turns them on or off; everything that shows a key asks soloKey, or is filled in by paintKeys (see there).
 const SOLO = [
-  ['select', 'Select'], ['hand', 'Hand', 'or drag with the middle mouse button'], ['text', 'Add text'], ['edittext', 'Edit the PDF\'s own text'], ['pen', 'Pen'],
+  ['select', 'Select'], ['hand', 'Hand', 'or drag with the middle mouse button'], ['text', 'Add text'], ['edittext', 'Edit the PDF\'s own text and pictures'], ['pen', 'Pen'],
   ['highlight', 'Highlight: box'], ['highlightsel', 'Highlight: words'], ['hlpen', 'Highlight: freehand'],
   ['rect', 'Box'], ['ellipse', 'Circle'], ['line', 'Line'], ['arrow', 'Arrow'], ['bubble', 'Speech bubble'], ['check', 'Check mark'], ['cross', 'Cross'], ['cloud', 'Revision cloud'], ['marker', 'Numbered marker'],
   ['stamp', 'Stamp'], ['note', 'Comment'], ['fav', 'Your ★ favourite signature'], ['signature', 'Last used signature'],
@@ -58,7 +58,7 @@ const TOOL_TIPS = {
   select: 'Select: click an item, drag to move, drag a corner to resize, Del to delete, double-click text to edit',
   hand: 'Hand: drag to scroll the page (middle mouse button works in any tool)',
   text: 'Add text: click where you want to type. Esc or click elsewhere to finish',
-  edittext: "Edit text: click a line of the PDF's own text to change it (same font and size when possible). Drag an edited line to move it",
+  edittext: "Edit: click a line of the PDF's own text, or a picture in it, to change it. Drag an edited line to move it",
   highlight: 'Highlight – Box: drag a see-through box over anything',
   highlightsel: 'Highlight – Select text: drag across words (double-click a word, triple-click a line) and they are highlighted line by line',
   rect: 'Box: drag an outline (hold Shift for a square). Corner radius in the style bar rounds them', ellipse: 'Circle: drag an outline (hold Shift for a circle)',
@@ -1310,6 +1310,7 @@ function contentRefs(node) {
 
 /* ============================== page layout & rendering ============================== */
 async function buildPages() {
+  PIC.sel = PIC.over = null; document.body.classList.remove('pic-on', 'pic-over'); PIC.bar?.remove();
   textQueue.clear();
   pagesEl.innerHTML = '';
   S.pages = [];
@@ -1944,7 +1945,7 @@ function sigPath(strokes, x, y, w, h) {
     return 'M' + pts.map(([px, py]) => `${(x + px * w).toFixed(2)} ${(y + py * h).toFixed(2)}`).join('L');
   }).join('');
 }
-function selectionSvg(it, z) {
+function selectionSvg(it, z, one = S.selected.size === 1 && S.tool === 'select') {      // one: with handles
   if (it.prot && PROT_KINDS.has(it.kind)) {           // turned with its page: the outline turns too (no handles)
     const [cx, cy] = protCentre(it), b = bbox({ ...it, prot: 0 }), pad = 3 / z;
     return `<rect x="${b.x - pad}" y="${b.y - pad}" width="${b.w + 2 * pad}" height="${b.h + 2 * pad}" fill="none" stroke="#1e88e5" stroke-width="1" stroke-dasharray="4 3" vector-effect="non-scaling-stroke" transform="rotate(${it.prot} ${cx} ${cy})"/>`;
@@ -1953,9 +1954,9 @@ function selectionSvg(it, z) {
   if (ROT_KINDS.has(it.kind)) {
     const r = it.rot || 0, cx = it.x + it.w / 2, cy = it.y + it.h / 2;
     let out = `<g transform="rotate(${r} ${cx} ${cy})"><rect x="${it.x - pad}" y="${it.y - pad}" width="${it.w + 2 * pad}" height="${it.h + 2 * pad}" fill="none" stroke="#1e88e5" stroke-width="1" stroke-dasharray="4 3" vector-effect="non-scaling-stroke"/>`;
-    if (S.selected.size === 1 && S.tool === 'select') out += `<line x1="${cx}" y1="${it.y - pad}" x2="${cx}" y2="${it.y - 22 / z}" stroke="#1e88e5" stroke-width="1" vector-effect="non-scaling-stroke"/>`;
+    if (one) out += `<line x1="${cx}" y1="${it.y - pad}" x2="${cx}" y2="${it.y - 22 / z}" stroke="#1e88e5" stroke-width="1" vector-effect="non-scaling-stroke"/>`;
     out += '</g>';
-    if (S.selected.size === 1 && S.tool === 'select') {
+    if (one) {
       const s = 4.5 / z;
       for (const [hx, hy, k] of handlesOf(it)) {
         if (k === 'rot') out += `<circle cx="${hx}" cy="${hy}" r="${s * 1.25}" fill="#fff" stroke="#1e88e5" stroke-width="1.5" vector-effect="non-scaling-stroke"><title>Drag to turn (Shift: 15° steps)</title></circle>`;
@@ -1966,7 +1967,7 @@ function selectionSvg(it, z) {
     return out;
   }
   let out = `<rect x="${b.x - pad}" y="${b.y - pad}" width="${b.w + 2 * pad}" height="${b.h + 2 * pad}" fill="none" stroke="#1e88e5" stroke-width="1" stroke-dasharray="4 3" vector-effect="non-scaling-stroke"/>`;
-  if (S.selected.size === 1 && S.tool === 'select') {
+  if (one) {
     const s = 4.5 / z;
     for (const [hx, hy, round] of handlesOf(it)) {
       if (round) { out += `<circle cx="${hx}" cy="${hy}" r="${s * 1.1}" fill="#ffca28" stroke="#1e88e5" stroke-width="1.5" vector-effect="non-scaling-stroke"/>`; continue; }
@@ -2011,9 +2012,9 @@ function renderAnnots(pi) {
   const bg = bgSvg(S.bg, pi, S.pages.length, pg.w, pg.h);
   if (pg.bgNow !== bg) { pg.bgNow = bg; pg.bg.innerHTML = bg; const t = pg.thumb?.el.querySelector('.th-bg'); if (t) t.innerHTML = bg; }
   pg.hl.innerHTML = wmSvg(S.wm, pi, S.pages.length, pg.w, pg.h) + hl;
-  pg.ann.innerHTML = hfSvg(S.hf, pi, S.pages.length, pg.w, pg.h) + ann + (textBoxesOn() ? textBoxes(pg) : '') + sel + (pg.ghost || '') + (pg.preview || '') + (GUIDE.pg === pg ? GUIDE.svg : '');
+  pg.ann.innerHTML = hfSvg(S.hf, pi, S.pages.length, pg.w, pg.h) + ann + (textBoxesOn() ? textBoxes(pg) : '') + sel + (pg.ghost || '') + (pg.preview || '') + (PIC.sel || PIC.over ? picSvg(pg) : '') + (GUIDE.pg === pg ? GUIDE.svg : '');
   if (LOUPE.on && LOUPE.pg === pg) { LOUPE.dirty = true; drawLoupe(); }
-  dotsSoon();
+  dotsSoon(); if (PIC.sel?.pg === pg) picBar();
 }
 function renderAllAnnots() { S.pages.forEach((pg) => renderAnnots(pg.index)); updateButtons(); updateStyleBar(); notesChanged(); if (FORM.on) renderFormPanel(); }
 
@@ -2325,7 +2326,7 @@ viewer.addEventListener('pointerdown', (e) => {
     return;
   }
   if (S.tool === 'edittext') {
-    e.preventDefault();
+    e.preventDefault(); if (picDown(pg, x, y)) return;
     const hit = hitItem(pg.index, x, y);
     if (hit && hit.kind === 'text') {               // an edited line: drag to move it, click to type
       S.selected = new Set([hit.id]);
@@ -2407,6 +2408,7 @@ viewer.addEventListener('pointermove', (e) => {
     for (const [it, o] of d.items) moveItem(it, o, x - d.x, y - d.y);
     printGuide(pg, d.items.map((m) => m[0]));
     renderAnnots(pg.index);
+  } else if (d.type === 'pic') { picMove(d, x, y, e.shiftKey);
   } else if (d.type === 'resize') {
     dragHandle(d.it, d.i, x, y, e.shiftKey, d.orig);
     printGuide(pg, [d.it]);
@@ -2425,6 +2427,7 @@ viewer.addEventListener('pointerup', (e) => {
   guideOff();
   document.body.classList.remove('panning');
   if (!d) return;
+  if (d.type === 'pic') { if (PIC.sel?.moved) picChange({ to: { ...PIC.sel.f } }); else picBar(); return; }
   if (d.type === 'draw' && d.it.kind === 'pen') {
     const it = d.it;
     it.points = simplify(it.points, 0.3);
@@ -2555,6 +2558,7 @@ viewer.addEventListener('contextmenu', (e) => {
     ctxItem = 'selection';
     return;
   }
+  if (!it && S.tool === 'edittext' && !PIC.busy) { const g = PIC.sel?.pg === pg && inPic(PIC.sel.f, x, y) ? PIC.sel.g : picAt(pg, x, y); if (g && !g.locked) { e.preventDefault(); if (PIC.sel?.g !== g) picSelect(pg, g); picMenu(e.clientX, e.clientY); return; } }
   if (!it) return;                                   // the page itself: the browser's menu (copy text etc.)
   e.preventDefault();
   itemMenu(it, e.clientX, e.clientY);
@@ -2638,6 +2642,7 @@ $('#ctx-menu').onclick = (e) => {
   const a = e.target.closest('[data-a]')?.dataset.a, it = ctxItem;
   if (!a || !it) return;
   closeCtx();
+  if (it === 'pic') { picDo(a); return; }
   if (it === 'folders') { if (a === 'edit') editFolders(); else reorderFolders(true); return; }
   if (it === 'selection') {
     if (a === 'copy') copyWords(window.getSelection().toString());
@@ -3062,6 +3067,7 @@ function sampleColours(pg, box) {
 }
 async function editPdfText(pg, x, y) {
   const run = runAt(await pageRuns(pg), x, y);
+  if (!run && await picClick(pg, x, y)) return;
   if (!run) { status('No text there to edit. (Scanned pages are pictures, so they have no text.)', 5000); return; }
   if (S.items.some((i) => i.page === pg.index && i.cover && i.src === `${run.x.toFixed(1)},${run.base.toFixed(1)}`)) return;
   const font = await fontForRun(pg, run), pad = run.size * 0.1;
@@ -3162,10 +3168,11 @@ function textBoxes(pg) {
 $('#f-boxes').onclick = () => { textBoxesWanted = !textBoxesWanted; localStorage.setItem(TEXT_BOXES_KEY, JSON.stringify(textBoxesWanted)); updateStyleBar(); S.pages.forEach((pg) => renderAnnots(pg.index)); };
 function editHover(pg, e) {
   const clear = () => { if (editHoverKey) { const p = S.pages[+editHoverKey.split(':')[0]]; if (p) { p.preview = ''; renderAnnots(p.index); } editHoverKey = ''; } };
-  if (!pg || S.editor) { clear(); return; }
+  if (!pg || S.editor || S.drag || PIC.busy) { clear(); if (!pg) picHover(null, 0, 0); return; }
   if (!pg.runsP) { pageRuns(pg); return; }
   pg.runsP.then((runs) => {
     const [x, y] = toPage(pg, e), r = runAt(runs, x, y), key = r ? `${pg.index}:${r.x},${r.base}` : '';
+    if (S.tool === 'edittext' && !S.drag && !PIC.busy) { const s = PIC.sel; picHover(pg, x, y, r && !(s?.pg === pg && (inPic(s.f, x, y) || picHandle(s, x, y) >= 0))); }
     if (key === editHoverKey) return;
     clear();
     if (!r || hitItem(pg.index, x, y)) return;
@@ -3174,6 +3181,336 @@ function editHover(pg, e) {
     renderAnnots(pg.index);
   });
 }
+/* ============================== Edit: the pictures already in the PDF ============================== */
+// A picture is changed where the page draws it, in the page's own drawing code: nothing is covered up, and what is taken
+// out is out of the file. Each change is made to the document underneath (as page changes are), with one step of undo.
+// Only the one that was clicked changes: whatever it shares with other places (a list, a drawing) is copied first
+const PIC = { doc: null, bytes: null, sel: null, over: null, busy: false, bar: null };
+const rawText = (b) => { let s = ''; for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode.apply(null, b.subarray(i, i + 8192)); return s; };
+const rawBytes = (s) => { const b = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i) & 255; return b; };
+const cmWords = (m) => m.map((v) => { const t = v.toFixed(8).replace(/\.?0+$/, ''); return t === '-0' ? '0' : t; }).join(' ');
+const PIC_FREE = { m: [1, 0, 0, 1, 0, 0], clips: [], gs: [], fill: '0 g', soft: false, fx: false, odd: false };
+const quadBox = (m, [a, b, c, d]) => boxAt(m, [a, b, c, d]);
+const boxHolds = (o, i, t = 0.06) => i[0] >= o[0] - t && i[1] >= o[1] - t && i[2] <= o[2] + t && i[3] <= o[3] + t;
+class PicNo extends Error {}                                     // "can't be done safely", in words for the person
+
+// Every picture a page draws, in order, with what it takes to draw it somewhere else: where it stands in the code, its
+// place, what cuts it, and the q … Q groups and drawings (forms) around it
+function pagePictures(doc, node) {
+  const P = PDFLib, N = (n) => P.PDFName.of(n), ctx = doc.context, pics = [], dict = (v) => { v = ctx.lookup(v); return v instanceof P.PDFDict ? v : null; };
+  const nums = (a) => (a = ctx.lookup(a), a instanceof P.PDFArray ? a.asArray().map((v) => ctx.lookup(v)?.asNumber?.() ?? 0) : null);
+  const code = (o) => rawText(o instanceof P.PDFRawStream ? P.decodePDFRawStream(o).decode() : o.getUnencodedContents());
+  const off = new Set(); { const l = ctx.lookup(dict(dict(doc.catalog.get(N('OCProperties')))?.get(N('D')))?.get(N('OFF'))); if (l instanceof P.PDFArray) for (const r of l.asArray()) off.add(String(r)); }
+  let paints = 0, size = 0;
+  const run = (f, st) => {
+    if ((size += f.code.length) > 3e7) throw new PicNo('This page is too detailed to change its pictures.');
+    const list = (k) => dict(f.res?.get(N(k))), xo = list('XObject'), egs = list('ExtGState'), props = list('Properties');
+    const root = { f, up: f.at?.rec || null, root: true, start: 0, end: f.code.length, st, p0: paints }, open = [], marks = []; f.root = root;
+    let cur = root, segs = [], pts = [], here = [0, 0], clip = '', rect = true;
+    const to = (x, y) => { here = [x, y]; const p = apply6(st.m, x, y); pts.push(p); return p; };
+    const add = (what) => { const p = { f, rec: cur, m: st.m, clips: st.clips, gs: st.gs, fx: st.fx, fill: st.fill, p: paints++, locked: st.soft || st.odd, ...what }; if (!marks.some(Boolean)) pics.push(p); };
+    readOps(f.code, (op, a, from, end) => {
+      if (op === 'q') { cur = { f, up: cur, start: from, end: 0, st: { ...st }, p0: paints }; open.push(cur); }
+      else if (op === 'Q') { if (open.length) { open.pop(); cur.end = end; cur.p1 = paints; st = cur.st; cur = cur.up; } else f.extra = true; }
+      else if (op === 'cm') st = { ...st, m: mul6(a.slice(-6), st.m) };
+      else if (op === 're') { const [x, y, w, h] = a.slice(-4); segs.push(['m', ...to(x, y)], ['l', ...to(x + w, y)], ['l', ...to(x + w, y + h)], ['l', ...to(x, y + h)], ['h']); here = [x, y]; }
+      else if (op === 'm' || op === 'l') segs.push([op, ...to(...a.slice(-2))]);
+      else if (op === 'c') { rect = false; const [q, r, s, t, u, v] = a.slice(-6); segs.push(['c', ...to(q, r), ...to(s, t), ...to(u, v)]); }
+      else if (op === 'v') { rect = false; const [q, r, s, t] = a.slice(-4), h = here; segs.push(['c', ...to(...h), ...to(q, r), ...to(s, t)]); }
+      else if (op === 'y') { rect = false; const [q, r, s, t] = a.slice(-4); segs.push(['c', ...to(q, r), ...to(s, t), ...to(s, t)]); }
+      else if (op === 'h') segs.push(['h']);
+      else if (op === 'W' || op === 'W*') clip = op;
+      else if (/^(?:n|[fFSsBb]\*?)$/.test(op)) {
+        if (clip && pts.length) {
+          const X = pts.map((p) => p[0]), Y = pts.map((p) => p[1]), box = [Math.min(...X), Math.min(...Y), Math.max(...X), Math.max(...Y)], on = (v, p, q) => Math.abs(v - p) < 0.05 || Math.abs(v - q) < 0.05;
+          const exact = rect && (pts.length === 4 || pts.length === 5) && pts.every((p) => on(p[0], box[0], box[2]) && on(p[1], box[1], box[3])) && new Set(pts.map((p) => `${Math.abs(p[0] - box[0]) < 0.05} ${Math.abs(p[1] - box[1]) < 0.05}`)).size === 4;
+          st = { ...st, clips: [...st.clips, { segs, eo: clip === 'W*', box, exact }] };
+        }
+        if (op !== 'n') paints++;
+        segs = []; pts = []; clip = ''; rect = true;
+      } else if (op === 'gs') {
+        const v = egs?.get(N(String(a.at(-1)))), d = dict(v); if (!d) return;
+        const mask = ctx.lookup(d.get(N('SMask'))), bm = ctx.lookup(d.get(N('BM'))), al = ['ca', 'CA'].map((k) => ctx.lookup(d.get(N(k)))?.asNumber?.());
+        st = { ...st, gs: [...st.gs, v], soft: mask ? !(mask instanceof P.PDFName) : st.soft, fx: st.fx || al.some((x) => x < 1) || !!bm && !/^\/(Normal|Compatible)$/.test(String(bm)) };
+      } else if (op === 'g' || op === 'rg' || op === 'k') { st = { ...st, fill: a.join(' ') + ' ' + op, cs: '' }; }
+      else if (op === 'cs') { const cs = /^Device(Gray|RGB|CMYK)$/.test(a.at(-1)) ? `/${a.at(-1)} cs` : ''; st = { ...st, fill: cs, cs }; }
+      else if (op === 'sc' || op === 'scn') st = { ...st, fill: st.cs && a.every((v) => typeof v === 'number') ? `${st.cs} ${a.join(' ')} sc` : '' };
+      else if (op === 'Tr') st = { ...st, tr: a.at(-1) };
+      else if (op === 'ET') { if (st.tr >= 4) st = { ...st, odd: true }; }
+      else if (op === 'BMC') marks.push(false);
+      else if (op === 'BDC') marks.push(a[0] === 'OC' && off.has(String(props?.get(N(String(a.at(-1)))))));
+      else if (op === 'EMC') marks.pop();
+      else if (op === 'BI') {
+        const t = f.code.slice(from, end), n = (k) => +(new RegExp(`/(?:${k})\\s+(\\d+)`).exec(t.slice(0, 400))?.[1] || 0);
+        add({ start: from, end, inline: t, w: n('W|Width'), h: n('H|Height'), stencil: /\/(?:IM|ImageMask)\s+true/.test(t.slice(0, 400)) });
+      } else if (op === 'Do') {
+        const v = xo?.get(N(String(a.at(-1)))), x = ctx.lookup(v); if (!(x instanceof P.PDFStream)) return;
+        if (off.has(String(x.dict.get(N('OC'))))) return;
+        if (x.dict.get(N('Subtype')) === N('Image')) {
+          const n = (k) => ctx.lookup(x.dict.get(N(k)))?.asNumber?.() || 0;
+          add({ start: from, end, ref: v, o: x, w: n('Width'), h: n('Height'), stencil: String(ctx.lookup(x.dict.get(N('ImageMask')))) === 'true' });
+          return;
+        }
+        if (x.dict.get(N('Subtype')) !== N('Form')) return;
+        const own = dict(x.dict.get(N('Resources'))), c = code(x);
+        if (!(own || f.res)?.get(N('XObject')) && !/\bBI\b/.test(c)) { paints++; return; }              // a drawing without pictures
+        if (f.deep > 10) throw new PicNo('The pictures on this page are too deeply nested to change.');
+        const m = mul6(nums(x.dict.get(N('Matrix'))) || [1, 0, 0, 1, 0, 0], st.m), b = nums(x.dict.get(N('BBox'))), clips = [...st.clips];
+        if (b?.length === 4) { const q = [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]].map(([u, w]) => apply6(m, u, w)); clips.push({ segs: [...q.map((p, k) => [k ? 'l' : 'm', ...p]), ['h']], eo: false, box: boxAt(m, b), exact: !m[1] && !m[2] || !m[0] && !m[3] }); }
+        const hid = marks.some(Boolean), was = pics.length;
+        run({ o: x, code: c, res: own || f.res, up: f, deep: f.deep + 1, at: { start: from, end, st, rec: cur }, alone: !!x.dict.get(N('Group')) && st.fx, outer: st.gs.length }, { ...st, m, clips, fx: st.fx && !x.dict.get(N('Group')) });      // (a group starts afresh: what is see-through is the whole of it)
+        if (hid) pics.length = was;
+      } else if (/^(?:Tj|TJ|'|"|sh)$/.test(op)) paints++;
+    });
+    f.open = open.length; for (const r of open) { r.end = f.code.length; r.bad = true; r.p1 = paints; } root.p1 = paints;
+  };
+  let c = ctx.lookup(node.get(N('Contents'))); c = (c instanceof P.PDFArray ? c.asArray().map((v) => ctx.lookup(v)) : [c]).filter((o) => o instanceof P.PDFStream);
+  run({ code: c.map(code).join('\n'), res: node.Resources(), up: null, deep: 0, at: null }, PIC_FREE);
+  return pics;
+}
+// As they are seen: { parts, f: { x, y, w, h, rot } on the page as shown, mirrored }. A picture sent in slices is one picture
+function seenPictures(pics, D, W, H) {
+  const out = [];
+  for (const p of pics) {
+    const det = p.m[0] * p.m[3] - p.m[1] * p.m[2]; if (!(Math.abs(det) > 1e-6)) continue;
+    const all = quadBox(p.m, [0, 0, 1, 1]), inv = invert(p.m); p.cuts = p.clips.filter((c) => !(c.exact && boxHolds(c.box, all)));
+    let v = [0, 0, 1, 1]; for (const c of p.cuts) v = boxAnd(v, boxAt(inv, c.box));
+    if (!(v[2] - v[0] > 1e-4 && v[3] - v[1] > 1e-4)) continue;
+    p.v = v; const M = mul6(p.m, D), [cx, cy] = apply6(M, (v[0] + v[2]) / 2, (v[1] + v[3]) / 2), k = v[2] - v[0], l = v[3] - v[1];
+    let ux = M[0] * k, uy = M[1] * k; const vx = M[2] * l, vy = M[3] * l, w = Math.hypot(ux, uy), h = Math.hypot(vx, vy), mirrored = ux * vy - uy * vx > 0, turn = (x, y) => Math.atan2(y, x) * 180 / Math.PI;
+    let f; if (Math.abs(ux * vx + uy * vy) > 0.02 * w * h) { const b = quadBox(M, v); f = { x: b[0], y: b[1], w: b[2] - b[0], h: b[3] - b[1], rot: 0 }; }
+    else {
+      if (mirrored && Math.abs(turn(-ux, -uy)) < Math.abs(turn(ux, uy)) - 0.01) { ux = -ux; uy = -uy; }
+      const r = turn(ux, uy); f = { x: cx - w / 2, y: cy - h / 2, w, h, rot: Math.abs(r) < 0.05 ? 0 : +r.toFixed(3) };
+    }
+    const last = out.at(-1), q = last?.parts.at(-1), near = (a, b, t = 0.35) => Math.abs(a - b) < t;
+    if (q && q.f === p.f && q.p === p.p - 1 && !f.rot && !last.f.rot && last.mirrored === mirrored && q.locked === p.locked) {     // the next slice of the same picture?
+      const a = last.f, stacked = near(a.x, f.x) && near(a.w, f.w) && (near(a.y + a.h, f.y) || near(f.y + f.h, a.y)), beside = near(a.y, f.y) && near(a.h, f.h) && (near(a.x + a.w, f.x) || near(f.x + f.w, a.x));
+      if ((stacked && f.w > f.h * 1.5) || (beside && f.h > f.w * 1.5)) { const x = Math.min(a.x, f.x), y = Math.min(a.y, f.y); last.f = { x, y, w: Math.max(a.x + a.w, f.x + f.w) - x, h: Math.max(a.y + a.h, f.y + f.h) - y, rot: 0 }; last.parts.push(p); continue; }
+    }
+    out.push({ parts: [p], f, mirrored });
+  }
+  const seen = out.filter((g) => { const b = outerBox({ ...g.f, kind: 'signature' }); g.area = Math.max(0, Math.min(W, b.x + b.w) - Math.max(0, b.x)) * Math.max(0, Math.min(H, b.y + b.h) - Math.max(0, b.y)); g.locked = g.parts.some((p) => p.locked); return g.area > 0 && g.f.w >= 5 && g.f.h >= 5; });
+  for (const g of seen) g.sheet = g.area > W * H * 0.85;                           // a scan, or paper behind the words: not something to grab
+  if (seen.length > 1 && seen.length < 400 && !seen.some((g) => g.sheet)) {        // a scan sent in tiles is a scan too
+    const big = seen.filter((g) => g.area > W * H * 0.02), sum = big.reduce((a, g) => a + g.area, 0); if (sum > W * H * 0.85 && sum < W * H * 1.1) for (const g of big) g.sheet = true;
+  }
+  return seen;
+}
+// what: { gone } or { T: a move of the page's own space, copy } or { img, M: the new picture and its place }. → the places drawn at
+function rewritePicture(doc, node, g, { gone, T, copy, img, M }) {
+  const P = PDFLib, N = (n) => P.PDFName.of(n), ctx = doc.context, plans = new Map(), made = [], first = g.parts[0].p, lastP = g.parts.at(-1).p;
+  const plan = (f) => { if (!plans.has(f)) plans.set(f, { cuts: [], res: null, lists: {}, tail: '' }); return plans.get(f); };
+  const named = (f, kind, value) => {                           // a new name for something, in a copy of the list the drawing uses
+    const pl = plan(f); pl.res ||= f.res ? f.res.clone(ctx) : ctx.obj({});
+    if (!pl.lists[kind]) { const l = ctx.lookup(pl.res.get(N(kind))); pl.lists[kind] = l instanceof P.PDFDict ? l.clone(ctx) : ctx.obj({}); pl.res.set(N(kind), pl.lists[kind]); }
+    const l = pl.lists[kind]; for (const [k, v] of l.entries()) if (v === value) return k.toString();
+    let n = 1; while (l.has(N('pfu' + n)) || f.code.includes('/pfu' + n)) n++;
+    l.set(N('pfu' + n), value); return '/pfu' + n;
+  };
+  const cut = (f, a, b, t) => plan(f).cuts.push([a, b, t]);
+  const draw = (p, m, cuts, stay) => {                          // draw it at m: in the same spot of the code, or just outside the groups that would cut it off
+    const at = quadBox(m, img ? [0, 0, 1, 1] : p.v), fits = (l) => l.every((c) => c.exact && boxHolds(c.box, at)); made.push(m);
+    const path = cuts.map((c) => { const inv = invert(p.m); return c.segs.map(([op, ...v]) => { const o = []; for (let i = 0; i < v.length; i += 2) o.push(...apply6(inv, v[i], v[i + 1])); return (o.length ? cmWords(o) + ' ' : '') + op; }).join(' ') + (c.eo ? ' W* n ' : ' W n '); }).join('');
+    const words = (f, base, extra = '') => `\nq ${extra}${cmWords(mul6(m, invert(base)))} cm ${path}${img ? named(f, 'XObject', img) + ' Do' : p.inline || named(f, 'XObject', p.ref) + ' Do'}\nQ\n`;
+    if (stay || fits(p.clips)) return { f: p.f, here: words(p.f, p.m) };
+    let gs = p.gs;
+    for (let r = p.rec; ;) {
+      let f = r.f, a = r.start, b = r.end, st = r.st, up = r.up; const p0 = r.p0, p1 = r.p1;
+      if (r.root && f.at) { if (f.alone && (p1 - p0 !== g.parts.length || p.fx || gs !== p.gs)) throw new PicNo('This picture is part of a see-through group, so it can only be moved inside it.'); if (f.alone) gs = gs.slice(0, f.outer); a = f.at.start; b = f.at.end; st = f.at.st; up = f.at.rec; f = f.up; }
+      const top = r.root && !r.f.at, under = p1 > lastP + 1 && p0 === first;
+      if (top || (fits(st.clips) && !(r.bad && !under))) {
+        const extra = gs.map((v) => `${named(f, 'ExtGState', v)} gs `).join('') + (p.stencil && !img ? (p.fill || (() => { throw new PicNo('This picture is drawn in a special ink, so it can only be moved inside its frame.'); })()) + ' ' : '');
+        const t = words(f, top ? PIC_FREE.m : st.m, extra);
+        if (top && !under && !f.extra) plan(f).tail += t; else if (under || top) cut(f, a, a, t); else cut(f, b, b, t);
+        return { f: p.f, here: '' };
+      }
+      r = up;
+    }
+  };
+  g.parts.forEach((p, k) => {
+    const was = p.f.code.slice(p.start, p.end); let t = '';
+    if (T) t = (copy ? was + '\n' : '') + draw(p, mul6(p.m, T), p.cuts).here;
+    else if (img && !k) t = draw(p, M, [], g.parts.length === 1 && p.cuts.some((c) => !c.exact)).here;
+    if (!(copy && t.startsWith(was) && t.length === was.length + 1)) cut(p.f, p.start, p.end, t);
+  });
+  // the changed code goes back, the innermost drawing first: each drawing on the way out becomes a copy of its own
+  for (let deep = Math.max(...[...plans.keys()].map((f) => f.deep)); deep >= 0; deep--) for (const [f, pl] of [...plans]) {
+    if (f.deep !== deep) continue;
+    let s = '', i = 0; for (const [a, b, t] of pl.cuts.map((c, k) => [...c, k]).sort((x, y) => x[0] - y[0] || x[1] - y[1] || x[3] - y[3])) { s += f.code.slice(i, a) + t; i = b; } s += f.code.slice(i);
+    if (pl.tail) s = 'q\n' + s + '\n' + 'Q '.repeat(f.open + 1) + pl.tail;
+    if (!f.up) { node.set(N('Contents'), ctx.register(ctx.flateStream(rawBytes(s)))); if (pl.res) node.set(N('Resources'), pl.res); continue; }
+    const n = ctx.flateStream(rawBytes(s)); for (const [k, v] of f.o.dict.entries()) if (!['/Length', '/Filter', '/DecodeParms', '/DL', '/F', '/FFilter', '/FDecodeParms'].includes(String(k))) n.dict.set(k, v);
+    if (pl.res) n.dict.set(N('Resources'), pl.res);
+    cut(f.up, f.at.start, f.at.end, named(f.up, 'XObject', ctx.register(n)) + ' Do');
+  }
+  if (gone || img) {                                             // nothing keeps the old one in the file that doesn't show it
+    const refs = new Set(g.parts.map((p) => String(p.ref || ''))); node.delete(N('Thumb')); node.delete(N('PieceInfo'));
+    for (const pg of doc.getPages()) { const l = ctx.lookup(pg.node.Resources()?.get(N('XObject'))); if (pg.node === node || (l instanceof P.PDFDict && l.values().some((v) => refs.has(String(v))))) trimResources(doc, pg.node); }
+  }
+  return made;
+}
+
+// ---- finding, choosing and changing them ----
+const pageCode = async () => { if (PIC.bytes !== S.baseBytes) { const b = S.baseBytes, d = await PDFLib.PDFDocument.load(b, { updateMetadata: false }); PIC.doc = d; PIC.bytes = b; } return PIC.doc; };
+function picsOf(pg) {                                            // → the pictures of a page ([] where they can't be read); pg.pics once known
+  return (pg.picsP ||= (async () => {
+    let l = []; try { const doc = await pageCode(); l = seenPictures(pagePictures(doc, doc.getPage(pg.index).node), pg.transform, pg.w, pg.h); } catch (e) { console.warn('pictures', e); l.no = e; }
+    l.forEach((g, n) => { g.n = n; g.f.kind = 'signature'; }); return (pg.pics = l);
+  })());
+}
+const inPic = (f, x, y) => { const [u, v] = f.rot ? rotPt(f, x, y, -1) : [x, y]; return u >= f.x && u <= f.x + f.w && v >= f.y && v <= f.y + f.h; };
+const picAt = (pg, x, y) => pg.pics?.findLast((g) => !g.sheet && inPic(g.f, x, y)) || null;
+function picHover(pg, x, y, text) {                              // the outline and the pointer, while Edit is on
+  const s = PIC.sel; let over = null, cur = '';
+  if (s && s.pg === pg && !text) { const k = picHandle(s, x, y); cur = k === 4 ? 'grab' : k >= 0 ? ['nwse-resize', 'nesw-resize'][(k + Math.round(s.f.rot / 90) + 4) % 2] : inPic(s.f, x, y) ? 'move' : ''; }
+  if (pg && !cur && !text) { if (!pg.pics) picsOf(pg); const g = picAt(pg, x, y); if (g && !g.locked && !hitItem(pg.index, x, y)) { over = { pg, g }; cur = 'move'; } }
+  viewer.style.setProperty('--pic-cur', cur); document.body.classList.toggle('pic-over', !!cur);
+  const was = PIC.over; if (was?.g === over?.g) return;
+  PIC.over = over; if (was) renderAnnots(was.pg.index); if (over) renderAnnots(pg.index);
+}
+const picOut = (f, more) => `<rect x="${f.x}" y="${f.y}" width="${f.w}" height="${f.h}" ${more} vector-effect="non-scaling-stroke"${f.rot ? ` transform="rotate(${f.rot} ${f.x + f.w / 2} ${f.y + f.h / 2})"` : ''}/>`;
+function picSvg(pg) {
+  const s = PIC.sel, o = PIC.over; let out = o && o.pg === pg && o.g !== s?.g ? picOut(o.g.f, 'fill="#1e88e512" stroke="#1e88e5" stroke-width="1.5"') : '';
+  if (!s || s.pg !== pg) return out;
+  if (s.moved && s.ghost) { const f = s.f; out += (s.copying ? '' : picOut(s.g.f, 'fill="#fff" fill-opacity=".72"')) + `<image class="pic-ghost" href="${s.ghost}" x="${f.x}" y="${f.y}" width="${f.w}" height="${f.h}" preserveAspectRatio="none"${f.rot ? ` transform="rotate(${f.rot} ${f.x + f.w / 2} ${f.y + f.h / 2})"` : ''}/>`; }
+  return out + selectionSvg({ ...s.f, id: -1 }, S.zoom, true);
+}
+const picHandle = (s, x, y) => { const t = 7 / S.zoom, h = handlesOf(s.f); for (let i = h.length - 1; i >= 0; i--) if (Math.abs(h[i][0] - x) <= t && Math.abs(h[i][1] - y) <= t) return i; return -1; };
+function picSelect(pg, g) {
+  const old = PIC.sel?.pg; if (PIC.sel?.ghost) URL.revokeObjectURL(PIC.sel.ghost);
+  const s = PIC.sel = g ? { pg, g, f: { ...g.f }, moved: false, ghost: '' } : null; PIC.over = null;
+  document.body.classList.toggle('pic-on', !!s); if (S.selected.size) { S.selected.clear(); renderAllAnnots(); }
+  if (old && old !== pg) renderAnnots(old.index); if (pg) renderAnnots(pg.index);
+  if (!s) { PIC.bar?.remove(); document.body.classList.remove('pic-over'); return; }
+  const c = pg.base && document.createElement('canvas'), f = g.f;               // what follows the mouse: the page's own picture of it
+  if (c) { const k = pg.base.width / pg.w, q = Math.min(1, 2400 / (Math.max(f.w, f.h) * k)), t = c.getContext('2d'); c.width = Math.max(1, Math.round(f.w * k * q)); c.height = Math.max(1, Math.round(f.h * k * q)); t.scale(c.width / f.w, c.height / f.h); t.translate(f.w / 2, f.h / 2); t.rotate(-f.rot * Math.PI / 180); t.translate(-f.x - f.w / 2, -f.y - f.h / 2); t.drawImage(pg.base, 0, 0, pg.w, pg.h); c.toBlob((b) => { if (PIC.sel === s && b) { s.ghost = URL.createObjectURL(b); if (s.moved) renderAnnots(pg.index); } }); }
+  status('Drag to move the picture, drag a corner to resize it, the round handle turns it. Del deletes it');
+}
+const picDrop = () => { if (PIC.sel || PIC.over) picSelect(null, null); };
+function picBar() {                                              // Replace, Save, Delete and ⋯ under the picture (above it where there is no room)
+  const s = PIC.sel, el = PIC.bar; if (!s || S.drag || !S.pdf) { el.remove(); return; }
+  const host = s.pg.el; if (el.parentNode !== host) host.appendChild(el);
+  const z = S.zoom, b = outerBox(s.f), v = viewer.getBoundingClientRect(), r = host.getBoundingClientRect(), w = el.offsetWidth, h = el.offsetHeight;
+  const lo = Math.max(4, v.top - r.top + 8), hi = Math.min(r.height, v.bottom - r.top) - h - 8, under = (b.y + b.h) * z + 14, over = b.y * z - h - (s.f.rot ? 14 : 40);
+  el.style.left = clamp((b.x + b.w / 2) * z - w / 2, 4, Math.max(4, r.width - w - 4)) + 'px'; el.style.top = (under <= hi ? under : over >= lo ? over : clamp((b.y + b.h) * z - h - 12, lo, Math.max(lo, hi))) + 'px';
+}
+function picDown(pg, x, y) {                                     // the mouse goes down with Edit: a handle, the chosen picture, or the one under it
+  const s = PIC.sel;
+  if (s && s.pg === pg) { const i = picHandle(s, x, y); if (i >= 0 || inPic(s.f, x, y)) { S.drag = { type: 'pic', i, pg, x, y, o: { ...s.f } }; picBar(); return true; } }
+  if (PIC.over?.pg === pg && picAt(pg, x, y) === PIC.over.g && !hitItem(pg.index, x, y)) { picSelect(pg, PIC.over.g); S.drag = { type: 'pic', i: -1, pg, x, y, o: { ...PIC.sel.f } }; picBar(); return true; }
+  picDrop(); return false;
+}
+function picMove(d, x, y, shift) {
+  const s = PIC.sel; if (!s || (!s.moved && Math.hypot(x - d.x, y - d.y) < 3 / S.zoom)) return;
+  s.moved = true;
+  if (d.i < 0) { let dx = x - d.x, dy = y - d.y; if (shift) Math.abs(dx) > Math.abs(dy) ? dy = 0 : dx = 0; Object.assign(s.f, { x: d.o.x + dx, y: d.o.y + dy }); } else dragHandle(s.f, d.i, x, y, shift, d.o);
+  printGuide(d.pg, [s.f]); renderAnnots(d.pg.index);
+}
+async function picClick(pg, x, y) {                              // no words where Edit was clicked: a picture? → true when that is dealt with
+  await picsOf(pg); if (S.tool !== 'edittext') return true;
+  const g = picAt(pg, x, y); if (g && !g.locked) { picSelect(pg, g); return true; }
+  const why = g ? 'This picture is part of a layered effect, so changing it could damage the page. It was left as it is.' : pg.pics.no instanceof PicNo ? pg.pics.no.message : pg.pics.no && pg.proxy ? 'The pictures in this PDF can\'t be read well enough to change them safely.'
+    : pg.pics.some((q) => q.sheet && inPic(q.f, x, y)) ? 'This page is one big picture (a scan), so there is nothing separate to change. OCR makes its words editable.' : '';
+  if (why) status(why, 7000); return !!why;
+}
+const frameOf = (f) => { const a = (f.rot || 0) * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), cx = f.x + f.w / 2, cy = f.y + f.h / 2, q = f.w / 2, r = f.h / 2; return [c * f.w, s * f.w, -s * f.h, c * f.h, cx - c * q + s * r, cy - s * q - c * r]; };       // the unit square → a (turned) box
+// what: { gone }, { to: a box, flip: 'h' | 'v', copy } or { file }
+async function picChange(what) {
+  const s = PIC.sel; if (!s || PIC.busy) return false;
+  const { pg, g } = s, W = $('#busy'); PIC.busy = true; W.classList.add('quiet'); busy(true, 'Changing the picture…'); const loud = setTimeout(() => W.classList.remove('quiet'), 700);
+  try {
+    const src = await currentBytes(), own = src === S.baseBytes, doc = own ? await pageCode() : await PDFLib.PDFDocument.load(src, { updateMetadata: false }), node = doc.getPage(pg.index).node, D = pg.transform;
+    const read = () => seenPictures(pagePictures(doc, node), D, pg.w, pg.h), same = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 0.06), all = pagePictures(doc, node), now = seenPictures(all, D, pg.w, pg.h)[g.n];
+    if (!now || now.parts.length !== g.parts.length || !same(now.parts[0].m, g.parts[0].m)) throw new PicNo('The page has changed. Click the picture again.');
+    let todo = { gone: true }, to = null;
+    if (what.file) {
+      const img = await embedPicture(doc, what.file), F = now.f, loose = now.parts.length === 1 && now.parts[0].cuts.some((c) => !c.exact), k = Math[loose ? 'max' : 'min'](F.w / img.width, F.h / img.height), w = img.width * k, h = img.height * k;
+      await img.embed(); to = { ...F, x: F.x + (F.w - w) / 2, y: F.y + (F.h - h) / 2, w, h }; todo = { img: img.ref, M: mul6(mul6([1, 0, 0, -1, 0, 1], frameOf(to)), invert(D)) };
+    } else if (!what.gone) {
+      to = what.to || now.f; const mir = what.flip === 'h' ? [-1, 0, 0, 1, 1, 0] : what.flip === 'v' ? [1, 0, 0, -1, 0, 1] : null, B = frameOf(to);
+      todo = { copy: what.copy, T: mul6(mul6(mul6(D, invert(frameOf(now.f))), mir ? mul6(mir, B) : B), invert(D)) };
+    }
+    const made = rewritePicture(doc, node, now, todo); pruneUnreferenced(doc);
+    const after = pagePictures(doc, node), n = now.parts.length, want = all.length + (what.gone ? -n : what.file ? 1 - n : what.copy ? n : 0);        // read back: exactly this changed
+    if (after.length !== want || !made.every((m) => after.some((p) => same(p.m, m)))) throw new PicNo('This picture is drawn in an unusual way, so changing it could damage the page.');
+    const bytes = await doc.save({ useObjectStreams: false, updateFieldAppearances: false });
+    const entry = { doc: src, items: JSON.stringify(S.items), bm: JSON.stringify(S.bm), bmT: S.bmTouched, skip: [S.hf?.skip, S.wm?.skip, S.bg?.skip], pic: pg.index };
+    await swapBase(bytes, pg.index, () => { S.undo.push(entry); S.redo = []; picTrim(); if (own) { PIC.doc = doc; PIC.bytes = bytes; } });
+    const near = (f) => Math.abs(f.x - to.x) + Math.abs(f.y - to.y) + Math.abs(f.w - to.w) + Math.abs(f.h - to.h), l = to ? (await picsOf(pg)).filter((q) => !q.sheet && near(q.f) < 2) : [];
+    picSelect(pg, l.sort((p, q) => near(p.f) - near(q.f))[0] || null); updateButtons();
+    return true;
+  } catch (e) {
+    PIC.doc = PIC.bytes = null; if (PIC.sel === s) { s.f = { ...g.f }; s.moved = s.copying = false; renderAnnots(pg.index); }
+    if (!(e instanceof PicNo)) console.error(e);
+    alert('The picture was not changed\n\n' + (e instanceof PicNo ? e.message : /encrypt/i.test(e.message) ? 'This PDF is protected.' : e.message)); return false;
+  } finally { PIC.busy = false; clearTimeout(loud); busy(false); W.classList.remove('quiet'); picBar(); }
+}
+function picTrim() { let sum = 0; const seen = new Set(); for (let i = S.undo.length - 1; i >= 0; i--) { const d = S.undo[i]?.doc; if (!d || seen.has(d)) continue; seen.add(d); if ((sum += d.length) > 6e8 && seen.size > 3) { S.undo.splice(0, i + 1); return; } } }      // (each step keeps a whole copy of the file)
+// The document underneath, changed on one page only: the pages stay where they are, and that one is drawn again in place
+async function swapBase(bytes, pi, then) {
+  const pdf = await S.pdfjs.getDocument(docParams(bytes.slice())).promise, had = S.pdf, token = S.docToken, px = [];
+  for (let i = 0; i < pdf.numPages; i += 64) px.push(...await Promise.all(Array.from({ length: Math.min(64, pdf.numPages - i) }, (_, k) => pdf.getPage(i + k + 1))));
+  if (S.pdf !== had || S.docToken !== token) { closeDoc(pdf); throw new PicNo('Another file was opened meanwhile.'); }
+  ++S.docToken; Object.assign(S, { pdf, baseBytes: bytes, dirty: true }); then?.();
+  S.pages.forEach((pg, i) => { pg.proxy = px[i]; pg.runsP = null; pg.links = undefined; });
+  const pg = S.pages[pi], was = pg.base; pg.pics = pg.picsP = null; pg.gen = (pg.gen || 0) + 1; pg.baseScale = 0; pg.detailScale = 0;
+  if (pg.thumb) { pg.thumb.canvas?.remove(); pg.thumb.canvas = null; thumbObserver?.unobserve(pg.thumb.el); thumbObserver?.observe(pg.thumb.el); }
+  closeDoc(had); updateTitle(); loadAttached(); await loadFormFields(); scheduleRender(0);
+  const r = pg.el.getBoundingClientRect(), v = viewer.getBoundingClientRect(); if (r.bottom > v.top && r.top < v.bottom) for (let i = 0; i < 200 && pg.base === was && S.pdf === pdf; i++) await sleep(20);
+}
+// The picture itself, upright and cut as on the page, at its own sharpness: { blob, ext }. A plain photo comes out as the file it was
+async function picFile(g) {
+  const P = PDFLib, N = (n) => P.PDFName.of(n), doc = await pageCode(), ctx = doc.context, p = g.parts[0], look = (k) => ctx.lookup(p.o?.dict.get(N(k)));
+  if (g.parts.length === 1 && p.o && !p.cuts.length && !g.mirrored && String(look('Filter')).replace(/[[\] ]/g, '') === '/DCTDecode' && !['SMask', 'Mask', 'Decode'].some((k) => p.o.dict.get(N(k)))) {
+    let cs = look('ColorSpace'); if (cs instanceof P.PDFArray && String(cs.get(0)) === '/ICCBased') cs = ctx.lookup(cs.get(1))?.dict.get(N('N')); if (/^(\/Device(RGB|Gray)|1|3)$/.test(String(cs))) return { blob: new Blob([p.o.contents], { type: 'image/jpeg' }), ext: '.jpg' };
+  }
+  const pg = PIC.sel.pg, out = await P.PDFDocument.create(), copy = P.PDFObjectCopier.for(ctx, out.context), F = g.f;
+  let k = Math.max(...g.parts.map((q) => Math.max(q.w / Math.hypot(q.m[0], q.m[1]), q.h / Math.hypot(q.m[2], q.m[3])))) || 2; k = Math.max(0.5, Math.min(k, 8000 / Math.max(F.w, F.h), Math.sqrt(4e7 / (F.w * F.h))));
+  const page = out.addPage([F.w, F.h]), xo = out.context.obj({}), toF = mul6(mul6(pg.transform, invert(frameOf(F))), [F.w, 0, 0, -F.h, 0, F.h]);
+  const s = g.parts.map((q, i) => { if (q.ref) xo.set(N('P' + i), copy.copy(q.ref)); const m = mul6(q.m, toF), inv = invert(q.m), cut = q.cuts.map((c) => c.segs.map(([op, ...v]) => { const o = []; for (let j = 0; j < v.length; j += 2) o.push(...apply6(inv, v[j], v[j + 1])); return cmWords(o) + ' ' + op; }).join(' ') + (c.eo ? ' W* n ' : ' W n ')).join(''); return `q ${q.stencil && q.fill ? q.fill + ' ' : ''}${cmWords(m)} cm ${cut}${q.inline || `/P${i} Do`}\nQ`; }).join('\n');
+  page.node.set(N('Resources'), out.context.obj({ XObject: xo })); page.node.set(N('Contents'), out.context.register(out.context.flateStream(rawBytes(s))));
+  const pdf = await S.pdfjs.getDocument(docParams(await out.save({ useObjectStreams: false }))).promise;
+  try { const pr = await pdf.getPage(1), vp = pr.getViewport({ scale: k }), c = document.createElement('canvas'); c.width = Math.max(1, Math.round(vp.width)); c.height = Math.max(1, Math.round(vp.height)); await pr.render({ canvasContext: c.getContext('2d'), viewport: vp, background: 'rgba(0,0,0,0)' }).promise; return { blob: await new Promise((ok) => c.toBlob(ok, 'image/png')), ext: '.png' }; } finally { closeDoc(pdf); }
+}
+async function picSave() {
+  const s = PIC.sel; if (!s || !(await mayCopy())) return;
+  try { const { blob, ext } = await picFile(s.g), n = await saveBlob(blob, `${baseName()} - picture${ext}`, ext === '.jpg' ? 'JPG picture' : 'PNG picture', blob.type, ext); if (n) toast('Picture saved', n, 3000); } catch (e) { console.error(e); alert('Could not save the picture:\n' + e.message); }
+}
+async function picCopy() {
+  const s = PIC.sel; if (!s || !(await mayCopy())) return;
+  try {
+    let { blob } = await picFile(s.g); if (blob.type !== 'image/png') { const b = await createImageBitmap(blob), c = document.createElement('canvas'); c.width = b.width; c.height = b.height; c.getContext('2d').drawImage(b, 0, 0); blob = await new Promise((ok) => c.toBlob(ok, 'image/png')); }
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]); status('Picture copied. Ctrl+V puts it on a page, or in an email or document.', 5000);
+  } catch (e) { console.warn(e); status('Could not copy the picture. Try Save picture… instead.', 5000); }
+}
+const picTwin = () => { const s = PIC.sel; if (!s) return; s.f = { ...s.g.f, x: s.g.f.x + 12, y: s.g.f.y + 12 }; s.moved = s.copying = true; renderAnnots(s.pg.index); picChange({ copy: true, to: s.f }); };
+function picMenu(x, y, more) {                                   // more: from the bar's ⋯, which has the rest already
+  const m = $('#ctx-menu'); m.innerHTML = (more ? '' : '<button data-a="replace">Replace…</button><div class="sep"></div>') + '<button data-a="fh">Flip left to right</button><button data-a="fv">Flip upside down</button><div class="sep"></div><button data-a="copy">Copy<span class="k">Ctrl+C</span></button><button data-a="dup">Duplicate<span class="k">Ctrl+D</span></button>' + (more ? '' : '<button data-a="save">Save picture…</button><div class="sep"></div><button data-a="del" class="danger">Delete<span class="k">Del</span></button>');
+  m.classList.add('open'); const r = m.getBoundingClientRect(); m.style.left = Math.max(4, Math.min(x, window.innerWidth - r.width - 6)) + 'px'; m.style.top = Math.max(4, Math.min(y, window.innerHeight - r.height - 6)) + 'px'; ctxItem = 'pic';
+}
+function picDo(a) {
+  if (!PIC.sel || PIC.busy) return;
+  if (a === 'replace') { $('#pic-file').value = ''; $('#pic-file').click(); } else if (a === 'fh' || a === 'fv') picChange({ flip: a[1] }); else if (a === 'copy') picCopy(); else if (a === 'dup') picTwin(); else if (a === 'save') picSave(); else if (a === 'del') picChange({ gone: true });
+}
+PIC.bar = $('#pic-bar');
+$('#pic-file').onchange = (e) => { const f = e.target.files[0]; if (f) picChange({ file: f }); };
+$('#pic-bar').addEventListener('pointerdown', (e) => { e.stopPropagation(); e.preventDefault(); });
+$('#pic-bar').addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); });
+$('#pic-bar').onclick = (e) => { e.stopPropagation(); const b = e.target.closest('[data-a]'); if (!b) return; if (b.dataset.a === 'more') { if (performance.now() - ctxClosed < 400) return; const r = b.getBoundingClientRect(); picMenu(r.left, r.bottom + 6, true); } else picDo(b.dataset.a); };
+viewer.addEventListener('scroll', () => { if (PIC.sel) picBar(); }, { passive: true });
+document.addEventListener('copy', (e) => { if (!PIC.sel || document.querySelector('dialog[open]') || S.editor || e.target.closest?.('input, textarea, select') || String(window.getSelection())) return; e.preventDefault(); picCopy(); });
+function picKey(e, k, mod) {                                     // → true when the key was for the chosen picture
+  const s = PIC.sel; if (!s || S.drag) return false;
+  if (mod) { if (k === 'd') { e.preventDefault(); picTwin(); return true; } return false; }
+  if (e.key === 'Escape') { e.preventDefault(); picDrop(); return true; }
+  if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); picDo('del'); return true; }
+  if (!e.key.startsWith('Arrow')) return false;
+  e.preventDefault(); const n = e.shiftKey ? 10 : 1, [dx, dy] = { ArrowLeft: [-n, 0], ArrowRight: [n, 0], ArrowUp: [0, -n], ArrowDown: [0, n] }[e.key]; s.f.x += dx; s.f.y += dy; s.moved = s.nudged = true; renderAnnots(s.pg.index); return true;
+}
+const picNudged = () => { const s = PIC.sel; if (s?.nudged) { s.nudged = false; picChange({ to: s.f }); } };                    // the arrow let go: that is where it stays
+window.addEventListener('keyup', (e) => { if (e.key.startsWith('Arrow')) picNudged(); }); window.addEventListener('blur', picNudged);
+
 let fontkitLoad = null;
 function loadFontkit() {
   return (fontkitLoad ||= blobUrl('fontkit.js', 'text/javascript').then((url) => new Promise((ok, fail) => {
@@ -3461,7 +3798,7 @@ function setTool(t) {
   if (t === 'redact' || t === 'redactsel') redactWarn();
   if (S.editor) commitEditor();
   if (NOTE) closeNote();
-  S.tool = t;
+  picDrop(); S.tool = t;
   document.body.className = document.body.className.replace(/\btool-\S+/g, '').trim() +
     ` tool-${t === 'select' || t === 'hand' || t === 'text' || t === 'edittext' ? t : HIDE_SEL[t] ? 'hidesel tool-' + t : 'draw'}`;
   if (!HIDE_SEL[t]) window.getSelection()?.removeAllRanges();
@@ -5968,12 +6305,12 @@ function coverBoxes(S, i) {
 }
 const boxAt = (m, [a, b, c, d]) => { const p = [[a, b], [c, b], [a, d], [c, d]].map(([x, y]) => apply6(m, x, y)), X = p.map((q) => q[0]), Y = p.map((q) => q[1]); return [Math.min(...X), Math.min(...Y), Math.max(...X), Math.max(...Y)]; };
 const boxAnd = (a, b) => (!b ? a : !a ? b : [Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])]);
-// Go through drawing code: op(name, what came before it)
+// Go through drawing code: op(name, what came before it, where it starts with that, where it ends)
 function readOps(t, op) {
   const n = t.length, gap = (c) => c <= 32, end = (c) => c <= 32 || c === 40 || c === 41 || c === 60 || c === 62 || c === 91 || c === 93 || c === 47 || c === 37 || c === 123 || c === 125;
-  let args = [], i = 0;
+  let args = [], i = 0, from = -1;
   while (i < n) {
-    const c = t.charCodeAt(i);
+    const c = t.charCodeAt(i); if (from < 0 && !gap(c) && c !== 37) from = i;
     if (gap(c) || c === 91 || c === 93 || c === 62 || c === 41 || c === 123 || c === 125) { i++; continue; }
     if (c === 37) { while (i < n && t[i] !== '\n' && t[i] !== '\r') i++; continue; }
     if (c === 40) { let d = 1; for (i++; i < n && d; i++) { const k = t.charCodeAt(i); if (k === 92) i++; else if (k === 40) d++; else if (k === 41) d--; } continue; }
@@ -5983,7 +6320,7 @@ function readOps(t, op) {
     if (c === 47) { args.push(w.slice(1)); continue; }
     if (c >= 48 && c <= 57 || c === 43 || c === 45 || c === 46) { args.push(parseFloat(w) || 0); continue; }
     if (w === 'BI') { const e = /\sEI(?=[\s\]>/]|$)/g; e.lastIndex = Math.max(i, t.indexOf('ID', i)); i = e.exec(t) ? e.lastIndex : n; }
-    op(w, args); args = [];
+    op(w, args, from, i); args = []; from = -1;
   }
 }
 // Where a page draws each picture and drawing (form), and its own drawing code: { o: the stream, m: its place, clip, size }
@@ -8051,27 +8388,27 @@ function picturePage(w, h, dpi) {              // [page width, height, x, y, dra
   const s = Math.min((PW - 72) / w, (PH - 72) / h, 0.75);        // else on the paper, half-inch margins, never bigger than on screen
   return [PW, PH, (PW - w * s) / 2, (PH - h * s) / 2, w * s, h * s];
 }
+async function embedPicture(doc, f, b = null) {         // a picture file, into a PDF: as it is where that can be, else as a new JPG or PNG
+  b ||= new Uint8Array(await f.arrayBuffer()); let bmp, img = null;
+  try { bmp = await createImageBitmap(new Blob([b])); } catch (e) { throw new Error(`${f.name} could not be read as a picture.`); }
+  const { width: w, height: h } = bmp, png = b[0] === 0x89 && b[1] === 0x50, jpg = b[0] === 0xff && b[1] === 0xd8;
+  try { if (png) img = await doc.embedPng(b); else if (jpg && !jpegTurned(b)) img = await doc.embedJpg(b); } catch (e) { img = null; }
+  if (!img) {                                   // GIF, WebP, BMP, a photo to turn upright, or a file pdf-lib can't take as it is
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    c.getContext('2d').drawImage(bmp, 0, 0);
+    const asJpg = jpg || /webp/i.test(f.type || f.name);
+    const out = await new Promise((ok) => c.toBlob(ok, asJpg ? 'image/jpeg' : 'image/png', 0.92));
+    const ob = new Uint8Array(await out.arrayBuffer());
+    img = asJpg ? await doc.embedJpg(ob) : await doc.embedPng(ob);
+    c.width = c.height = 0;
+  }
+  bmp.close(); return img;
+}
 async function imagesToPdf(files, title) {
   const P = PDFLib, doc = await P.PDFDocument.create();
   for (const f of files) {
-    const b = new Uint8Array(await f.arrayBuffer());
-    let bmp;
-    try { bmp = await createImageBitmap(new Blob([b])); }
-    catch (e) { throw new Error(`${f.name} could not be read as a picture.`); }
-    const { width: w, height: h } = bmp, png = b[0] === 0x89 && b[1] === 0x50, jpg = b[0] === 0xff && b[1] === 0xd8;
-    let img = null;
-    try { if (png) img = await doc.embedPng(b); else if (jpg && !jpegTurned(b)) img = await doc.embedJpg(b); } catch (e) { img = null; }
-    if (!img) {                                 // GIF, WebP, BMP, a photo to turn upright, or a file pdf-lib can't take as it is
-      const c = document.createElement('canvas');
-      c.width = w; c.height = h;
-      c.getContext('2d').drawImage(bmp, 0, 0);
-      const asJpg = jpg || /webp/i.test(f.type || f.name);
-      const out = await new Promise((ok) => c.toBlob(ok, asJpg ? 'image/jpeg' : 'image/png', 0.92));
-      const ob = new Uint8Array(await out.arrayBuffer());
-      img = asJpg ? await doc.embedJpg(ob) : await doc.embedPng(ob);
-      c.width = c.height = 0;
-    }
-    bmp.close();
+    const b = new Uint8Array(await f.arrayBuffer()), img = await embedPicture(doc, f, b), { width: w, height: h } = img, jpg = b[0] === 0xff && b[1] === 0xd8;
     const [pw, ph, x, y, dw, dh] = picturePage(w, h, jpg && jpegTurned(b) ? null : imageDpi(b));
     doc.addPage([pw, ph]).drawImage(img, { x, y, width: dw, height: dh });
   }
@@ -8308,6 +8645,7 @@ function mainKey(e) {
   const typing = tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SELECT' || e.target.closest?.('.qp-field') || document.querySelector('dialog[open]');
   const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
   if (FORM.on && !document.querySelector('dialog[open]') && formKey(e, typing)) return;
+  if (PIC.sel && !typing && picKey(e, k, mod)) return;
   if (mod && !document.querySelector('dialog[open]')) {
     if (k === 'f' || k === 'g') { e.preventDefault(); k === 'f' ? openFind() : findStep(e.shiftKey ? -1 : 1); return; }
     if (k === 's') { e.preventDefault(); e.altKey ? saveAll() : e.shiftKey ? saveAs() : save(); return; }
@@ -9366,6 +9704,10 @@ async function loadBaseBytes(bytes, items) {
 async function restoreDocState(entry, pushTo) {
   pushTo.push({ doc: await currentBytes(), items: JSON.stringify(S.items), bm: JSON.stringify(S.bm), bmT: S.bmTouched, skip: [S.hf?.skip, S.wm?.skip, S.bg?.skip] });
   if (entry.skip) [S.hf, S.wm, S.bg].forEach((v, k) => { if (v) v.skip = entry.skip[k] || undefined; });
+  if (entry.pic !== undefined && entry.doc && S.pages[entry.pic]) {             // a changed picture: only its page is drawn again
+    pushTo.at(-1).pic = entry.pic; picDrop(); $('#busy').classList.add('quiet'); busy(true);
+    try { await swapBase(entry.doc, entry.pic); S.items = JSON.parse(entry.items); S.selected.clear(); renderAllAnnots(); return; } finally { busy(false); $('#busy').classList.remove('quiet'); }
+  }
   const cur = currentPage();
   if (entry.bm !== undefined) { S.bm = JSON.parse(entry.bm); S.bmTouched = entry.bmT ?? true; }
   await loadBaseBytes(entry.doc, JSON.parse(entry.items));
@@ -14764,7 +15106,7 @@ function buildToolbar() {
   $('#b-saveas').onclick = $('#b-saveas2').onclick = () => saveAs(); $('#b-noedit').onclick = saveLocked;
   $('#b-print').onclick = printDoc; $('#b-quickprint').onclick = quickPrint;
   $('#b-redacted').onclick = () => {
-    if (!S.items.some((i) => i.kind === 'whiteout' || i.kind === 'redact' || i.cover)) { alert('Nothing is covered yet\n\nCover something with Redact or Whiteout first (both are in Hide ▾), or change some text with Edit text. Then a redacted copy leaves out what was underneath.'); return; }
+    if (!S.items.some((i) => i.kind === 'whiteout' || i.kind === 'redact' || i.cover)) { alert('Nothing is covered yet\n\nCover something with Redact or Whiteout first (both are in Hide ▾), or change some text with Edit. Then a redacted copy leaves out what was underneath.'); return; }
     saveAs(true);
   };
   $('#b-undo').onclick = undo; $('#b-redo').onclick = redo;
@@ -14879,6 +15221,7 @@ function wireShortcuts(show) {
 const SHOW = {
   file: { at: '#b-file', where: 'Toolbar, first on the left' }, more: { at: '#b-more', where: 'Toolbar, on the left', pdf: 1 },
   pages: { at: '#b-pages', where: 'Toolbar, on the left', pdf: 1 }, form: { at: '#b-form', where: 'Toolbar, on the left', pdf: 1 }, ocr: { at: '#b-ocr', where: 'Toolbar, on the left', pdf: 1 },
+  edittext: { at: '#tools [data-tool=edittext]', where: 'Toolbar, among the tools', pdf: 1 },
   sign: { at: '#b-sign', where: 'Toolbar, towards the right', pdf: 1 }, hide: { at: '#b-hide', where: 'Toolbar, last of the tools', pdf: 1 },
   save: { at: '#b-save', where: 'Top left: the disk', pdf: 1 }, settings: { at: '#b-settings', where: 'Toolbar, far right: the gear' }, password: { at: '#b-props', where: 'At the very bottom of the window', pdf: 1 },
   blank: { in: 'file', at: '#b-blank' }, saveas: { in: 'file', at: '#b-saveas', pdf: 1 },
