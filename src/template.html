@@ -127,7 +127,7 @@ html:not(.light) .swatch { border-color: #fff4; } html:not(.light) :is(.swatch, 
 .num { width: 44px; background: #1d2026; color: var(--bar-fg); border: 1px solid var(--line); border-radius: 5px; padding: 3px 5px; }
 select.sig { background: #1d2026; color: var(--bar-fg); border: 1px solid var(--line); border-radius: 5px; padding: 3px 5px; max-width: 150px; }
 .grow { flex: 1; }
-#unsaved { color: #ffb74d; margin-left: 10px; white-space: nowrap; display: none; }
+#unsaved { color: #ffb74d; margin: 0 0 0 10px; padding: 0; border: 0; background: none; font: inherit; cursor: pointer; white-space: nowrap; display: none; } #unsaved .w { margin-left: 4px; } #unsaved:hover .w { text-decoration: underline; }
 #unsaved.on { display: inline; }
 #lock-badge { display: none; margin-right: 12px; white-space: nowrap; cursor: pointer; color: var(--bar-fg); } #lock-badge svg { vertical-align: -3px; }
 #lock-badge.on { display: inline; } #lock-badge:hover .w { text-decoration: underline; text-underline-offset: 3px; }
@@ -1569,7 +1569,7 @@ html:not(.light) #g-style.side #i-dash { background-image: url("data:image/svg+x
 <div id="org-ghost"></div>
 <div id="org-ins-menu" role="menu"></div>
 </div>
-<div id="statusbar"><span id="status">Ready.</span><span id="docinfo"><span id="lock-badge" role="button" tabindex="0"></span><span id="signed-badge" title=""><svg class="ei" aria-hidden="true"><use href="#eq-signed"/></svg>Digitally signed</span><button id="b-edits" hidden title="Everything added or changed in this PDF: a list, and marked on the pages"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l9 4.8-9 4.8-9-4.8z"/><path d="M4.6 12.6L3 13.5l9 4.8 9-4.8-1.6-.9"/></svg> <span class="n"></span><span class="w"></span></button><span id="unsaved" title="This file has changes that are not saved yet">●<span class="w"> Unsaved changes</span></span></span>
+<div id="statusbar"><span id="status">Ready.</span><span id="docinfo"><span id="lock-badge" role="button" tabindex="0"></span><span id="signed-badge" title=""><svg class="ei" aria-hidden="true"><use href="#eq-signed"/></svg>Digitally signed</span><button id="b-edits" hidden title="Everything added or changed in this PDF: a list, and marked on the pages"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l9 4.8-9 4.8-9-4.8z"/><path d="M4.6 12.6L3 13.5l9 4.8 9-4.8-1.6-.9"/></svg> <span class="n"></span><span class="w"></span></button><button type="button" id="unsaved" title="Not saved yet: click to see which edits">●<span class="w">Unsaved changes</span></button></span>
 <div id="pagenav">
   <button id="b-zout" title="Zoom out (Ctrl+-)">−</button>
   <button id="zoom-label" title="Zoom: fit the width or the whole page, pick a size, or type your own (Ctrl+scroll)">100%</button>

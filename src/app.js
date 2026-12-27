@@ -13728,6 +13728,13 @@ $('#b-edits').onclick = () => {
   EDITS.back = { t: sideTab() === 'edits' ? 'pages' : sideTab(), on: thumbsShown() };
   setThumbsShown(true); setSideTab('edits');
 };
+// "unsaved changes" in the bottom bar: the same list, at the first edit that isn't saved
+$('#unsaved').onclick = () => {
+  if (S.editor) commitEditor();
+  if (FORM.on) return;
+  if (!editsOpen()) $('#b-edits').onclick();
+  renderEdits(); $('#ed-list .ed-new')?.scrollIntoView({ block: 'center' });
+};
 
 /* ============================== Bookmarks (the PDF's outline) ============================== */
 // S.bm: [{ id, title, page, x, y, open, bold, italic, url, kids }], page 0-based, x/y in PDF units (y: the top
