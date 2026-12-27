@@ -13,7 +13,7 @@ const WAYS = {
   cropped: { code: 'q 100 500 100 100 re W n 200 0 0 100 100 500 cm /Im Do Q', box: [100, 500, 100, 100] },
   'cut without a group': { code: '100 500 200 100 re W n 200 0 0 100 100 500 cm /Im Do' },
   'in the code itself': { inline: true },
-  'in slices': { code: 'q 200 0 0 50 100 550 cm /Top Do Q q 200 0 0 50 100 500 cm /Low Do Q', parts: 2 },
+  'in slices': { code: 'q 200 0 0 75 100 525 cm /Top Do Q q 200 0 0 25 100 500 cm /Low Do Q', parts: 2 },
   'see-through': { code: 'q 100 500 200 100 re W n /Half gs q 200 0 0 100 100 500 cm /Im Do Q Q' },
   'alone in a see-through group': { code: 'q /Half gs /Fm Do Q', form: { bbox: [100, 500, 300, 600], group: true, code: 'q 200 0 0 100 100 500 cm /Im Do Q' } },
   'on a turned page': { code: 'q 200 0 0 100 100 500 cm /Im Do Q', turn: 90 },
@@ -22,7 +22,7 @@ const WAYS = {
   const start = async (theme = 'light') => { const c = await b.newContext({ viewport: { width: 1240, height: 1000 }, permissions: ['clipboard-read', 'clipboard-write'] }), p = await c.newPage(); p.on('pageerror', (e) => check(false, 'page error', e.message)); await c.addInitScript((t) => { localStorage.setItem('quickpdf-theme', t); delete window.showSaveFilePicker; }, theme); await p.goto(BASE + '/'); await p.waitForFunction(() => window.QuickPDF && window.PDFLib);
     await p.evaluate(() => {
       window.make = async (ways) => { const P = PDFLib, N = P.PDFName.of.bind(P.PDFName), d = await P.PDFDocument.create(), cx = d.context, f = await d.embedFont('Helvetica'), raw = (w, h, px) => cx.register(cx.flateStream(Uint8Array.from(px.flat()), { Type: 'XObject', Subtype: 'Image', Width: w, Height: h, ColorSpace: 'DeviceRGB', BitsPerComponent: 8 }));
-        const R = [220, 30, 30], G = [30, 160, 60], B = [30, 60, 220], Y = [240, 210, 40], im = raw(2, 2, [R, G, B, Y]), top = raw(2, 1, [R, G]), low = raw(2, 1, [B, Y]);
+        const R = [220, 30, 30], G = [30, 160, 60], B = [30, 60, 220], Y = [240, 210, 40], im = raw(2, 2, [R, G, B, Y]), top = raw(2, 3, [R, G, R, G, B, Y]), low = raw(2, 1, [B, Y]);
         for (const w of ways) { const g = d.addPage([612, 792]); g.drawText('Above the picture', { x: 100, y: 640, size: 14, font: f }); g.drawText('Below the picture', { x: 100, y: 460, size: 14, font: f }); g.node.normalize();
           const X = { Im: im, Top: top, Low: low }; if (w.form) X.Fm = cx.register(cx.flateStream(w.form.code, { Type: 'XObject', Subtype: 'Form', BBox: w.form.bbox, ...(w.form.group ? { Group: { S: 'Transparency' } } : {}), ...(w.form.bare ? {} : { Resources: { XObject: { Im: im } } }) }));
           const res = g.node.Resources(); res.set(N('XObject'), cx.obj(X)); res.set(N('ExtGState'), cx.obj({ Half: { ca: 0.5 } }));

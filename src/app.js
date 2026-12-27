@@ -3298,7 +3298,8 @@ function pagePictures(doc, node) {
   return pics;
 }
 // As they are seen: { parts, f: { x, y, w, h, rot } on the page as shown, mirrored }. A picture sent in slices is one picture
-function seenPictures(pics, D, W, H) {
+// (seams: where two of them meet; apart: the slices that turned out to be pictures of their own, see seamsOf)
+function seenPictures(pics, D, W, H, apart = null) {
   const out = [];
   for (const p of pics) {
     const det = p.m[0] * p.m[3] - p.m[1] * p.m[2]; if (!(Math.abs(det) > 1e-6)) continue;
@@ -3313,11 +3314,12 @@ function seenPictures(pics, D, W, H) {
       const r = turn(ux, uy); f = { x: cx - w / 2, y: cy - h / 2, w, h, rot: Math.abs(r) < 0.05 ? 0 : +r.toFixed(3) };
     }
     const last = out.at(-1), q = last?.parts.at(-1), near = (a, b, t = 0.35) => Math.abs(a - b) < t;
-    if (q && q.f === p.f && q.p === p.p - 1 && !f.rot && !last.f.rot && last.mirrored === mirrored && q.locked === p.locked) {     // the next slice of the same picture?
+    if (q && q.f === p.f && q.p === p.p - 1 && !f.rot && !last.f.rot && last.mirrored === mirrored && q.locked === p.locked && !apart?.has(p.p)) {     // the next slice of the same picture?
       const a = last.f, stacked = near(a.x, f.x) && near(a.w, f.w) && (near(a.y + a.h, f.y) || near(f.y + f.h, a.y)), beside = near(a.y, f.y) && near(a.h, f.h) && (near(a.x + a.w, f.x) || near(f.x + f.w, a.x));
-      if ((stacked && f.w > f.h * 1.5) || (beside && f.h > f.w * 1.5)) { const x = Math.min(a.x, f.x), y = Math.min(a.y, f.y); last.f = { x, y, w: Math.max(a.x + a.w, f.x + f.w) - x, h: Math.max(a.y + a.h, f.y + f.h) - y, rot: 0 }; last.parts.push(p); continue; }
+      const l = last.lastF, even = (m, n) => Math.abs(m - n) <= 0.15 * Math.max(m, n), alike = !p.w || !q.w || (stacked ? p.w === q.w && even(f.h / p.h, l.h / q.h) : p.h === q.h && even(f.w / p.w, l.w / q.w));      // (slices are cut from one picture: as many dots across, of one size)
+      if (alike && ((stacked && f.w > f.h * 1.5) || (beside && f.h > f.w * 1.5))) { const x = Math.min(a.x, f.x), y = Math.min(a.y, f.y); last.seams.push([p.p, stacked, stacked ? Math.max(l.y, f.y) : Math.max(l.x, f.x), stacked ? f.x : f.y, stacked ? f.w : f.h]); last.lastF = f; last.f = { x, y, w: Math.max(a.x + a.w, f.x + f.w) - x, h: Math.max(a.y + a.h, f.y + f.h) - y, rot: 0 }; last.parts.push(p); continue; }
     }
-    out.push({ parts: [p], f, mirrored });
+    out.push({ parts: [p], f, mirrored, lastF: f, seams: [] });
   }
   const seen = out.filter((g) => { const b = outerBox({ ...g.f, kind: 'signature' }); g.area = Math.max(0, Math.min(W, b.x + b.w) - Math.max(0, b.x)) * Math.max(0, Math.min(H, b.y + b.h) - Math.max(0, b.y)); g.locked = g.parts.some((p) => p.locked); return g.area > 0 && g.f.w >= 5 && g.f.h >= 5; });
   for (const g of seen) g.sheet = g.area > W * H * 0.85;                           // a scan, or paper behind the words: not something to grab
@@ -3325,6 +3327,26 @@ function seenPictures(pics, D, W, H) {
     const big = seen.filter((g) => g.area > W * H * 0.02), sum = big.reduce((a, g) => a + g.area, 0); if (sum > W * H * 0.85 && sum < W * H * 1.1) for (const g of big) g.sheet = true;
   }
   return seen;
+}
+// Slices or neighbours? Where slices of one picture meet, what is on it runs on; where two pictures touch, it changes at once. Two or
+// three with nothing to go by (white edges) count as pictures of their own. → the ones that start afresh, or null
+async function seamsOf(pg, groups) {
+  const l = groups.filter((g) => g.seams.length); if (!l.length || !pg.proxy) return null;
+  const k = Math.min(2, 3000 / Math.max(pg.w, pg.h)), vp = pg.proxy.getViewport({ scale: k }), c = document.createElement('canvas'); c.width = Math.max(1, Math.round(vp.width)); c.height = Math.max(1, Math.round(vp.height));
+  const g2 = c.getContext('2d', { willReadFrequently: true }); await pg.proxy.render({ canvasContext: g2, viewport: vp, annotationMode: S.pdfjs.AnnotationMode.DISABLE }).promise;
+  const line = (flat, at, from, len) => { const n = Math.max(1, Math.round(len * k) - 4), a = Math.round(from * k) + 2; at = Math.round(at); return (flat ? g2.getImageData(a, at, n, 1) : g2.getImageData(at, a, 1, n)).data; };
+  const far = (a, b) => { let d = 0; for (let i = 0; i < a.length; i++) if (i % 4 < 3) d += Math.abs(a[i] - b[i]); return d / (a.length * 0.75); }, plain = (a) => { let d = 0; for (let i = 0; i < a.length; i++) if (i % 4 < 3) d += Math.abs(a[i] - a[i % 4]); return d / (a.length * 0.75) < 1.5; };
+  const apart = new Set();
+  for (const g of l) {
+    let on = 0, off = 0;
+    for (const [, flat, at, from, len] of g.seams) {
+      const [a0, a, b, b0] = [-5, -2, 1, 4].map((d) => line(flat, at * k + d, from, len)), d = far(a, b);
+      if (d > 2.5 * Math.max(far(a0, a), far(b, b0)) + 4) off++; else if (!plain(a) || !plain(b)) on++;
+    }
+    if (on > off || (!on && !off && g.parts.length > 3)) continue;
+    for (const [n] of g.seams) apart.add(n);
+  }
+  c.width = c.height = 0; return apart.size ? apart : null;
 }
 // what: { gone } or { T: a move of the page's own space, copy } or { img, M: the new picture and its place }. → the places drawn at
 function rewritePicture(doc, node, g, { gone, T, copy, img, M }) {
@@ -3375,7 +3397,15 @@ function rewritePicture(doc, node, g, { gone, T, copy, img, M }) {
   }
   if (gone || img) {                                             // nothing keeps the old one in the file that doesn't show it
     const refs = new Set(g.parts.map((p) => String(p.ref || ''))); node.delete(N('Thumb')); node.delete(N('PieceInfo'));
-    for (const pg of doc.getPages()) { const l = ctx.lookup(pg.node.Resources()?.get(N('XObject'))); if (pg.node === node || (l instanceof P.PDFDict && l.values().some((v) => refs.has(String(v))))) trimResources(doc, pg.node); }
+    trimResources(doc, node);
+    const brings = (pn) => {                                     // also deep inside a drawing that several pages list
+      const seen = new Set(), todo = [pn.Resources()], an = ctx.lookup(pn.get(N('Annots'))); if (an instanceof P.PDFArray) for (const a of an.asArray()) { const d = ctx.lookup(a); if (d instanceof P.PDFDict) todo.push(d.get(N('AP'))); }
+      while (todo.length) {
+        const v = todo.pop(); if (v instanceof P.PDFRef) { if (refs.has(String(v))) return true; if (seen.has(v)) continue; seen.add(v); }
+        const o = ctx.lookup(v), d = o instanceof P.PDFStream ? o.dict : o;
+        if (d instanceof P.PDFArray) todo.push(...d.asArray()); else if (d instanceof P.PDFDict && !LEAF_TYPES.test(String(d.get(N('Type'))))) todo.push(...d.values());
+      } return false; };
+    for (const pg of doc.getPages()) if (pg.node !== node) try { if (brings(pg.node)) trimResources(doc, pg.node); } catch (e) { console.warn('resources', e); }
   }
   return made;
 }
@@ -3384,7 +3414,7 @@ function rewritePicture(doc, node, g, { gone, T, copy, img, M }) {
 const pageCode = async () => { if (PIC.bytes !== S.baseBytes) { const b = S.baseBytes, d = await PDFLib.PDFDocument.load(b, { updateMetadata: false }); PIC.doc = d; PIC.bytes = b; } return PIC.doc; };
 function picsOf(pg) {                                            // → the pictures of a page ([] where they can't be read); pg.pics once known
   return (pg.picsP ||= (async () => {
-    let l = []; try { const doc = await pageCode(); l = seenPictures(pagePictures(doc, doc.getPage(pg.index).node), pg.transform, pg.w, pg.h); } catch (e) { console.warn('pictures', e); l.no = e; }
+    let l = []; try { const doc = await pageCode(), all = pagePictures(doc, doc.getPage(pg.index).node); l = seenPictures(all, pg.transform, pg.w, pg.h); const apart = await seamsOf(pg, l); if (apart) { l = seenPictures(all, pg.transform, pg.w, pg.h, apart); l.apart = apart; } } catch (e) { console.warn('pictures', e); l.no = e; }
     l.forEach((g, n) => { g.n = n; g.f.kind = 'signature'; }); return (pg.pics = l);
   })());
 }
@@ -3450,7 +3480,7 @@ async function picChange(what) {
   const { pg, g } = s, W = $('#busy'); PIC.busy = true; W.classList.add('quiet'); busy(true, 'Changing the picture…'); const loud = setTimeout(() => W.classList.remove('quiet'), 700);
   try {
     const src = await currentBytes(), own = src === S.baseBytes, doc = own ? await pageCode() : await PDFLib.PDFDocument.load(src, { updateMetadata: false }), node = doc.getPage(pg.index).node, D = pg.transform;
-    const read = () => seenPictures(pagePictures(doc, node), D, pg.w, pg.h), same = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 0.06), all = pagePictures(doc, node), now = seenPictures(all, D, pg.w, pg.h)[g.n];
+    const same = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 0.06), all = pagePictures(doc, node), now = seenPictures(all, D, pg.w, pg.h, pg.pics?.apart)[g.n];
     if (!now || now.parts.length !== g.parts.length || !same(now.parts[0].m, g.parts[0].m)) throw new PicNo('The page has changed. Click the picture again.');
     let todo = { gone: true }, to = null;
     if (what.file) {
@@ -3491,13 +3521,18 @@ async function swapBase(bytes, pi, then) {
 // The picture itself, upright and cut as on the page, at its own sharpness: { blob, ext }. A plain photo comes out as the file it was
 async function picFile(g) {
   const P = PDFLib, N = (n) => P.PDFName.of(n), doc = await pageCode(), ctx = doc.context, p = g.parts[0], look = (k) => ctx.lookup(p.o?.dict.get(N(k)));
-  if (g.parts.length === 1 && p.o && !p.cuts.length && !g.mirrored && String(look('Filter')).replace(/[[\] ]/g, '') === '/DCTDecode' && !['SMask', 'Mask', 'Decode'].some((k) => p.o.dict.get(N(k)))) {
+  // what the edge of the page cuts off (a cropped page) is left out too: of: that part of the frame, in its own measure
+  const pg = PIC.sel.pg, toUnit = invert(frameOf(g.f)); let shown = [[0, 0], [1, 0], [1, 1], [0, 1]];
+  { const M = frameOf(g.f), cut = (q, side) => { const res = []; q.forEach((a, i) => { const b = q[(i + 1) % q.length], u = side(a), v = side(b); if (u >= 0) res.push(a); if ((u >= 0) !== (v >= 0)) { const t = u / (u - v); res.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]); } }); return res; };
+    let q = shown.map(([x, y]) => apply6(M, x, y)); for (const side of [([x]) => x, ([x]) => pg.w - x, ([, y]) => y, ([, y]) => pg.h - y]) q = cut(q, side); shown = q.map(([x, y]) => apply6(toUnit, x, y)); }
+  const U = shown.map((q) => q[0]), V = shown.map((q) => q[1]), of = [Math.max(0, Math.min(...U)), Math.max(0, Math.min(...V)), Math.min(1, Math.max(...U)), Math.min(1, Math.max(...V))], whole = !shown.length || [of[0] * g.f.w, of[1] * g.f.h, (1 - of[2]) * g.f.w, (1 - of[3]) * g.f.h].every((v) => v < 0.75);
+  if (whole && g.parts.length === 1 && p.o && !p.cuts.length && !g.mirrored && String(look('Filter')).replace(/[[\] ]/g, '') === '/DCTDecode' && !['SMask', 'Mask', 'Decode'].some((k) => p.o.dict.get(N(k)))) {
     let cs = look('ColorSpace'); if (cs instanceof P.PDFArray && String(cs.get(0)) === '/ICCBased') cs = ctx.lookup(cs.get(1))?.dict.get(N('N')); if (/^(\/Device(RGB|Gray)|1|3)$/.test(String(cs))) return { blob: new Blob([p.o.contents], { type: 'image/jpeg' }), ext: '.jpg' };
   }
-  const pg = PIC.sel.pg, out = await P.PDFDocument.create(), copy = P.PDFObjectCopier.for(ctx, out.context), F = g.f;
+  const out = await P.PDFDocument.create(), copy = P.PDFObjectCopier.for(ctx, out.context), frame = whole ? frameOf(g.f) : mul6([of[2] - of[0], 0, 0, of[3] - of[1], of[0], of[1]], frameOf(g.f)), F = whole ? g.f : { w: g.f.w * (of[2] - of[0]), h: g.f.h * (of[3] - of[1]) };
   let k = Math.max(...g.parts.map((q) => Math.max(q.w / Math.hypot(q.m[0], q.m[1]), q.h / Math.hypot(q.m[2], q.m[3])))) || 2; k = Math.max(0.5, Math.min(k, 8000 / Math.max(F.w, F.h), Math.sqrt(4e7 / (F.w * F.h))));
-  const page = out.addPage([F.w, F.h]), xo = out.context.obj({}), toF = mul6(mul6(pg.transform, invert(frameOf(F))), [F.w, 0, 0, -F.h, 0, F.h]);
-  const s = g.parts.map((q, i) => { if (q.ref) xo.set(N('P' + i), copy.copy(q.ref)); const m = mul6(q.m, toF), inv = invert(q.m), cut = q.cuts.map((c) => c.segs.map(([op, ...v]) => { const o = []; for (let j = 0; j < v.length; j += 2) o.push(...apply6(inv, v[j], v[j + 1])); return cmWords(o) + ' ' + op; }).join(' ') + (c.eo ? ' W* n ' : ' W n ')).join(''); return `q ${q.stencil && q.fill ? q.fill + ' ' : ''}${cmWords(m)} cm ${cut}${q.inline || `/P${i} Do`}\nQ`; }).join('\n');
+  const page = out.addPage([F.w, F.h]), xo = out.context.obj({}), toU = mul6(invert(frame), [F.w, 0, 0, -F.h, 0, F.h]), toF = mul6(pg.transform, toU), edge = whole ? '' : [[0, 0], [pg.w, 0], [pg.w, pg.h], [0, pg.h]].map(([x, y], i) => cmWords(apply6(toU, x, y)) + (i ? ' l ' : ' m ')).join('') + 'h W n ';
+  const s = g.parts.map((q, i) => { if (q.ref) xo.set(N('P' + i), copy.copy(q.ref)); const m = mul6(q.m, toF), inv = invert(q.m), cut = q.cuts.map((c) => c.segs.map(([op, ...v]) => { const o = []; for (let j = 0; j < v.length; j += 2) o.push(...apply6(inv, v[j], v[j + 1])); return cmWords(o) + ' ' + op; }).join(' ') + (c.eo ? ' W* n ' : ' W n ')).join(''); return `q ${edge}${q.stencil && q.fill ? q.fill + ' ' : ''}${cmWords(m)} cm ${cut}${q.inline || `/P${i} Do`}\nQ`; }).join('\n');
   page.node.set(N('Resources'), out.context.obj({ XObject: xo })); page.node.set(N('Contents'), out.context.register(out.context.flateStream(rawBytes(s))));
   const pdf = await S.pdfjs.getDocument(docParams(await out.save({ useObjectStreams: false }))).promise;
   try { const pr = await pdf.getPage(1), vp = pr.getViewport({ scale: k }), c = document.createElement('canvas'); c.width = Math.max(1, Math.round(vp.width)); c.height = Math.max(1, Math.round(vp.height)); await pr.render({ canvasContext: c.getContext('2d'), viewport: vp, background: 'rgba(0,0,0,0)' }).promise; return { blob: await new Promise((ok) => c.toBlob(ok, 'image/png')), ext: '.png' }; } finally { closeDoc(pdf); }
@@ -5826,7 +5861,11 @@ async function buildPdf({ redacted = false, editable = false, notes = true, of: 
   const boldChars = new Set(bold ? bold.getCharacterSet() : []);
   const charset = new Set(font.getCharacterSet());
   const redactPages = new Set(redacted ? S.items.filter((i) => i.kind === 'whiteout' || i.kind === 'redact' || i.cover).map((i) => i.page) : []);
-  if (redacted) { for (const i of await alsoFlat(doc, S)) redactPages.add(i); tell.flat = [...redactPages].sort((a, b) => a - b); }
+  let bad = () => false;                                 // an address in a link that repeats what is covered
+  if (redacted) {
+    for (const i of await alsoFlat(doc, S)) redactPages.add(i); tell.flat = [...redactPages].sort((a, b) => a - b); tell.links = 0;
+    if (S.pdf) { tell.secret = await coveredWordList(S, tell.flat); bad = (url) => repeats(tell.secret, url); }
+  }
   // fonts for edited PDF text: the standard PDF fonts, or the same font from this computer (embedded, only the letters used)
   const fonts = {}, fkOf = new Map(), runFonts = new Map();
   const fontItems = [];
@@ -5913,6 +5952,9 @@ async function buildPdf({ redacted = false, editable = false, notes = true, of: 
   // the background: over everything as see-through ink, so the page and what was added look printed on it
   const bg = S.bg, bgPages = new Set();
   for (let i = 0; bg && i < pages.length; i++) if (!redactPages.has(i) && bgOn(bg, i, pages.length)) { bgPages.add(i); if (!byPage.has(i)) byPage.set(i, []); }
+  // a redacted copy brings only what its pages show of the background picture: what is cut off at the sides could be what was covered
+  const asShown = bg && { ...S, bg: own(bg) };
+  if (redacted && redactPages.size && bgPages.size && bg.kind === 'image') { const c = await bgCut(bg, [...bgPages].map((i) => S.pages[i]), S.images[bg.img]); if (c) { const k = newImgKey(); S.images[k] = c.url; Object.assign(bg, { img: k, ar: c.ar }); } }
   const usedImages = {}, embedded = {};
   for (const it of S.items) for (const k of [it.img, it.kind === 'stamp' && it.logo]) if (k && S.images[k] && !redactPages.has(it.page)) usedImages[k] = S.images[k];
   if (hfPages.size) for (const slot of HF_SLOTS) { const p = hfPic(hf, slot); if (p) usedImages[p.img] = S.images[p.img]; }
@@ -5968,7 +6010,9 @@ async function buildPdf({ redacted = false, editable = false, notes = true, of: 
     page.pushOperators(...ops);
     layer[pi] = contentRefs(page.node).map(refKey).filter((k) => !before.includes(k));
   }
-  addLinkAnnots(doc, pages, S);
+  const goodLink = (it) => it.kind !== 'link' || !it.url || !bad(it.url);
+  tell.links = S.items.filter((it) => !redactPages.has(it.page) && !goodLink(it)).length;
+  addLinkAnnots(doc, pages, { ...S, items: S.items.filter(goodLink) });
   const putList = (doc, layer, items, hf, wm, bg) => {             // our own list of markups, read back on reopening
     const info = doc.getInfoDict();
     const keys = Object.keys(usedImages);
@@ -5989,11 +6033,11 @@ async function buildPdf({ redacted = false, editable = false, notes = true, of: 
   }
   // Redacted copy: build a brand-new document so nothing from the covered areas survives anywhere in the file.
   const out = await P.PDFDocument.create();
-  const keep = [], secret = editable ? await coveredWordList(S, tell.flat) : null;
+  const keep = [], secret = editable ? tell.secret || await coveredWordList(S, tell.flat) : null;
   const safe = (t) => !!secret && !secret.blind && !wordsIn(t).some((w) => secret.has(w));       // may stay in the copy
   tell.blind = !!secret?.blind;
   for (let i = 0; i < pages.length; i++) if (!redactPages.has(i)) keep.push(i);
-  for (const i of keep) cleanAnnots(doc, pages[i].node, safe);
+  for (const i of keep) cleanAnnots(doc, pages[i].node, safe, bad, tell);
   emptyPages(doc, redactPages);
   for (const i of keep) { try { trimResources(doc, pages[i].node); } catch (e) { console.warn('page ' + (i + 1), e); } }   // unreadable drawing code: left as it is
   const made = new Map(), copied = await copyPagesTo(out, doc, keep, made), fresh = new Map();
@@ -6001,22 +6045,26 @@ async function buildPdf({ redacted = false, editable = false, notes = true, of: 
   for (let i = 0; i < pages.length; i++) {
     if (!redactPages.has(i)) { out.addPage(copied.pages[k++]); continue; }
     busy(true, `Redacting page ${i + 1}…`);
-    const png = await rasterPage(i, S);
+    const png = await rasterPage(i, asShown || S);
     const img = await out.embedPng(png);
     const pg = S.pages[i];
     const np = out.addPage([pg.w, pg.h]); np.drawImage(img, { x: 0, y: 0, width: pg.w, height: pg.h }); fresh.set('/:' + i, np.ref);
   }
   dropEmptied(out, fresh);
+  unlinkFiles(out); pruneUnreferenced(out);
+  // a flat page is measured afresh, upright and from its corner: the spots links go to on it move along
+  const spot = (i) => { const pg = S.pages[i], T = pg.transform; return (x, y) => { const [a, b, c, d] = pg.proxy.view, [u, v] = apply6(T, x ?? (T[0] < 0 || T[1] < 0 ? c : a), y ?? (T[3] > 0 || T[2] > 0 ? b : d)); return [clamp(u, 0, pg.w), clamp(pg.h - v, 0, pg.h)]; }; }, spots = new Map([...redactPages].filter((i) => fresh.has('/:' + i)).map((i) => [fresh.get('/:' + i).tag, spot(i)]));
+  scaleDests(out, out.getPages(), spots);
   keepForm(doc, out, { fontsOnly: true });
   keepLayers(doc, out, made);
   if (editable) {
     const there = {}, at = (key) => { const r = copied.map.get(P.PDFRef.of(...key.split(' ').map(Number))); return r && refKey(r); };
     for (const [pi, keys] of Object.entries(layer)) there[pi] = keys.map(at);
     const flat = tell.flat;
-    const items = S.items.filter((it) => !redactPages.has(it.page)).map((it) => { if (it.kind !== 'link' || !it.toName || (safe(it.toName) && !redactPages.has(it.to))) return it; const { toName, ...rest } = it; return rest; }), skip = (v) => v && { ...v, skip: flat };       // (a flat page has its header and watermark in the picture)
+    const items = S.items.filter((it) => !redactPages.has(it.page) && goodLink(it)).map((it) => (it.kind === 'link' && redactPages.has(it.to) && it.toY != null ? { ...it, ...(([toX, toY]) => ({ toX, toY }))(spot(it.to)(it.toX, it.toY)) } : it)).map((it) => { if (it.kind !== 'link' || !it.toName || (safe(it.toName) && !redactPages.has(it.to))) return it; const { toName, ...rest } = it; return rest; }), skip = (v) => v && { ...v, skip: flat };       // (a flat page has its header and watermark in the picture)
     putList(out, there, items, skip(S.hf), skip(S.wm), skip(S.bg));
     addNoteAnnots(out, out.getPages(), { ...S, items: items.filter((it) => it.kind === 'note' && safe(noteWords(it))) });
-    const only = (list) => list.flatMap((b) => (safe(b.title) ? [{ ...b, kids: only(b.kids), ...(redactPages.has(b.page) ? { x: null, y: null } : {}) }] : only(b.kids)));
+    const only = (list) => list.flatMap((b) => (safe(b.title) && !(b.url && bad(b.url)) ? [{ ...b, kids: only(b.kids), ...(redactPages.has(b.page) && (b.x != null || b.y != null) ? (([x, y]) => ({ x, y }))(spot(b.page)(b.x, b.y)) : {}) }] : only(b.kids)));
     writeOutline(out, only(S.bm));
   }
   return out.save();
@@ -6245,7 +6293,8 @@ async function layPages(out, docs, list) {
   if (here) pruneUnreferenced(out);
 }
 // Links go to a spot on a page. On a page that was scaled the spot has moved: every way there moves with it (links,
-// buttons, named places, where the file opens). by: page ref → what it was scaled by. Bookmarks: see remapBookmarks
+// buttons, named places, where the file opens). by: page ref → what it was scaled by, or a way from the old spot to the new one.
+// Bookmarks: see remapBookmarks
 function scaleDests(doc, pages, by) {
   if (!by.size) return;
   const P = PDFLib, N = (n) => P.PDFName.of(n), ctx = doc.context, done = new Set(), look = (v) => ctx.lookup(v), dict = (v) => { v = look(v); return v instanceof P.PDFDict ? v : null; };
@@ -6253,6 +6302,13 @@ function scaleDests(doc, pages, by) {
     v = look(v); if (v instanceof P.PDFDict) v = look(v.get(N('D')));
     const s = v instanceof P.PDFArray && v.get(0) instanceof P.PDFRef && by.get(v.get(0).tag), how = s && look(v.get(1))?.decodeText?.();
     if (!s || done.has(v)) return; done.add(v);
+    if (typeof s === 'function') {
+      const q = (i) => { const n = look(v.get(i)); return n instanceof P.PDFNumber ? n.asNumber() : null; }, put = (...l) => { while (v.size() > 1) v.remove(1); for (const x of l) v.push(typeof x === 'number' ? P.PDFNumber.of(+x.toFixed(2)) : x === null ? P.PDFNull : N(x)); };
+      if (how === 'XYZ') { const x = q(2), y = q(3), z = q(4); if (x != null || y != null) put('XYZ', ...s(x, y), z); }
+      else if (how === 'FitR') { const [a, b] = [s(q(2), q(3)), s(q(4), q(5))]; put('FitR', Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])); }
+      else if (/^FitB?[HV]$/.test(how) && q(2) != null) { const h = /H$/.test(how); put('XYZ', ...(h ? s(null, q(2)) : s(q(2), null)), null); }
+      return;
+    }
     for (let i = 2; i < v.size() && i < (how === 'XYZ' ? 4 : 6); i++) { const q = look(v.get(i)); if (q instanceof P.PDFNumber) v.set(i, P.PDFNumber.of(+(q.asNumber() * s).toFixed(4))); }     // (the third number of XYZ is a zoom)
   };
   const action = (v) => {
@@ -6467,7 +6523,8 @@ async function alsoFlat(doc, S) {
 }
 // Comments that came with the file (a highlight with a remark, replies, pop-ups…): a redacted copy keeps the marks that show, not
 // what is written in them, unless safe says it may stay. Hidden ones go
-function cleanAnnots(doc, node, safe) {
+// (bad: an address that repeats what is covered: such a link goes, and tell.links counts it)
+function cleanAnnots(doc, node, safe, bad = () => false, tell = { links: 0 }) {
   const P = PDFLib, N = (n) => P.PDFName.of(n), ctx = doc.context, list = ctx.lookup(node.get(N('Annots')));
   for (const k of ['PieceInfo', 'Metadata']) node.delete(N(k));
   if (!(list instanceof P.PDFArray)) return;
@@ -6477,11 +6534,13 @@ function cleanAnnots(doc, node, safe) {
   for (const ref of list.asArray()) {
     const d = ctx.lookup(ref); if (!(d instanceof P.PDFDict)) continue;
     const kind = d.get(N('Subtype'))?.toString().slice(1), flags = ctx.lookup(d.get(N('F')))?.asNumber?.() || 0;
+    if (kind === 'FileAttachment') continue;                    // attached files stay out, whatever their note says
+    tell.links += dropWayOut(ctx, d, bad) && kind === 'Link' ? 1 : 0; if (kind === 'Link') { if (!d.get(N('A')) && !d.get(N('Dest'))) continue; if (/URI/.test(String(ctx.lookup(ctx.lookup(d.get(N('A')))?.get?.(N('S')))))) tell.web = (tell.web || 0) + 1; }
     if (kind === 'Widget') { keep.push(ref); continue; }
     if (kind === 'Popup') { pops.push([ref, d]); keep.push(ref); continue; }
     if (safe(words(d))) { keep.push(ref); whole.add(ref); continue; }
     if (kind === 'Link') { for (const k of ['Contents', 'T', 'Subj', 'RC', 'NM']) d.delete(N(k)); keep.push(ref); continue; }
-    if (flags & 2 || ['Text', 'FileAttachment', 'Sound', 'Movie', 'Screen', '3D', 'RichMedia', 'Projection', 'Redact'].includes(kind)) continue;
+    if (flags & 2 || ['Text', 'Sound', 'Movie', 'Screen', '3D', 'RichMedia', 'Projection', 'Redact'].includes(kind)) continue;
     const ap = ctx.lookup(d.get(N('AP'))), look = ap instanceof P.PDFDict ? ap.get(N('N')) : null, own = kind === 'FreeText' && !look ? new Set(['Contents', 'DA']) : kind === 'Stamp' && !look ? new Set(['Name']) : new Set();
     for (const k of [...d.keys()]) { const n = k.toString().slice(1); if (!SHOWS.has(n) && !own.has(n) && n !== 'AP' && n !== 'AS') d.delete(k); }
     if (look) d.set(N('AP'), ctx.obj({ N: look }));
@@ -6490,6 +6549,23 @@ function cleanAnnots(doc, node, safe) {
   const gone = new Set(pops.filter(([, d]) => !whole.has(d.get(N('Parent')))).map(([ref]) => ref)), stay = keep.filter((ref) => !gone.has(ref));
   for (const ref of whole) { const d = ctx.lookup(ref), to = d.get(N('IRT')); if (to && !stay.includes(to)) d.delete(N('IRT')); }
   node.set(N('Annots'), ctx.obj(stay));
+}
+
+// The addresses a mark leads to (web, email, another file), its own actions and the ones that follow. → true when one was bad and went
+function dropWayOut(ctx, d, bad) {
+  const P = PDFLib, N = (n) => P.PDFName.of(n), dict = (v) => { v = ctx.lookup(v); return v instanceof P.PDFDict ? v : null; }, seen = new Set(); let any = false;
+  const text = (v) => { v = ctx.lookup(v); return v?.decodeText ? v.decodeText() : v instanceof P.PDFDict ? [v.get(N('UF')), v.get(N('F'))].map(text).join(' ') : ''; };
+  const hit = (a, deep = 0) => { a = ctx.lookup(a); if (!a || deep > 20 || seen.has(a)) return false; seen.add(a); if (a instanceof P.PDFArray) return a.asArray().some((x) => hit(x, deep + 1)); if (!(a instanceof P.PDFDict)) return false; return bad([text(a.get(N('URI'))), text(a.get(N('F'))), text(a.get(N('Win')))].join(' ')) || hit(a.get(N('Next')), deep + 1); };
+  for (const k of ['A', 'PA']) if (d.get(N(k)) && hit(d.get(N(k)))) { d.delete(N(k)); any = true; }
+  const aa = dict(d.get(N('AA'))); if (aa) for (const [k, v] of aa.entries()) if (hit(v)) { aa.delete(k); any = true; }
+  return any;
+}
+const ADDRESS_WORDS = new Set('com org net www http https mailto html htm php index gov edu info'.split(' '));
+// Does an address repeat a covered word? Also inside a longer one: sam in mailto:samlee@example.com
+function repeats(secret, url) {
+  let t = String(url || ''); try { t = decodeURIComponent(t); } catch (e) { /* as it is */ } t = t.toLowerCase();
+  const has = new Set(wordsIn(t)), part = t.startsWith('mailto:') ? 3 : 5;
+  return [...secret].some((w) => !ADDRESS_WORDS.has(w) && (w.length > 2 || /\p{N}/u.test(w)) && (has.has(w) || (w.length >= part && t.includes(w))));
 }
 
 // The words of a text, for telling whether it repeats something: numbers of any length, words of two letters or more but not the little ones
@@ -7159,10 +7235,27 @@ function attachedNames(doc, change) {
   const out = change(list, c, N).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
   if (out.length) names.set(N('EmbeddedFiles'), c.obj({ Names: out.flatMap(([k, v]) => [P.PDFHexString.fromText(k), v]) })); else names.delete(N('EmbeddedFiles'));
 }
-async function attachFiles(files) {
+const openTab = () => S.list?.[S.listIdx] || null;                // reading a file takes a moment: what comes of it belongs to the tab it was started in
+// A PDF can also tie a file to a page, a picture or the whole document (AF). What is taken out of the list goes there too
+// (gone: the entries taken out; stay: the ones still listed, in case they share the file). Without gone: every file, for a redacted copy
+function unlinkFiles(doc, gone = null, stay = []) {
+  const P = PDFLib, N = (n) => P.PDFName.of(n), c = doc.context, dict = (v) => { const d = c.lookup(v); return d instanceof P.PDFDict ? d : null; };
+  const inside = (v) => { const e = dict(dict(v)?.get(N('EF'))), l = e ? ['F', 'UF', 'DOS', 'Mac', 'Unix'].map((k) => e.get(N(k))).filter((r) => c.lookup(r) instanceof P.PDFStream) : []; return l; };
+  const kept = new Set(stay.flatMap((v) => [v, ...inside(v)])), out = new Set((gone || []).flatMap((v) => [v, ...inside(v)]).filter((v) => v instanceof P.PDFRef && !kept.has(v)));
+  const isGone = (v) => !gone || out.has(v) || inside(v).some((r) => out.has(r)), isFile = (v) => inside(v).length > 0;
+  const each = (f) => { for (const [, o] of c.enumerateIndirectObjects()) { const todo = [o]; while (todo.length) { let v = todo.pop(); if (v instanceof P.PDFStream) v = v.dict; if (v instanceof P.PDFDict) { f(v); todo.push(...v.values()); } else if (v instanceof P.PDFArray) todo.push(...v.asArray()); } } };
+  each((d) => {
+    const v = d.get(N('AF')), l = c.lookup(v); if (!v) return;
+    if (l instanceof P.PDFArray) { const n = l.asArray(), k = n.filter((x) => !(isFile(x) && isGone(x))); if (k.length === n.length) return; if (k.length) d.set(N('AF'), c.obj(k)); else d.delete(N('AF')); }
+    else if (isFile(v) && isGone(v)) d.delete(N('AF'));
+  });
+  if (!gone) each((d) => { if (!isFile(d)) return; for (const k of ['EF', 'RF']) d.delete(N(k)); });
+}
+async function attachFiles(files, tab = openTab()) {
   files = [...files]; if (!files.length || !S.pdf) return;
-  const data = [];
-  for (const f of files) try { data.push([f, new Uint8Array(await f.arrayBuffer())]); } catch (e) { alert(`Could not read ${f.name}\n\n${e.message}`); return; }
+  const data = [], had = S.pdf; busy(true, 'Attaching…');
+  try { for (const f of files) try { data.push([f, new Uint8Array(await f.arrayBuffer())]); } catch (e) { alert(`Could not read ${f.name}\n\n${e.message}`); return; } } finally { busy(false); }
+  if (tab !== openTab() || !S.pdf || (!tab && S.pdf !== had)) { alert(`Nothing was attached\n\nAnother file was opened before ${files.length === 1 ? files[0].name : 'the files'} had been read. Go back to the PDF you want and attach ${files.length === 1 ? 'it' : 'them'} again.`); return; }
   const P = PDFLib, ok = await editBase('Attaching…', (doc) => attachedNames(doc, (list, c) => {
     const used = new Set(list.map(([k]) => k));
     for (const [f, bytes] of data) {
@@ -7175,7 +7268,7 @@ async function attachFiles(files) {
   if (ok) status(`Attached ${files.length === 1 ? files[0].name : files.length + ' files'}. Save to keep ${files.length === 1 ? 'it' : 'them'}, Ctrl+Z to undo.`, 6000);
 }
 async function dropAttached(a) {
-  const ok = await editBase('Taking it out…', (doc) => { attachedNames(doc, (list) => list.filter(([k]) => k !== a.key)); pruneUnreferenced(doc); });
+  const ok = await editBase('Taking it out…', (doc) => { let out = [], stay = []; attachedNames(doc, (list) => { out = list.filter(([k]) => k === a.key); return (stay = list.filter(([k]) => k !== a.key)); }); unlinkFiles(doc, out.map((o) => o[1]), stay.map((o) => o[1])); pruneUnreferenced(doc); });
   if (ok) status(`${a.name} was taken out. Ctrl+Z puts it back.`, 6000);
 }
 async function saveAttached(a) {
@@ -7197,8 +7290,8 @@ $('#att-add').onclick = () => { if (S.pdf && !FORM.on) $('#att-file').click(); }
     e.preventDefault(); e.stopPropagation(); dragDepth = 0; document.body.classList.remove('dragover');
     const files = [...e.dataTransfer.items].filter((i) => i.kind === 'file' && !i.webkitGetAsEntry?.()?.isDirectory).map((i) => i.getAsFile()).filter(Boolean);
     if (!files.length) { alert('A folder can\'t be attached\n\nDrop the files in it instead, or put the folder in a zip file first.'); return; }
-    while (isBusy()) await sleep(200);
-    attachFiles(files);
+    const tab = openTab(); while (isBusy()) await sleep(200);
+    attachFiles(files, tab);
   }); }
 $('#att-file').onchange = (e) => { const f = [...e.target.files]; e.target.value = ''; attachFiles(f); };
 $('#att-list').onclick = async (e) => {
@@ -8163,6 +8256,8 @@ async function saveAs(redacted = false, startIn = null) {
     say(`Redacted copy saved\n\nWhatever was under the boxes is gone for good. It can't be searched, copied or uncovered, in pdFU or anywhere else.\n\n` +
       `• ${pg.length === 1 ? 'Page ' + pg[0] + ' is' : 'Pages ' + pg.slice(0, -1).join(', ') + ' and ' + pg.at(-1) + ' are'} now a flat picture: the page, your markups and the boxes merged into one layer\n` +
       `• ${words}\n` +
+      (tell.links ? `• ${tell.links === 1 ? 'A link was' : tell.links + ' links were'} left out, because ${tell.links === 1 ? 'its address repeats' : 'their addresses repeat'} something you covered\n` : '') +
+      (tell.secret?.blind && tell.web ? `• Links to websites and email are still in it. Part of what you covered is a picture, so check that no address gives it away\n` : '') +
       (rest ? `• Other pages keep their real text and form fields${editable ? ', and your markups there can still be changed' : ''}\n` : '') +
       (editable && tell.blind ? `• Comments and bookmarks are left out: part of what you covered is a picture, so pdFU can't tell which of them repeat it\n• Your working file is unchanged` : editable ? `• Comments and bookmarks on the other pages are kept, except any that repeat a covered word. Look through them if they might say it another way\n• Your working file is unchanged` : `• Comments and bookmarks are left out, and your working file is unchanged`), 'ok');
   }
@@ -8588,8 +8683,9 @@ document.addEventListener('paste', (e) => {
   })();
 });
 async function pastePicture(file, nth = 0, of = 1) {
-  let bmp;
+  let bmp; const tab = openTab();
   try { bmp = await createImageBitmap(file); } catch (e) { alert('That picture could not be read.'); return; }
+  if (tab !== openTab() || !S.pdf) { bmp.close(); return; }                      // another tab meanwhile
   const { width: w, height: h } = bmp, s0 = Math.min(1, 3000 / Math.max(w, h));     // very big pictures are scaled down a little
   const c = document.createElement('canvas');
   c.width = Math.round(w * s0); c.height = Math.round(h * s0);
@@ -9604,7 +9700,7 @@ async function rebuildPages(list, goTo, before = null, doneMsg = '') {
     const bytes = await base.save({ useObjectStreams: false, updateFieldAppearances: false });
     // annotations follow their page; a duplicated page gets its own copy
     const undoEntry = { doc: src, items: JSON.stringify(S.items), bm: JSON.stringify(S.bm), bmT: S.bmTouched, skip: [S.hf?.skip, S.wm?.skip, S.bg?.skip] };
-    const old = JSON.parse(undoEntry.items), items = [], used = new Set();
+    const old = JSON.parse(undoEntry.items), items = [], used = new Set(), linked = new Map();
     list.forEach((e, n) => {
       if (e.src === 'blank') return;
       const own = e.src === 'doc', again = !own || used.has(e.i), pg = extPage(e); if (own) used.add(e.i);
@@ -9612,7 +9708,8 @@ async function rebuildPages(list, goTo, before = null, doneMsg = '') {
         const c = again ? { ...JSON.parse(JSON.stringify(it)), id: S.nextId++ } : JSON.parse(JSON.stringify(it));
         c.page = n;
         if (c.kind === 'link' && Number.isInteger(c.to)) { const at = list.findIndex((f) => f.src === e.src && f.ext === e.ext && f.i === c.to); if (at < 0) delete c.to; else { c.to = at; const k = list[at].fit?.s || 1; if (c.toY != null) c.toY *= k; if (c.toX != null) c.toX *= k; } }      // its page moved, too
-        if (!own && c.group) c.group += '-' + e.ext;       // stamps that belong together: not with ones already here
+        if (again && c.kind === 'link' && c.group) { const k = n + ' ' + c.group; if (!linked.has(k)) linked.set(k, 'lk' + S.nextId++); c.group = linked.get(k); }      // a second copy's links are its own
+        else if (!own && c.group) c.group += '-' + e.ext;       // stamps that belong together: not with ones already here
         if (e.fit) fitItem(c, e.fit);
         if (e.rot) turnItemWithPage(c, e.rot, e.fit?.w ?? pg.w, e.fit?.h ?? pg.h);    // annotations turn with their page
         items.push(c);
@@ -11195,8 +11292,8 @@ function fieldRows() {
       const had = !sig && seen.get(w.name);
       if (had) { had.ids.push(w.id); if (w.type === 'radiobutton' && fieldValue(w) === true) { had.value = String(w.exportValues); had.empty = false; } continue; }
       const r = { id: w.id, ids: [w.id], page: pg.index, label: fieldLabel(w), kind: sig ? 'sig' : w.type === 'checkbox' ? 'tick' : w.type === 'radiobutton' ? 'radio' : w.type === 'text' ? (w.dateFmt ? 'date' : 'text') : 'list', value: '', empty: false, counts: true };
-      if (sig) {                                             // signed: something was put on it, here or in the file itself
-        const on = !!fieldSigned(w) || S.items.some((it) => { if (it.page !== pg.index || it.kind === 'note' || isField(it)) return false; const o = outerBox(it), x = o.x + o.w / 2, y = o.y + o.h / 2; return x > b.x - 4 && x < b.x + b.w + 4 && y > b.y - 8 && y < b.y + b.h + 8; });
+      if (sig) {                                             // signed: a signature, ink, typed words or a stamp with a signature, or by the file itself. (A highlight or SIGN HERE only points at it)
+        const on = !!fieldSigned(w) || S.items.some((it) => { if (it.page !== pg.index || isField(it) || !(it.kind === 'signature' || it.kind === 'pen' && !it.hl || it.kind === 'text' && !it.cover && it.text.trim() || it.kind === 'stamp' && (it.img || it.sigStrokes))) return false; const o = outerBox(it), x = o.x + o.w / 2, y = o.y + o.h / 2; return x > b.x - 4 && x < b.x + b.w + 4 && y > b.y - 8 && y < b.y + b.h + 8; });
         r.empty = !on; r.value = on ? 'Signed' : 'Not signed';
       } else {
         const v = fieldValue(w);
@@ -11468,6 +11565,16 @@ function bgSvg(bg, i, n, W, H, inline) {
   if (bg.kind !== 'image') return `<rect width="${W}" height="${H}" fill="${esc(bg.color)}"/>`;
   const [x, y, w, h] = bgBox(bg, W, H);
   return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" style="overflow:hidden"><image href="${inline ? S.images[bg.img] : imgHref(bg.img)}" x="${x}" y="${y}" width="${w}" height="${h}" opacity="${bgStrength(bg)}" preserveAspectRatio="none"/></svg>`;
+}
+// The picture cut to what these pages show of it, the rest painted over: { url, ar }, drawn by bgBox exactly as before. null: they show it all
+async function bgCut(bg, pgs, url) {
+  const im = new Image(); im.src = url; await im.decode(); const iw = im.naturalWidth, ih = im.naturalHeight;
+  const half = pgs.map((pg) => { const [, , w, h] = bgBox(bg, pg.w, pg.h); const cut = (n, k) => n - 2 * Math.max(0, Math.floor((n - n * Math.min(1, k)) / 2 + 1e-6)); return [cut(iw, pg.w / w), cut(ih, pg.h / h)]; });       // (the middle of it, in whole dots)
+  if (half.some(([w, h]) => w === iw && h === ih)) return null;
+  const c = document.createElement('canvas'), g = c.getContext('2d'); c.width = Math.max(...half.map((q) => q[0])); c.height = Math.max(...half.map((q) => q[1]));
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.beginPath(); for (const [w, h] of half) { const x = Math.floor((c.width - w) / 2), y = Math.floor((c.height - h) / 2); g.rect(x, y, w, h); } g.clip();
+  g.drawImage(im, (c.width - iw) / 2, (c.height - ih) / 2);
+  const out = { url: isJpeg(url) ? c.toDataURL('image/jpeg', 0.95) : c.toDataURL('image/png'), ar: (+bg.ar || iw / ih) * (c.width / iw) / (c.height / ih) }; c.width = c.height = 0; return out;
 }
 function bgOps(bg, W, H, f) {
   const P = PDFLib, ops = [P.beginMarkedContent('Artifact'), P.pushGraphicsState(), P.setGraphicsState(f.inkState(bgStrength(bg)))], page = [P.moveTo(0, 0), P.lineTo(W, 0), P.lineTo(W, H), P.lineTo(0, H), P.closePath()];
