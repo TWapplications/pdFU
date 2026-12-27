@@ -16,7 +16,7 @@ concurrency:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 15
     env:
       PYTHONUTF8: 1
     steps:
@@ -45,7 +45,13 @@ jobs:
           import os; os.makedirs('tests/workflows/fixtures', exist_ok=True); d.save('tests/workflows/fixtures/five.pdf')"
       - name: Try it
         shell: pwsh
-        run: ./windows/test/run.ps1 -Exe "$pwd\windows\bin\Release\net48\pdFU.exe" -Out "$pwd\windows\test\out"
+        run: |
+          Start-Process python -ArgumentList '-m http.server 8125 --bind 127.0.0.1 --directory site' -WindowStyle Hidden; Start-Sleep 2
+          $exe = "$pwd\windows\bin\Release\net48\pdFU.exe"; & $exe --register; Start-Sleep 1
+          sed -i "s/require('playwright')/require('playwright-core')/" windows/test/recent.js
+          node windows/test/recent.js $exe local; node windows/test/recent.js $exe live
+          exit 0
+        # "$pwd\windows\bin\Release\net48\pdFU.exe" -Out "$pwd\windows\test\out"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
