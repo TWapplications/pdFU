@@ -6533,7 +6533,7 @@ const DETAILS = [['Title', '#pp-title'], ['Subject', '#pp-subject'], ['Author', 
 const PATHS = new WeakMap();
 async function pathOf(h) {
   if (!SHELL || !(SHELL.version >= 5) || !h) return '';
-  if (!PATHS.has(h)) try { PATHS.set(h, (await SHELL.call('where', {}, [h])).path || ''); } catch (e) { return ''; }
+  if (!PATHS.has(h)) try { PATHS.set(h, (await Promise.race([SHELL.call('where', {}, [h]), sleep(1500).then(() => ({}))])).path || ''); } catch (e) { return ''; }
   return PATHS.get(h);
 }
 function sizeWords() {                             // "4 · Letter, portrait"

@@ -23,6 +23,7 @@ let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' :
       if (m.what === 'open') return next === 'cancel' ? say({ id: m.id, error: 'AbortError', message: 'cancelled' }) : say({ id: m.id }, [await file('C.pdf')]);
       if (m.what === 'save' || m.what === 'mailfile') { lastName = m.name; return say({ id: m.id }, [await file('out.pdf', true)]); }
       if (m.what === 'folder') return say({ id: m.id }, [await (await navigator.storage.getDirectory()).getDirectoryHandle('Documents', { create: true })]);
+      if (m.what === 'where') return hs[0].name === 'B.pdf' ? null : say({ id: m.id, path: 'S:\\Quality\\' + hs[0].name });      // (one goes unanswered)
       if (m.what === 'mail') { mailed = { subject: m.subject, size: (await hs[0].getFile()).size }; return say(next === 'nomail' ? { id: m.id, result: 2, said: 2, copied: true } : { id: m.id, result: 0 }); }
       if (m.what === 'copy') { copied = (await hs[0].getFile()).size; return say({ id: m.id, copied: true }); }
       if (m.what === 'newmail') { opened = m.subject; return say({ id: m.id, opened: true }); }
