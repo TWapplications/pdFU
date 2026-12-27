@@ -9,10 +9,12 @@ New-Item -ItemType Directory -Force $desk, $docs | Out-Null
 $folder = Join-Path $desk 'pdfu test'; New-Item -ItemType Directory -Force $folder | Out-Null
 1..4 | ForEach-Object { Copy-Item "$root\tests\workflows\fixtures\five.pdf" (Join-Path $folder "PO $_.pdf") }
 Copy-Item "$root\tests\workflows\fixtures\five.pdf" (Join-Path $desk 'On the Desktop.pdf')
-$env:PDFU_TEST_PAGE = 'http://127.0.0.1:8125/'
+# in a folder of the site, as the real one is
+$served = Join-Path $env:TEMP 'pdfu-site'; Remove-Item $served -Recurse -Force -ErrorAction SilentlyContinue; New-Item -ItemType Directory -Force $served | Out-Null; Copy-Item "$root\site" "$served\pdFU" -Recurse
+$env:PDFU_TEST_PAGE = 'http://127.0.0.1:8125/pdFU/'
 $env:PDFU_TEST_DATA = Join-Path $env:TEMP 'pdfu-data'
 $bad = 0
-function Site { Start-Process python -ArgumentList '-m http.server 8125 --bind 127.0.0.1 --directory site' -WorkingDirectory $root -PassThru -WindowStyle Hidden }
+function Site { Start-Process python -ArgumentList '-m http.server 8125 --bind 127.0.0.1 --directory .' -WorkingDirectory $served -PassThru -WindowStyle Hidden }
 $site = Site
 Start-Sleep 2
 # as in a downloaded zip: marked by Windows as coming from the internet
