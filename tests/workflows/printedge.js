@@ -24,7 +24,7 @@ const fails = []; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  
   await p.evaluate(() => setTool('stamp')); await go(300, 300); const g1 = await line(); await go(300, 780); const g2 = await line(); await go(300, 400); const g3 = await line(); await go(300, 780); await p.evaluate(() => setTool('select')); check(!g1 && g2 === 'M0 774H612' && !g3 && !await line(), 'a stamp on the mouse: near the edge only', [g1, g2, g3].join(' | '));
   await load('label.pdf', 288, 432); await p.evaluate(() => setTool('stamp')); await go(140, 425); check(!await line(), 'a small label is no sheet of paper'); await p.evaluate(() => setTool('select'));
   // the menu and the stamp maker
-  await p.click('#b-stamp'); check(await p.evaluate(() => [...document.querySelectorAll('#stamp-menu .wide')].map((x) => x.textContent).join()) === '+ New stamp…', 'the stamp menu has one line for more stamps');
+  await p.click('#b-stamp'); check(await p.evaluate(() => [...document.querySelectorAll('#stamp-menu .wide')].map((x) => x.textContent).join()) === '+ New stamp…,Choose a ready-made stamp…', 'the stamp menu: make one, or choose a ready-made one');
   await p.click('#stamp-menu [data-act=new]'); check(await p.isVisible('#sn-lib') && await p.isVisible('#sn-shared'), 'the stamp maker offers ready-made and shared ones');
   const n = await p.evaluate(() => QuickPDF.S.stamps.length), ch = p.waitForEvent('filechooser'); await p.click('#sn-shared');
   await (await ch).setFiles({ name: 'x.pdfu-stamp', mimeType: '', buffer: Buffer.from(JSON.stringify({ pdfuStamp: 1, stamp: { color: '#1e40af', rows: [{ p: ['FROM SAM'], f: 1 }] } })) }); await p.waitForTimeout(300);
