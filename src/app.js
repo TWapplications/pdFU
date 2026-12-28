@@ -2056,7 +2056,7 @@ function changed() { S.dirty = true; renderAllAnnots(); updateTitle(); }
 let notesListTimer = 0;
 function notesChanged() { cancelAnimationFrame(notesListTimer); notesListTimer = requestAnimationFrame(() => { renderNotesList(); renderEdits(); renderFields(); }); }
 function undo() {
-  if (PASTING && PASTING.tab === openTab()) { PASTING = null; status('Nothing was pasted.', 4000); return; }      // still being read: that is what you take back
+  if (PASTING.delete(pasteKey())) { status('Nothing was pasted.', 4000); return; }      // still being read: that is what you take back
   if (S.editor) commitEditor();
   if (FORM.on && S.undo.length <= FORM.undoLen) { status('That is where the form changes started. Cancel (top right) throws them all away.', 5000); return; }
   if (!S.undo.length) return;
@@ -8715,19 +8715,22 @@ document.addEventListener('paste', (e) => {
   if (pdfs.length) addEntries(pdfs.map((f) => ({ file: f, name: f.name })));
   pastePictures(pics);
 });
-// All of them are read first and then put on together, so one Ctrl+Z takes them all out. Ctrl+Z before they are there: they stay out
-let PASTING = null;                              // { tab } while pictures are being read
+// All of them are read first and then put on together, so one Ctrl+Z takes them all out. Ctrl+Z before they are there: they stay out.
+// Pasted again meanwhile: those come next, as a step of their own
+const PASTING = new Map(), pasteKey = () => openTab() || S.pdf;      // the file → the pastes still being read for it
 async function pastePictures(files) {
-  const job = PASTING = { tab: openTab(), pdf: S.pdf }, got = [], still = () => PASTING === job && job.tab === openTab() && !!S.pdf && (job.tab || S.pdf === job.pdf);
-  if (files.length > 1) status(`Pasting ${files.length} pictures…`, 60000);
-  try {
-    for (const f of files) {
-      const r = await readPicture(f);
-      if (PASTING !== job) return;               // taken back with Ctrl+Z, or something else was pasted meanwhile
-      if (!still()) { status(`Another file was opened, so the ${files.length > 1 ? 'pictures were' : 'picture was'} not pasted. Go back and paste ${files.length > 1 ? 'them' : 'it'} again.`, 7000); return; }
-      if (r) got.push(r); else alert(files.length > 1 ? `${f.name} could not be read, so it was not pasted.` : 'That picture could not be read.');
-    }
-  } finally { if (PASTING === job) PASTING = null; }
+  const key = pasteKey(), busy = PASTING.get(key); if (busy) { busy.push(files); return; }
+  const todo = [files]; PASTING.set(key, todo);
+  try { while (todo.length && PASTING.get(key) === todo) { await pasteOnce(todo[0], () => PASTING.get(key) === todo, () => !!S.pdf && pasteKey() === key); todo.shift(); } } finally { if (PASTING.get(key) === todo) PASTING.delete(key); }
+}
+async function pasteOnce(files, wanted, still) {
+  const got = []; if (files.length > 1) status(`Pasting ${files.length} pictures…`, 60000);
+  for (const f of files) {
+    const r = await readPicture(f);
+    if (!wanted()) return;                       // taken back with Ctrl+Z
+    if (!still()) { status(`Another file was opened, so the ${files.length > 1 ? 'pictures were' : 'picture was'} not pasted. Go back and paste ${files.length > 1 ? 'them' : 'it'} again.`, 7000); return; }
+    if (r) got.push(r); else alert(files.length > 1 ? `${f.name} could not be read, so it was not pasted.` : 'That picture could not be read.');
+  }
   if (!got.length) return;
   if (FORM.on || ORG.on) { status('Finish what you have open first (Done or Cancel), then paste again.', 6000); return; }
   if (S.editor) commitEditor();
