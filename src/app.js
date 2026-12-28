@@ -1417,6 +1417,7 @@ function buildZoomMenu() {
     if (f) { closeZoomMenu(); ({ w: fitWidth, p: fitPage, f: toggleFull })[f.dataset.fit](); return; }
     const b = e.target.closest('[data-z]'); if (b) { setZoom(+b.dataset.z / 100); closeZoomMenu(); }
   };
+  if (!canFull()) m.querySelector('[data-fit=f]').remove();      // (an older copy of the Windows app can't)
   $('#zoom-custom').onkeydown = (e) => {
     if (e.key === 'Enter') {
       const v = parseFloat(e.target.value);
@@ -1460,7 +1461,7 @@ const FULL = { on: false, zoom: 0, pill: 0 };
 const canFull = () => !!document.fullscreenEnabled && !(SHELL && !(SHELL.version >= 7));
 async function toggleFull() {
   if (document.fullscreenElement) { document.exitFullscreen(); return; }
-  if (!S.pdf) return;
+  if (!S.pdf || !canFull()) return;
   if (FORM.on || ORG.on || CMP.on) { status('Finish here first, then press F11 for full screen.', 5000); return; }
   if (document.querySelector('dialog[open]')) return;
   if (S.editor) commitEditor();
