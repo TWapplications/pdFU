@@ -165,7 +165,7 @@ $new = Get-ChildItem $desk -Filter *.pdf | Where-Object { $was.Name -notcontains
 if ($new -and $new.Length -gt 500) { "ok   dropped on the desktop: the PDF is there  [$($new.Name) $($new.Length)]"; Remove-Item $new.FullName } else { 'FAIL dropped on the desktop: the PDF is there'; $bad++ }
 Shot 'desktop'
 # the tab itself, pulled out of the row: into the other program, then onto the desktop (a window of its own), then onto the first window
-function Tab-At($which) { node "$PSScriptRoot\drive.js" $which; (Get-Content "$Out\from.txt") -split ' ' | ForEach-Object { [int]$_ } }
+function Tab-At($which) { node "$PSScriptRoot\drive.js" $which | Out-Host; (Get-Content "$Out\from.txt") -split ' ' | ForEach-Object { [int]$_ } }
 Remove-Item "$Out\dropped.txt" -ErrorAction SilentlyContinue; $x, $y = Tab-At 'tabfrom'
 [Slow]::Down($x, $y); [Slow]::Over($x + 8, $y + 24, $x + 20, $y + 90); Start-Sleep 2; [Slow]::Over($x + 20, $y + 90, 840, 590); Shot 'tabdrag'; [Slow]::Up(); Start-Sleep 2
 node "$PSScriptRoot\drive.js" tabdropped; $bad += $LASTEXITCODE

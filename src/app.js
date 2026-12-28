@@ -16572,6 +16572,7 @@ async function takeLaunched() {
     if (!S.pdf) busy(true, 'Opening…');
     try { await libsReady; } finally { if (!S.pdf) busy(false); }
     while (LAUNCH.wait.length) {
+      while (WINS.moving) await sleep(100);          // a tab is just coming in from another window
       const files = LAUNCH.wait.splice(0), burst = Date.now() - LAUNCH.last < 1500;
       try { await addEntries(files.map((h) => ({ handle: h, name: h.name })), false, burst || inTheMiddle()); }
       catch (e) { console.error(e); alert('Could not open that file:\n' + e.message); }
