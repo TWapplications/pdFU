@@ -40,9 +40,9 @@ function Shot($name) {
   Picture $name $bmp
 }
 $shell = New-Object -ComObject Shell.Application
-function Enter-Files($names) {                      # what Explorer does for Enter on a selection
+function Enter-Files($names, $verb = 'open') {                      # what Explorer does for Enter on a selection
   $f = $shell.NameSpace($folder); $items = $f.Items(); $items.Filter(0x40, ($names -join ';')); "selected: $($items.Count)"
-  $items.InvokeVerbEx('open')
+  $items.InvokeVerbEx($verb)
 }
 # choose pdFU for PDFs the way a person does: open one, click pdFU, click Always
 Add-Type @'
@@ -110,12 +110,55 @@ Start-Sleep 2                                     # files within a moment of eac
 Start-Process $Exe -ArgumentList ('"' + (Join-Path $desk 'On the Desktop.pdf') + '"')
 node "$PSScriptRoot\drive.js" desktop; $bad += $LASTEXITCODE
 Shot 'after'
+# right-click on files in the folder: Combine, and with only one
+Enter-Files @('PO 1.pdf', 'PO 2.pdf') 'pdFU.combine'
+node "$PSScriptRoot\drive.js" combine; $bad += $LASTEXITCODE
+Enter-Files @('PO 4.pdf') 'pdFU.combine'; Start-Sleep 4; Shot 'single'
+node "$PSScriptRoot\drive.js" single; $bad += $LASTEXITCODE
+# F11, from a window and from a maximized one
+Add-Type -AssemblyName System.Windows.Forms
+foreach ($big in 0, 1) {
+  if ($big) { [void](Press 69) }
+  $h, $a = Where-Is; [Mouse]::Click($a.L + 200, $a.B - 120); Start-Sleep 1
+  [Windows.Forms.SendKeys]::SendWait('{F11}'); Start-Sleep 2; Shot "full$big"
+  node "$PSScriptRoot\drive.js" full; $bad += $LASTEXITCODE
+  $s = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $h, $f = Where-Is
+  if ($f.L -eq 0 -and $f.T -eq 0 -and $f.Rr -eq $s.Width -and $f.B -eq $s.Height) { 'ok   the window covers the screen' } else { "FAIL the window covers the screen $($f.L),$($f.T),$($f.Rr),$($f.B)"; $bad++ }
+  [Windows.Forms.SendKeys]::SendWait($(if ($big) { '{ESC}' } else { '{F11}' })); Start-Sleep 2; Shot "notfull$big"
+  node "$PSScriptRoot\drive.js" notfull; $bad += $LASTEXITCODE
+  $h, $b = Where-Is; if ("$($a.L),$($a.T),$($a.Rr),$($a.B)" -eq "$($b.L),$($b.T),$($b.Rr),$($b.B)" -and [Win]::IsZoomed($h) -eq [bool]$big) { 'ok   where and as it was' } else { "FAIL where and as it was $($a.L),$($a.T),$($a.Rr),$($a.B) $($b.L),$($b.T),$($b.Rr),$($b.B)"; $bad++ }
+}
+[void](Press 69)
+# drag the PDF out, into another program's window
+$target = Join-Path $Out 'target.ps1'; Remove-Item "$Out\dropped.txt" -ErrorAction SilentlyContinue
+@"
+Add-Type -AssemblyName System.Windows.Forms
+`$f = New-Object Windows.Forms.Form; `$f.StartPosition = 'Manual'; `$f.Left = 700; `$f.Top = 480; `$f.Width = 280; `$f.Height = 220; `$f.TopMost = `$true; `$f.AllowDrop = `$true
+`$f.Add_DragEnter({ if (`$_.Data.GetDataPresent('FileDrop')) { `$_.Effect = 'Copy' } }); `$f.Add_DragDrop({ `$_.Data.GetData('FileDrop')[0] | Set-Content -Encoding UTF8 '$Out\dropped.txt' }); [void]`$f.ShowDialog()
+"@ | Set-Content $target
+$t = Start-Process powershell -ArgumentList '-STA', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$target`"" -WindowStyle Hidden -PassThru; Start-Sleep 5
+node "$PSScriptRoot\drive.js" dragfrom; $x, $y = (Get-Content "$Out\from.txt") -split ' ' | ForEach-Object { [int]$_ }
+Add-Type @'
+using System.Runtime.InteropServices;
+public static class Slow { [DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, uint d, System.UIntPtr e); [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+  static void Z(int t) { System.Threading.Thread.Sleep(t); }
+  public static void Down(int x, int y) { SetCursorPos(x, y); Z(300); mouse_event(2, 0, 0, 0, System.UIntPtr.Zero); Z(150); for (int i = 1; i <= 8; i++) { SetCursorPos(x + i, y + 3 * i); Z(40); } }
+  public static void Over(int a, int b, int x, int y) { for (int i = 1; i <= 25; i++) { SetCursorPos(a + (x - a) * i / 25, b + (y - b) * i / 25); mouse_event(1, 1, 0, 0, System.UIntPtr.Zero); Z(50); } Z(500); }
+  public static void Up() { mouse_event(4, 0, 0, 0, System.UIntPtr.Zero); } }
+'@
+[Slow]::Down($x, $y); Start-Sleep 2; [Slow]::Over($x + 8, $y + 24, 840, 590); Shot 'dragging'; [Slow]::Up(); Start-Sleep 2
+node "$PSScriptRoot\drive.js" dragged; $bad += $LASTEXITCODE
+Stop-Process $t -Force -ErrorAction SilentlyContinue
+node "$PSScriptRoot\drive.js" changed; $bad += $LASTEXITCODE
+Shot 'changed'
 # quick print, on a printer that writes a PDF to a file without asking for a name
 $paper = Join-Path $Out 'printed.pdf'
 Add-PrinterPort -Name $paper; Add-Printer -Name 'pdFU test printer' -DriverName 'Microsoft Print To PDF' -PortName $paper
 $env:PDFU_PAPER = $paper
 node "$PSScriptRoot\drive.js" print; $bad += $LASTEXITCODE
 Shot 'printed'
+Enter-Files @('PO 1.pdf', 'PO 2.pdf') 'pdFU.print'
+node "$PSScriptRoot\drive.js" printverb; $bad += $LASTEXITCODE
 # close it as the X does; open again: the size is kept and a file from before opens without a question
 function PressX { $h, $r = Where-Is; [Mouse]::Click($r.Rr - 31, $r.T + 22) }
 node "$PSScriptRoot\drive.js" windows; $bad += $LASTEXITCODE
@@ -139,5 +182,7 @@ $app = Start-Process $Exe -ArgumentList $one -PassThru; node "$PSScriptRoot\driv
 if (-not $app.WaitForExit(8000)) { $app.Kill() }; Start-Sleep 2; $env:PDFU_TEST_NO = $null
 Start-Process $Exe -ArgumentList $one; node "$PSScriptRoot\drive.js" yes; $bad += $LASTEXITCODE
 Get-Process pdFU -ErrorAction SilentlyContinue | Stop-Process -Force
+& $Exe --unregister | Out-Null; Start-Sleep 1
+if (Test-Path 'HKCU:\Software\Classes\SystemFileAssociations\.pdf\shell\pdFU.combine') { 'FAIL --unregister leaves the right-click menu'; $bad++ } else { 'ok   --unregister takes the right-click menu away' }
 Stop-Process $site -Force
 if ($bad) { "$bad FAILED"; exit 1 } else { 'ALL PASSED' }

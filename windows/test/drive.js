@@ -47,6 +47,31 @@ const sl = (t) => new Promise((r) => setTimeout(r, t));
     const t = await has(5); check(/On the Desktop/.test(t), 'a file right on the Desktop opens', t);
     await p.waitForFunction(() => /On the Desktop/.test(QuickPDF.S.fileName), null, { timeout: 8000 }).catch(() => {});
     await saves(path.join(D, 'On the Desktop.pdf'), 'and saves with nothing asked');
+  } else if (step === 'combine') {                     // two files, right-click, Combine in pdFU
+    await p.waitForFunction(() => S.fileName === 'Combined.pdf' && S.pages.length === 10 && !ORG.on, null, { timeout: 20000 }).catch(() => {}); await sl(400);
+    const c = await p.evaluate(() => [S.fileName, S.pages.length, S.dirty, S.list.length].join()); check(/^Combined\.pdf,10,true/.test(c), 'Combine in pdFU: one new PDF of both', c);
+    await p.evaluate(async () => { S.dirty = false; await closeListFile(S.listIdx); });
+  } else if (step === 'single') {                      // "combine" with one: it just opens. Then the taskbar's list
+    await p.evaluate(() => { document.querySelector('dialog[open]')?.close(); return taskbarNow(); }); await sl(1500);
+    const all = path.join(process.env.APPDATA, 'Microsoft', 'Windows', 'Recent', 'CustomDestinations'), has = (n) => fs.existsSync(all) && fs.readdirSync(all).some((f) => { try { return fs.readFileSync(path.join(all, f)).includes(Buffer.from(n, 'utf16le')); } catch (e) { return false; } });
+    const paths = await p.evaluate(async () => (await recentList()).map((r) => r.path)); check(paths.length > 1 && has(paths[0]), 'the taskbar icon lists the recent files', JSON.stringify(paths));
+    const odd = await p.evaluate(() => pdfuShell.call('recent', { paths: ['C:\\Windows\\notepad.exe'] }).then((r) => JSON.stringify(r.gone), (e) => e.message)); check(!has('notepad.exe') && !has(paths[0]), 'only files opened with pdFU; none: an empty list', odd);
+    await p.evaluate(() => taskbarNow()); await sl(800); check(has(paths[0]), 'and back again');
+  } else if (step === 'full') {
+    const s = await p.evaluate(() => ({ on: !!document.fullscreenElement, bars: document.querySelector('#titlebar').offsetHeight + document.querySelector('#bar1').offsetHeight, w: innerWidth, h: innerHeight, sw: screen.width, sh: screen.height })); check(s.on && !s.bars && s.w === s.sw && s.h === s.sh, 'F11: only the page, on the whole screen', JSON.stringify(s));
+  } else if (step === 'notfull') {
+    const s = await p.evaluate(() => ({ on: !!document.fullscreenElement, bars: document.querySelector('#titlebar').offsetHeight, w: innerWidth })); check(!s.on && s.bars > 20, 'and back to the window', JSON.stringify(s));
+  } else if (step === 'dragfrom') {                    // where the drag button is on the screen, for run.ps1
+    const r = await p.evaluate(() => { const r = document.querySelector('#b-dragout').getBoundingClientRect(); return [Math.round(screenX + (outerWidth - innerWidth) / 2 + r.x + r.width / 2), Math.round(screenY + (outerHeight - innerHeight) - (outerWidth - innerWidth) / 2 + r.y + r.height / 2)]; }); fs.writeFileSync(path.join(O, 'from.txt'), r.join(' ')); console.log('drag from', r.join());
+  } else if (step === 'dragged') {
+    const f = path.join(O, 'dropped.txt'), got = fs.existsSync(f) ? fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, '').trim() : '', name = await p.evaluate(() => S.fileName), said = await p.evaluate(() => document.querySelector('#status').textContent + ' / ' + document.querySelector('#toast').textContent + ' / ' + (document.querySelector('dialog[open]')?.innerText || ''));
+    check(got.endsWith('\\' + name) && fs.existsSync(got) && fs.statSync(got).size > 500, 'the PDF dragged out arrives in another program', got + ' | ' + said);
+  } else if (step === 'printverb') {
+    const ok = await p.waitForFunction(() => /10 pages in 2 files/.test(document.querySelector('#toast').innerText), null, { timeout: 40000 }).then(() => true, () => false); check(ok, 'Print with pdFU: both files, straight to the printer', ok ? '' : await p.evaluate(() => document.querySelector('#toast').innerText + ' ' + (document.querySelector('dialog[open]')?.innerText || '')));
+  } else if (step === 'changed') {                     // the open file, saved by another program
+    const name = await p.evaluate(() => S.fileName), f = [path.join(D, name), path.join(F, name)].find((x) => fs.existsSync(x)); await sl(3500); const early = await p.evaluate(() => document.querySelector('#changed').classList.contains('on'));
+    const was = fs.readFileSync(f); fs.writeFileSync(f, Buffer.concat([was, Buffer.from('\n% changed\n')])); const said = await p.waitForSelector('#changed.on', { timeout: 10000 }).then(() => true, () => false); check(!early && said, 'an open file changed by another program: it says so', name + ' ' + early);
+    await p.click('#changed-go').catch(() => {}); await sl(1500); const s = await p.evaluate(() => [document.querySelector('#changed').classList.contains('on'), S.pages.length, S.dirty]); check(!s[0] && s[1] === 5 && !s[2], 'and loads the new version', s.join());
   } else if (step === 'print') {                       // one click, no window; then what came out, against the page itself
     const paper = process.env.PDFU_PAPER;
     await p.evaluate(() => { const k = 'quickpdf.quickPrint.v1'; localStorage.setItem(k, JSON.stringify({ printer: 'pdFU test printer' })); });

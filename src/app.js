@@ -1409,12 +1409,12 @@ function zoomStep(dir) {
 const FIT_ICONS = [`<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="1.5"/><polyline points="9,9.5 6.5,12 9,14.5"/><polyline points="15,9.5 17.5,12 15,14.5"/><line x1="7" y1="12" x2="17" y2="12"/></svg>`, `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="3" width="12" height="18" rx="1.5"/><path d="M3 7V3h4M21 7V3h-4M3 17v4h4M21 17v4h-4"/></svg>`];      // fit width, fit page (in the zoom menu)
 function buildZoomMenu() {
   const m = $('#zoom-menu');
-  m.innerHTML = `<div class="fits"><button data-fit="w" title="Fit width (Ctrl+1)">${FIT_ICONS[0]}Width</button><button data-fit="p" title="Fit page (Ctrl+2)">${FIT_ICONS[1]}Page</button></div>` +
+  m.innerHTML = `<div class="fits"><button data-fit="w" title="Fit width (Ctrl+1)">${FIT_ICONS[0]}Width</button><button data-fit="p" title="Fit page (Ctrl+2)">${FIT_ICONS[1]}Page</button><button data-fit="f" title="Full screen (F11): only the page"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>Full screen</button></div>` +
     `<div class="grid">${ZOOM_STEPS.map((z) => `<button data-z="${z}">${z}%</button>`).join('')}</div>` +
     `<label class="custom">Other size <input id="zoom-custom" type="text" inputmode="numeric" placeholder="e.g. 135"> %</label>`;
   m.onclick = (e) => {
     const f = e.target.closest('[data-fit]');
-    if (f) { closeZoomMenu(); f.dataset.fit === 'w' ? fitWidth() : fitPage(); return; }
+    if (f) { closeZoomMenu(); ({ w: fitWidth, p: fitPage, f: toggleFull })[f.dataset.fit](); return; }
     const b = e.target.closest('[data-z]'); if (b) { setZoom(+b.dataset.z / 100); closeZoomMenu(); }
   };
   $('#zoom-custom').onkeydown = (e) => {
@@ -1454,6 +1454,34 @@ function fitPage() {
   rememberZoom('page');
   goToPage(cur);
 }
+// Full screen (F11): only the page, fitted; the zoom comes back afterwards. The page asks for it as a video on a website does,
+// and the Windows app's window then fills the screen
+const FULL = { on: false, zoom: 0, pill: 0 };
+const canFull = () => !!document.fullscreenEnabled && !(SHELL && !(SHELL.version >= 7));
+async function toggleFull() {
+  if (document.fullscreenElement) { document.exitFullscreen(); return; }
+  if (!S.pdf) return;
+  if (FORM.on || ORG.on || CMP.on) { status('Finish here first, then press F11 for full screen.', 5000); return; }
+  if (document.querySelector('dialog[open]')) return;
+  if (S.editor) commitEditor();
+  FULL.zoom = S.zoom;
+  try { await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); } catch (e) { console.warn(e); status('Full screen is not possible here.', 4000); }
+}
+document.addEventListener('fullscreenchange', () => {
+  const on = !!document.fullscreenElement; if (on === FULL.on) return;
+  const cur = S.pages.length ? currentPage() : 0, was = FULL.zoom;
+  FULL.on = on; document.body.classList.toggle('fullscreen', on); $('#full-exit').classList.remove('on');
+  const quiet = (f) => { zoomRemembering = false; try { f(); } finally { zoomRemembering = true; } };
+  const fit = () => { if (!S.pages.length) return; if (on && FULL.on) quiet(() => { fitPage(); goToPage(cur); }); if (!on && !FULL.on) quiet(() => { setZoom(was || S.zoom); goToPage(cur); }); };
+  requestAnimationFrame(() => { fit(); setTimeout(fit, 250); });        // once more when the window has its size
+  viewer.focus({ preventScroll: true });
+});
+document.addEventListener('mousemove', (e) => {                          // the mouse at the very top: a way out for who doesn't know the key
+  if (!FULL.on) return;
+  const x = $('#full-exit'); if (e.clientY < 6) { clearTimeout(FULL.pill); x.classList.add('on'); }
+  else if (e.clientY > 70 && x.classList.contains('on')) { clearTimeout(FULL.pill); FULL.pill = setTimeout(() => x.classList.remove('on'), 500); }
+});
+$('#full-exit').onclick = toggleFull;
 // How new files open: the last zoom you chose (Fit width, Fit page or a size).
 // Until you choose, pages fit the width but are never shown larger than 150%.
 const ZOOM_KEY = 'quickpdf.zoom.v1';
@@ -2099,7 +2127,7 @@ for (const id of ['#b-save', '#b-saveas', '#b-saveas2', '#b-print']) {
 function updateButtons() {
   $('#b-undo').disabled = !S.undo.length; $('#b-redo').disabled = !S.redo.length;
   const has = !!S.pdf;
-  ['#b-save', '#b-saveas', '#b-saveas2', '#b-noedit', '#b-print', '#b-quickprint', '#b-redacted', '#b-pages', '#b-form', '#b-ocr', '#b-more', '#b-loupe', '#nav-find'].forEach((s) => ($(s).disabled = !has));
+  ['#b-save', '#b-saveas', '#b-saveas2', '#b-noedit', '#b-print', '#b-quickprint', '#b-dragout', '#b-redacted', '#b-pages', '#b-form', '#b-ocr', '#b-more', '#b-loupe', '#nav-find'].forEach((s) => ($(s).disabled = !has));
   document.querySelectorAll('#side-tabs button').forEach((b) => { b.disabled = !has; });
   document.body.classList.toggle('nofile', !has);     // the tools and style bar look switched off (still hover cards, and a click says to open a PDF)
 }
@@ -6283,7 +6311,7 @@ async function layPages(out, docs, list) {
   }
   list.forEach((e, n) => {
     if (e.src === 'blank') return;
-    if (e.fit) fitPage(pages[n], e.fit);
+    if (e.fit) scalePage(pages[n], e.fit);
     if (e.rot) pages[n].setRotation(P.degrees((((pages[n].getRotation().angle + 90 * e.rot) % 360) + 360) % 360));
   });
   scaleDests(out, pages, new Map(list.flatMap((e, n) => (e.fit && e.fit.s !== 1 ? [[pages[n].ref.tag, e.fit.s]] : []))));
@@ -6729,6 +6757,62 @@ async function changedOnDisk(handle) {
   } catch (e) { return false; }                 // gone (moved, deleted): there is nothing to lose
 }
 
+/* ---------- An open file changed by another program ---------- */
+// Looked at every few seconds while pdFU is showing: its time and size, and only when those differ what is in it.
+// The other tabs don't need it: a tab reads its file again when it is clicked, or is looked at here once it is showing
+const WATCH = { h: null, seen: '', said: '', busy: false };
+const watchHide = () => { $('#changed').classList.remove('on'); WATCH.h = null; };
+async function watchFile() {
+  const h = S.fileHandle, disk = S.disk;
+  if (WATCH.h && WATCH.h !== h) watchHide();
+  if (!h || !disk || WATCH.busy || document.visibilityState !== 'visible' || tabBusy || isBusy() || $('#busy').classList.contains('on')) return;
+  WATCH.busy = true;
+  try {
+    const was = await disk; if (!was) return;
+    const f = await h.getFile(), key = `${f.lastModified} ${f.size}`;
+    if (f.lastModified === was.time && f.size === was.size) { if (WATCH.h) watchHide(); return; }
+    if (key === WATCH.said || !f.size) return;                              // said already
+    if (key !== WATCH.seen) { WATCH.seen = key; setTimeout(watchFile, 900); return; }       // it may still be being written: once more first
+    const print = await fingerprint(await f.arrayBuffer());
+    if (S.fileHandle !== h || S.disk !== disk || $('#busy').classList.contains('on')) return;       // saved or closed here meanwhile
+    if (print === was.print) { was.time = f.lastModified; if (WATCH.h) watchHide(); return; }        // only its date (a synced folder)
+    WATCH.h = h; WATCH.key = key;
+    $('#changed-text').innerHTML = `<b>${esc(h.name)}</b> was changed by another program.`;
+    $('#changed').classList.add('on');
+  } catch (e) { /* being written, moved, or the drive is away: next time */ }
+  finally { WATCH.busy = false; }
+}
+setInterval(watchFile, 3000);
+window.addEventListener('focus', watchFile); document.addEventListener('visibilitychange', watchFile);
+$('#changed-later').onclick = () => { WATCH.said = WATCH.key; watchHide(); };      // saving still asks before it replaces theirs
+$('#changed-go').onclick = async () => {
+  const h = WATCH.h;
+  if (!h || S.fileHandle !== h) { watchHide(); return; }
+  if (inTheMiddle()) { status('Finish here first (Done or Cancel), then load the new version.', 5000); return; }
+  if (S.editor) commitEditor(); await settleFields(); doneTyping();
+  if (S.dirty) {
+    const r = await msgBox({ kind: 'warn', ok: 'Save mine as a copy…', other: 'Drop my changes', cancel: 'Cancel',
+      text: `You have changes here too\n\nThe new version of ${bold(h.name)} doesn't have them.\n\n• ${bold('Save mine as a copy')} keeps both: yours gets a new name, and the new version opens in its own tab\n• ${bold('Drop my changes')} loads the new version only` });
+    if (S.fileHandle !== h) return;
+    if (r.ok) { await saveAs(false, h); if (S.fileHandle === h || S.dirty) return; watchHide(); await addEntries([{ handle: h, name: h.name }]); return; }
+    if (!r.other) return;
+  }
+  await whileBusy(() => loadAgain(h));
+};
+async function loadAgain(h) {
+  const e = S.list[S.listIdx], page = currentPage(), zoom = S.zoom, dirty = S.dirty;
+  let file;
+  try { file = await h.getFile(); } catch (err) { alert(`Could not open ${h.name}\n\n${err.message}`); return; }
+  S.dirty = false;                                // (it was asked about)
+  if (!(await openFile(file, h))) { S.dirty = dirty; updateTitle(); return; }      // it can't be read: what was open is still here
+  watchHide();
+  if (dirty || DRAFT.written) { clearTimeout(DRAFT.timer); await dropDraft(); }
+  if (e) { e.kept = null; e.saved = false; }
+  zoomRemembering = false; try { setZoom(zoom); } finally { zoomRemembering = true; }
+  goToPage(Math.min(page, S.pages.length - 1)); updateFileSwitcher();
+  toast('✓ The new version is loaded', h.name, 4000);
+}
+
 /* ---------- Password-protected PDFs ---------- */
 // qpdf (compiled to WebAssembly) takes the encryption off when a PDF opens, so everything else works on a
 // plain copy, and puts it back when it is saved: the same open password, the author's limits kept.
@@ -6880,7 +6964,7 @@ document.addEventListener('copy', (e) => {       // Ctrl+C too
   if (!at(sel.anchorNode) && !at(sel.focusNode)) return;
   const t = sel.toString(); e.preventDefault(); copyWords(t);
 }, true);
-const printDpi = (best) => (S.lock?.perms?.print === 'low' && !S.lock.owner ? 150 : best);      // the author allows printing in low quality only
+const printDpi = (best, L = S.lock) => (L?.perms?.print === 'low' && !L.owner ? 150 : best);      // the author allows printing in low quality only
 const randomPassword = () => bytesToBase64(crypto.getRandomValues(new Uint8Array(24)));
 async function protect(bytes, L = S.lock) {      // the saved file, encrypted again as it was (AES-256)
   if (!L || (!L.user && !L.perms)) return bytes;
@@ -7319,7 +7403,7 @@ async function saveAttached(a) {
 }
 $('#att-add').onclick = () => { if (S.pdf && !FORM.on) $('#att-file').click(); };
 // dropped on this side panel, a file goes into the PDF; anywhere else it opens in a tab (the window's own drop, below)
-{ const box = $('#att-panel'), over = (on) => document.body.classList.toggle('att-over', on), can = (e) => e.dataTransfer?.types?.includes('Files') && S.pdf && !FORM.on && !document.querySelector('dialog[open]');
+{ const box = $('#att-panel'), over = (on) => document.body.classList.toggle('att-over', on), can = (e) => e.dataTransfer?.types?.includes('Files') && S.pdf && !OUT.on && !FORM.on && !document.querySelector('dialog[open]');
   box.addEventListener('dragover', (e) => { if (can(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; over(true); } });
   box.addEventListener('dragleave', (e) => { if (!e.relatedTarget || !box.contains(e.relatedTarget)) over(false); });
   box.addEventListener('drop', async (e) => {
@@ -7528,7 +7612,7 @@ function renderRecentSetting() {
 }
 for (const id of ['#set-recent-on', '#set-recent-n']) $(id)?.addEventListener('change', () => {
   saveJson(RECENT_PREF_KEY, { on: $('#set-recent-on').checked, n: +$('#set-recent-n').value || 6 });
-  renderRecentSetting(); renderRecent();
+  renderRecentSetting(); renderRecent(); taskbarSoon();
 });
 // Settings → Quick saving folders: whether they show on the start screen, and which (off by default)
 const SPLASH_FOLDERS_KEY = 'quickpdf.splashFolders.v1';
@@ -7628,7 +7712,17 @@ async function recentList() {
   try { return (await idbTx(['recent'], 'readonly', (tx, out) => { const r = tx.objectStore('recent').get('list'); r.onsuccess = () => (out.v = r.result); })).v || []; }
   catch (e) { return []; }
 }
-const recentSave = (list) => idbTx(['recent'], 'readwrite', (tx) => tx.objectStore('recent').put(list, 'list'));
+const recentSave = (list) => idbTx(['recent'], 'readwrite', (tx) => tx.objectStore('recent').put(list, 'list')).finally(taskbarSoon);
+// The Windows app: the same files on a right-click on its taskbar icon, as many as the start screen shows, or none
+let taskbarTimer = 0;
+function taskbarSoon() { if (SHELL?.version >= 7) { clearTimeout(taskbarTimer); taskbarTimer = setTimeout(taskbarNow, 400); } }
+async function taskbarNow() {
+  const rp = recentPref(), list = await recentList(), paths = rp.on ? list.slice(0, rp.n).map((r) => r.path).filter(Boolean) : [];
+  try {
+    const { gone } = await SHELL.call('recent', { paths });                  // taken off the list there: gone here too
+    if (gone?.length && list.some((r) => gone.includes(r.path))) { await recentSave(list.filter((r) => !gone.includes(r.path))); if (!S.pdf) renderRecent(); }
+  } catch (e) { console.warn('taskbar', e); }                                  // Windows is set to keep no recent files
+}
 let recentChain = Promise.resolve();
 function rememberRecent(handle) { recentChain = recentChain.then(() => rememberRecentNow(handle)); return recentChain; }   // one at a time
 async function rememberRecentNow(handle) {
@@ -8163,16 +8257,17 @@ function askShareCovered(what, pages = false) {   // 'redacted', 'plain' or 'can
 }
 // the pages a redacted copy turns into flat pictures
 const flatPages = () => [...new Set(S.items.filter((i) => i.kind === 'whiteout' || i.kind === 'redact' || i.cover).map((i) => i.page))].sort((a, b) => a - b);
-async function shareFile(mail = false) {       // mail: a new message in your email program (the Windows app only)
-  if (!S.pdf) return;
+// The PDF as it would leave pdFU, changes and all → { bytes, name, redacted, notes }, or null: cancelled, or it could not be made
+async function bytesToSend() {
+  if (!S.pdf) return null;
   if (S.editor) commitEditor();
-  if (FORM.on && !(await applyFormMode())) return;
-  if (!(await fieldsReady())) return;
+  if (FORM.on && !(await applyFormMode())) return null;
+  if (!(await fieldsReady())) return null;
   const covered = await coveredWords();        // asked every time: what is fine to keep in your own file may not be fine to send
   const how = covered ? await askShareCovered(covered) : 'plain';
-  if (how === 'cancel') return;
+  if (how === 'cancel') return null;
   const redacted = how === 'redacted';
-  if (!(await lockAllows('save'))) return;
+  if (!(await lockAllows('save'))) return null;
   const base = (S.fileName || 'document').replace(/\.pdf$/i, ''), name = base + (redacted ? ' (redacted).pdf' : '.pdf');
   let bytes = null; const tell = {};
   if (!redacted && !S.dirty && S.fileHandle) {             // unchanged: the file exactly as it is (a digital signature stays valid)
@@ -8188,10 +8283,15 @@ async function shareFile(mail = false) {       // mail: a new message in your em
       }
       bytes = await protect(bytes);
     }
-    catch (e) { console.error(e); busy(false); alert('Could not make the file to share: ' + (e.message || e)); return; }
+    catch (e) { console.error(e); busy(false); alert('Could not make the file to share: ' + (e.message || e)); return null; }
     busy(false);
   }
-  const notes = redacted ? linkNotes([[tell, null]]) : [];
+  return { bytes, name, redacted, notes: redacted ? linkNotes([[tell, null]]) : [], asked: !!covered };
+}
+async function shareFile(mail = false) {       // mail: a new message in your email program (the Windows app only)
+  const out = await bytesToSend();
+  if (!out) return;
+  const { bytes, name, redacted, notes } = out;
   if (notes.length && !(await msgBox({ kind: 'info', ok: mail === 'copy' ? 'Copy' : mail ? 'Open the email' : 'Share', cancel: 'Cancel', text: `Before you send it\n\n${notes.map((t) => '• ' + t).join('\n')}` })).ok) return;
   const data = { files: [new File([bytes], name, { type: 'application/pdf' })], title: name };
   if (mail === 'copy') {
@@ -8233,6 +8333,7 @@ async function shareFile(mail = false) {       // mail: a new message in your em
 }
 async function saveAs(redacted = false, startIn = null) {
   if (!S.pdf) return;
+  if (!startIn && !S.fileHandle) startIn = S.list[S.listIdx]?.from || null;      // made from files in a folder: that folder
   const base = (S.fileName || 'document.pdf').replace(/\.pdf$/i, '');
   const suggested = redacted ? `${base} (redacted).pdf` : `${base}.pdf`;
   if (S.editor) commitEditor();
@@ -8430,11 +8531,19 @@ async function quickPrint() {
     if (n > 20 && !(await ask(`Print all ${n} pages?\n\nThey go straight to ${bold(to)}.`, { ok: `Print ${n} pages` }))) return;
     busy(true, 'Preparing to print…');
     pdf = await S.pdfjs.getDocument(docParams(await buildPdf({ notes: !!loadJson(PRINT_NOTES_KEY, false) }))).promise;
+    const r = await printPages(pdf, to, name);
+    toast(`Sent to ${r.printer || to}`, `${n} page${n === 1 ? '' : 's'} of ${name}`, 5000);
+  } catch (e) {
+    if (e.name === 'AbortError') status('Not printed.', 4000);
+    else { console.warn(e); busy(false); alert(`Could not print:\n${e.message}\n\nPrint (Ctrl+P) shows Windows' print window instead.`); }
+  } finally { busy(false); if (pdf) closeDoc(pdf); QP.busy = false; }
+}
+async function printPages(pdf, to, name, lock = S.lock, more = '') {      // more: which file of several this is
     const files = [], sizes = [];
     for (let i = 1; i <= pdf.numPages; i++) {
-      busy(true, pdf.numPages > 1 ? `Preparing page ${i} of ${pdf.numPages}…` : 'Preparing to print…');
+      busy(true, (pdf.numPages > 1 ? `Preparing page ${i} of ${pdf.numPages}…` : 'Preparing to print…') + more);
       const page = await pdf.getPage(i), base = page.getViewport({ scale: 1 });
-      const vp = page.getViewport({ scale: Math.min(printDpi(400) / 72, Math.sqrt(40e6 / (base.width * base.height))) }), c = document.createElement('canvas');      // 400 dots per inch
+      const vp = page.getViewport({ scale: Math.min(printDpi(400, lock) / 72, Math.sqrt(40e6 / (base.width * base.height))) }), c = document.createElement('canvas');      // 400 dots per inch
       c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
       await page.render({ canvasContext: c.getContext('2d'), viewport: vp, intent: 'print', annotationMode: S.pdfjs.AnnotationMode.ENABLE }).promise;
       const blob = await new Promise((ok) => c.toBlob(ok, 'image/png'));
@@ -8443,13 +8552,47 @@ async function quickPrint() {
       await w.write(blob); await w.close();
       files.push(h); sizes.push([base.width, base.height]);
     }
-    busy(true, `Sending to ${to}…`);
-    const r = await SHELL.call('print', { printer: to, name, sizes }, files);
-    toast(`Sent to ${r.printer || to}`, `${n} page${n === 1 ? '' : 's'} of ${name}`, 5000);
-  } catch (e) {
-    if (e.name === 'AbortError') status('Not printed.', 4000);
-    else { console.warn(e); busy(false); alert(`Could not print:\n${e.message}\n\nPrint (Ctrl+P) shows Windows' print window instead.`); }
-  } finally { busy(false); if (pdf) closeDoc(pdf); QP.busy = false; }
+    busy(true, `Sending to ${to}…${more}`);
+    return SHELL.call('print', { printer: to, name, sizes }, files);
+}
+// "Print with pdFU" on files in a folder: each goes to the printer as a job of its own, and none of them opens here
+async function printFiles(handles) {
+  if (!QP.can || QP.busy) return;
+  QP.busy = true;
+  const jobs = [], bad = [];
+  try {
+    await libsReady; await qpPrinters();
+    const to = qpTo(), notes = !!loadJson(PRINT_NOTES_KEY, false);
+    if (!to) { alert('No printer is set up in Windows.\n\nAdd one in Windows\' settings, under Printers & scanners.'); return; }
+    for (const [k, h] of handles.entries()) {
+      busy(true, handles.length > 1 ? `Reading ${k + 1} of ${handles.length} files…` : 'Preparing to print…');
+      try {
+        const file = await h.getFile();
+        let bytes = new Uint8Array(await file.arrayBuffer()), lock = null;
+        if (looksEncrypted(bytes)) {
+          const u = await unlockPdf(bytes, h.name); if (!u) { bad.push(`${h.name}: it needs its password`); continue; }
+          ({ bytes, lock } = u);
+          if (lock?.perms?.print === 'none' && !lock.owner) { bad.push(`${h.name}: its author doesn't allow printing`); continue; }
+        }
+        const x = await orgSource(h.name, bytes);                  // with its markups, comments as Settings has it
+        try { jobs.push({ name: h.name, lock, n: x.pages.length, bytes: await buildPdf({ notes, of: { ...S, baseBytes: x.bytes, items: x.items, pages: x.pages, pdf: x.pdf, hf: null, wm: null, bg: null, bm: [], bmTouched: false, formVals: {}, fields: new Map(), fieldById: new Map() } }) }); }
+        finally { closeDoc(x.pdf); }
+      } catch (e) { console.warn(e); bad.push(`${h.name}: ${e.name === 'NotFoundError' ? "it isn't there any more" : 'it could not be read'}`); }
+    }
+    busy(false);
+    const all = jobs.reduce((n, j) => n + j.n, 0), pages = (n) => `${n} page${n === 1 ? '' : 's'}`;
+    if (all > 20 && !(await ask(`Print ${pages(all)}?\n\n${jobs.length === 1 ? bold(jobs[0].name) : `${jobs.length} files`}, straight to ${bold(to)}.`, { ok: `Print ${pages(all)}` }))) { status('Not printed.', 4000); return; }
+    let sent = 0, n = 0;
+    for (const [k, j] of jobs.entries()) {
+      let pdf = null;
+      try { pdf = await S.pdfjs.getDocument(docParams(j.bytes)).promise; await printPages(pdf, to, j.name, j.lock, jobs.length > 1 ? ` (file ${k + 1} of ${jobs.length})` : ''); sent++; n += j.n; }
+      catch (e) { if (e.name === 'AbortError') { bad.push(`${j.name}: cancelled`); } else { console.warn(e); bad.push(`${j.name}: ${e.message}`); } }
+      finally { if (pdf) closeDoc(pdf); j.bytes = null; }
+    }
+    busy(false);
+    if (sent) toast(`Sent to ${to}`, `${pages(n)}${sent > 1 ? ` in ${sent} files` : ` of ${jobs[0].name}`}`, 6000);
+    if (bad.length) alert(`${sent ? 'Not everything was printed' : 'Not printed'}\n\n${bad.map((t) => '• ' + t).join('\n')}`);
+  } finally { busy(false); QP.busy = false; }
 }
 async function printAsPictures(bytes) {
   busy(true, 'Preparing for print…');
@@ -8677,7 +8820,7 @@ async function picturesToPdfs(entries) {
   try {
     const files = [];
     for (const e of pics) files.push(e.handle ? await e.handle.getFile() : e.file);
-    const make = async (fs, name) => ({ file: new File([await imagesToPdf(fs, name.replace(/\.pdf$/i, ''))], name, { type: 'application/pdf' }), name, pictures: fs.length });
+    const make = async (fs, name) => ({ from: pics[files.indexOf(fs[0])]?.handle || null, file: new File([await imagesToPdf(fs, name.replace(/\.pdf$/i, ''))], name, { type: 'application/pdf' }), name, pictures: fs.length });
     const made = [];
     if (together) {
       const order = files.map((f, i) => [f, i]).sort((a, b) => a[0].name.localeCompare(b[0].name, undefined, { numeric: true, sensitivity: 'base' }));
@@ -8782,11 +8925,12 @@ async function openDialog() {                 // Open, Ctrl+O and the + after th
 }
 $('#file-input').onchange = (e) => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) addEntries(fs.map((f) => ({ file: f, name: f.name }))); };
 let dragDepth = 0;
-window.addEventListener('dragenter', (e) => { if (e.dataTransfer?.types?.includes('Files') && !document.querySelector('dialog[open]')) { dragDepth++; document.body.classList.add('dragover'); e.preventDefault(); } });
+window.addEventListener('dragenter', (e) => { if (!OUT.on && e.dataTransfer?.types?.includes('Files') && !document.querySelector('dialog[open]')) { dragDepth++; document.body.classList.add('dragover'); e.preventDefault(); } });
 window.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('dragover'); } });
 window.addEventListener('dragover', (e) => e.preventDefault());
 window.addEventListener('drop', async (e) => {
   e.preventDefault(); dragDepth = 0; document.body.classList.remove('dragover');
+  if (OUT.on) return;                              // the PDF dragged out of pdFU, let go over pdFU
   if (document.querySelector('dialog[open]')) return;
   const items = [...(e.dataTransfer?.items || [])].filter((i) => i.kind === 'file');
   if (!items.length) return;
@@ -8836,6 +8980,7 @@ window.addEventListener('blur', () => { KEYS.since = Infinity; });
 window.addEventListener('keydown', mainKey);
 function mainKey(e) {
   KEYS.got.add(e);           // (each by itself: the next key can come before the look back at this one)
+  if (e.key === 'F11' && (S.pdf || FULL.on) && canFull()) { e.preventDefault(); if (!e.repeat) toggleFull(); return; }
   if (CMP.on) { if (!document.querySelector('dialog[open]')) compareKey(e); return; }
   if (ORG.on) { organizerKey(e); return; }
   if (e.key === 'F3' && S.pdf && !document.querySelector('dialog[open]')) { e.preventDefault(); findStep(e.shiftKey ? -1 : 1); return; }
@@ -8899,6 +9044,7 @@ function mainKey(e) {
     changed();
     return;
   }
+  if (FULL.on && /^Arrow(Left|Right)$/.test(e.key)) { e.preventDefault(); goToPage(currentPage() + (e.key === 'ArrowRight' ? 1 : -1)); return; }
   if (e.key === 'PageDown') { e.preventDefault(); goToPage(currentPage() + 1); return; }
   if (e.key === 'PageUp') { e.preventDefault(); goToPage(currentPage() - 1); return; }
   if (e.key === '?') { $('#help').showModal(); return; }
@@ -9527,7 +9673,7 @@ function croppedEntry(e, m) {                    // m: how much comes off, as sh
   return withFit(e, { ...f, x, y, w, h, v: [Math.max(l, -x / f.s), Math.max(t, -y / f.s), Math.min(r, (w - x) / f.s), Math.min(b, (h - y) / f.s)] });
 }
 // the same done to the page in the file. Cropping only sets the page's crop box: nothing else in the file changes
-function fitPage(page, f) {
+function scalePage(page, f) {
   const P = PDFLib, N = (n) => P.PDFName.of(n), ctx = page.doc.context, node = page.node, s = f.s, norm = (b) => [Math.min(b.x, b.x + b.width), Math.min(b.y, b.y + b.height), Math.max(b.x, b.x + b.width), Math.max(b.y, b.y + b.height)];
   const M = norm(page.getMediaBox()), C = norm(page.getCropBox()), I = [Math.max(M[0], C[0]), Math.max(M[1], C[1]), Math.min(M[2], C[2]), Math.min(M[3], C[3])];
   const [x0, y0, x1, y1] = I[2] > I[0] && I[3] > I[1] ? I : M, R = ((page.getRotation().angle % 360) + 360) % 360, uu = node.lookup(N('UserUnit')), u = uu instanceof P.PDFNumber && uu.asNumber() > 0 ? uu.asNumber() : 1;
@@ -15256,7 +15402,7 @@ function fitToolbar() {
 // pdFU's own hover card, in place of the browser's slow plain tooltip: the name (with the button's icon) on top,
 // what it does underneath, and its shortcut as little keys in the corner. Toolbar buttons show it at once,
 // everything else after a short pause. Inside an open dialog the card goes into the dialog, so it shows on top.
-const TIP_NAMES = { 'b-toolmore': 'More tools', 'b-undo': 'Undo', 'b-redo': 'Redo', 'b-quickprint': 'Quick print', 'sty-grip': 'Move this bar', 'find-grip': 'Move the search box', 'b-open': 'Open', 'b-save': 'Save', 'b-saveas2': 'Save as', 'b-print': 'Print', 'b-loupe': 'Magnifier', 'b-settings': 'Settings', 'b-help': 'Help',
+const TIP_NAMES = { 'b-toolmore': 'More tools', 'b-undo': 'Undo', 'b-redo': 'Redo', 'b-quickprint': 'Quick print', 'b-dragout': 'Drag the PDF out', 'sty-grip': 'Move this bar', 'find-grip': 'Move the search box', 'b-open': 'Open', 'b-save': 'Save', 'b-saveas2': 'Save as', 'b-print': 'Print', 'b-loupe': 'Magnifier', 'b-settings': 'Settings', 'b-help': 'Help',
   'nav-find': 'Find', 'b-zout': 'Zoom out', 'b-zin': 'Zoom in', 'zoom-label': 'Zoom', 'nav-rl': 'Turn left', 'nav-rr': 'Turn right', 'nav-prev': 'Previous page',
   'nav-next': 'Next page', 'lb-out': 'Weaker', 'lb-in': 'Stronger', 'lb-close': 'Close the magnifier', 'sw-cur': 'Colour', 'tab-add': 'Open more files' };
 const ttip = document.createElement('div');
@@ -15721,6 +15867,12 @@ if (SHELL) {
   const full = () => document.body.classList.toggle('win-full', outerWidth >= screen.availWidth && outerHeight >= screen.availHeight);
   addEventListener('resize', full); full();
   for (const [k, what] of [['.w-min', 'minimize'], ['.w-max', 'maximize'], ['.w-close', 'x']]) $('#tb-win ' + k).onclick = () => SHELL.call(what);
+  if (SHELL.version >= 7) {
+    taskbarTimer = setTimeout(taskbarNow, 3000);
+    let chain = Promise.resolve();
+    SHELL.on('job', (m) => { chain = chain.then(() => folderJob(m.job, m.handles)).catch((e) => { console.error(e); busy(false); alert('Something went wrong:\n' + (e.message || e)); }); });
+    SHELL.on('gone', (m) => setTimeout(() => alert(`${m.names.length === 1 ? m.names[0] + " isn't" : 'These files aren\'t'} there any more\n\n${m.names.length > 1 ? m.names.map((n) => '• ' + n).join('\n') + '\n\n' : ''}Moved, renamed or deleted, or on a drive that isn't connected.`), 600));
+  }
   // the X (or Alt+F4): pdFU asks about unsaved work itself
   let asking = false;
   SHELL.on('closing', async () => {
@@ -15741,6 +15893,76 @@ if (SHELL) {
     } else if (DRAFT.written || DRAFT.busy) await dropDraft();
     SHELL.call('close');
   });
+}
+/* ---------- right-click on files in a folder (the Windows app) ---------- */
+async function folderJob(job, handles) {
+  await libsReady;
+  let told = false;
+  while (LAUNCH.busy || isBusy() || (inTheMiddle() && !(job === 'topdf'))) { if (!told && inTheMiddle()) { told = true; toast('Finish here first', job === 'print' ? 'then your files are printed' : 'then your files are combined', 5000); } await sleep(300); }
+  const files = handles.filter((h) => h.kind === 'file');
+  if (!files.length) return;
+  if (job === 'print') return printFiles(files);
+  if (job === 'combine') return combineFiles(files);
+  hideSplash(); await addEntries(files.map((h) => ({ handle: h, name: h.name })), false, inTheMiddle());
+}
+// Several files as one new PDF, in the order they came (by name). The first is opened, the others go behind it as in Pages
+async function combineFiles(handles) {
+  if (handles.length < 2) {
+    await addEntries([{ handle: handles[0], name: handles[0].name }]);
+    alert('Only one PDF was selected\n\nIt is open now. To combine, select several in the folder (Ctrl+click), then right-click one of them → Combine in pdFU.'); return;
+  }
+  hideSplash();
+  let name = 'Combined.pdf';
+  for (let n = 2; S.list.some((e) => e.name === name); n++) name = `Combined ${n}.pdf`;
+  const rest = [...handles]; let first = null;
+  busy(true, 'Combining…');
+  try {
+    first = await rest.shift().getFile();
+    if (isImageName(first.name, first.type)) first = new File([await imagesToPdf([first], name)], name, { type: 'application/pdf' });
+    else first = new File([await first.arrayBuffer()], name, { type: 'application/pdf' });
+  } catch (e) { busy(false); alert(`Could not read ${handles[0].name}\n\n${e.message}`); if (!S.pdf) showSplash(); return; }
+  busy(false);
+  const e = { file: first, name, from: handles[0], pictures: 0 };
+  await addEntries([e], true);
+  const here = () => S.pdf && S.fileName === name;
+  if (!here()) { const i = S.list.findIndex((x) => x.name === name); if (i >= 0) { S.list.splice(i, 1); if (i < S.listIdx) S.listIdx--; updateFileSwitcher(); } if (!S.pdf) { S.list = []; S.listIdx = -1; showSplash(); } return; }
+  if (!pagesAllowed(S.lock, handles[0].name)) { S.dirty = false; await closeListFile(S.listIdx); return; }
+  openOrganizer();
+  await orgInsertFiles(await Promise.all(rest.map((h) => h.getFile().catch(() => new File([], h.name, { type: 'application/pdf' })))), ORG.list.length);
+  const n = ORG.ext.size + 1;
+  if (!(await applyOrganizer()) || !here()) return;
+  S.undo = []; S.redo = []; S.dirty = true; S.fromPictures = 0;            // one new, unsaved PDF: there is nothing before it to go back to
+  updateButtons(); updateTitle(); scheduleDraft(); goToPage(0);
+  toast(`✓ ${n} files combined: ${S.pages.length} pages`, 'by file name · Pages changes the order · Ctrl+S saves it', 9000);
+}
+/* ---------- the PDF dragged out of pdFU (the Windows app): into an email, a folder, a website ---------- */
+const OUT = { on: false, sig: '', h: null, down: null, ids: new WeakMap(), n: 0 };
+const outSig = () => { if (!OUT.ids.has(S.pdf)) OUT.ids.set(S.pdf, ++OUT.n); return JSON.stringify([OUT.ids.get(S.pdf), S.fileName, S.items, S.hf, S.wm, S.bg, S.formVals, S.bm, S.lock?.user, S.dirty]); };
+async function dragOut() {
+  if (OUT.on || !S.pdf || isBusy()) return;
+  OUT.on = true;
+  try {
+    doneTyping();
+    let ready = !!OUT.h && OUT.sig === outSig(), h = ready ? OUT.h : null, asked = false;
+    if (!h) {
+      const out = await bytesToSend(); if (!out) return;
+      asked = out.asked;
+      if (out.notes.length && !(await msgBox({ kind: 'info', ok: 'Go on', cancel: 'Cancel', text: `Before you send it\n\n${out.notes.map((t) => '• ' + t).join('\n')}` })).ok) return;
+      h = (await SHELL.call('mailfile', { name: out.name })).handles[0]; await writeFile(h, out.bytes);
+      OUT.h = h; OUT.sig = outSig(); OUT.redacted = out.redacted;
+    }
+    const { result } = asked ? { result: 'late' } : await SHELL.call('drag', {}, [h]);
+    if (result === 'late') toast('Ready: drag the button again', h.name, 5000);
+    else if (result === 'dropped') status(OUT.redacted ? 'A redacted copy went along. Your working file is unchanged.' : S.dirty ? 'A copy with your changes went along. The file on your computer is not saved yet.' : `${h.name}: a copy went along.`, 6000);
+  } catch (e) { console.error(e); OUT.h = null; alert('Could not drag the PDF out\n\nMore ▾ → Copy the PDF, then Ctrl+V where you want it, does the same.'); }
+  finally { busy(false); setTimeout(() => { OUT.on = false; }, 300); }
+}
+{
+  const b = $('#b-dragout'); b.hidden = !(SHELL?.version >= 7);
+  b.addEventListener('pointerdown', (e) => { if (e.button === 0 && !b.disabled) { OUT.down = [e.clientX, e.clientY]; b.setPointerCapture(e.pointerId); } });
+  b.addEventListener('pointermove', (e) => { if (!OUT.down || Math.hypot(e.clientX - OUT.down[0], e.clientY - OUT.down[1]) < 6) return; OUT.down = null; OUT.went = performance.now(); b.releasePointerCapture(e.pointerId); dragOut(); });
+  b.addEventListener('pointerup', () => { OUT.down = null; }); b.addEventListener('pointercancel', () => { OUT.down = null; });
+  b.addEventListener('click', () => { if (performance.now() - (OUT.went || -1e4) > 800) toast('Drag this button, don\'t click it', 'into an email, a folder or the upload box of a website', 5000); });
 }
 /* ============================== the app window's size ============================== */
 // Edge sometimes opens the installed app at half size although it was closed filling the screen. pdFU remembers

@@ -21,14 +21,15 @@ namespace PdFU {
         static int Main(string[] args) {
             if (args.Contains("--unregister")) { Setup.Unregister(); return 0; }
             if (args.Contains("--register")) { Setup.Register(); return 0; }
-            var files = args.Where((a) => !a.StartsWith("--")).Select(Full).Where((f) => f != null && File.Exists(f)).ToList();
+            var files = args.Where((a) => !a.StartsWith("--")).Select(Full).Where((f) => f != null).ToList();
+            var job = Jobs.FirstOrDefault(args.Contains) ?? "";       // from the right-click menu in Explorer
             using (var first = new Mutex(true, Me, out bool mine)) {
                 // Windows starts pdFU once for each file selected: the later ones hand their file to the first and leave
-                if (!mine && Send(files)) return 0;
+                if (!mine && Send(job, files)) return 0;
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 Directory.CreateDirectory(Data); Mail.CleanUp(); if (mine) Paper.CleanUp();
-                var w = new MainWindow(files);
+                var w = new MainWindow(); w.Take(job, files);
                 if (mine) Listen(w);
                 Application.Run(w);
                 GC.KeepAlive(first);
@@ -36,15 +37,16 @@ namespace PdFU {
             return 0;
         }
 
+        static readonly string[] Jobs = { "--combine", "--print", "--topdf" };
         static string Full(string f) { try { return Native.LongName(Path.GetFullPath(f)); } catch { return null; } }
 
-        static bool Send(List<string> files) {
+        static bool Send(string job, List<string> files) {
             for (int i = 0; i < 20; i++) {
                 try {
                     using (var p = new NamedPipeClientStream(".", Me, PipeDirection.Out)) {
                         p.Connect(500);
                         if (Native.GetNamedPipeServerProcessId(p.SafePipeHandle, out uint id)) Native.AllowSetForegroundWindow(id);
-                        var b = Encoding.UTF8.GetBytes(string.Join("\n", files) + "\n");
+                        var b = Encoding.UTF8.GetBytes(job + "\n" + string.Join("\n", files) + "\n");
                         p.Write(b, 0, b.Length); p.Flush();
                         return true;
                     }
@@ -64,8 +66,8 @@ namespace PdFU {
                                 p.WaitForConnection();
                                 string text;
                                 using (var r = new StreamReader(p, Encoding.UTF8)) text = r.ReadToEnd();
-                                var got = text.Split('\n').Where((f) => f.Length > 0 && File.Exists(f)).ToList();
-                                w.Arrived(got);
+                                var lines = text.Split('\n');         // first what to do with them, then the files
+                                w.Arrived(Jobs.Contains(lines[0]) ? lines[0] : "", lines.Skip(1).Where((f) => f.Length > 0).ToList());
                             }
                         } catch (Exception) { Thread.Sleep(50); }
                     }

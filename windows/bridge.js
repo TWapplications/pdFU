@@ -3,7 +3,7 @@
 (() => {
   const host = window.chrome && window.chrome.webview;
   if (!host || window !== window.top || window.pdfuShell) return;
-  const waiting = new Map(), hears = {}, keys = new WeakMap();      // keys: which of Windows' files a handle is
+  const waiting = new Map(), hears = {}, early = {}, keys = new WeakMap();      // keys: which of Windows' files a handle is
   let next = 1;
   // ask Windows for something; files and folders travel beside the message, as handles
   const call = (what, args = {}, handles = []) => new Promise((ok, fail) => {
@@ -20,9 +20,10 @@
       waiting.delete(m.id);
       if (!w) return;
       if (m.error) w.fail(new DOMException(m.message || m.error, m.error)); else w.ok({ ...m, handles });
-    } else (hears[m.event] || []).forEach((f) => f({ ...m, handles }));
+    } else if (hears[m.event]) hears[m.event].forEach((f) => f({ ...m, handles }));
+    else if (m.event !== 'closing') (early[m.event] = early[m.event] || []).push({ ...m, handles });       // pdFU is still starting
   });
-  window.pdfuShell = Object.freeze({ version: 6, call, on: (event, f) => { (hears[event] = hears[event] || []).push(f); } });
+  window.pdfuShell = Object.freeze({ version: 7, call, on: (event, f) => { (hears[event] = hears[event] || []).push(f); (early[event] || []).splice(0).forEach(f); } });
 
   // Open, Save and folder windows: Windows' own, with no folder off limits and nothing to allow afterwards
   const kinds = (types) => (types || []).map((t) => ({ name: t.description || '', ext: Object.values(t.accept || {}).flat() }));

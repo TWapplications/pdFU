@@ -20,6 +20,7 @@ files with independent tools (qpdf through pikepdf, pypdf, pdftotext, pdffonts) 
 | `editslist.js` | The Edits list and its marks on the pages (never saved), the ⋯ button beside an item and beside the box being typed in |
 | `missfields.js` | Make form's "Missing one? Click it": one click per field on the test forms, scans and a form the usual search can't read; look-alikes, groups, Esc |
 | `shell.js` | pdFU inside its own Windows app, with a stand-in for Windows: files as tabs, Open and Save, email, title bar, unsaved work when closing |
+| `desktop.js` | What the Windows app adds, from the page's side: Combine / Print / Turn into a PDF from a folder, the taskbar's recent files, dragging the PDF out; and for everyone full screen (F11), Fit page, and an open file changed by another program |
 | `launch.js` | PDFs opened from Windows one launch at a time: ten become ten tabs in one window with the first showing, one already open shows its own tab, and nothing takes over while a window, Pages or Make form is open |
 | `radius.js` | Corner radius: a small live picture of the box (the picked box's own shape) while the number changes, gone after 2 seconds or a click elsewhere |
 | `stylebar.js` | The Style box with 14 files open, at six widths: there only with a tool or picked item that has a colour, never over the tabs, the page never moves, the current tab stays in view; arrows at each end when the tabs don't fit; round colours with a ring |

@@ -21,20 +21,23 @@ namespace PdFU {
         readonly WebView2 web = new WebView2 { Dock = DockStyle.Fill };
         readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
         readonly List<string> waiting = new List<string>();   // files for pdFU, until it is ready for them
-        readonly Timer together = new Timer { Interval = 200 };
+        readonly List<string> gone = new List<string>();      // asked for (on the taskbar, say) but not there any more
+        // "Combine", "Print" and "Turn into a PDF" in Explorer: Windows starts pdFU once per file, so wait until no more come
+        readonly Dictionary<string, List<string>> jobs = new Dictionary<string, List<string>>();
+        readonly Timer together = new Timer { Interval = 200 }, wholeJob = new Timer { Interval = 1000 };
         readonly Timer hourly = new Timer { Interval = 3600 * 1000 };        // copies for email go after a day, also when pdFU stays open
         readonly Timer noAnswer = new Timer { Interval = 4000 };
         bool ready, mayClose, asked;
 
-        public MainWindow(List<string> files) {
+        public MainWindow() {
             var test = Environment.GetEnvironmentVariable("PDFU_TEST_PAGE");
             page = test != null && test.StartsWith("http://127.0.0.1:") ? test : Home;
             Text = "pdFU"; Icon = Icon.ExtractAssociatedIcon(Setup.Exe);
             MinimumSize = new Size(480, 360); StartPosition = FormStartPosition.Manual;
-            waiting.AddRange(files);
             Recall();
             Controls.Add(web);
             together.Tick += (s, e) => { together.Stop(); Hand(); };
+            wholeJob.Tick += (s, e) => { wholeJob.Stop(); Do(); };
             hourly.Tick += (s, e) => Mail.CleanUp(); hourly.Start();
             noAnswer.Tick += (s, e) => { noAnswer.Stop(); if (asked) Unanswered(); };
             Shown += async (s, e) => { try { await Begin(); } catch (Exception x) { Trouble(x); } };
@@ -63,6 +66,7 @@ namespace PdFU {
                 else if (!ready && e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled) Offline(true);
             };
             NetworkChange.NetworkAvailabilityChanged += (x, e) => { if (e.IsAvailable) try { BeginInvoke((Action)(() => { if (offline != null) Again(); })); } catch (InvalidOperationException) { /* closing */ } };
+            w.ContainsFullScreenElementChanged += (x, e) => FullScreen(w.ContainsFullScreenElement);
             w.WindowCloseRequested += (x, e) => { mayClose = true; Close(); };
             w.ProcessFailed += (x, e) => { if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited) w.Reload(); };   // pdFU then offers the unsaved work back
             w.DocumentTitleChanged += (x, e) => Text = string.IsNullOrEmpty(w.DocumentTitle) ? "pdFU" : w.DocumentTitle;
@@ -72,7 +76,7 @@ namespace PdFU {
             try { await w.Profile.SetPermissionStateAsync(CoreWebView2PermissionKind.FileReadWrite, page, page != Home && Environment.GetEnvironmentVariable("PDFU_TEST_NO") != null ? CoreWebView2PermissionState.Deny : CoreWebView2PermissionState.Allow); } catch (Exception) { /* an old web part: it asks */ }
             w.Navigate(page);
             web.Focus();
-            if (!Native.FromStore() && Environment.GetEnvironmentVariable("PDFU_TEST_PAGE") == null) FirstTime();
+            if (!Native.FromStore() && Environment.GetEnvironmentVariable("PDFU_TEST_PAGE") == null) { FirstTime(); try { Setup.Refresh(); } catch (Exception) { /* next time */ } }
         }
 
         bool Ours(string uri) => uri != null && uri.StartsWith(page, StringComparison.Ordinal);
@@ -118,22 +122,38 @@ namespace PdFU {
         }
 
         /* ---------- files from Windows ---------- */
-        public void Arrived(List<string> files) {               // from another start of pdFU (any thread)
+        public void Take(string job, List<string> files) {
+            lock (waiting) {
+                if (job == "") { foreach (var f in files) (File.Exists(f) ? waiting : gone).Add(f); return; }
+                if (!jobs.TryGetValue(job, out var l)) jobs[job] = l = new List<string>();
+                l.AddRange(files.Where(File.Exists));
+            }
+        }
+        public void Arrived(string job, List<string> files) {   // from another start of pdFU (any thread)
+            Take(job, files);
             try {
                 BeginInvoke((Action)(() => {
-                    waiting.AddRange(files);
                     if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
                     Activate(); Native.SetForegroundWindow(Handle);
-                    together.Stop(); together.Start();           // the files selected together arrive moments apart
+                    if (job != "") { wholeJob.Stop(); wholeJob.Start(); }
+                    else { together.Stop(); together.Start(); }  // the files selected together arrive moments apart
                 }));
-            } catch (InvalidOperationException) { lock (waiting) waiting.AddRange(files); }     // the window isn't there yet
+            } catch (InvalidOperationException) { /* the window isn't there yet: they are waiting for it */ }
         }
+        // they arrive in any order: the tabs go by name, as in the folder (2 before 10)
+        static List<string> InOrder(List<string> files) => files.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy((f) => f, Comparer<string>.Create(Native.StrCmpLogicalW)).ToList();
         void Hand() {
-            if (!ready || waiting.Count == 0) return;
-            // they arrive in any order: the tabs go by name, as in the folder (2 before 10)
-            var h = waiting.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy((f) => f, Comparer<string>.Create(Native.StrCmpLogicalW)).ToList();
-            waiting.Clear();
-            Tell(new { @event = "files" }, h);
+            if (!ready) return;
+            List<string> h, no;
+            lock (waiting) { h = InOrder(waiting); waiting.Clear(); no = gone.ToList(); gone.Clear(); }
+            if (h.Count > 0) Tell(new { @event = "files" }, h);
+            if (no.Count > 0) Tell(new { @event = "gone", names = no.Select(Path.GetFileName).ToList(), paths = no });
+        }
+        void Do() {
+            if (!ready) return;                                  // it is done once pdFU is there
+            List<KeyValuePair<string, List<string>>> all;
+            lock (waiting) { all = jobs.Where((j) => j.Value.Count > 0).ToList(); jobs.Clear(); }
+            foreach (var j in all) Tell(new { @event = "job", job = j.Key.TrimStart('-') }, InOrder(j.Value));
         }
         object Handle_(string path, bool folder) {
             var env = web.CoreWebView2.Environment; var rw = CoreWebView2FileSystemHandlePermission.ReadWrite;
@@ -181,7 +201,7 @@ namespace PdFU {
             await Task.Yield();                                  // a window opened from inside the message would hold pdFU up
             try {
                 switch (S("what")) {
-                    case "ready": ready = true; asked = false; Hand(); break;
+                    case "ready": ready = true; asked = false; Hand(); wholeJob.Stop(); wholeJob.Start(); break;
                     case "open": Answer(id, Pick.Open(Handle, B("multiple"), Kinds(m), at)); break;
                     case "folder": { var f = Pick.Folder(Handle, at); Answer(id, f == null ? null : new List<string> { f }, true); break; }
                     case "save": {
@@ -212,7 +232,15 @@ namespace PdFU {
                         if (f == null || !f.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) || !File.Exists(f)) throw new FileNotFoundException();
                         Process.Start(new ProcessStartInfo("explorer.exe", "/select,\"" + Path.GetFullPath(f) + "\"") { UseShellExecute = false }); Tell(new { id }); break;
                     }
-                    case "forgetfiles": known = new List<string>(); try { File.Delete(KnownNote); } catch (Exception) { } Tell(new { id }); break;
+                    case "forgetfiles": known = new List<string>(); try { File.Delete(KnownNote); } catch (Exception) { } try { Taskbar.Show(new List<string>()); } catch (Exception) { } Tell(new { id }); break;
+                    case "recent": {                              // pdFU's recent files, for the taskbar icon: only ones opened with pdFU
+                        var want = (m.TryGetValue("paths", out object ps) ? ps as IEnumerable : null)?.OfType<string>().Where((f) => Known().Contains(f, StringComparer.OrdinalIgnoreCase)).Take(12).ToList() ?? new List<string>();
+                        Tell(new { id, gone = Taskbar.Show(want) }); break;
+                    }
+                    case "drag": {                                // the mouse button is still down on pdFU's drag button
+                        if (at == null || !File.Exists(at)) throw new FileNotFoundException();
+                        Tell(new { id, result = DragOut.Go(Handle, at) }); break;
+                    }
                     case "forget": Tell(new { id, left = Mail.Forget() }); break;
                     case "printers": Tell(new { id, usual = Paper.Usual(), names = Paper.Names() }); break;
                     case "printpage": Answer(id, new List<string> { Paper.NewFile() }); break;
@@ -261,18 +289,37 @@ namespace PdFU {
             if (MessageBox.Show(this, "pdFU isn't answering. Close it anyway?\n\nUnsaved work is offered back next time.", "pdFU", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes) { mayClose = true; Close(); }
         }
 
+        /* ---------- full screen (F11): pdFU's page asks for it, as a video on a website does ---------- */
+        bool full, wasMax; Rectangle was;
+        void FullScreen(bool on) {
+            if (on == full) return;
+            if (on) {
+                wasMax = WindowState == FormWindowState.Maximized; was = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+                var all = Screen.FromControl(this).Bounds;
+                full = true;
+                if (WindowState != FormWindowState.Normal) WindowState = FormWindowState.Normal;
+                FormBorderStyle = FormBorderStyle.None; Frame(); Bounds = all;
+            } else {
+                full = false; FormBorderStyle = FormBorderStyle.Sizable; Bounds = was; Frame();
+                if (wasMax) WindowState = FormWindowState.Maximized;
+            }
+            Edge(); web.Focus();
+        }
+
         /* ---------- the window: no strip of its own, pdFU draws the title bar ---------- */
         int Strip => Math.Max(3, 4 * DeviceDpi / 96);
         protected override void OnHandleCreated(EventArgs e) {
             base.OnHandleCreated(e);
-            var m = new Native.MARGINS { Top = 1 }; Native.DwmExtendFrameIntoClientArea(Handle, ref m);      // keeps the shadow and round corners
-            Native.SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0, 0x1 | 0x2 | 0x4 | 0x20);
-            Edge();
+            Frame(); Edge();
         }
-        void Edge() => Padding = new Padding(0, WindowState == FormWindowState.Maximized ? 0 : Strip, 0, 0);       // a thin edge at the top to resize by
+        void Frame() {
+            var m = new Native.MARGINS { Top = full ? 0 : 1 }; Native.DwmExtendFrameIntoClientArea(Handle, ref m);      // keeps the shadow and round corners
+            Native.SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0, 0x1 | 0x2 | 0x4 | 0x20);
+        }
+        void Edge() => Padding = new Padding(0, full || WindowState == FormWindowState.Maximized ? 0 : Strip, 0, 0);       // a thin edge at the top to resize by
         protected override void OnResize(EventArgs e) { Edge(); base.OnResize(e); }
         protected override void WndProc(ref Message m) {
-            if (m.Msg == Native.WM_NCCALCSIZE && m.WParam != IntPtr.Zero) {
+            if (m.Msg == Native.WM_NCCALCSIZE && !full && m.WParam != IntPtr.Zero) {
                 var had = (Native.RECT)System.Runtime.InteropServices.Marshal.PtrToStructure(m.LParam, typeof(Native.RECT));
                 base.WndProc(ref m);
                 var r = (Native.RECT)System.Runtime.InteropServices.Marshal.PtrToStructure(m.LParam, typeof(Native.RECT));
@@ -282,7 +329,7 @@ namespace PdFU {
                 m.Result = IntPtr.Zero;
                 return;
             }
-            if (m.Msg == Native.WM_NCHITTEST) {
+            if (m.Msg == Native.WM_NCHITTEST && !full) {
                 base.WndProc(ref m);
                 if ((int)m.Result == 1 && !Zoomed) {              // HTCLIENT: only the thin edge at the top is ours
                     long l = m.LParam.ToInt64(); var p = PointToClient(new Point((short)(l & 0xffff), (short)((l >> 16) & 0xffff)));
@@ -316,8 +363,8 @@ namespace PdFU {
             web.DefaultBackgroundColor = BackColor;
         }
         void Remember() {
-            var b = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
-            try { Directory.CreateDirectory(Program.Data); File.WriteAllText(Note, json.Serialize(new { x = b.X, y = b.Y, w = b.Width, h = b.Height, max = WindowState == FormWindowState.Maximized, colour = ColorTranslator.ToHtml(BackColor) })); } catch (Exception) { }
+            var b = full ? was : WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+            try { Directory.CreateDirectory(Program.Data); File.WriteAllText(Note, json.Serialize(new { x = b.X, y = b.Y, w = b.Width, h = b.Height, max = full ? wasMax : WindowState == FormWindowState.Maximized, colour = ColorTranslator.ToHtml(BackColor) })); } catch (Exception) { }
         }
     }
 }
