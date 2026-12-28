@@ -4207,7 +4207,7 @@ function renderStampMenu() {
     `<div class="st-item" draggable="true" data-drag="${esc(d.id)}"><span class="grip" title="Drag to reorder">${GRIP_DOTS}</span>` +
     `<button data-id="${esc(d.id)}" class="pick${d === cur ? ' on' : ''}" title="${esc(designName(d))}">${stampPreviewSvg(d, 160, d.sigLine || ['round', 'seal', 'oval', 'octagon'].includes(d.shape) || d.rows?.length > 1 ? 46 : d.pic ? 34 : 22)}</button>` +
     `<button class="edit" data-edit="${esc(d.id)}" title="Change this stamp">✎</button></div>`).join('') + '</div>' +
-    '<button data-act="new" class="wide"><span class="name">+ New stamp…</span></button>' +
+    '<button data-act="new" class="wide"><span class="name">+ New stamp…</span></button><button data-act="lib" class="wide"><span class="name">Choose a ready-made stamp…</span></button>' +
     `<div class="sep"></div><div class="st-size-cap">Size of ${esc(cur.pic ? 'the picture' : cur.main || 'this stamp')}${cur.date || cur.time || cur.sigLine || cur.extra || cur.rows?.length > 1 ? ' (with extras)' : ''}: ${sizeText(h)} tall</div><div class="seg st-size-row">` +
     STAMP_SIZES.map(([n, s1]) => { const v = stampHFor(item, s1); return `<button data-h="${v.toFixed(1)}" class="${Math.abs(v - h) < 0.6 ? 'on' : ''}" title="${n}">${n === 'Extra large' ? 'XL' : n[0]}</button>`; }).join('') +
     (STAMP_SIZES.some(([, s1]) => Math.abs(stampHFor(item, s1) - h) < 0.6) ? '' : '<span class="custom-size on" title="Set with the Size slider in ✎">Custom</span>') + '</div>' +
@@ -4216,7 +4216,7 @@ function renderStampMenu() {
       (S.stampDate && S.stampDate !== todayISO() ? '<button data-act="today" title="Back to today">Today</button>' : '') + '</div>' : '');
   const l = m.querySelector('.st-list'); l.scrollTop = top; l.onscroll = () => stampListEdges(l); stampListEdges(l);
 }
-// a long list scrolls by itself, New stamp, the sizes and the date stay put; it fades where there is more
+// a long list scrolls by itself, New stamp, the ready-made ones, the sizes and the date stay put; it fades where there is more
 function stampListEdges(l) {
   l.classList.toggle('up', l.scrollTop > 2); l.classList.toggle('down', l.scrollTop + l.clientHeight < l.scrollHeight - 2);
 }
@@ -4232,6 +4232,7 @@ $('#stamp-menu').onclick = (e) => {
   }
   closeStampMenu();
   if (b.dataset.act === 'new') { openStampCreator(null); return; }
+  if (b.dataset.act === 'lib') { openStampLib(); return; }          // "Use it" there: ready to place, without the stamp maker
   if (b.dataset.edit) { openStampCreator(S.stamps.find((d) => d.id === b.dataset.edit)); return; }
   setCurStamp(b.dataset.id);
   if (S.pdf) { setTool('stamp'); viewer.focus(); } else status('Open a PDF first.', 3000);

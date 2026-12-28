@@ -20,6 +20,7 @@ const fails = [], check = (ok, what, d = '') => { console.log((ok ? '  ok   ' : 
   check(await p.locator('#lb-list [title]').count() === 0, 'no hover text over the buttons');
   // used as it is, twice: one stamp
   await act('Approved', 'use'); check(!await p.isVisible('#dlg-stamplib') && (await cur()).main === 'Approved' && await count() === n0 + 1 && await p.evaluate(() => QuickPDF.S.tool) === 'stamp', 'used as it is: ready to stamp');
+  { await p.click('#b-stamp'); await p.click('#stamp-menu [data-act=lib]'); await act('Approved', 'use'); check(await count() === n0 + 1 && !(await p.isVisible('#dlg-stampnew')) && await p.evaluate(() => QuickPDF.S.tool) === 'stamp', 'straight from the Stamp menu: ready to place, no stamp maker'); }
   await lib(); check(await p.locator('#lb-nav .on').textContent() === 'Approved8', 'the type looked at last'); await act('Approved', 'use'); check(await count() === n0 + 1, 'used again: not twice in the menu');
   // no name known yet: asks for it first. No signature: a blank line
   await lib(); await act('Approved, signed', 'use'); check(await p.isVisible('#sn-name') && await p.textContent('#sn-title') === 'New stamp' && !await p.isVisible('#sn-del'), 'needs a name: asks'); await p.fill('#sn-name', 'Alex Smith'); await p.keyboard.press('Enter'); await p.click('#sn-title'); await p.click('#sn-ok'); let d = await cur(); check(await count() === n0 + 2 && d.sigLine && !d.withSig && d.sigAt === 1, 'then saved; a line to sign on', JSON.stringify([d.sigLine, d.withSig, d.sigAt]));
