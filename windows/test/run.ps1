@@ -171,7 +171,9 @@ Remove-Item "$Out\dropped.txt" -ErrorAction SilentlyContinue; $x, $y = Tab-At 't
 node "$PSScriptRoot\drive.js" tabdropped; $bad += $LASTEXITCODE
 [Slow]::Down($x, $y); [Slow]::Over($x + 8, $y + 24, $x + 20, $y + 90); Start-Sleep 2; [Slow]::Over($x + 20, $y + 90, 560, 60); [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1; [Slow]::Up(); Start-Sleep 3
 node "$PSScriptRoot\drive.js" tabesc; $bad += $LASTEXITCODE
-$was = Get-ChildItem $desk -Filter *.pdf; [Slow]::Down($x, $y); [Slow]::Over($x + 8, $y + 24, $x + 20, $y + 90); Start-Sleep 2; [Slow]::Over($x + 20, $y + 90, 560, 60); Shot 'tabdesk'; [Slow]::Up(); Start-Sleep 7; Shot 'two'
+$was = Get-ChildItem $desk -Filter *.pdf; [Slow]::Down($x, $y); [Slow]::Over($x + 8, $y + 24, $x + 20, $y + 90); Start-Sleep 2; [Slow]::Over($x + 20, $y + 90, 300, 400); [Slow]::Over(300, 400, $x + 30, $y); [Slow]::Up(); Start-Sleep 3
+node "$PSScriptRoot\drive.js" tabesc; $bad += $LASTEXITCODE            # let go back on the row: the same as Esc
+[Slow]::Down($x, $y); [Slow]::Over($x + 8, $y + 24, $x + 20, $y + 90); Start-Sleep 2; [Slow]::Over($x + 20, $y + 90, 400, 400); Shot 'tabown'; [Slow]::Over(400, 400, 560, 60); Shot 'tabdesk'; [Slow]::Up(); Start-Sleep 7; Shot 'two'
 node "$PSScriptRoot\drive.js" two; $bad += $LASTEXITCODE
 $new = Get-ChildItem $desk -Filter *.pdf | Where-Object { $was.Name -notcontains $_.Name }; if ($new) { "FAIL the tab let go on the desktop left a file there: $($new.Name)"; $bad++ } else { 'ok   and no file is left on the desktop' }
 Enter-Files @('PO 1.pdf'); Start-Sleep 3; Shot 'elsewhere'

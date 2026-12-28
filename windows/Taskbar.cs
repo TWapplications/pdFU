@@ -140,7 +140,7 @@ namespace PdFU {
             public int GiveFeedback(uint effect) {
                 if (Plain) return 0x40102;
                 var under = Under(); if (under == "" && effect != 0) return 0x40102;        // Windows' own cursor for a copy
-                Say(under == "own" ? null : under == "window" ? "Move to this window" : Bare && under == "" ? null : "Open in its own window");
+                Say(under == "window" ? "Move to this window" : Bare && under == "" ? null : "Open in its own window");
                 SetCursor(LoadCursor(IntPtr.Zero, (IntPtr)32512)); return 0;
             }
             // the words beside the picture being dragged; where Windows doesn't take them there are none

@@ -8933,9 +8933,13 @@ async function openDialog() {                 // Open, Ctrl+O and the + after th
 }
 $('#file-input').onchange = (e) => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) addEntries(fs.map((f) => ({ file: f, name: f.name }))); };
 let dragDepth = 0;
-window.addEventListener('dragenter', (e) => { if (!OUT.on && e.dataTransfer?.types?.includes('Files') && !document.querySelector('dialog[open]')) { dragDepth++; document.body.classList.add('dragover'); e.preventDefault(); } });
+window.addEventListener('dragenter', (e) => { if (!OUT.on && e.dataTransfer?.types?.includes('Files') && !document.querySelector('dialog[open]')) { dragDepth++; dropHint(WINS.tabIn); document.body.classList.add('dragover'); e.preventDefault(); } });
 window.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('dragover'); } });
-window.addEventListener('dragover', (e) => e.preventDefault());
+window.addEventListener('dragover', (e) => { e.preventDefault(); if (OUT.on) OUT.at = [e.clientX, e.clientY]; });
+function dropHint(tab) {                         // over the page, wherever it is scrolled to
+  const r = viewer.getBoundingClientRect(), s = $('#drop-hint').style; $('#drop-hint span').textContent = tab ? 'Drop the tab to move it here' : 'Drop the PDF to open it';
+  s.left = r.left + 10 + 'px'; s.top = r.top + 10 + 'px'; s.width = r.width - 20 + 'px'; s.height = r.height - 20 + 'px';
+}
 window.addEventListener('drop', async (e) => {
   e.preventDefault(); dragDepth = 0; document.body.classList.remove('dragover');
   if (OUT.on) { OUT.back = true; return; }                              // the PDF dragged out of pdFU, let go over pdFU
@@ -15999,7 +16003,7 @@ async function tabFile(e) {
   if (!plain) return null;
   const h = (await SHELL.call('mailfile', { name: e.name })).handles[0]; await writeFile(h, new Uint8Array(await plain.arrayBuffer())); return h;
 }
-async function pullTab(i) {
+async function pullTab(i, at) {
   const e = S.list[i];
   if (!e || OUT.on || tabBusy || isBusy()) return;
   if (inTheMiddle()) { toast('Finish here first', 'then the tab can go to its own window', 4000); return; }
@@ -16007,11 +16011,13 @@ async function pullTab(i) {
   try {
     if (i === S.listIdx) { await settleFields(); doneTyping(); }
     const h = await tabFile(e).catch((err) => { console.warn(err); return null; });
+    OUT.at = at; winSay(null, 'dragging', { on: true });
     const { result, to, x, y } = await SHELL.call('dragtab', {}, h ? [h] : []);
     if (!S.list.includes(e)) return;
     const unsaved = e === S.list[S.listIdx] ? S.dirty : !!e.stash;
     if (result === 'dropped') outSaid(e.name, unsaved);
     else if (result === 'window') await sendTab(e, { to });
+    else if (result === 'own') { if (S.list.length > 1 && outOfRow(...OUT.at)) await sendTab(e, { placed: true, x, y }); }      // back on the row: never mind
     else if (result === 'desktop' || result === 'none') { if (S.list.length > 1) await sendTab(e, { placed: true, x, y }); else await SHELL.call('place', { x, y }); }
     else if (result === 'app') {                   // it wasn't ready for that program: now it is
       while (isBusy()) await sleep(100);
@@ -16019,8 +16025,9 @@ async function pullTab(i) {
       if (unsaved ? await outFile() : true) toast('Ready: drag the tab again', e.name, 6000);
     }
   } catch (err) { console.error(err); alert('Could not drag the tab out\n\n' + (err.message || err)); }
-  finally { setTimeout(() => { OUT.on = false; }, 300); }
+  finally { winSay(null, 'dragging', { on: false }); setTimeout(() => { OUT.on = false; }, 300); }
 }
+const outOfRow = (x, y) => y > $('#tabs').getBoundingClientRect().bottom + 34 || y < -12 || x < -12 || x > innerWidth + 12;
 /* ---------- several windows (the Windows app) ---------- */
 // All of them are this same pdFU, each with its own tabs. A tab moves with everything it has: unsaved work, undo steps, page and
 // zoom. It is told from window to window directly, so nothing of a protected PDF is written down on the way. Only one window
@@ -16042,7 +16049,8 @@ function winHear(id, ms, from = null) {
 if (WINS.bc) WINS.bc.onmessage = async ({ data: m }) => {
   if (m.to && m.to !== SESSION) return;
   if (m.id && WINS.hear.has(m.id)) { WINS.hear.get(m.id)(m); return; }
-  if (m.t === 'have') {                              // which of these files are open here?
+  if (m.t === 'dragging') WINS.tabIn = m.on;
+  else if (m.t === 'have') {                              // which of these files are open here?
     const at = [];
     for (const [k, h] of m.files.entries()) for (const e of S.list) if (h && e.handle && (await e.handle.isSameEntry(h).catch(() => false))) { at.push([k, tabKey(e)]); break; }
     winSay(m.from, 'has', { id: m.id + SESSION, at });
@@ -16882,11 +16890,11 @@ function moveTab(from, to) {
     if (!d || e.pointerId !== d.id) return;
     if (!d.list.isConnected) { stop(false); return; }                 // the row was drawn again (a file opened or closed)
     d.now = e.clientX;
-    if (canWindow() && (e.clientY > $('#tabs').getBoundingClientRect().bottom + 34 || e.clientY < -12 || e.clientX < -12 || e.clientX > innerWidth + 12)) {        // pulled out of the row
+    if (canWindow() && outOfRow(e.clientX, e.clientY)) {        // pulled out of the row
       const i = d.from, held = d.on; stop(false);
       if (!held) { addEventListener('click', swallow, true); setTimeout(() => removeEventListener('click', swallow, true), 0); }
       try { $('#tabs').releasePointerCapture(e.pointerId); } catch (err) { /* it had none */ }
-      pullTab(i); return;
+      pullTab(i, [e.clientX, e.clientY]); return;
     }
     if (S.list.length < 2) return;
     if (!d.on) {
