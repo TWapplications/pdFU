@@ -29,9 +29,9 @@ namespace PdFU {
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 Directory.CreateDirectory(Data); Mail.CleanUp(); if (mine) Paper.CleanUp();
-                var w = new MainWindow(); w.Take(job, files);
-                if (mine) Listen(w);
-                Application.Run(w);
+                var w = new MainWindow(); w.Take(job, files); w.Show();
+                if (mine) Listen();
+                if (MainWindow.All.Count > 0) Application.Run();          // until the last window is closed
                 GC.KeepAlive(first);
             }
             return 0;
@@ -55,7 +55,7 @@ namespace PdFU {
             return false;                               // the first window isn't answering: open one of our own
         }
 
-        static void Listen(MainWindow w) {
+        static void Listen() {
             var onlyMe = new PipeSecurity();
             onlyMe.AddAccessRule(new PipeAccessRule(WindowsIdentity.GetCurrent().User, PipeAccessRights.FullControl, AccessControlType.Allow));
             for (int k = 0; k < 4; k++) {               // several can arrive in the same instant
@@ -67,7 +67,7 @@ namespace PdFU {
                                 string text;
                                 using (var r = new StreamReader(p, Encoding.UTF8)) text = r.ReadToEnd();
                                 var lines = text.Split('\n');         // first what to do with them, then the files
-                                w.Arrived(Jobs.Contains(lines[0]) ? lines[0] : "", lines.Skip(1).Where((f) => f.Length > 0).ToList());
+                                MainWindow.Arrived(Jobs.Contains(lines[0]) ? lines[0] : "", lines.Skip(1).Where((f) => f.Length > 0).ToList());
                             }
                         } catch (Exception) { Thread.Sleep(50); }
                     }

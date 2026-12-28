@@ -15,7 +15,11 @@ using Microsoft.Web.WebView2.WinForms;
 
 namespace PdFU {
     // pdFU's window: the same pdFU as on the web, filling all of it (title bar included), with Windows doing files and email.
+    // A tab can have a window of its own: they are all this program's, and share one pdFU (settings, recent files, open files).
     class MainWindow : Form {
+        public static readonly List<MainWindow> All = new List<MainWindow>();       // the one used last comes first; other threads look too: lock it
+        static int count; readonly int number = ++count;
+        string tab, tabFile;                                  // the tab this window was opened for (pdFU's name for it), and its file
         const string Home = "https://twapplications.github.io/pdFU/";
         readonly string page;                                 // pdFU's address; the tests use a copy on this computer
         readonly WebView2 web = new WebView2 { Dock = DockStyle.Fill };
@@ -29,12 +33,14 @@ namespace PdFU {
         readonly Timer noAnswer = new Timer { Interval = 4000 };
         bool ready, mayClose, asked;
 
-        public MainWindow() {
+        public MainWindow(MainWindow from = null, Point? at = null) {
             var test = Environment.GetEnvironmentVariable("PDFU_TEST_PAGE");
             page = test != null && test.StartsWith("http://127.0.0.1:") ? test : Home;
             Text = "pdFU"; Icon = Icon.ExtractAssociatedIcon(Setup.Exe);
             MinimumSize = new Size(480, 360); StartPosition = FormStartPosition.Manual;
-            Recall();
+            Recall(); if (from != null) Beside(from, at);
+            lock (All) All.Insert(0, this);
+            Activated += (s, e) => { lock (All) if (All.Remove(this)) All.Insert(0, this); };
             Controls.Add(web);
             together.Tick += (s, e) => { together.Stop(); Hand(); };
             wholeJob.Tick += (s, e) => { wholeJob.Stop(); Do(); };
@@ -43,11 +49,14 @@ namespace PdFU {
             Shown += async (s, e) => { try { await Begin(); } catch (Exception x) { Trouble(x); } };
         }
 
+        static Task<CoreWebView2Environment> shared;
         async Task Begin() {
-            var o = new CoreWebView2EnvironmentOptions { AreBrowserExtensionsEnabled = false };
-            if (page != Home) o.AdditionalBrowserArguments = "--remote-debugging-port=9333";      // the tests look inside
-            var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Program.Data, "Web"), o);
-            await web.EnsureCoreWebView2Async(env);
+            if (shared == null || shared.IsFaulted) {
+                var o = new CoreWebView2EnvironmentOptions { AreBrowserExtensionsEnabled = false };
+                if (page != Home) o.AdditionalBrowserArguments = "--remote-debugging-port=9333";      // the tests look inside
+                shared = CoreWebView2Environment.CreateAsync(null, Path.Combine(Program.Data, "Web"), o);
+            }
+            await web.EnsureCoreWebView2Async(await shared);
             var w = web.CoreWebView2; var s = w.Settings;
             s.IsNonClientRegionSupportEnabled = true;          // the page's title bar drags the window; its buttons are real ones
             s.IsStatusBarEnabled = false; s.IsSwipeNavigationEnabled = false;
@@ -129,12 +138,18 @@ namespace PdFU {
                 l.AddRange(files.Where(File.Exists));
             }
         }
-        public void Arrived(string job, List<string> files) {   // from another start of pdFU (any thread)
+        public static void Arrived(string job, List<string> files) {   // from another start of pdFU (any thread): for the window used last
+            MainWindow w; lock (All) w = All.FirstOrDefault(); w?.Got(job, files);
+        }
+        void Front() {
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            Activate(); Native.SetForegroundWindow(Handle);
+        }
+        void Got(string job, List<string> files) {
             Take(job, files);
             try {
                 BeginInvoke((Action)(() => {
-                    if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
-                    Activate(); Native.SetForegroundWindow(Handle);
+                    Front();
                     if (job != "") { wholeJob.Stop(); wholeJob.Start(); }
                     else { together.Stop(); together.Start(); }  // the files selected together arrive moments apart
                 }));
@@ -144,11 +159,13 @@ namespace PdFU {
         static List<string> InOrder(List<string> files) => files.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy((f) => f, Comparer<string>.Create(Native.StrCmpLogicalW)).ToList();
         void Hand() {
             if (!ready) return;
+            if (tab != null) { var t = tab; tab = null; Bring(t, tabFile, true); }
             List<string> h, no;
             lock (waiting) { h = InOrder(waiting); waiting.Clear(); no = gone.ToList(); gone.Clear(); }
             if (h.Count > 0) Tell(new { @event = "files" }, h);
             if (no.Count > 0) Tell(new { @event = "gone", names = no.Select(Path.GetFileName).ToList(), paths = no });
         }
+        void Bring(string token, string file, bool fresh = false) => Tell(new { @event = "tab", token, fresh }, file == null ? null : new List<string> { file });
         void Do() {
             if (!ready) return;                                  // it is done once pdFU is there
             List<KeyValuePair<string, List<string>>> all;
@@ -165,9 +182,9 @@ namespace PdFU {
         // Files opened with pdFU before, newest last: one of them opened again from the recent files may be read and saved without
         // Windows' web part being asked, which now and then says no. Only files the person opened or saved themselves get in here
         static readonly string KnownNote = Path.Combine(Program.Data, "files.txt");
-        List<string> known;
-        List<string> Known() { if (known == null) try { known = File.ReadAllLines(KnownNote).ToList(); } catch (Exception) { known = new List<string>(); } return known; }
-        void Know(IEnumerable<string> files) {
+        static List<string> known;
+        static List<string> Known() { if (known == null) try { known = File.ReadAllLines(KnownNote).ToList(); } catch (Exception) { known = new List<string>(); } return known; }
+        static void Know(IEnumerable<string> files) {
             var add = files.Where((f) => !Mail.Ours(f) && !Paper.Ours(f)).ToList();
             if (add.Count == 0) return;
             Known().RemoveAll((k) => add.Contains(k, StringComparer.OrdinalIgnoreCase)); known.AddRange(add);
@@ -235,12 +252,31 @@ namespace PdFU {
                     case "forgetfiles": known = new List<string>(); try { File.Delete(KnownNote); } catch (Exception) { } try { Taskbar.Show(new List<string>()); } catch (Exception) { } Tell(new { id }); break;
                     case "recent": {                              // pdFU's recent files, for the taskbar icon: only ones opened with pdFU
                         var want = (m.TryGetValue("paths", out object ps) ? ps as IEnumerable : null)?.OfType<string>().Where((f) => Known().Contains(f, StringComparer.OrdinalIgnoreCase)).Take(12).ToList() ?? new List<string>();
-                        Tell(new { id, gone = Taskbar.Show(want) }); break;
+                        var off = Taskbar.Show(want); Tell(new { id, gone = off, off = Taskbar.Off }); break;
                     }
                     case "drag": {                                // the mouse button is still down on pdFU's drag button
                         if (at == null || !File.Exists(at)) throw new FileNotFoundException();
                         Tell(new { id, result = DragOut.Go(Handle, at) }); break;
                     }
+                    case "dragtab": {                             // the same, for a tab: where it was let go decides
+                        var end = DragOut.Tab(this, at != null && File.Exists(at) ? at : null);
+                        Tell(new { id, result = end.What, to = end.To?.number ?? 0, x = end.At.X, y = end.At.Y }); break;
+                    }
+                    case "window": {                              // a tab for another window: that one asks this one for it
+                        int N(string k) => m.TryGetValue(k, out object v) && v is int i ? i : 0;
+                        var token = S("token"); var there = All.FirstOrDefault((w) => w.number == N("to") && w != this && w.ready);
+                        if (string.IsNullOrEmpty(token)) throw new InvalidOperationException("no tab");
+                        if (there != null) { there.Bring(token, at); there.Front(); }
+                        else if (N("to") != 0) throw new InvalidOperationException("that window is closed");
+                        else new MainWindow(this, B("placed") ? new Point(N("x"), N("y")) : (Point?)null) { tab = token, tabFile = at }.Show();
+                        Tell(new { id }); break;
+                    }
+                    case "place": {                               // the only tab: the window itself goes there
+                        var to = new Point((int)m["x"], (int)m["y"]); bool max = WindowState == FormWindowState.Maximized, same = Screen.FromPoint(to).Equals(Screen.FromControl(this));
+                        if (!(max && same)) { if (max) WindowState = FormWindowState.Normal; Beside(this, to); if (max) WindowState = FormWindowState.Maximized; }
+                        Tell(new { id }); break;
+                    }
+                    case "front": Front(); Tell(new { id }); break;
                     case "forget": Tell(new { id, left = Mail.Forget() }); break;
                     case "printers": Tell(new { id, usual = Paper.Usual(), names = Paper.Names() }); break;
                     case "printpage": Answer(id, new List<string> { Paper.NewFile() }); break;
@@ -281,8 +317,16 @@ namespace PdFU {
                 if (!asked) { asked = true; noAnswer.Start(); Tell(new { @event = "closing" }); }
                 return;
             }
-            Remember();
+            if (All.Count == 1) Remember();
             base.OnFormClosing(e);
+        }
+        protected override void OnFormClosed(FormClosedEventArgs e) {
+            MainWindow next; lock (All) { All.Remove(this); next = All.FirstOrDefault(); }
+            together.Dispose(); wholeJob.Dispose(); hourly.Dispose(); noAnswer.Dispose();
+            base.OnFormClosed(e);
+            if (next == null) { Application.ExitThread(); return; }
+            List<string> left; lock (waiting) { left = waiting.ToList(); waiting.Clear(); }        // files that came just now
+            if (left.Count > 0) next.Got("", left);
         }
         void Unanswered() {
             asked = false;
@@ -361,6 +405,16 @@ namespace PdFU {
                 if ((bool)d["max"]) WindowState = FormWindowState.Maximized;
             } catch (Exception) { /* the first time */ }
             web.DefaultBackgroundColor = BackColor;
+        }
+        // Another window: where the tab was let go, its title bar under the mouse; from a menu, on the other screen if there is one
+        void Beside(MainWindow from, Point? at) {
+            var size = (from.full ? from.was : from.WindowState == FormWindowState.Normal ? from.Bounds : from.RestoreBounds).Size;
+            var here = Screen.FromControl(from); var other = Screen.AllScreens.FirstOrDefault((x) => !x.Equals(here));
+            var room = (at != null ? Screen.FromPoint(at.Value) : other ?? here).WorkingArea;
+            size = new Size(Math.Max(MinimumSize.Width, Math.Min(size.Width, room.Width * 19 / 20)), Math.Max(MinimumSize.Height, Math.Min(size.Height, room.Height * 19 / 20)));
+            var p = at != null ? new Point(at.Value.X - 260, at.Value.Y - 20) : other != null ? new Point(room.X + (room.Width - size.Width) / 2, room.Y + (room.Height - size.Height) / 2) : new Point(from.Left + 48, from.Top + 48);
+            WindowState = FormWindowState.Normal;
+            Bounds = new Rectangle(Math.Max(room.X, Math.Min(p.X, room.Right - size.Width)), Math.Max(room.Y, Math.Min(p.Y, room.Bottom - size.Height)), size.Width, size.Height);
         }
         void Remember() {
             var b = full ? was : WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;

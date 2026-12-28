@@ -115,6 +115,17 @@ Enter-Files @('PO 1.pdf', 'PO 2.pdf') 'pdFU.combine'
 node "$PSScriptRoot\drive.js" combine; $bad += $LASTEXITCODE
 Enter-Files @('PO 4.pdf') 'pdFU.combine'; Start-Sleep 4; Shot 'single'
 node "$PSScriptRoot\drive.js" single; $bad += $LASTEXITCODE
+# the menu itself: a right-click on pdFU's icon on the taskbar
+Add-Type @'
+public static class Right { [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y); [System.Runtime.InteropServices.DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, uint d, System.UIntPtr e);
+  public static void Click(double x, double y) { SetCursorPos((int)x, (int)y); System.Threading.Thread.Sleep(300); mouse_event(8, 0, 0, 0, System.UIntPtr.Zero); System.Threading.Thread.Sleep(80); mouse_event(16, 0, 0, 0, System.UIntPtr.Zero); } }
+'@
+$A = [Windows.Automation.AutomationElement]; $bar = $A::RootElement.FindFirst('Children', (New-Object Windows.Automation.PropertyCondition ($A::ClassNameProperty, 'Shell_TrayWnd')))
+$icon = $bar.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -match 'pdFU' } | Select-Object -First 1
+if ($icon) {
+  $r = $icon.Current.BoundingRectangle; "taskbar icon: $($icon.Current.Name) $($r.X),$($r.Y)"; [Right]::Click($r.X + $r.Width / 2, $r.Y + $r.Height / 2); Start-Sleep 3; Shot 'taskbar'
+  Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1
+} else { 'FAIL no pdFU icon on the taskbar'; $bad++ }
 # F11, from a window and from a maximized one
 Add-Type -AssemblyName System.Windows.Forms
 foreach ($big in 0, 1) {
@@ -153,6 +164,21 @@ $was = Get-ChildItem $desk -Filter *.pdf; [Slow]::Down($x, $y); Start-Sleep 2; [
 $new = Get-ChildItem $desk -Filter *.pdf | Where-Object { $was.Name -notcontains $_.Name }
 if ($new -and $new.Length -gt 500) { "ok   dropped on the desktop: the PDF is there  [$($new.Name) $($new.Length)]"; Remove-Item $new.FullName } else { 'FAIL dropped on the desktop: the PDF is there'; $bad++ }
 Shot 'desktop'
+# the tab itself, pulled out of the row: into the other program, then onto the desktop (a window of its own), then onto the first window
+function Tab-At($which) { node "$PSScriptRoot\drive.js" $which; (Get-Content "$Out\from.txt") -split ' ' | ForEach-Object { [int]$_ } }
+Remove-Item "$Out\dropped.txt" -ErrorAction SilentlyContinue; $x, $y = Tab-At 'tabfrom'
+[Slow]::Down($x, $y); [Slow]::Over($x + 8, $y + 24, $x + 20, $y + 90); Start-Sleep 2; [Slow]::Over($x + 20, $y + 90, 840, 590); Shot 'tabdrag'; [Slow]::Up(); Start-Sleep 2
+node "$PSScriptRoot\drive.js" tabdropped; $bad += $LASTEXITCODE
+[Slow]::Down($x, $y); [Slow]::Over($x + 8, $y + 24, $x + 20, $y + 90); Start-Sleep 2; [Slow]::Over($x + 20, $y + 90, 560, 60); [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1; [Slow]::Up(); Start-Sleep 3
+node "$PSScriptRoot\drive.js" tabesc; $bad += $LASTEXITCODE
+$was = Get-ChildItem $desk -Filter *.pdf; [Slow]::Down($x, $y); [Slow]::Over($x + 8, $y + 24, $x + 20, $y + 90); Start-Sleep 2; [Slow]::Over($x + 20, $y + 90, 560, 60); Shot 'tabdesk'; [Slow]::Up(); Start-Sleep 7; Shot 'two'
+node "$PSScriptRoot\drive.js" two; $bad += $LASTEXITCODE
+$new = Get-ChildItem $desk -Filter *.pdf | Where-Object { $was.Name -notcontains $_.Name }; if ($new) { "FAIL the tab let go on the desktop left a file there: $($new.Name)"; $bad++ } else { 'ok   and no file is left on the desktop' }
+Enter-Files @('PO 1.pdf'); Start-Sleep 3; Shot 'elsewhere'
+node "$PSScriptRoot\drive.js" elsewhere; $bad += $LASTEXITCODE
+$x, $y = Tab-At 'tabfrom2'
+[Slow]::Down($x, $y); [Slow]::Over($x + 8, $y + 24, $x + 20, $y + 90); Start-Sleep 2; [Slow]::Over($x + 20, $y + 90, 150, 560); Shot 'tabback'; [Slow]::Up(); Start-Sleep 5; Shot 'one'
+node "$PSScriptRoot\drive.js" one; $bad += $LASTEXITCODE
 Stop-Process $t -Force -ErrorAction SilentlyContinue
 node "$PSScriptRoot\drive.js" changed; $bad += $LASTEXITCODE
 Shot 'changed'

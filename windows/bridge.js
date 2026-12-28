@@ -23,7 +23,7 @@
     } else if (hears[m.event]) hears[m.event].forEach((f) => f({ ...m, handles }));
     else if (m.event !== 'closing') (early[m.event] = early[m.event] || []).push({ ...m, handles });       // pdFU is still starting
   });
-  window.pdfuShell = Object.freeze({ version: 7, call, on: (event, f) => { (hears[event] = hears[event] || []).push(f); (early[event] || []).splice(0).forEach(f); } });
+  window.pdfuShell = Object.freeze({ version: 8, call, on: (event, f) => { (hears[event] = hears[event] || []).push(f); (early[event] || []).splice(0).forEach(f); } });
 
   // Open, Save and folder windows: Windows' own, with no folder off limits and nothing to allow afterwards
   const kinds = (types) => (types || []).map((t) => ({ name: t.description || '', ext: Object.values(t.accept || {}).flat() }));

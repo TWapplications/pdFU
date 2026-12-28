@@ -2703,6 +2703,7 @@ $('#ctx-menu').onclick = (e) => {
   if (!a || !it) return;
   closeCtx();
   if (it === 'pic') { picDo(a); return; }
+  if (it === 'tab') { tabMenu(a); return; }
   if (it === 'folders') { if (a === 'edit') editFolders(); else reorderFolders(true); return; }
   if (it === 'selection') {
     if (a === 'copy') copyWords(window.getSelection().toString());
@@ -7612,6 +7613,7 @@ function renderRecentSetting() {
   $('#set-recent-on').checked = p.on; sel.value = p.n; sel.disabled = !p.on;
   $('#set-recent-n-row').classList.toggle('off', !p.on);
   $('#set-recent-word').textContent = p.n === 1 ? 'file' : 'files';
+  $('#set-taskbar-off').hidden = !(taskbarOff && p.on);
 }
 for (const id of ['#set-recent-on', '#set-recent-n']) $(id)?.addEventListener('change', () => {
   saveJson(RECENT_PREF_KEY, { on: $('#set-recent-on').checked, n: +$('#set-recent-n').value || 6 });
@@ -7719,10 +7721,11 @@ const recentSave = (list) => idbTx(['recent'], 'readwrite', (tx) => tx.objectSto
 // The Windows app: the same files on a right-click on its taskbar icon, as many as the start screen shows, or none
 let taskbarTimer = 0;
 function taskbarSoon() { if (SHELL?.version >= 7) { clearTimeout(taskbarTimer); taskbarTimer = setTimeout(taskbarNow, 400); } }
+let taskbarOff = false;                          // Windows is set to keep no recent files: it shows none on the taskbar icon either
 async function taskbarNow() {
   const rp = recentPref(), list = await recentList(), paths = rp.on ? list.slice(0, rp.n).map((r) => r.path).filter(Boolean) : [];
   try {
-    const { gone } = await SHELL.call('recent', { paths });                  // taken off the list there: gone here too
+    const { gone, off } = await SHELL.call('recent', { paths }); taskbarOff = !!off && !!paths.length; renderRecentSetting();                  // taken off the list there: gone here too
     if (gone?.length && list.some((r) => gone.includes(r.path))) { await recentSave(list.filter((r) => !gone.includes(r.path))); if (!S.pdf) renderRecent(); }
   } catch (e) { console.warn('taskbar', e); }                                  // Windows is set to keep no recent files
 }
@@ -15881,6 +15884,7 @@ if (SHELL) {
   SHELL.on('closing', async () => {
     SHELL.call('closing');                       // it was heard: no "isn't answering"
     if (asking) return;
+    if (WINS.moving) { asking = true; while (WINS.moving) await sleep(100); asking = false; }        // a tab is just moving out or in: that first
     doneTyping();
     if (anyUnsaved()) {
       asking = true;
@@ -15906,7 +15910,7 @@ async function folderJob(job, handles) {
   if (!files.length) return;
   if (job === 'print') return printFiles(files);
   if (job === 'combine') return combineFiles(files);
-  hideSplash(); await addEntries(files.map((h) => ({ handle: h, name: h.name })), false, inTheMiddle());
+  hideSplash(); await addEntries(files.map((h) => ({ handle: h, name: h.name })), false, inTheMiddle()); if (!S.pdf) showSplash();
 }
 // Several files as one new PDF, in the order they came (by name). The first is opened, the others go behind it as in Pages
 async function combineFiles(handles) {
@@ -15941,24 +15945,28 @@ async function combineFiles(handles) {
 /* ---------- the PDF dragged out of pdFU (the Windows app): into an email, a folder, a website ---------- */
 const OUT = { on: false, sig: '', h: null, down: null, ids: new WeakMap(), n: 0 };
 const outSig = () => { if (!OUT.ids.has(S.pdf)) OUT.ids.set(S.pdf, ++OUT.n); return JSON.stringify([OUT.ids.get(S.pdf), S.fileName, S.items, S.hf, S.wm, S.bg, S.formVals, S.bm, S.lock?.user, S.dirty]); };
+// The open PDF as a file to drag out, changes and all; the one from the last time while nothing changed. null: cancelled
+async function outFile() {
+  doneTyping();
+  if (OUT.h && OUT.sig === outSig()) return { h: OUT.h, asked: false };
+  const out = await bytesToSend(); if (!out) return null;
+  if (out.notes.length && !(await msgBox({ kind: 'info', ok: 'Go on', cancel: 'Cancel', text: `Before you send it\n\n${out.notes.map((t) => '• ' + t).join('\n')}` })).ok) return null;
+  const h = (await SHELL.call('mailfile', { name: out.name })).handles[0]; await writeFile(h, out.bytes);
+  OUT.h = h; OUT.sig = outSig(); OUT.redacted = out.redacted;
+  return { h, asked: out.asked };
+}
+const outSaid = (name, unsaved) => status(OUT.redacted ? 'A redacted copy went along. Your working file is unchanged.' : unsaved ? 'A copy with your changes went along. The file on your computer is not saved yet.' : `${name}: a copy went along.`, 6000);
 async function dragOut() {
   if (OUT.on || !S.pdf || isBusy()) return;
   OUT.on = true;
   try {
-    doneTyping();
-    let ready = !!OUT.h && OUT.sig === outSig(), h = ready ? OUT.h : null, asked = false;
-    if (!h) {
-      const out = await bytesToSend(); if (!out) return;
-      asked = out.asked;
-      if (out.notes.length && !(await msgBox({ kind: 'info', ok: 'Go on', cancel: 'Cancel', text: `Before you send it\n\n${out.notes.map((t) => '• ' + t).join('\n')}` })).ok) return;
-      h = (await SHELL.call('mailfile', { name: out.name })).handles[0]; await writeFile(h, out.bytes);
-      OUT.h = h; OUT.sig = outSig(); OUT.redacted = out.redacted;
-    }
+    const got = await outFile(); if (!got) return;
+    const { h, asked } = got;
     OUT.back = false;
     const { result } = asked ? { result: 'late' } : await SHELL.call('drag', {}, [h]);
     if (result === 'late') toast('Ready: drag the button again', h.name, 5000);
     else if (result === 'dropped') await sleep(150);
-    if (result === 'dropped' && !OUT.back) status(OUT.redacted ? 'A redacted copy went along. Your working file is unchanged.' : S.dirty ? 'A copy with your changes went along. The file on your computer is not saved yet.' : `${h.name}: a copy went along.`, 6000);
+    if (result === 'dropped' && !OUT.back) outSaid(h.name, S.dirty);
   } catch (e) { console.error(e); OUT.h = null; alert('Could not drag the PDF out\n\nMore ▾ → Copy the PDF, then Ctrl+V where you want it, does the same.'); }
   finally { busy(false); setTimeout(() => { OUT.on = false; }, 300); }
 }
@@ -15968,6 +15976,191 @@ async function dragOut() {
   b.addEventListener('pointermove', (e) => { if (!OUT.down || Math.hypot(e.clientX - OUT.down[0], e.clientY - OUT.down[1]) < 6) return; OUT.down = null; OUT.went = performance.now(); b.releasePointerCapture(e.pointerId); dragOut(); });
   b.addEventListener('pointerup', () => { OUT.down = null; }); b.addEventListener('pointercancel', () => { OUT.down = null; });
   b.addEventListener('click', () => { if (performance.now() - (OUT.went || -1e4) > 800) toast('Drag this button, don\'t click it', 'into an email, a folder or the upload box of a website', 5000); });
+}
+/* ---------- a tab pulled out of the row (the Windows app) ---------- */
+// Let go over an email, a folder or a website: a copy of its PDF goes there. Anywhere else: it moves to a window of its own.
+// The file has to be there before the drag starts. One without changes is just the file itself; else a copy is made, if that is
+// quick and there is nothing to ask first. If not, the drag starts without it: then it can go to another window, not to a program
+const canWindow = () => SHELL?.version >= 8;
+async function tabFile(e) {
+  const cur = e === S.list[S.listIdx], at = (cur && S.fileHandle) || e.handle;
+  let plain = e.kept?.file || (at ? null : e.file);
+  if (cur ? S.dirty : e.stash) {
+    if (!cur) return null;
+    if (OUT.h && OUT.sig === outSig()) return OUT.h;
+    if (S.lock || FORM.on || S.items.some((i) => i.kind === 'whiteout' || i.kind === 'redact' || i.cover)) return null;
+    const made = outFile().then((g) => (g && !g.asked ? g.h : null)).catch(() => null);
+    return Promise.race([made, sleep(700).then(() => null)]);
+  }
+  OUT.redacted = false;
+  if (!plain && at) { if ((await SHELL.call('where', {}, [at])).path) return at; plain = await at.getFile(); }        // (Windows' side may not know which file it is)
+  if (!plain) return null;
+  const h = (await SHELL.call('mailfile', { name: e.name })).handles[0]; await writeFile(h, new Uint8Array(await plain.arrayBuffer())); return h;
+}
+async function pullTab(i) {
+  const e = S.list[i];
+  if (!e || OUT.on || tabBusy || isBusy()) return;
+  if (inTheMiddle()) { toast('Finish here first', 'then the tab can go to its own window', 4000); return; }
+  OUT.on = true;
+  try {
+    if (i === S.listIdx) { await settleFields(); doneTyping(); }
+    const h = await tabFile(e).catch((err) => { console.warn(err); return null; });
+    const { result, to, x, y } = await SHELL.call('dragtab', {}, h ? [h] : []);
+    if (!S.list.includes(e)) return;
+    const unsaved = e === S.list[S.listIdx] ? S.dirty : !!e.stash;
+    if (result === 'dropped') outSaid(e.name, unsaved);
+    else if (result === 'window') await sendTab(e, { to });
+    else if (result === 'desktop' || result === 'none') { if (S.list.length > 1) await sendTab(e, { placed: true, x, y }); else await SHELL.call('place', { x, y }); }
+    else if (result === 'app') {                   // it wasn't ready for that program: now it is
+      while (isBusy()) await sleep(100);
+      if (S.list[S.listIdx] !== e && !(await openEntry(S.list.indexOf(e)))) return;
+      if (unsaved ? await outFile() : true) toast('Ready: drag the tab again', e.name, 6000);
+    }
+  } catch (err) { console.error(err); alert('Could not drag the tab out\n\n' + (err.message || err)); }
+  finally { setTimeout(() => { OUT.on = false; }, 300); }
+}
+/* ---------- several windows (the Windows app) ---------- */
+// All of them are this same pdFU, each with its own tabs. A tab moves with everything it has: unsaved work, undo steps, page and
+// zoom. It is told from window to window directly, so nothing of a protected PDF is written down on the way. Only one window
+// has it at any moment: the old one keeps it, and its recovery copy, until the new one has it open with a recovery copy of its
+// own and says so ('got'); then the old one lets go ('yours'). Nobody can work on it in between. No answer: it stays where it was ('mine')
+const WINS = { bc: null, n: 0, hear: new Map(), forTab: false, moving: 0 };
+try { WINS.bc = new BroadcastChannel('quickpdf-windows'); } catch (e) { /* older browser: one window */ }
+const winSay = (to, t, more = {}) => WINS.bc.postMessage({ to, from: SESSION, t, ...more });
+async function winOpen(s) { try { return (await navigator.locks.query()).held.some((l) => l.name === 'quickpdf-' + s); } catch (e) { return false; } }
+async function winOthers() { try { return (await navigator.locks.query()).held.map((l) => l.name).filter((n) => n.startsWith('quickpdf-') && n !== 'quickpdf-' + SESSION).map((n) => n.slice(9)); } catch (e) { return []; } }
+// the next message about this, or null when that takes too long, or when the window it should come from is gone
+function winHear(id, ms, from = null) {
+  return new Promise((ok) => {
+    const end = performance.now() + ms, done = (m) => { clearInterval(look); WINS.hear.delete(id); ok(m); };
+    const look = setInterval(async () => { if (performance.now() > end || (from && !(await winOpen(from)) && WINS.hear.has(id))) done(null); }, 500);
+    WINS.hear.set(id, done);
+  });
+}
+if (WINS.bc) WINS.bc.onmessage = async ({ data: m }) => {
+  if (m.to && m.to !== SESSION) return;
+  if (m.id && WINS.hear.has(m.id)) { WINS.hear.get(m.id)(m); return; }
+  if (m.t === 'have') {                              // which of these files are open here?
+    const at = [];
+    for (const [k, h] of m.files.entries()) for (const e of S.list) if (h && e.handle && (await e.handle.isSameEntry(h).catch(() => false))) { at.push([k, tabKey(e)]); break; }
+    winSay(m.from, 'has', { id: m.id + SESSION, at });
+  } else if (m.t === 'show') {
+    SHELL?.call('front').catch(() => {});
+    const i = S.list.findIndex((e) => tabKey(e) === m.key); if (i >= 0 && i !== S.listIdx && !inTheMiddle() && !tabBusy) openEntry(i);
+  } else if (m.t === 'got') winSay(m.from, 'mine', { id: m.id });        // too late: it was kept here
+};
+async function packTab(e) {                          // everything about a tab, to send. Its unsaved work is put aside first, as when another tab is clicked
+  const cur = e === S.list[S.listIdx], page = cur ? currentPage() : null, zoom = cur ? S.zoom : null;
+  if (cur) { if (!e.handle && S.fileHandle) e.handle = S.fileHandle; if (!S.dirty && !e.handle && !e.file && !e.kept) e.file = new File([S.baseBytes], S.fileName || e.name, { type: 'application/pdf' }); await stashCurrent(); }
+  const st = e.stash;
+  return { tab: { name: e.name, handle: e.handle || null, file: e.file || null, kept: e.kept || null, from: e.from || null, pictures: e.pictures || 0, saved: !!e.saved,
+                  stash: st ? { ...st, disk: await st.disk, drafted: false } : null },
+           images: st ? S.images : null, page, zoom, pw: KNOWN_PW };
+}
+async function sendTab(e, where = {}) {
+  if (FORM.on || inTheMiddle() || isBusy() || tabBusy || !S.list.includes(e)) { toast('Finish here first', 'then the tab can move', 4000); return false; }
+  WINS.moving++;
+  try { return await whileBusy(async () => {
+    const id = `${SESSION}.${++WINS.n}`, cur = e === S.list[S.listIdx], keep = (why) => {
+      if (cur && e.stash) { S.dirty = true; DRAFT.written = e.stash.drafted; e.stash = null; updateTitle(); updateFileSwitcher(); scheduleDraft(); }
+      busy(false); if (why) alert(why); return false;
+    };
+    busy(true, where.to ? 'Moving it to the other window…' : 'Moving it to its own window…');
+    let data;
+    try {
+      const want = winHear(id, 30000); await SHELL.call('window', { token: id, ...where }, e.handle ? [e.handle] : []);
+      const w = await want;
+      if (w?.t === 'no') return keep(`${e.name} stays here\n\n${w.why}`);
+      if (w?.t !== 'want') return keep(`${e.name} stays here\n\nThe other window didn't open in time.`);
+      if (cur) await settleFields();
+      data = await packTab(e); busy(true, 'Moving it…');
+      const got = winHear(id, 120000, w.from); winSay(w.from, 'tab', { id, data });
+      const g = await got;
+      if (g?.t !== 'got') { winSay(w.from, 'mine', { id }); return keep(`${e.name} stays here\n\n${g?.why || "The other window didn't answer."}`); }
+      const key = draftKey(e), had = !!e.stash;
+      await tabGone(e, cur); if (had) await dropDraft(key);
+      winSay(w.from, 'yours', { id });
+      busy(false);
+      if (!S.list.length && where.to) { S.dirty = false; SHELL.call('close'); }        // it was the only one here, and went to another window
+      return true;
+    } catch (err) { console.error(err); return keep(`${e.name} stays here\n\nIt could not be moved: ${err.message || err}`); }
+  }); } finally { WINS.moving--; }
+}
+// A tab that comes from another window
+async function takeTab(id, handle, fresh) {        // fresh: this window was opened for it
+  const from = id.split('.')[0]; let e = null, alone = false;
+  const no = (why) => winSay(from, 'no', { id, why });
+  S.launching = true; WINS.moving++;
+  try {
+    if (S.pdf && (inTheMiddle() || tabBusy)) { no('Finish what is open in the other window first.'); return; }
+    alone = !S.pdf && !S.list.length;
+    await whileBusy(async () => {
+      busy(true, 'Opening…'); if (alone) hideSplash();
+      await libsReady; busy(true, 'Opening…');
+      const sent = winHear(id, 60000, from); winSay(from, 'want', { id });
+      const m = await sent; if (m?.t !== 'tab') return;
+      const { tab, images, page, zoom, pw } = m.data;
+      if (handle) { tab.handle = handle; if (tab.stash) tab.stash.handle = handle; }
+      for (const p of [...pw].reverse()) rememberPw(p);
+      if (S.pdf) await ownTab();
+      let there = null; if (tab.handle) for (const o of S.list) if (o.handle && (await o.handle.isSameEntry(tab.handle).catch(() => false))) there = o;
+      if (there && tab.stash) { no('That file is open in the other window too, and this one has changes. Save or close one of them first.'); return; }
+      if (images) for (const [k, v] of Object.entries(images)) S.images[k] ??= v;
+      e = there || tab; if (!there) S.list.push(e);
+      if (!there && alone) S.listIdx = -1;
+      const ok = S.list[S.listIdx] === e || (await openEntryAt(S.list.indexOf(e)));
+      if (!ok) { if (!there) S.list.splice(S.list.indexOf(e), 1); updateFileSwitcher(); e = null; no("It didn't open there."); return; }
+      if (!there && !S.dirty) { if (zoom && zoom !== S.zoom) setZoom(zoom); if (page) goToPage(Math.min(page, S.pages.length - 1)); }
+      if (S.dirty) { clearTimeout(DRAFT.timer); await writeDraft(); }
+      busy(true, 'Opening…');
+      let end = winHear(id, 6e8, from); winSay(from, 'got', { id });
+      if ((await end)?.t === 'mine' && !there) {           // the other window gave up waiting and kept it
+        const key = draftKey(e); S.dirty = false; await tabGone(e, true); await dropDraft(key); e = null;
+      }
+    });
+  } catch (err) { console.error(err); no(err.message || String(err)); }
+  finally {
+    if (alone || S.pdf) busy(false); S.launching = false; WINS.moving--;
+    if (!S.pdf && alone) { if (fresh && await winOpen(from)) SHELL.call('close'); else { showSplash(); if (fresh) offerRecovery(); } }
+  }
+}
+// Files open in another of pdFU's windows are shown there, not opened twice → the others
+async function notElsewhere(entries) {
+  if (!canWindow() || !WINS.bc || !entries.some((e) => e.handle)) return entries;
+  const id = `${SESSION}.${++WINS.n}`, others = await winOthers(); if (!others.length) return entries;
+  const said = others.map((w) => winHear(id + w, 1500, w).then((m) => (m?.at || []).map(([k, key]) => ({ k, key, w }))));
+  try { winSay(null, 'have', { id, files: entries.map((e) => e.handle || null) }); } catch (err) { console.warn(err); return entries; }
+  const at = (await Promise.all(said)).flat(); if (!at.length) return entries;
+  const left = entries.filter((e, k) => !at.some((a) => a.k === k));
+  if (!left.length) { winSay(at.at(-1).w, 'show', { key: at.at(-1).key }); status(at.length === 1 ? `${entries[0].name} is open in the other window.` : 'They are open in the other window.', 5000); }
+  else toast(at.length === 1 ? `${entries[at[0].k].name} is open in another window` : `${at.length} of them are open in another window`, 'the rest opened here', 5000);
+  return left;
+}
+// Signatures, stamps and the look, changed in one window: the others have them too (or their next change would put the old ones back)
+window.addEventListener('storage', (e) => {
+  if (e.key === SIG_KEY) { const was = S.activeSig; loadSigs(); if (sigById(was)) { S.activeSig = was; refreshSigSelect(); } if ($('#dlg-sigs').open) renderSigList(S.sigs.fav); }
+  else if (e.key === STAMPS_KEY && e.newValue) { S.stamps = loadStamps(); updateStampButton(); if ($('#stamp-menu').classList.contains('open')) renderStampMenu(); }
+  else if (e.key === SIG_LAST_KEY) { if (e.newValue) sigLast = loadJson(SIG_LAST_KEY, sigLast); }
+  else if (e.key === THEME_KEY) applyTheme();
+  else if (e.key === RECENT_PREF_KEY && !S.pdf) renderRecent();
+});
+if (canWindow()) {
+  SHELL.on('tab', (m) => { if (m.fresh) WINS.forTab = S.launching = true; Promise.resolve().then(() => takeTab(m.token, m.handles[0] || null, !!m.fresh)); });      // (once all of pdFU is there)
+  $('#tabs').addEventListener('contextmenu', (e) => {
+    const t = e.target.closest('.tab'); if (!t) return;
+    e.preventDefault();
+    const m = $('#ctx-menu'), many = S.list.length > 1; tabMenuOf = S.list[+t.dataset.i];
+    m.innerHTML = `${many ? '<button data-a="own">Move to its own window</button><div class="sep"></div>' : ''}<button data-a="close">Close</button>${many ? '<button data-a="others">Close the others</button>' : ''}`;
+    m.classList.add('open', 'small'); ctxItem = 'tab';
+    m.style.left = Math.min(e.clientX, innerWidth - m.offsetWidth - 6) + 'px'; m.style.top = e.clientY + 'px';
+  });
+}
+let tabMenuOf = null;
+async function tabMenu(a) {
+  const e = tabMenuOf, i = S.list.indexOf(e); tabMenuOf = null; if (i < 0) return;
+  if (a === 'own') return sendTab(e);
+  if (a === 'close') return closeListFile(i);
+  for (const o of S.list.filter((x) => x !== e)) { const k = S.list.indexOf(o); if (k >= 0) await closeListFile(k); if (S.list.includes(o)) return; }        // (cancelled: the rest stay)
 }
 /* ============================== the app window's size ============================== */
 // Edge sometimes opens the installed app at half size although it was closed filling the screen. pdFU remembers
@@ -16456,15 +16649,21 @@ async function openEntryAt(i) {
 }
 async function openFiles(entries, made = false) {          // a new list replaces the old one
   doneTyping();                                  // a text box or comment still being typed in is unsaved work too
-  if (!made) entries = await picturesToPdfs(entries);
+  if (!made) entries = await notElsewhere(await picturesToPdfs(entries));
   if (!entries.length) return;
   if (anyUnsaved()) return addEntries(entries, true);   // unsaved work stays: the files open as more tabs
   S.list = entries.map((e) => ({ ...e, saved: false })); S.listIdx = -1;
   await openEntry(0);
 }
+async function ownTab() {                         // the open file has a place in the row
+  if (S.list.length || !S.pdf) return;
+  if (DRAFT.written) { clearTimeout(DRAFT.timer); await dropDraft(SESSION); }   // its recovery copy moves to the tab's key
+  S.list = [{ handle: S.fileHandle, name: S.fileName, saved: false }], S.listIdx = 0;
+  if (S.dirty) await writeDraft();
+}
 async function addEntries(entries, made = false, behind = false) {   // add to this window's files (Explorer, the + tab); behind: as tabs only
   if (S.editor) commitEditor();
-  if (!made) entries = await picturesToPdfs(entries);
+  if (!made) entries = await notElsewhere(await picturesToPdfs(entries));
   if (!entries.length) return;
   if (!S.pdf) return openFiles(entries, true);
   // a file is already open: add the new files to this window's list (skipping ones already there)
@@ -16474,11 +16673,7 @@ async function addEntries(entries, made = false, behind = false) {   // add to t
     if (e.handle) for (const o of [...S.list, ...fresh]) if (o.handle && (await o.handle.isSameEntry(e.handle).catch(() => false))) { dup = true; there = S.list.indexOf(o); break; }
     if (!dup) fresh.push({ ...e, saved: false });
   }
-  if (!S.list.length && S.pdf) {
-    if (DRAFT.written) { clearTimeout(DRAFT.timer); await dropDraft(SESSION); }   // its recovery copy moves to the tab's key
-    S.list = [{ handle: S.fileHandle, name: S.fileName, saved: false }], S.listIdx = 0;
-    if (S.dirty) await writeDraft();
-  }
+  await ownTab();
   const firstNew = S.list.length;
   S.list.push(...fresh);
   updateFileSwitcher();
@@ -16572,13 +16767,7 @@ async function closeTabAt(i) {
       if (!go || S.list[S.listIdx] !== e || (go === 'save' && S.dirty)) return;
     }
     if (S.dirty) { clearTimeout(DRAFT.timer); await dropDraft(); }
-    S.dirty = false;
-    S.list.splice(i, 1);
-    if (!S.list.length) { closeDocument(); return; }
-    S.listIdx = -1;
-    const next = S.list[Math.min(i, S.list.length - 1)];      // if that one doesn't open, another; if none does, the start screen
-    for (const t of [next, ...S.list.filter((x) => x !== next)]) if (await openEntry(S.list.indexOf(t))) return;
-    if (!S.list.some((t) => t.stash)) closeDocument();
+    await tabGone(e, true);
   } else {
     if (e.stash) {
       const go = await askUnsaved([e.name]), here = S.list[S.listIdx];
@@ -16593,10 +16782,19 @@ async function closeTabAt(i) {
       if (i < 0) return;
     }
     if (e.stash) dropDraft(draftKey(e));
-    S.list.splice(i, 1);
-    if (i < S.listIdx) S.listIdx--;
-    updateFileSwitcher();
+    await tabGone(e, false);
   }
+}
+async function tabGone(e, showing) {             // a tab leaves the row; it was the one showing: the next one opens
+  const i = S.list.indexOf(e);
+  S.list.splice(i, 1);
+  if (!showing) { if (i < S.listIdx) S.listIdx--; updateFileSwitcher(); return; }
+  S.dirty = false;
+  if (!S.list.length) { closeDocument(); return; }
+  S.listIdx = -1;
+  const next = S.list[Math.min(i, S.list.length - 1)];      // if that one doesn't open, another; if none does, the start screen
+  for (const t of [next, ...S.list.filter((x) => x !== next)]) if (await openEntry(S.list.indexOf(t))) return;
+  if (!S.list.some((t) => t.stash)) closeDocument();
 }
 function closeDocument() {                    // the last tab was closed: back to the start screen
   stopScripts();
@@ -16681,6 +16879,13 @@ function moveTab(from, to) {
     if (!d || e.pointerId !== d.id) return;
     if (!d.list.isConnected) { stop(false); return; }                 // the row was drawn again (a file opened or closed)
     d.now = e.clientX;
+    if (canWindow() && (e.clientY > $('#tabs').getBoundingClientRect().bottom + 34 || e.clientY < -12 || e.clientX < -12 || e.clientX > innerWidth + 12)) {        // pulled out of the row
+      const i = d.from, held = d.on; stop(false);
+      if (!held) { addEventListener('click', swallow, true); setTimeout(() => removeEventListener('click', swallow, true), 0); }
+      try { $('#tabs').releasePointerCapture(e.pointerId); } catch (err) { /* it had none */ }
+      pullTab(i); return;
+    }
+    if (S.list.length < 2) return;
     if (!d.on) {
       if (Math.abs(d.now - d.x) < 6) return;
       d.on = true; d.scroll = d.list.scrollLeft; d.tabs = [...d.list.children];
@@ -16693,7 +16898,7 @@ function moveTab(from, to) {
   };
   $('#tabs').addEventListener('pointerdown', (e) => {
     const t = e.target.closest('.tab');
-    if (!t || e.button || e.target.closest('.x') || e.pointerType === 'touch' || S.list.length < 2) return;            // (a finger scrolls the row)
+    if (!t || e.button || e.target.closest('.x') || e.pointerType === 'touch' || (S.list.length < 2 && !canWindow())) return;            // (a finger scrolls the row)
     if (d) stop(false);
     d = { id: e.pointerId, x: e.clientX, now: e.clientX, from: +t.dataset.i, to: +t.dataset.i, list: $('#tablist') };
     addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', cancel); addEventListener('keydown', esc, true); addEventListener('blur', cancel);
@@ -16746,7 +16951,7 @@ function hideSplash() { $('#empty').classList.remove('show'); }
     await libsReady;
     status('Ready. Open a PDF (Ctrl+O) or drag one onto the window.');
     setupInstalledApp();
-    setTimeout(offerRecovery, 400);
+    setTimeout(() => { if (!WINS.forTab) offerRecovery(); }, 400);
   } catch (e) {
     console.error(e);
     status('Could not start: ' + e.message);

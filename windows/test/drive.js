@@ -8,6 +8,7 @@ const sl = (t) => new Promise((r) => setTimeout(r, t));
   if (!b) { console.log('FAIL pdFU could not be reached: ' + why.slice(0, 600)); process.exit(1); }
   let p; for (let i = 0; i < 40 && !p; i++) { p = b.contexts().flatMap((c) => c.pages()).find((q) => q.url().startsWith('http://127.0.0.1:8125')); if (!p) await sl(300); }
   await p.waitForFunction(() => window.QuickPDF && window.pdfuShell, null, { timeout: 30000 });
+  const windows = () => b.contexts().flatMap((c) => c.pages()).filter((q) => q.url().startsWith('http://127.0.0.1:8125'));
   const tabs = () => p.evaluate(() => [...document.querySelectorAll('.tab')].map((t) => t.textContent.replace(/[×✓•]/g, '').trim()).join(', '));
   const has = async (n) => { await p.waitForFunction((k) => document.querySelectorAll('.tab').length >= k && !!QuickPDF.S.pdf, n, { timeout: 20000 }).catch(() => {}); await sl(800); return tabs(); };
   const draw = async () => {
@@ -66,6 +67,32 @@ const sl = (t) => new Promise((r) => setTimeout(r, t));
   } else if (step === 'dragged') {
     const f = path.join(O, 'dropped.txt'), got = fs.existsSync(f) ? fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, '').trim() : '', name = await p.evaluate(() => S.fileName), said = await p.evaluate(() => document.querySelector('#status').textContent + ' / ' + document.querySelector('#toast').textContent + ' / ' + (document.querySelector('dialog[open]')?.innerText || ''));
     check(got.endsWith('\\' + name) && fs.existsSync(got) && fs.statSync(got).size > 500, 'the PDF dragged out arrives in another program', got + ' | ' + said);
+  } else if (step === 'tabfrom' || step === 'tabfrom2') {        // where the open tab is on the screen (2: in the second window, with only that tab)
+    let q = p; if (step === 'tabfrom2') { for (const x of windows()) if (await x.evaluate(() => S.list.length) === 1) q = x; await q.evaluate(() => pdfuShell.call('front')); await sl(800); }
+    await q.evaluate(() => document.querySelector('.tab.cur').scrollIntoView()); const r = await q.evaluate(() => { const r = document.querySelector('.tab.cur').getBoundingClientRect(); return [Math.round(screenX + (outerWidth - innerWidth) / 2 + r.x + 40), Math.round(screenY + (outerHeight - innerHeight) - (outerWidth - innerWidth) / 2 + r.y + r.height / 2)]; }); fs.writeFileSync(path.join(O, 'from.txt'), r.join(' ')); console.log('tab from', r.join());
+  } else if (step === 'tabdropped') {
+    const f = path.join(O, 'dropped.txt'), got = fs.existsSync(f) ? fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, '').trim() : '', name = await p.evaluate(() => S.fileName);
+    check(got.endsWith('\\' + name) && fs.existsSync(got) && windows().length === 1 && (await tabs()).includes(name.replace(/\.pdf$/, '')), 'a tab let go over another program: the PDF arrives there, the tab stays', got + ' | ' + windows().length);
+    await draw(); await draw();                        // unsaved, for the next ones
+  } else if (step === 'tabesc') {
+    const s = await p.evaluate(() => [S.dirty, S.items.length, S.fileName].join()); check(windows().length === 1 && /^true,/.test(s), 'Esc while dragging it: nothing happens', s);
+  } else if (step === 'two') {                         // the tab's own window, and both of them save at the same time
+    const w = []; for (const x of windows()) { await x.waitForFunction(() => window.QuickPDF && S.pdf && !isBusy(), null, { timeout: 20000 }).catch(() => {}); w.push([x, await x.evaluate(async () => ({ n: S.list.length, name: S.fileName, dirty: S.dirty, items: S.items.length, undo: S.undo.length, path: S.fileHandle && await pathOf(S.fileHandle), all: S.list.map((e) => e.name).join('|'), at: [screenX, screenY, outerWidth, outerHeight].join() }))]); }
+    console.log(JSON.stringify(w.map((x) => x[1]))); check(w.length === 2, 'let go on the desktop: a second window', String(w.length)); if (w.length !== 2) process.exit(1);
+    const two = w.find((x) => x[1].n === 1), one = w.find((x) => x !== two); check(two && two[1].dirty && two[1].items >= 2 && two[1].undo >= 2 && fs.existsSync(two[1].path || '') && !one[1].all.includes(two[1].name), 'the tab moved there, with its unsaved work and Undo');
+    const f = await one[0].evaluate(async () => (S.fileHandle ? pathOf(S.fileHandle) : '')), was = [f, two[1].path].map((x) => fs.statSync(x).size), n = two[1].items;
+    for (const [x] of w) { await x.evaluate(() => { snapshot(); S.items.push({ id: S.nextId++, kind: 'rect', page: 0, x: 90, y: 300, w: 80, h: 60, color: '#0060d0', width: 2, opacity: 1 }); changed(); }); }
+    await Promise.all(w.map(([x]) => x.evaluate(() => save()))); await sl(800); const now = [f, two[1].path].map((x) => fs.statSync(x).size), left = await Promise.all(w.map(([x]) => x.evaluate(() => S.dirty || !!document.querySelector('dialog[open]'))));
+    check(f !== two[1].path && now.every((s, i) => s !== was[i]) && !left.some(Boolean), 'both windows save at the same time, nothing asked', `${was} then ${now} ${left}`);
+    const marks = await two[0].evaluate(async () => { const b = new Uint8Array(await (await S.fileHandle.getFile()).arrayBuffer()), d = await S.pdfjs.getDocument(docParams(b)).promise; return (await readMarks(d, b)).items.length; }); check(marks === n + 1, 'and its file has every mark', `${marks} of ${n + 1}`);
+    await two[0].evaluate(() => { snapshot(); S.items.push({ id: S.nextId++, kind: 'rect', page: 0, x: 90, y: 400, w: 80, h: 60, color: '#0060d0', width: 2, opacity: 1 }); changed(); });
+  } else if (step === 'elsewhere') {                   // opened from the folder while the first window has it: that one shows it
+    const s = []; for (const x of windows()) s.push(await x.evaluate(() => [S.list.length, S.fileName, document.hasFocus()])); const many = s.find((x) => x[0] > 1), one = s.find((x) => x[0] === 1); check(many && one && many[1] === 'PO 1.pdf' && many[2] && !one[2], 'a PDF open in the other window: that window comes to the front with it', JSON.stringify(s));
+  } else if (step === 'one') {
+    const s = await p.evaluate(() => [S.list.length, S.fileName, S.dirty, S.items.length].join()); check(windows().length === 1 && /,true,/.test(s) && !(await p.evaluate(() => isBusy())), 'dropped on the first window: its tab is back there, unsaved work and all, and the empty window is gone', `${windows().length} ${s}`);
+    await p.evaluate(() => save()); await sl(500); check(!(await p.evaluate(() => S.dirty)), 'and it saves with nothing asked');
+    const q = (v) => require('child_process').spawnSync('reg', ['add', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced', '/v', 'Start_TrackDocs', '/t', 'REG_DWORD', '/d', v, '/f']);
+    q('0'); await sl(500); const off = await p.evaluate(async () => { await taskbarNow(); return taskbarOff; }); q('1'); await sl(500); const on = await p.evaluate(async () => { await taskbarNow(); return taskbarOff; }); check(off && !on, 'Windows set to show no recent files: pdFU knows', `${off} ${on}`);
   } else if (step === 'printverb') {
     const ok = await p.waitForFunction(() => /10 pages in 2 files/.test(document.querySelector('#toast').innerText), null, { timeout: 40000 }).then(() => true, () => false); check(ok, 'Print with pdFU: both files, straight to the printer', ok ? '' : await p.evaluate(() => document.querySelector('#toast').innerText + ' ' + (document.querySelector('dialog[open]')?.innerText || '')));
   } else if (step === 'changed') {                     // the open file, saved by another program
