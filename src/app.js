@@ -1472,6 +1472,7 @@ document.addEventListener('fullscreenchange', () => {
   const on = !!document.fullscreenElement; if (on === FULL.on) return;
   const cur = S.pages.length ? currentPage() : 0, was = FULL.zoom;
   FULL.on = on; document.body.classList.toggle('fullscreen', on); $('#full-exit').classList.remove('on');
+  clearTimeout(FULL.hint); $('#full-hint').classList.toggle('on', on); if (on) FULL.hint = setTimeout(() => $('#full-hint').classList.remove('on'), 4000);      // how to get about, then it fades away
   const quiet = (f) => { zoomRemembering = false; try { f(); } finally { zoomRemembering = true; } };
   const fit = () => { if (!S.pages.length) return; if (on && FULL.on) quiet(() => { fitPage(); goToPage(cur); }); if (!on && !FULL.on) quiet(() => { setZoom(was || S.zoom); goToPage(cur); }); };
   requestAnimationFrame(() => { fit(); setTimeout(fit, 250); });        // once more when the window has its size
