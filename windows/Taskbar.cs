@@ -84,7 +84,8 @@ namespace PdFU {
             Guid item = new Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"), handler = new Guid("B8C0BD9F-ED24-455c-83E6-D5390C4FE8C4"), data = new Guid("0000010e-0000-0000-C000-000000000046");
             SHCreateItemFromParsingName(file, IntPtr.Zero, ref item, out IItem it); it.BindToHandler(IntPtr.Zero, ref handler, ref data, out IntPtr d);
             try {
-                int r = SHDoDragDrop(window, d, IntPtr.Zero, 1, out uint did);       // 1: a copy, never a move
+                var hand = new Hand { Plain = true }; IntPtr source = Marshal.GetComInterfaceForObject(hand, typeof(IDropSource)); int r; uint did;
+                try { r = SHDoDragDrop(window, d, source, 1, out did); } finally { Marshal.Release(source); }       // 1: a copy, never a move
                 if (r < 0) Marshal.ThrowExceptionForHR(r);
                 return r == 0x40100 && did != 0 ? "dropped" : "cancelled";
             } finally { Marshal.Release(d); }
@@ -117,7 +118,7 @@ namespace PdFU {
 
         [ComVisible(true), ClassInterface(ClassInterfaceType.None)]
         class Hand : IDropSource {
-            public MainWindow From; public bool Bare; public string What = ""; MainWindow to; System.Drawing.Point at;
+            public MainWindow From; public bool Bare, Plain; public string What = ""; MainWindow to; System.Drawing.Point at;
             public System.Runtime.InteropServices.ComTypes.IDataObject Data;
             public End Result() => new End { What = What, To = to, At = at };
             // what is under the mouse → 'own': the tab's window, 'window': another of pdFU's, 'desktop', or '' for anything else
@@ -128,12 +129,16 @@ namespace PdFU {
                 return c == "Progman" || c == "WorkerW" ? "desktop" : "";
             }
             public void LetGo() { What = Under(); }
+            // the keyboard is with the web part, so Windows doesn't notice Esc here by itself
+            public Hand() { GetAsyncKeyState(27); }
             public int QueryContinueDrag(int esc, uint keys) {
-                if (esc != 0) { What = "cancelled"; return 0x40101; }
+                if (esc != 0 || GetAsyncKeyState(27) != 0) { What = "cancelled"; return 0x40101; }
                 if ((keys & 3) != 0) return 0;
+                if (Plain) return 0x40100;
                 LetGo(); return What == "" ? 0x40100 : 0x40101;                // only another program gets the file
             }
             public int GiveFeedback(uint effect) {
+                if (Plain) return 0x40102;
                 var under = Under(); if (under == "" && effect != 0) return 0x40102;        // Windows' own cursor for a copy
                 Say(under == "own" ? null : under == "window" ? "Move to this window" : Bare && under == "" ? null : "Open in its own window");
                 SetCursor(LoadCursor(IntPtr.Zero, (IntPtr)32512)); return 0;

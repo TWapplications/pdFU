@@ -176,6 +176,8 @@ node "$PSScriptRoot\drive.js" two; $bad += $LASTEXITCODE
 $new = Get-ChildItem $desk -Filter *.pdf | Where-Object { $was.Name -notcontains $_.Name }; if ($new) { "FAIL the tab let go on the desktop left a file there: $($new.Name)"; $bad++ } else { 'ok   and no file is left on the desktop' }
 Enter-Files @('PO 1.pdf'); Start-Sleep 3; Shot 'elsewhere'
 node "$PSScriptRoot\drive.js" elsewhere; $bad += $LASTEXITCODE
+Add-Type 'public static class Fg { [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow(); }'
+$r = New-Object Win+R; [void][Win]::GetWindowRect([Fg]::GetForegroundWindow(), [ref]$r); if ($r.L -lt 150 -and $r.T -gt 90) { 'ok   and that window is in front' } else { "FAIL and that window is in front $($r.L),$($r.T)"; $bad++ }
 $x, $y = Tab-At 'tabfrom2'
 [Slow]::Down($x, $y); [Slow]::Over($x + 8, $y + 24, $x + 20, $y + 90); Start-Sleep 2; [Slow]::Over($x + 20, $y + 90, 150, 560); Shot 'tabback'; [Slow]::Up(); Start-Sleep 5; Shot 'one'
 node "$PSScriptRoot\drive.js" one; $bad += $LASTEXITCODE
