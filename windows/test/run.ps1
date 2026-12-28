@@ -115,6 +115,19 @@ Enter-Files @('PO 1.pdf', 'PO 2.pdf') 'pdFU.combine'
 node "$PSScriptRoot\drive.js" combine; $bad += $LASTEXITCODE
 Enter-Files @('PO 4.pdf') 'pdFU.combine'; Start-Sleep 4; Shot 'single'
 node "$PSScriptRoot\drive.js" single; $bad += $LASTEXITCODE
+# the menu itself: a right-click on pdFU's icon on the taskbar
+Add-Type @'
+public static class Right { [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y); [System.Runtime.InteropServices.DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, uint d, System.UIntPtr e);
+  public static void Click(double x, double y) { SetCursorPos((int)x, (int)y); System.Threading.Thread.Sleep(300); mouse_event(8, 0, 0, 0, System.UIntPtr.Zero); System.Threading.Thread.Sleep(80); mouse_event(16, 0, 0, 0, System.UIntPtr.Zero); } }
+'@
+$A = [Windows.Automation.AutomationElement]; $bar = $A::RootElement.FindFirst('Children', (New-Object Windows.Automation.PropertyCondition ($A::ClassNameProperty, 'Shell_TrayWnd')))
+$icon = $bar.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -match 'pdFU' } | Select-Object -First 1
+if ($icon) {
+  $r = $icon.Current.BoundingRectangle; "taskbar icon: $($icon.Current.Name) $($r.X),$($r.Y)"; [Right]::Click($r.X + $r.Width / 2, $r.Y + $r.Height / 2); Start-Sleep 3; Shot 'taskbar'
+  $menu = $A::RootElement.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { try { $_.Current.Name } catch { } } | Where-Object { $_ -match '^(PO 4|On the Desktop|Recent)$' }
+  "in the menu: $($menu -join ' | ')"; if ($menu -contains 'PO 4' -and $menu -contains 'Recent') { 'ok   the recent files show on a right-click on the taskbar icon' } else { 'FAIL the recent files show on a right-click on the taskbar icon'; $bad++ }
+  Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1
+} else { 'FAIL no pdFU icon on the taskbar'; $bad++ }
 # F11, from a window and from a maximized one
 Add-Type -AssemblyName System.Windows.Forms
 foreach ($big in 0, 1) {
