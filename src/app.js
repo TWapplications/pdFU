@@ -8937,7 +8937,7 @@ window.addEventListener('dragenter', (e) => { if (!OUT.on && e.dataTransfer?.typ
 window.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('dragover'); } });
 window.addEventListener('dragover', (e) => { e.preventDefault(); if (OUT.on) OUT.at = [e.clientX, e.clientY]; });
 function dropHint(tab) {                         // over the page, wherever it is scrolled to
-  const r = viewer.getBoundingClientRect(), s = $('#drop-hint').style; $('#drop-hint span').textContent = tab ? 'Drop to add this tab to this window' : 'Drop the PDF to open it';
+  const r = viewer.getBoundingClientRect(), s = $('#drop-hint').style; $('#drop-hint span').textContent = tab ? 'Drop to open as a new tab' : 'Drop the PDF to open it';
   s.left = r.left + 10 + 'px'; s.top = r.top + 10 + 'px'; s.width = r.width - 20 + 'px'; s.height = r.height - 20 + 'px';
 }
 window.addEventListener('drop', async (e) => {
