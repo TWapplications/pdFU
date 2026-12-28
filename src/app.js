@@ -4233,7 +4233,7 @@ $('#stamp-menu').onclick = (e) => {
   }
   closeStampMenu();
   if (b.dataset.act === 'new') { openStampCreator(null); return; }
-  if (b.dataset.act === 'lib') { openStampLib(); return; }          // "Use it" there: ready to place, without the stamp maker
+  if (b.dataset.act === 'lib') { openStampLib(true); return; }          // "Use it" there: ready to place, without the stamp maker
   if (b.dataset.edit) { openStampCreator(S.stamps.find((d) => d.id === b.dataset.edit)); return; }
   setCurStamp(b.dataset.id);
   if (S.pdf) { setTool('stamp'); viewer.focus(); } else status('Open a PDF first.', 3000);
@@ -4400,12 +4400,14 @@ function drawLibArt() {
   el.innerHTML = `<svg viewBox="0 0 1060 220" preserveAspectRatio="xMidYMin slice" width="100%" height="100%">${out}</svg>`;
 }
 addEventListener('resize', () => { if ($('#dlg-stamplib').open) drawLibArt(); });
-function openStampLib() { drawStampLib(); if (!$('#dlg-stamplib').open) $('#dlg-stamplib').showModal(); drawLibArt(); $('#lb-nav .on').focus(); }
+// pick: from the Stamp menu, a click on a stamp takes it to put on the page; from the stamp maker it opens there
+let libPick = false;
+function openStampLib(pick = false) { libPick = pick === true; $('#lb-head-p').textContent = libPick ? 'Click one to put it on the page, or open it in the editor to change it first.' : 'Use one as it is, or open it to change it and see how it was made.'; drawStampLib(); if (!$('#dlg-stamplib').open) $('#dlg-stamplib').showModal(); drawLibArt(); $('#lb-nav .on').focus(); }
 function drawStampLib() {
   const nav = (t, n, count) => `<button type="button" data-t="${esc(t)}" class="${t === libType ? 'on' : ''}"${t === libType ? ' aria-current="true"' : ''}>${esc(n)}<i>${count}</i></button>`;
   $('#lb-nav').innerHTML = nav('', 'All', STAMP_LIB.reduce((a, [, l]) => a + l.length, 0)) + STAMP_LIB.map(([t, l]) => nav(t, t, l.length)).join('');
   $('#lb-list').innerHTML = STAMP_LIB.map(([t, l], i) => (libType && t !== libType ? '' : `<h3>${esc(t)}</h3><div class="lb-grid">` + l.map(([name, note], j) =>
-    `<div class="lb-card" data-i="${i}" data-j="${j}"><button type="button" class="pv" data-act="open" aria-label="Open ${esc(name)} in the editor">${libPicture(i, j)}</button><div class="tx"><b>${esc(name)}</b><span>${esc(note || 'Just the words')}</span></div>` +
+    `<div class="lb-card" data-i="${i}" data-j="${j}"><button type="button" class="pv" data-act="${libPick ? 'use' : 'open'}" aria-label="${libPick ? `Use ${esc(name)}` : `Open ${esc(name)} in the editor`}">${libPicture(i, j)}</button><div class="tx"><b>${esc(name)}</b><span>${esc(note || 'Just the words')}</span></div>` +
     '<div class="bt"><button type="button" class="primary" data-act="use">Use it</button><button type="button" data-act="open">Open in editor</button></div></div>').join('') + '</div>')).join('');
   $('#lb-list').scrollTop = 0; if ($('#dlg-stamplib').open) drawLibArt();
 }
