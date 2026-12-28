@@ -136,7 +136,7 @@ Add-Type -AssemblyName System.Windows.Forms
 `$f = New-Object Windows.Forms.Form; `$f.StartPosition = 'Manual'; `$f.Left = 700; `$f.Top = 480; `$f.Width = 280; `$f.Height = 220; `$f.TopMost = `$true; `$f.AllowDrop = `$true
 `$f.Add_DragEnter({ if (`$_.Data.GetDataPresent('FileDrop')) { `$_.Effect = 'Copy' } }); `$f.Add_DragDrop({ `$_.Data.GetData('FileDrop')[0] | Set-Content -Encoding UTF8 '$Out\dropped.txt' }); [void]`$f.ShowDialog()
 "@ | Set-Content $target
-$t = Start-Process powershell -ArgumentList '-STA', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$target`"" -WindowStyle Hidden -PassThru; Start-Sleep 5
+$t = Start-Process powershell -ArgumentList '-STA', '-NoProfile', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', "`"$target`"" -PassThru; Start-Sleep 5
 node "$PSScriptRoot\drive.js" dragfrom; $x, $y = (Get-Content "$Out\from.txt") -split ' ' | ForEach-Object { [int]$_ }
 Add-Type @'
 using System.Runtime.InteropServices;
@@ -148,6 +148,11 @@ public static class Slow { [DllImport("user32.dll")] static extern void mouse_ev
 '@
 [Slow]::Down($x, $y); Start-Sleep 2; [Slow]::Over($x + 8, $y + 24, 840, 590); Shot 'dragging'; [Slow]::Up(); Start-Sleep 2
 node "$PSScriptRoot\drive.js" dragged; $bad += $LASTEXITCODE
+# and onto the desktop itself, as into any folder
+$was = Get-ChildItem $desk -Filter *.pdf; [Slow]::Down($x, $y); Start-Sleep 2; [Slow]::Over($x + 8, $y + 24, 560, 22); Shot 'dragging2'; [Slow]::Up(); Start-Sleep 4
+$new = Get-ChildItem $desk -Filter *.pdf | Where-Object { $was.Name -notcontains $_.Name }
+if ($new -and $new.Length -gt 500) { "ok   dropped on the desktop: the PDF is there  [$($new.Name) $($new.Length)]"; Remove-Item $new.FullName } else { 'FAIL dropped on the desktop: the PDF is there'; $bad++ }
+Shot 'desktop'
 Stop-Process $t -Force -ErrorAction SilentlyContinue
 node "$PSScriptRoot\drive.js" changed; $bad += $LASTEXITCODE
 Shot 'changed'

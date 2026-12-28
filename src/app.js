@@ -8931,7 +8931,7 @@ window.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth =
 window.addEventListener('dragover', (e) => e.preventDefault());
 window.addEventListener('drop', async (e) => {
   e.preventDefault(); dragDepth = 0; document.body.classList.remove('dragover');
-  if (OUT.on) return;                              // the PDF dragged out of pdFU, let go over pdFU
+  if (OUT.on) { OUT.back = true; return; }                              // the PDF dragged out of pdFU, let go over pdFU
   if (document.querySelector('dialog[open]')) return;
   const items = [...(e.dataTransfer?.items || [])].filter((i) => i.kind === 'file');
   if (!items.length) return;
@@ -15952,9 +15952,11 @@ async function dragOut() {
       h = (await SHELL.call('mailfile', { name: out.name })).handles[0]; await writeFile(h, out.bytes);
       OUT.h = h; OUT.sig = outSig(); OUT.redacted = out.redacted;
     }
+    OUT.back = false;
     const { result } = asked ? { result: 'late' } : await SHELL.call('drag', {}, [h]);
     if (result === 'late') toast('Ready: drag the button again', h.name, 5000);
-    else if (result === 'dropped') status(OUT.redacted ? 'A redacted copy went along. Your working file is unchanged.' : S.dirty ? 'A copy with your changes went along. The file on your computer is not saved yet.' : `${h.name}: a copy went along.`, 6000);
+    else if (result === 'dropped') await sleep(150);
+    if (result === 'dropped' && !OUT.back) status(OUT.redacted ? 'A redacted copy went along. Your working file is unchanged.' : S.dirty ? 'A copy with your changes went along. The file on your computer is not saved yet.' : `${h.name}: a copy went along.`, 6000);
   } catch (e) { console.error(e); OUT.h = null; alert('Could not drag the PDF out\n\nMore ▾ → Copy the PDF, then Ctrl+V where you want it, does the same.'); }
   finally { busy(false); setTimeout(() => { OUT.on = false; }, 300); }
 }
