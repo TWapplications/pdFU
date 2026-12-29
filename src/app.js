@@ -1845,6 +1845,7 @@ async function pumpThumbs() {
       await sleep(0);
     }
   } finally { thumbBusy = false; }
+  if (token !== S.docToken && thumbQueue.size) pumpThumbs();       // another file opened meanwhile: its own pages were waiting for this
 }
 function updateNav(cur) {
   if (cur === navCur) return;

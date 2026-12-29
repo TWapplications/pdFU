@@ -79,6 +79,16 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
   await p.click('#tablist .tab:not(.cur) .x'); await p.waitForTimeout(500);
   check(p.dialogs.length === before + 1 && /Unsaved changes[^]*not saved/.test(p.dialogs.at(-1) || ''), 'closing a background tab with changes asks first', p.dialogs.at(-1));
 
+  console.log('== another tab while the previews of the last one are still being drawn');
+  const q = await ctx.newPage(); await q.goto(BASE); await q.waitForFunction(() => window.QuickPDF && window.PDFLib); await q.evaluate(() => document.querySelector('#dlg-recover')?.close());
+  await q.setInputFiles('#file-input', [SP + 'extra.pdf', SP + 'five.pdf']); await q.waitForFunction(() => S.pages.length && S.list.length === 2 && !isBusy()); await q.waitForTimeout(1500);
+  const drawn = await q.evaluate(async () => {
+    await openEntry(S.list.findIndex((e) => e.name === 'extra.pdf')); await sleep(800);
+    const pg = S.pages[0]; pg.thumb.canvas = null; pg.proxy.render = () => ({ promise: sleep(2000), cancel() {} }); setThumbsShown(true); thumbQueue.add(pg); pumpThumbs();
+    await openEntry(S.list.findIndex((e) => e.name === 'five.pdf')); const early = thumbBusy; await sleep(3500); return [early, S.fileName, thumbsEl.querySelectorAll('canvas').length];
+  });
+  check(drawn[0] && drawn[1] === 'five.pdf' && drawn[2] >= 4, 'its own previews are drawn all the same', drawn.join()); await q.close();
+
   check(!p.errs.length, 'no page errors ' + p.errs.join(' | '));
   await b.close();
   console.log(fails.length ? `\n${fails.length} FAILED` : '\nALL PASSED'); process.exit(fails.length ? 1 : 0);
