@@ -8936,17 +8936,20 @@ let dragDepth = 0;
 window.addEventListener('dragenter', (e) => { if (!OUT.on && (WINS.tabIn || e.dataTransfer?.types?.includes('Files')) && !document.querySelector('dialog[open]')) { dragDepth++; dropHint(WINS.tabIn); document.body.classList.add('dragover'); e.preventDefault(); } });
 window.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('dragover'); tabSpotOff(); } });
 window.addEventListener('dragover', (e) => { e.preventDefault(); if (OUT.on) OUT.at = [e.clientX, e.clientY]; else if (WINS.tabIn) tabSpot(e.clientX, e.clientY); });
-// A tab from another window, held over the row of tabs: a line shows where it goes. Anywhere else: at the end
+// A tab from another window, held over the row of tabs: they move apart where it goes. Anywhere else: at the end.
+// (a gap wider than the picture Windows carries along with the mouse, which covers anything smaller)
+const tabGap = document.createElement('i'); tabGap.id = 'tab-spot';
 function tabSpot(x, y) {
-  const list = $('#tablist'), tabs = list ? [...list.children] : [], line = $('#tab-spot'); let i = -1;
+  const list = $('#tablist'), tabs = list ? [...list.querySelectorAll('.tab')] : []; let i = -1;
   if (tabs.length && !document.querySelector('dialog[open]') && y < $('#tabs').getBoundingClientRect().bottom + 6) {
     const v = list.getBoundingClientRect(); if (list.scrollWidth > list.clientWidth + 1) list.scrollLeft += x < v.left + 26 ? -14 : x > v.right - 26 ? 14 : 0;
-    const box = tabs.map((t) => t.getBoundingClientRect()); i = box.filter((r) => (r.left + r.right) / 2 < x).length;
-    const at = i ? box[i - 1].right + 1 : box[0].left - 1, r = box[0]; line.style.left = clamp(at, v.left, v.right) - 1.5 + 'px'; line.style.top = r.top + 'px'; line.style.height = r.height + 'px';
-  }
-  WINS.spot = { i, at: performance.now() }; line.classList.toggle('on', i >= 0); document.body.classList.toggle('tabspot', i >= 0);
+    const gap = tabGap.isConnected ? tabGap.getBoundingClientRect() : null;       // where the tabs are without it
+    i = tabs.filter((t) => { const r = t.getBoundingClientRect(); return (r.left + r.right) / 2 - (gap && r.left > gap.left ? gap.width + 2 : 0) < x; }).length;
+    if (!gap || WINS.spot?.i !== i) list.insertBefore(tabGap, tabs[i] || null);
+  } else tabGap.remove();
+  WINS.spot = { i, at: performance.now() }; document.body.classList.toggle('tabspot', i >= 0);
 }
-function tabSpotOff() { $('#tab-spot').classList.remove('on'); document.body.classList.remove('tabspot'); }
+function tabSpotOff() { tabGap.remove(); document.body.classList.remove('tabspot'); }
 function dropHint(tab) {                         // over the page, wherever it is scrolled to
   const r = viewer.getBoundingClientRect(), s = $('#drop-hint').style; $('#drop-hint span').textContent = tab ? 'Drop to open as a new tab' : 'Drop the PDF to open it';
   s.left = r.left + 10 + 'px'; s.top = r.top + 10 + 'px'; s.width = r.width - 20 + 'px'; s.height = r.height - 20 + 'px';
