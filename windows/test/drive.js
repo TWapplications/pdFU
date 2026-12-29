@@ -62,11 +62,6 @@ const sl = (t) => new Promise((r) => setTimeout(r, t));
     const s = await p.evaluate(() => ({ on: !!document.fullscreenElement, bars: document.querySelector('#titlebar').offsetHeight + document.querySelector('#bar1').offsetHeight, w: innerWidth, h: innerHeight, sw: screen.width, sh: screen.height })); check(s.on && !s.bars && s.w === s.sw && s.h === s.sh, 'F11: only the page, on the whole screen', JSON.stringify(s));
   } else if (step === 'notfull') {
     const s = await p.evaluate(() => ({ on: !!document.fullscreenElement, bars: document.querySelector('#titlebar').offsetHeight, w: innerWidth })); check(!s.on && s.bars > 20, 'and back to the window', JSON.stringify(s));
-  } else if (step === 'dragfrom') {                    // where the drag button is on the screen, for run.ps1
-    const r = await p.evaluate(() => { const r = document.querySelector('#b-dragout').getBoundingClientRect(); return [Math.round(screenX + (outerWidth - innerWidth) / 2 + r.x + r.width / 2), Math.round(screenY + (outerHeight - innerHeight) - (outerWidth - innerWidth) / 2 + r.y + r.height / 2)]; }); fs.writeFileSync(path.join(O, 'from.txt'), r.join(' ')); console.log('drag from', r.join());
-  } else if (step === 'dragged') {
-    const f = path.join(O, 'dropped.txt'), got = fs.existsSync(f) ? fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, '').trim() : '', name = await p.evaluate(() => S.fileName), said = await p.evaluate(() => document.querySelector('#status').textContent + ' / ' + document.querySelector('#toast').textContent + ' / ' + (document.querySelector('dialog[open]')?.innerText || ''));
-    check(got.endsWith('\\' + name) && fs.existsSync(got) && fs.statSync(got).size > 500, 'the PDF dragged out arrives in another program', got + ' | ' + said);
   } else if (step === 'tabfrom' || step === 'tabfrom2' || step === 'tabready') {        // where the open tab is on the screen (2: in the second window, with only that tab)
     if (step === 'tabready') { await draw(); await draw(); await sl(400); }
     let q = p; if (step === 'tabfrom2') { for (const x of windows()) if (await x.evaluate(() => S.list.length) === 1) q = x; await q.evaluate(() => pdfuShell.call('front')); await sl(800); }
@@ -89,6 +84,11 @@ const sl = (t) => new Promise((r) => setTimeout(r, t));
     await two[0].evaluate(() => { snapshot(); S.items.push({ id: S.nextId++, kind: 'rect', page: 0, x: 90, y: 400, w: 80, h: 60, color: '#0060d0', width: 2, opacity: 1 }); changed(); });
   } else if (step === 'elsewhere') {                   // opened from the folder while the first window has it: that one shows it
     const s = []; for (const x of windows()) s.push(await x.evaluate(() => [S.list.length, S.fileName, document.hasFocus()])); const many = s.find((x) => x[0] > 1), one = s.find((x) => x[0] === 1); check(many && one && many[1] === 'PO 1.pdf', 'a PDF open in the other window: it is shown there, not opened twice', JSON.stringify(s));
+  } else if (step === 'spotat') {                      // the front end of the first window's row of tabs
+    let q = p; for (const x of windows()) if (await x.evaluate(() => S.list.length) > 1) q = x;
+    const r = await q.evaluate(() => { const l = document.querySelector('#tablist'); l.scrollLeft = 0; const r = l.children[0].getBoundingClientRect(); return [Math.round(screenX + (outerWidth - innerWidth) / 2 + r.x + 12), Math.round(screenY + (outerHeight - innerHeight) - (outerWidth - innerWidth) / 2 + r.y + r.height / 2)]; }); fs.writeFileSync(path.join(O, 'from.txt'), r.join(' ')); console.log('spot at', r.join());
+  } else if (step === 'first') {
+    const s = await p.evaluate(() => [S.list.map((e) => e.name), S.listIdx, S.fileName]); check(s[0][0] === 'PO 4.pdf' && s[1] === 0 && s[2] === 'PO 4.pdf', 'let go on the row, before the first tab: it is the first', JSON.stringify(s));
   } else if (step === 'ownpage') {
     const w = []; for (const x of windows()) { await x.waitForFunction(() => window.QuickPDF && S.pdf && !isBusy(), null, { timeout: 20000 }).catch(() => {}); w.push(await x.evaluate(() => [S.list.length, S.fileName, S.dirty, S.items.length, S.undo.length])); }
     const two = w.find((x) => x[0] === 1); check(w.length === 2 && two && two[2] && two[4] >= 2, 'maximized, a tab let go over the page: its own window, with its unsaved work and Undo', JSON.stringify(w));

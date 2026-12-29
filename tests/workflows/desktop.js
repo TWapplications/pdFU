@@ -1,5 +1,5 @@
 // What the Windows app adds around pdFU, from the page's side (the real windows/bridge.js, a stand-in for Windows): files
-// right-clicked in a folder (combine, print, pictures), the taskbar's recent files, dragging the PDF out. And for everyone:
+// right-clicked in a folder (combine, print, pictures), the taskbar's recent files. And for everyone:
 // full screen, and an open file changed by another program. (windows/test runs the real one.)
 const { chromium } = require('playwright'); const fs = require('fs'), path = require('path');
 const URL = (process.env.QP_URL || 'http://127.0.0.1:8125').replace(/\/$/, '') + '/';
@@ -20,17 +20,16 @@ let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' :
     window.five = () => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
     window.png = async () => { const c = document.createElement('canvas'); c.width = 60; c.height = 40; c.getContext('2d').fillRect(5, 5, 20, 20); return new Uint8Array(await (await new Promise((ok) => c.toBlob(ok))).arrayBuffer()); };
     const got = async (m, hs) => {
-      if (m.what === 'open' || m.what === 'save' || m.what === 'where' || m.what === 'drag' || m.what === 'recent') asked.push([m.what, m.name || m.paths || hs[0]?.name || '']);
+      if (m.what === 'open' || m.what === 'save' || m.what === 'where' || m.what === 'recent') asked.push([m.what, m.name || m.paths || hs[0]?.name || '']);
       if (m.what === 'ready') { say({ event: 'job', job: early }, early ? [await file('PO 1.pdf', five()), await file('PO 2.pdf', five()), await file('PO 10.pdf', five())] : []); return; }
       if (m.what === 'save' || m.what === 'mailfile') { starts.push(hs[0]?.name); return say({ id: m.id }, [await file(m.what === 'save' ? 'Mine.pdf' : m.name, new Uint8Array(0))]); }
       if (m.what === 'where') return say({ id: m.id, path: 'S:\\Quality\\' + hs[0].name });
-      if (m.what === 'drag') { out = [hs[0].name, (await hs[0].getFile()).size]; return say({ id: m.id, result: let_go ? 'late' : 'dropped' }); }
       if (m.what === 'recent') return say({ id: m.id, gone: removed });
       if (m.what === 'printers') return say({ id: m.id, usual: 'Office', names: ['Office'] });
       if (m.what === 'printpage') return say({ id: m.id }, [await file(`page${++sheets}.png`)]);
       if (m.what === 'print') { jobs.push([m.name, hs.length]); return say({ id: m.id, printer: m.printer }); }
     };
-    Object.assign(window, { asked: [], starts: [], early: sessionStorage.early ?? 'combine', out: null, let_go: false, removed: [], sheets: 0, jobs: [], sayTo: say, chrome: window.chrome || {} });
+    Object.assign(window, { asked: [], starts: [], early: sessionStorage.early ?? 'combine', removed: [], sheets: 0, jobs: [], sayTo: say, chrome: window.chrome || {} });
     window.chrome.webview = { addEventListener: (n, f) => hear.push(f), postMessage: (m) => got(m, []), postMessageWithAdditionalObjects: (m, h) => got(m, [...h]) };
   }, pdf);
   await p.addInitScript({ path: path.join(__dirname, '..', '..', 'windows', 'bridge.js') });
@@ -58,15 +57,8 @@ let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' :
   check(JSON.stringify(await S(() => asked)) === '[["recent",["S:\\\\x.pdf","S:\\\\y.pdf"]]]', 'the taskbar gets the recent files', JSON.stringify(await S(() => asked)));
   await S(() => { asked.length = 0; const c = document.querySelector('#set-recent-on'); c.checked = false; c.dispatchEvent(new Event('change')); }); await sl(700); check(JSON.stringify(await S(() => asked)) === '[["recent",[]]]', 'and none when they are off in Settings', JSON.stringify(await S(() => asked)));
   await S(() => sayTo({ event: 'gone', names: ['Old.pdf'], paths: ['S:\\Old.pdf'] })); await open(); check(/Old\.pdf isn't there/.test(await msg()), 'one that is gone: it says so'); await p.click('#msg-ok');
-  // dragging the PDF out
-  const drag = async () => { const r = await p.locator('#b-dragout').boundingBox(); await p.mouse.move(r.x + 12, r.y + 12); await p.mouse.down(); await p.mouse.move(r.x + 14, r.y + 60, { steps: 5 }); await sl(900); await p.mouse.up(); await sl(500); };
-  await p.click('#b-dragout'); await sl(200); check(/Drag this button/.test(await p.innerText('#toast')) && !(await S(() => out)), 'the drag button, clicked: it says what to do');
-  await S(() => openEntry(S.list.findIndex((e) => e.name === 'Only.pdf'))); await wait(() => S.fileName === 'Only.pdf'); await drag(); s = await S(() => [out, five().length]); check(s[0]?.[0] === 'Only.pdf' && s[0][1] === s[1], 'dragged: the file goes along', JSON.stringify(s));
-  await S(() => { out = null; let_go = true; S.items.push({ id: S.nextId++, kind: 'rect', page: 0, x: 90, y: 90, w: 80, h: 60, color: '#d00000', width: 2, opacity: 1 }); changed(); }); await drag(); s = await S(() => [out, five().length, document.querySelector('#toast').innerText]);
-  check(s[0]?.[1] !== s[1] && /drag the button again/.test(s[2]), 'with changes: a copy with them; let go too early: it is ready for the next time', JSON.stringify(s));
-  await S(() => { out = null; let_go = false; S.items.push({ id: S.nextId++, kind: 'redact', page: 0, x: 72, y: 60, w: 200, h: 60 }); changed(); }); await drag();
-  check(await p.isVisible('#dlg-sharecov') && !(await S(() => out)), 'something under a Redact box: it asks first'); await S(() => { document.querySelector('#toast').className = ''; }); await p.click('#sharecov-red'); await wait(() => /drag the button again/.test(document.querySelector('#toast.on')?.innerText)); await sl(500); const o1 = await S(() => out); await drag(); s = await S(() => out); check(!o1 && s?.[0] === 'Only (redacted).pdf', 'then the redacted copy goes along', JSON.stringify([o1, s]));
   if (process.env.SHOTS) for (const t of ['light', 'dark']) { await S(() => document.querySelector('#toast').classList.remove('on')); await p.evaluate((x) => document.querySelector(`#set-theme [data-theme=${x}]`).click(), t); await sl(300); await p.screenshot({ path: `${process.env.SHOTS}/desk_${t}.png`, clip: { x: 0, y: 0, width: 1400, height: 180 } }); await p.click('#zoom-label'); await sl(150); await p.screenshot({ path: `${process.env.SHOTS}/zoom_${t}.png`, clip: { x: 1000, y: 400, width: 400, height: 400 } }); await p.keyboard.press('Escape'); await p.mouse.click(700, 500); }
+  await S(() => openEntry(S.list.findIndex((e) => e.name === 'Only.pdf'))); await wait(() => S.fileName === 'Only.pdf');
   // full screen
   await S(() => { S.selected.clear(); setZoom(1.25); goToPage(1); }); await p.keyboard.press('F11'); await sl(700);
   const seen = () => S(() => ({ on: !!document.fullscreenElement, bars: ['#titlebar', '#bar1', '#g-style', '#rail', '#side', '#statusbar'].filter((q) => document.querySelector(q).offsetWidth), v: document.querySelector('#viewer').clientHeight === innerHeight && document.querySelector('#viewer').clientWidth > innerWidth - 20, page: currentPage(), zoom: S.zoom, fit: S.pages[1].h * S.zoom <= innerHeight }));

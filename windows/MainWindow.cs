@@ -254,11 +254,7 @@ namespace PdFU {
                         var want = (m.TryGetValue("paths", out object ps) ? ps as IEnumerable : null)?.OfType<string>().Where((f) => Known().Contains(f, StringComparer.OrdinalIgnoreCase)).Take(12).ToList() ?? new List<string>();
                         var off = Taskbar.Show(want); Tell(new { id, gone = off, off = Taskbar.Off }); break;
                     }
-                    case "drag": {                                // the mouse button is still down on pdFU's drag button
-                        if (at == null || !File.Exists(at)) throw new FileNotFoundException();
-                        Tell(new { id, result = DragOut.Go(Handle, at) }); break;
-                    }
-                    case "dragtab": {                             // the same, for a tab: where it was let go decides
+                    case "dragtab": {                             // the mouse button is still down on the tab: where it is let go decides
                         var end = DragOut.Tab(this, at != null && File.Exists(at) ? at : null);
                         Tell(new { id, result = end.What, to = end.To?.number ?? 0, x = end.At.X, y = end.At.Y }); break;
                     }

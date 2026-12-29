@@ -148,7 +148,6 @@ Add-Type -AssemblyName System.Windows.Forms
 `$f.Add_DragEnter({ if (`$_.Data.GetDataPresent('FileDrop')) { `$_.Effect = 'Copy' } }); `$f.Add_DragDrop({ `$_.Data.GetData('FileDrop')[0] | Set-Content -Encoding UTF8 '$Out\dropped.txt' }); [void]`$f.ShowDialog()
 "@ | Set-Content $target
 $t = Start-Process powershell -ArgumentList '-STA', '-NoProfile', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', "`"$target`"" -PassThru; Start-Sleep 5
-node "$PSScriptRoot\drive.js" dragfrom; $x, $y = (Get-Content "$Out\from.txt") -split ' ' | ForEach-Object { [int]$_ }
 Add-Type @'
 using System.Runtime.InteropServices;
 public static class Slow { [DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, uint d, System.UIntPtr e); [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
@@ -157,13 +156,6 @@ public static class Slow { [DllImport("user32.dll")] static extern void mouse_ev
   public static void Over(int a, int b, int x, int y) { for (int i = 1; i <= 25; i++) { SetCursorPos(a + (x - a) * i / 25, b + (y - b) * i / 25); mouse_event(1, 1, 0, 0, System.UIntPtr.Zero); Z(50); } Z(500); }
   public static void Up() { mouse_event(4, 0, 0, 0, System.UIntPtr.Zero); } }
 '@
-[Slow]::Down($x, $y); Start-Sleep 2; [Slow]::Over($x + 8, $y + 24, 840, 590); Shot 'dragging'; [Slow]::Up(); Start-Sleep 2
-node "$PSScriptRoot\drive.js" dragged; $bad += $LASTEXITCODE
-# and onto the desktop itself, as into any folder
-$was = Get-ChildItem $desk -Filter *.pdf; [Slow]::Down($x, $y); Start-Sleep 2; [Slow]::Over($x + 8, $y + 24, 560, 22); Shot 'dragging2'; [Slow]::Up(); Start-Sleep 4
-$new = Get-ChildItem $desk -Filter *.pdf | Where-Object { $was.Name -notcontains $_.Name }
-if ($new -and $new.Length -gt 500) { "ok   dropped on the desktop: the PDF is there  [$($new.Name) $($new.Length)]"; Remove-Item $new.FullName } else { 'FAIL dropped on the desktop: the PDF is there'; $bad++ }
-Shot 'desktop'
 # the tab itself, pulled out of the row: into the other program, then onto the desktop (a window of its own), then onto the first window
 function Tab-At($which) { node "$PSScriptRoot\drive.js" $which | Out-Host; (Get-Content "$Out\from.txt") -split ' ' | ForEach-Object { [int]$_ } }
 Remove-Item "$Out\dropped.txt" -ErrorAction SilentlyContinue; $x, $y = Tab-At 'tabfrom'
@@ -184,13 +176,14 @@ $x, $y = Tab-At 'tabfrom2'
 [Slow]::Down($x, $y); [Slow]::Over($x + 8, $y + 24, $x + 20, $y + 90); Start-Sleep 2; [Slow]::Over($x + 20, $y + 90, 150, 560); Shot 'tabback'; [Slow]::Up(); Start-Sleep 5; Shot 'one'
 node "$PSScriptRoot\drive.js" one; $bad += $LASTEXITCODE
 Stop-Process $t -Force -ErrorAction SilentlyContinue
-# maximized: a tab let go over the page of its own window gets its own window too; then back again, over what shows of the first one
+# maximized: a tab let go over the page of its own window gets its own window too; then back again, onto the first one's row of tabs, before its first tab
 Add-Type 'public static class Sw { [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr w, int how); }'
 $big, $r = Where-Is; [void][Sw]::ShowWindow($big, 3); Start-Sleep 2; $x, $y = Tab-At 'tabready'
 [Slow]::Down($x, $y); [Slow]::Over($x + 8, $y + 24, $x + 20, $y + 90); Start-Sleep 2; [Slow]::Over($x + 20, $y + 90, 400, 400); Shot 'maxown'; [Slow]::Up(); Start-Sleep 7; Shot 'maxtwo'
 node "$PSScriptRoot\drive.js" ownpage; $bad += $LASTEXITCODE
-$x, $y = Tab-At 'tabfrom2'
-[Slow]::Down($x, $y); [Slow]::Over($x + 8, $y + 24, $x + 20, $y + 90); Start-Sleep 2; [Slow]::Over($x + 20, $y + 90, 1005, 400); Shot 'maxback'; [Slow]::Up(); Start-Sleep 5
+$sx, $sy = Tab-At 'spotat'; $x, $y = Tab-At 'tabfrom2'
+[Slow]::Down($x, $y); [Slow]::Over($x + 8, $y + 24, $x + 20, $y + 90); Start-Sleep 2; [Slow]::Over($x + 20, $y + 90, $sx, $sy); Shot 'maxback'; [Slow]::Up(); Start-Sleep 5
+node "$PSScriptRoot\drive.js" first; $bad += $LASTEXITCODE
 node "$PSScriptRoot\drive.js" one; $bad += $LASTEXITCODE
 [void][Sw]::ShowWindow($big, 9); Start-Sleep 2
 node "$PSScriptRoot\drive.js" changed; $bad += $LASTEXITCODE

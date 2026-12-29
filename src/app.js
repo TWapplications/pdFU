@@ -2129,7 +2129,7 @@ for (const id of ['#b-save', '#b-saveas', '#b-saveas2', '#b-print']) {
 function updateButtons() {
   $('#b-undo').disabled = !S.undo.length; $('#b-redo').disabled = !S.redo.length;
   const has = !!S.pdf;
-  ['#b-save', '#b-saveas', '#b-saveas2', '#b-noedit', '#b-print', '#b-quickprint', '#b-dragout', '#b-redacted', '#b-pages', '#b-form', '#b-ocr', '#b-more', '#b-loupe', '#nav-find'].forEach((s) => ($(s).disabled = !has));
+  ['#b-save', '#b-saveas', '#b-saveas2', '#b-noedit', '#b-print', '#b-quickprint', '#b-redacted', '#b-pages', '#b-form', '#b-ocr', '#b-more', '#b-loupe', '#nav-find'].forEach((s) => ($(s).disabled = !has));
   document.querySelectorAll('#side-tabs button').forEach((b) => { b.disabled = !has; });
   document.body.classList.toggle('nofile', !has);     // the tools and style bar look switched off (still hover cards, and a click says to open a PDF)
 }
@@ -7409,7 +7409,7 @@ async function saveAttached(a) {
 }
 $('#att-add').onclick = () => { if (S.pdf && !FORM.on) $('#att-file').click(); };
 // dropped on this side panel, a file goes into the PDF; anywhere else it opens in a tab (the window's own drop, below)
-{ const box = $('#att-panel'), over = (on) => document.body.classList.toggle('att-over', on), can = (e) => e.dataTransfer?.types?.includes('Files') && S.pdf && !OUT.on && !FORM.on && !document.querySelector('dialog[open]');
+{ const box = $('#att-panel'), over = (on) => document.body.classList.toggle('att-over', on), can = (e) => e.dataTransfer?.types?.includes('Files') && S.pdf && !OUT.on && !WINS.tabIn && !FORM.on && !document.querySelector('dialog[open]');
   box.addEventListener('dragover', (e) => { if (can(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; over(true); } });
   box.addEventListener('dragleave', (e) => { if (!e.relatedTarget || !box.contains(e.relatedTarget)) over(false); });
   box.addEventListener('drop', async (e) => {
@@ -8933,16 +8933,27 @@ async function openDialog() {                 // Open, Ctrl+O and the + after th
 }
 $('#file-input').onchange = (e) => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) addEntries(fs.map((f) => ({ file: f, name: f.name }))); };
 let dragDepth = 0;
-window.addEventListener('dragenter', (e) => { if (!OUT.on && e.dataTransfer?.types?.includes('Files') && !document.querySelector('dialog[open]')) { dragDepth++; dropHint(WINS.tabIn); document.body.classList.add('dragover'); e.preventDefault(); } });
-window.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('dragover'); } });
-window.addEventListener('dragover', (e) => { e.preventDefault(); if (OUT.on) OUT.at = [e.clientX, e.clientY]; });
+window.addEventListener('dragenter', (e) => { if (!OUT.on && (WINS.tabIn || e.dataTransfer?.types?.includes('Files')) && !document.querySelector('dialog[open]')) { dragDepth++; dropHint(WINS.tabIn); document.body.classList.add('dragover'); e.preventDefault(); } });
+window.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('dragover'); tabSpotOff(); } });
+window.addEventListener('dragover', (e) => { e.preventDefault(); if (OUT.on) OUT.at = [e.clientX, e.clientY]; else if (WINS.tabIn) tabSpot(e.clientX, e.clientY); });
+// A tab from another window, held over the row of tabs: a line shows where it goes. Anywhere else: at the end
+function tabSpot(x, y) {
+  const list = $('#tablist'), tabs = list ? [...list.children] : [], line = $('#tab-spot'); let i = -1;
+  if (tabs.length && !document.querySelector('dialog[open]') && y < $('#tabs').getBoundingClientRect().bottom + 6) {
+    const v = list.getBoundingClientRect(); if (list.scrollWidth > list.clientWidth + 1) list.scrollLeft += x < v.left + 26 ? -14 : x > v.right - 26 ? 14 : 0;
+    const box = tabs.map((t) => t.getBoundingClientRect()); i = box.filter((r) => (r.left + r.right) / 2 < x).length;
+    const at = i ? box[i - 1].right + 1 : box[0].left - 1, r = box[0]; line.style.left = clamp(at, v.left, v.right) - 1.5 + 'px'; line.style.top = r.top + 'px'; line.style.height = r.height + 'px';
+  }
+  WINS.spot = { i, at: performance.now() }; line.classList.toggle('on', i >= 0); document.body.classList.toggle('tabspot', i >= 0);
+}
+function tabSpotOff() { $('#tab-spot').classList.remove('on'); document.body.classList.remove('tabspot'); }
 function dropHint(tab) {                         // over the page, wherever it is scrolled to
   const r = viewer.getBoundingClientRect(), s = $('#drop-hint').style; $('#drop-hint span').textContent = tab ? 'Drop to open as a new tab' : 'Drop the PDF to open it';
   s.left = r.left + 10 + 'px'; s.top = r.top + 10 + 'px'; s.width = r.width - 20 + 'px'; s.height = r.height - 20 + 'px';
 }
 window.addEventListener('drop', async (e) => {
-  e.preventDefault(); dragDepth = 0; document.body.classList.remove('dragover');
-  if (OUT.on) { OUT.back = true; return; }                              // the PDF dragged out of pdFU, let go over pdFU
+  e.preventDefault(); dragDepth = 0; document.body.classList.remove('dragover'); tabSpotOff();
+  if (OUT.on) return;                              // the PDF dragged out of pdFU, let go over pdFU
   if (document.querySelector('dialog[open]')) return;
   const items = [...(e.dataTransfer?.items || [])].filter((i) => i.kind === 'file');
   if (!items.length) return;
@@ -15414,7 +15425,7 @@ function fitToolbar() {
 // pdFU's own hover card, in place of the browser's slow plain tooltip: the name (with the button's icon) on top,
 // what it does underneath, and its shortcut as little keys in the corner. Toolbar buttons show it at once,
 // everything else after a short pause. Inside an open dialog the card goes into the dialog, so it shows on top.
-const TIP_NAMES = { 'b-toolmore': 'More tools', 'b-undo': 'Undo', 'b-redo': 'Redo', 'b-quickprint': 'Quick print', 'b-dragout': 'Drag the PDF out', 'sty-grip': 'Move this bar', 'find-grip': 'Move the search box', 'b-open': 'Open', 'b-save': 'Save', 'b-saveas2': 'Save as', 'b-print': 'Print', 'b-loupe': 'Magnifier', 'b-settings': 'Settings', 'b-help': 'Help',
+const TIP_NAMES = { 'b-toolmore': 'More tools', 'b-undo': 'Undo', 'b-redo': 'Redo', 'b-quickprint': 'Quick print', 'sty-grip': 'Move this bar', 'find-grip': 'Move the search box', 'b-open': 'Open', 'b-save': 'Save', 'b-saveas2': 'Save as', 'b-print': 'Print', 'b-loupe': 'Magnifier', 'b-settings': 'Settings', 'b-help': 'Help',
   'nav-find': 'Find', 'b-zout': 'Zoom out', 'b-zin': 'Zoom in', 'zoom-label': 'Zoom', 'nav-rl': 'Turn left', 'nav-rr': 'Turn right', 'nav-prev': 'Previous page',
   'nav-next': 'Next page', 'lb-out': 'Weaker', 'lb-in': 'Stronger', 'lb-close': 'Close the magnifier', 'sw-cur': 'Colour', 'tab-add': 'Open more files' };
 const ttip = document.createElement('div');
@@ -15949,7 +15960,7 @@ async function combineFiles(handles) {
   toast(`✓ ${n} files combined: ${S.pages.length} pages`, 'by file name · Pages changes the order · Ctrl+S saves it', 9000);
 }
 /* ---------- the PDF dragged out of pdFU (the Windows app): into an email, a folder, a website ---------- */
-const OUT = { on: false, sig: '', h: null, down: null, ids: new WeakMap(), n: 0 };
+const OUT = { on: false, sig: '', h: null, ids: new WeakMap(), n: 0 };
 const outSig = () => { if (!OUT.ids.has(S.pdf)) OUT.ids.set(S.pdf, ++OUT.n); return JSON.stringify([OUT.ids.get(S.pdf), S.fileName, S.items, S.hf, S.wm, S.bg, S.formVals, S.bm, S.lock?.user, S.dirty]); };
 // The open PDF as a file to drag out, changes and all; the one from the last time while nothing changed. null: cancelled
 async function outFile() {
@@ -15962,27 +15973,6 @@ async function outFile() {
   return { h, asked: out.asked };
 }
 const outSaid = (name, unsaved) => status(OUT.redacted ? 'A redacted copy went along. Your working file is unchanged.' : unsaved ? 'A copy with your changes went along. The file on your computer is not saved yet.' : `${name}: a copy went along.`, 6000);
-async function dragOut() {
-  if (OUT.on || !S.pdf || isBusy()) return;
-  OUT.on = true;
-  try {
-    const got = await outFile(); if (!got) return;
-    const { h, asked } = got;
-    OUT.back = false;
-    const { result } = asked ? { result: 'late' } : await SHELL.call('drag', {}, [h]);
-    if (result === 'late') toast('Ready: drag the button again', h.name, 5000);
-    else if (result === 'dropped') await sleep(150);
-    if (result === 'dropped' && !OUT.back) outSaid(h.name, S.dirty);
-  } catch (e) { console.error(e); OUT.h = null; alert('Could not drag the PDF out\n\nMore ▾ → Copy the PDF, then Ctrl+V where you want it, does the same.'); }
-  finally { busy(false); setTimeout(() => { OUT.on = false; }, 300); }
-}
-{
-  const b = $('#b-dragout'); b.hidden = !(SHELL?.version >= 7);
-  b.addEventListener('pointerdown', (e) => { if (e.button === 0 && !b.disabled) { OUT.down = [e.clientX, e.clientY]; b.setPointerCapture(e.pointerId); } });
-  b.addEventListener('pointermove', (e) => { if (!OUT.down || Math.hypot(e.clientX - OUT.down[0], e.clientY - OUT.down[1]) < 6) return; OUT.down = null; OUT.went = performance.now(); b.releasePointerCapture(e.pointerId); dragOut(); });
-  b.addEventListener('pointerup', () => { OUT.down = null; }); b.addEventListener('pointercancel', () => { OUT.down = null; });
-  b.addEventListener('click', () => { if (performance.now() - (OUT.went || -1e4) > 800) toast('Drag this button, don\'t click it', 'into an email, a folder or the upload box of a website', 5000); });
-}
 /* ---------- a tab pulled out of the row (the Windows app) ---------- */
 // Let go over an email, a folder or a website: a copy of its PDF goes there. Anywhere else: it moves to a window of its own.
 // The file has to be there before the drag starts. One without changes is just the file itself; else a copy is made, if that is
@@ -15991,17 +15981,24 @@ const canWindow = () => SHELL?.version >= 8;
 async function tabFile(e) {
   const cur = e === S.list[S.listIdx], at = (cur && S.fileHandle) || e.handle;
   let plain = e.kept?.file || (at ? null : e.file);
+  if (cur && OUT.h && OUT.sig === outSig()) return OUT.h;
   if (cur ? S.dirty : e.stash) {
     if (!cur) return null;
-    if (OUT.h && OUT.sig === outSig()) return OUT.h;
     if (S.lock || FORM.on || S.items.some((i) => i.kind === 'whiteout' || i.kind === 'redact' || i.cover)) return null;
     const made = outFile().then((g) => (g && !g.asked ? g.h : null)).catch(() => null);
     return Promise.race([made, sleep(700).then(() => null)]);
   }
   OUT.redacted = false;
+  // saved, but words may still be under a Redact or Whiteout box: that is asked about first. Not known in time: neither
+  if (await Promise.race([cur ? coveredWords() : boxedFile(e, plain || await at?.getFile()), sleep(1000).then(() => true)])) return null;
   if (!plain && at) { if ((await SHELL.call('where', {}, [at])).path) return at; plain = await at.getFile(); }        // (Windows' side may not know which file it is)
   if (!plain) return null;
   const h = (await SHELL.call('mailfile', { name: e.name })).handles[0]; await writeFile(h, new Uint8Array(await plain.arrayBuffer())); return h;
+}
+async function boxedFile(e, f) {                     // a tab that isn't open: any such box in its file?
+  if (!f) return true;
+  const b = new Uint8Array(await f.arrayBuffer()), pdf = await S.pdfjs.getDocument(docParams(b.slice())).promise;
+  try { return (await readMarks(pdf, b)).items.some((i) => i.kind === 'whiteout' || i.kind === 'redact'); } finally { pdf.loadingTask.destroy(); }
 }
 async function pullTab(i, at) {
   const e = S.list[i];
@@ -16022,7 +16019,7 @@ async function pullTab(i, at) {
     else if (result === 'app') {                   // it wasn't ready for that program: now it is
       while (isBusy()) await sleep(100);
       if (S.list[S.listIdx] !== e && !(await openEntry(S.list.indexOf(e)))) return;
-      if (unsaved ? await outFile() : true) toast('Ready: drag the tab again', e.name, 6000);
+      if (unsaved || await coveredWords() ? await outFile() : true) toast('Ready: drag the tab again', e.name, 6000);
     }
   } catch (err) { console.error(err); alert('Could not drag the tab out\n\n' + (err.message || err)); }
   finally { winSay(null, 'dragging', { on: false }); setTimeout(() => { OUT.on = false; }, 300); }
@@ -16098,7 +16095,7 @@ async function sendTab(e, where = {}) {
 }
 // A tab that comes from another window
 async function takeTab(id, handle, fresh) {        // fresh: this window was opened for it
-  const from = id.split('.')[0]; let e = null, alone = false;
+  const from = id.split('.')[0], spot = !fresh && performance.now() - (WINS.spot?.at ?? -1e5) < 5000 ? WINS.spot.i : -1; let e = null, alone = false; WINS.spot = null;
   const no = (why) => winSay(from, 'no', { id, why });
   S.launching = true; WINS.moving++;
   try {
@@ -16116,10 +16113,10 @@ async function takeTab(id, handle, fresh) {        // fresh: this window was ope
       let there = null; if (tab.handle) for (const o of S.list) if (o.handle && (await o.handle.isSameEntry(tab.handle).catch(() => false))) there = o;
       if (there && tab.stash) { no('That file is open in the other window too, and this one has changes. Save or close one of them first.'); return; }
       if (images) for (const [k, v] of Object.entries(images)) S.images[k] ??= v;
-      e = there || tab; if (!there) S.list.push(e);
+      e = there || tab; if (!there) { const i = spot < 0 ? S.list.length : Math.min(spot, S.list.length); S.list.splice(i, 0, e); if (i <= S.listIdx) S.listIdx++; }
       if (!there && alone) S.listIdx = -1;
       const ok = S.list[S.listIdx] === e || (await openEntryAt(S.list.indexOf(e)));
-      if (!ok) { if (!there) S.list.splice(S.list.indexOf(e), 1); updateFileSwitcher(); e = null; no("It didn't open there."); return; }
+      if (!ok) { if (!there) { const i = S.list.indexOf(e); S.list.splice(i, 1); if (i < S.listIdx) S.listIdx--; } updateFileSwitcher(); e = null; no("It didn't open there."); return; }
       if (!there && !S.dirty) { if (zoom && zoom !== S.zoom) setZoom(zoom); if (page) goToPage(Math.min(page, S.pages.length - 1)); }
       if (S.dirty) { clearTimeout(DRAFT.timer); await writeDraft(); }
       busy(true, 'Opening…');
