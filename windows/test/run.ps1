@@ -184,6 +184,15 @@ $x, $y = Tab-At 'tabfrom2'
 [Slow]::Down($x, $y); [Slow]::Over($x + 8, $y + 24, $x + 20, $y + 90); Start-Sleep 2; [Slow]::Over($x + 20, $y + 90, 150, 560); Shot 'tabback'; [Slow]::Up(); Start-Sleep 5; Shot 'one'
 node "$PSScriptRoot\drive.js" one; $bad += $LASTEXITCODE
 Stop-Process $t -Force -ErrorAction SilentlyContinue
+# maximized: a tab let go over the page of its own window gets its own window too; then back again, over what shows of the first one
+Add-Type 'public static class Sw { [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr w, int how); }'
+$big, $r = Where-Is; [void][Sw]::ShowWindow($big, 3); Start-Sleep 2; $x, $y = Tab-At 'tabready'
+[Slow]::Down($x, $y); [Slow]::Over($x + 8, $y + 24, $x + 20, $y + 90); Start-Sleep 2; [Slow]::Over($x + 20, $y + 90, 400, 400); Shot 'maxown'; [Slow]::Up(); Start-Sleep 7; Shot 'maxtwo'
+node "$PSScriptRoot\drive.js" ownpage; $bad += $LASTEXITCODE
+$x, $y = Tab-At 'tabfrom2'
+[Slow]::Down($x, $y); [Slow]::Over($x + 8, $y + 24, $x + 20, $y + 90); Start-Sleep 2; [Slow]::Over($x + 20, $y + 90, 1005, 400); Shot 'maxback'; [Slow]::Up(); Start-Sleep 5
+node "$PSScriptRoot\drive.js" one; $bad += $LASTEXITCODE
+[void][Sw]::ShowWindow($big, 9); Start-Sleep 2
 node "$PSScriptRoot\drive.js" changed; $bad += $LASTEXITCODE
 Shot 'changed'
 # quick print, on a printer that writes a PDF to a file without asking for a name
