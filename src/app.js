@@ -19,9 +19,10 @@ const HIDES = [                       // the Hide ▾ drop-down: draw a box, or 
   ['whiteout', 'Whiteout – Draw', 'W'], ['whiteoutsel', 'Whiteout – Select text', 'U'],
   ['redact', 'Redact – Draw', 'X'], ['redactsel', 'Redact – Select text', 'Z'],
 ];
-const HLS = [['highlight', 'Highlight – Box', 'G'], ['highlightsel', 'Highlight – Select text', 'F'], ['hlpen', 'Highlight – Draw', 'I']];   // the Highlight ▾ drop-down
+const HLS = [['highlight', 'Highlight – Box', 'G'], ['highlightsel', 'Highlight – Select text', 'F'], ['hlpen', 'Highlight – Draw', 'I'],
+  ['underlinesel', 'Underline text', '1'], ['strikesel', 'Cross out text', '2']];   // the Highlight ▾ drop-down
 // select-text tools -> the kind of box they make
-const HIDE_SEL = { whiteoutsel: 'whiteout', redactsel: 'redact', highlightsel: 'highlight' };
+const HIDE_SEL = { whiteoutsel: 'whiteout', redactsel: 'redact', highlightsel: 'highlight', underlinesel: 'underline', strikesel: 'strike' };
 const SHAPES = [                    // the Shapes ▾ drop-down, in two columns (null = gap at the end of the first)
   ['rect', 'Box', 'R'], ['ellipse', 'Circle', 'E'], ['line', 'Line', 'L'], ['arrow', 'Arrow', 'A'],
   ['check', 'Check mark', 'Y'], ['cross', 'Cross', 'N'], ['bubble', 'Speech bubble', 'B'], ['cloud', 'Revision cloud', 'K'], ['marker', 'Numbered marker', 'M'],
@@ -33,7 +34,7 @@ const SHAPE_COL1 = 4, SHAPE_ROWS = 5;            // first column: the outlines; 
 // and turns them on or off; everything that shows a key asks soloKey, or is filled in by paintKeys (see there).
 const SOLO = [
   ['select', 'Select'], ['hand', 'Hand', 'or drag with the middle mouse button'], ['text', 'Add text'], ['edittext', 'Edit the PDF\'s own text and pictures'], ['pen', 'Pen'],
-  ['highlight', 'Highlight: box'], ['highlightsel', 'Highlight: words'], ['hlpen', 'Highlight: freehand'],
+  ['highlight', 'Highlight: box'], ['highlightsel', 'Highlight: words'], ['hlpen', 'Highlight: freehand'], ['underlinesel', 'Underline words'], ['strikesel', 'Cross out words'],
   ['rect', 'Box'], ['ellipse', 'Circle'], ['line', 'Line'], ['arrow', 'Arrow'], ['bubble', 'Speech bubble'], ['check', 'Check mark'], ['cross', 'Cross'], ['cloud', 'Revision cloud'], ['marker', 'Numbered marker'],
   ['stamp', 'Stamp'], ['note', 'Comment'], ['fav', 'Your ★ favourite signature'], ['signature', 'Last used signature'],
   ['whiteout', 'Whiteout: box'], ['redact', 'Redact: box'], ['whiteoutsel', 'Whiteout: words'], ['redactsel', 'Redact: words'], ['loupe', 'Magnifier', '+ / − stronger, weaker'],
@@ -46,13 +47,17 @@ function loadSolos() {
   d = d && typeof d === 'object' ? d : {};
   SOLOS.on = d.on !== false; SOLOS.off = new Set(Array.isArray(d.off) ? d.off.filter((id) => SOLO.some((o) => o.id === id)) : []);
   const keys = Object.fromEntries(SOLO.map((o) => [o.id, o.id !== 'fav' && soloOk(d.keys?.[o.id]) ? d.keys[o.id] : o.def]));
+  for (const id of ['underlinesel', 'strikesel']) {      // newer than some people's own keys: theirs stay, these take a free one
+    const taken = Object.entries(keys).filter(([k]) => k !== id).map(([, v]) => v);
+    if (!d.keys?.[id] && taken.includes(keys[id])) keys[id] = [...'1234567890J'].find((k) => !taken.includes(k));
+  }
   SOLOS.keys = new Set(Object.values(keys)).size === SOLO.length ? keys : Object.fromEntries(SOLO.map((o) => [o.id, o.def]));      // never two on one key
 }
 loadSolos();
 const soloKey = (id) => (SOLOS.on && !SOLOS.off.has(id) ? SOLOS.keys[id] : '');          // '' when it is off
 const soloPar = (id) => (soloKey(id) ? ` (${soloKey(id)})` : '');
 // where there are no words to select (a scan): the tool to use there
-const drawName = (sel) => { const t = [...HIDES, ...HLS].find((x) => x[0] === HIDE_SEL[sel]); return t[1] + soloPar(t[0]); };
+const drawName = (sel) => { const t = [...HIDES, ...HLS].find((x) => x[0] === HIDE_SEL[sel]) || SHAPES.find((x) => x?.[0] === 'line'); return t[1] + soloPar(t[0]); };
 // a hover card with a line for each thing, where the one line of the status bar says too little
 const TOOL_CARDS = { edittext: "Edit: Click PDF text to change it\nDrag edited text to move it\nKeeps the original font and size when possible\nBoxes button: Show all editable text\n\nClick a picture to move, resize, rotate or replace it" };
 const TOOL_TIPS = {
@@ -63,6 +68,8 @@ const TOOL_TIPS = {
   edittext: "Edit: click a line of the PDF's own text, or a picture in it, to change it. Drag an edited line to move it",
   highlight: 'Highlight – Box: drag a see-through box over anything',
   highlightsel: 'Highlight – Select text: drag across words (double-click a word, triple-click a line) and they are highlighted line by line',
+  underlinesel: 'Underline text: drag across words (double-click a word, triple-click a line) and they are underlined',
+  strikesel: 'Cross out text: drag across words (double-click a word, triple-click a line) and they are crossed out. The words stay in the file',
   rect: 'Box: drag an outline (hold Shift for a square). Corner radius in the style bar rounds them', ellipse: 'Circle: drag an outline (hold Shift for a circle)',
   line: 'Line: drag (hold Shift to snap to 45°)', underline: 'Underline: drag along the text',
   strike: 'Strikethrough: drag along the middle of the text',
@@ -2072,7 +2079,7 @@ function selectionSvg(it, z, one = S.selected.size === 1 && S.tool === 'select')
 }
 // Most office printers can't reach the outer quarter inch of the sheet: while something is being moved, resized or placed
 // past that line, the line shows on the sides it crosses. Only a hint: it stops nothing, and is never saved or printed
-const PRINT_EDGE = 18, GUIDE = { pg: null, svg: '' }, NOT_PRINTED = new Set(['note', 'link', 'highlight', 'whiteout', 'redact']);      // (points; marks that belong to the page's own words don't count)
+const PRINT_EDGE = 18, GUIDE = { pg: null, svg: '' }, NOT_PRINTED = new Set(['note', 'link', 'highlight', 'underline', 'strike', 'whiteout', 'redact']);      // (points; marks that belong to the page's own words don't count)
 function printGuide(pg, items) {
   const was = GUIDE.pg; GUIDE.pg = null;
   if (!pg || Math.min(pg.w, pg.h) < 360) return;       // (a label or a card isn't a sheet of office paper)
@@ -2658,7 +2665,7 @@ viewer.addEventListener('contextmenu', (e) => {
     e.preventDefault();
     const m = $('#ctx-menu');
     m.innerHTML = '<button data-a="copy">Copy<span class="k">Ctrl+C</span></button><div class="sep"></div>' +
-      '<button data-a="hl">Highlight selected text</button><button data-a="hidew">Whiteout selected text</button><button data-a="hider">Redact selected text</button><button data-a="link">Link selected text…</button>';
+      '<button data-a="hl">Highlight selected text</button><button data-a="ul">Underline selected text</button><button data-a="xo">Cross out selected text</button><button data-a="hidew">Whiteout selected text</button><button data-a="hider">Redact selected text</button><button data-a="link">Link selected text…</button>';
     m.classList.add('open');
     const r = m.getBoundingClientRect();
     m.style.left = Math.min(e.clientX, window.innerWidth - r.width - 6) + 'px';
@@ -2757,7 +2764,7 @@ $('#ctx-menu').onclick = (e) => {
   if (it === 'selection') {
     if (a === 'copy') copyWords(window.getSelection().toString());
     else if (a === 'link') linkSelection();
-    else coverSelection(a === 'hl' ? 'highlight' : a === 'hidew' ? 'whiteout' : 'redact');
+    else coverSelection({ hl: 'highlight', ul: 'underline', xo: 'strike', hidew: 'whiteout' }[a] || 'redact');
     return;
   }
   const sel = S.items.filter((i) => S.selected.has(i.id));
@@ -3217,9 +3224,9 @@ async function selectionBoxes() {
       const cy = r.y + r.h / 2;
       const run = runs.filter((u) => cy >= u.top - 1 && cy <= u.bottom + 1 && r.x < u.x + u.w + 2 && r.x + r.w > u.x - 2)
         .sort((a, b) => Math.abs((a.top + a.bottom) / 2 - cy) - Math.abs((b.top + b.bottom) / 2 - cy))[0];
-      if (!run) return { ...r, size: r.h };
+      if (!run) return { ...r, size: r.h, base: r.y + r.h * 0.8 };
       const x1 = Math.max(r.x, run.x - 1), x2 = Math.min(r.x + r.w, run.x + run.w + 1);
-      return { x: x1, y: run.top, w: Math.max(0, x2 - x1), h: run.bottom - run.top, size: run.size };
+      return { x: x1, y: run.top, w: Math.max(0, x2 - x1), h: run.bottom - run.top, size: run.size, base: run.base };
     }).filter((r) => r.w > 0.3);
     // join the pieces of one line (but not across a wide gap, e.g. between columns)
     fitted.sort((a, b) => a.y - b.y || a.x - b.x);
@@ -3229,12 +3236,12 @@ async function selectionBoxes() {
                                   r.x <= l.x + l.w + Math.max(l.size, r.size) * 1.5 && r.x + r.w >= l.x - Math.max(l.size, r.size) * 1.5);
       if (ln) {
         const x1 = Math.min(ln.x, r.x), y1 = Math.min(ln.y, r.y), x2 = Math.max(ln.x + ln.w, r.x + r.w), y2 = Math.max(ln.y + ln.h, r.y + r.h);
-        Object.assign(ln, { x: x1, y: y1, w: x2 - x1, h: y2 - y1, size: Math.max(ln.size, r.size) });
+        Object.assign(ln, { x: x1, y: y1, w: x2 - x1, h: y2 - y1, size: Math.max(ln.size, r.size), base: Math.max(ln.base, r.base) });
       } else lines.push({ ...r });
     }
     for (const l of lines) {
       const px = l.size * 0.08, py = l.size * 0.06;
-      out.push({ pg, x: l.x - px, y: l.y - py, w: l.w + 2 * px, h: l.h + 2 * py });
+      out.push({ pg, x: l.x - px, y: l.y - py, w: l.w + 2 * px, h: l.h + 2 * py, line: { x: l.x, w: l.w, base: l.base, size: l.size } });
     }
   }
   return out;
@@ -3245,6 +3252,11 @@ async function coverSelection(kind) {
   snapshot();
   const plainWhite = (S.colors.whiteout || '').toLowerCase() === '#ffffff';
   for (const b of boxes) {
+    if (kind === 'underline' || kind === 'strike') {      // a line under the words, or through the middle of the small letters; thicker for bigger ones
+      const l = b.line, y = +(l.base + l.size * (kind === 'strike' ? -0.27 : 0.14)).toFixed(2);
+      S.items.push({ id: S.nextId++, page: b.pg.index, kind, color: S.colors[kind], x1: +l.x.toFixed(2), y1: y, x2: +(l.x + l.w).toFixed(2), y2: y, width: Math.round(clamp(l.size * 0.08, 0.8, 4) * 10) / 10 });
+      continue;
+    }
     // whiteout in the page's own colour, so it disappears on tinted backgrounds too
     const color = kind === 'whiteout' && plainWhite ? sampleColours(b.pg, b).bg : S.colors[kind];
     S.items.push({ id: S.nextId++, page: b.pg.index, kind, color, x: b.x, y: b.y, w: b.w, h: b.h, width: 2 });
@@ -3252,7 +3264,8 @@ async function coverSelection(kind) {
   window.getSelection()?.removeAllRanges();
   changed();
   const n = boxes.length;
-  status(kind === 'highlight' ? `Highlighted ${n} line${n > 1 ? 's' : ''}. Ctrl+Z undoes.` : kind === 'redact'
+  const did = { highlight: 'Highlighted', underline: 'Underlined', strike: 'Crossed out' }[kind];
+  status(did ? `${did} ${n} line${n > 1 ? 's' : ''}. Ctrl+Z undoes.` : kind === 'redact'
     ? `Redacted ${n} line${n > 1 ? 's' : ''}. This only covers the words: use Hide ▾ → "Save redacted copy…" to remove them for good. Ctrl+Z undoes.`
     : `Covered ${n} line${n > 1 ? 's' : ''} with Whiteout. The words are still in the file and can be searched or copied: Hide ▾ → "Save redacted copy…" removes them. Ctrl+Z undoes.`, 9000);
   if (kind === 'whiteout') whiteoutWarn(); else if (kind === 'redact') redactWarn();
@@ -9182,6 +9195,8 @@ const TOOL_ICONS = {
   signature: ico16('<path d="M3 17c2.5-5 4.5-9 6-9 2 0-1 9 1 9s2.5-5 4-5 0 4 2 4 3-2 5-2"/><line x1="3" y1="21" x2="21" y2="21"/>'),
   whiteout: ico16('<rect x="4" y="6" width="16" height="12" rx="1.5"/><path d="M8 10h8M8 14h5" stroke-dasharray="2 2"/>'),
   redact: '<svg viewBox="0 0 24 24" width="16" height="16"><rect x="3" y="7" width="18" height="10" rx="1.5" fill="currentColor"/></svg>',
+  underlinesel: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v7a5 5 0 0 0 10 0V4M4.5 21h15"/></svg>',
+  strikesel: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16.500 7.500C15.800 5.500 14 4.500 12 4.500c-2.600 0-4.500 1.300-4.500 3.500 0 1.700 1.200 2.800 3 3.500M7 16c.6 2.200 2.500 3.500 5 3.500 2.900 0 5-1.400 5-3.700 0-1-.4-1.800-1-2.400M3.500 12h17"/></svg>',
   highlightsel: '<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="8" width="18" height="8" rx="1" fill="currentColor" fill-opacity=".45" stroke="none"/><path d="M5 12h14"/><path d="M3 4h18M3 20h18" stroke-width="1.5"/></svg>',
   whiteoutsel: ico16('<path d="M3 5h18M3 19h18"/><rect x="5" y="9" width="14" height="6" rx="1"/><path d="M12 8v8" stroke-width="1.5"/>'),
   redactsel: '<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 5h18M3 19h18"/><rect x="4" y="9" width="16" height="6" rx="1" fill="currentColor" stroke="none"/></svg>',
@@ -15106,7 +15121,7 @@ function editMark(it, z) {
   const b = outerBox(it), p = 4 / z;
   return `<rect class="edit-mark" x="${b.x - p}" y="${b.y - p}" width="${b.w + 2 * p}" height="${b.h + 2 * p}" rx="${3 / z}" fill="#ff8a00" fill-opacity=".16" stroke="#f57c00" stroke-width="2" vector-effect="non-scaling-stroke" pointer-events="none"/>`;
 }
-const EDIT_NAMES = { text: 'Text', highlight: 'Highlight', whiteout: 'Whiteout', redact: 'Redaction', pen: 'Pen', rrect: 'Box', signature: 'Signature', stamp: 'Stamp', note: 'Comment', image: 'Picture', link: 'Link' };
+const EDIT_NAMES = { text: 'Text', highlight: 'Highlight', underline: 'Underline', strike: 'Cross out', whiteout: 'Whiteout', redact: 'Redaction', pen: 'Pen', rrect: 'Box', signature: 'Signature', stamp: 'Stamp', note: 'Comment', image: 'Picture', link: 'Link' };
 function editName(it) {
   if (it.kind === 'text' && it.cover) return isBack(it) ? 'Original text' : it.text.trim() ? 'Edited text' : 'Removed text';
   return EDIT_NAMES[it.kind] || SHAPES.find((s) => s?.[0] === it.kind)?.[1] || 'Markup';
@@ -15634,7 +15649,7 @@ function buildToolbar() {
     ? `<button class="btn shapes-btn" data-tool="signature" id="b-sign">` +
       `<span class="ico">${TOOL_ICONS.signature}</span><span class="lbl">${label}</span><span class="caret">▾</span><span class="k" data-key="${id}"></span></button>`
     : id === 'highlight'
-    ? `<button class="btn shapes-btn" id="b-hl" data-ktitle="Highlight: a see-through box{highlight}, select the words{highlightsel}, or draw freehand{hlpen}">` +
+    ? `<button class="btn shapes-btn" id="b-hl" data-ktitle="Highlight: a see-through box{highlight}, select the words{highlightsel}, or draw freehand{hlpen}. Also underline{underlinesel} or cross out{strikesel} the words">` +
       `<span class="ico"></span><span class="lbl">Highlight</span><span class="caret">▾</span></button>`
     : id === 'hide'
     ? `<button class="btn shapes-btn" id="b-hide" title="Hide things on the page: Whiteout covers in white, Redact in black. Draw a box, or select the words. Save redacted copy… removes them for good">` +
