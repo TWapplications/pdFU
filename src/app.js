@@ -36,7 +36,7 @@ const SOLO = [
   ['select', 'Select'], ['hand', 'Hand', 'or drag with the middle mouse button'], ['text', 'Add text'], ['edittext', 'Edit the PDF\'s own text and pictures'], ['pen', 'Pen'],
   ['highlight', 'Highlight: box'], ['highlightsel', 'Highlight: words'], ['hlpen', 'Highlight: freehand'], ['underlinesel', 'Underline words'], ['strikesel', 'Cross out words'],
   ['rect', 'Box'], ['ellipse', 'Circle'], ['line', 'Line'], ['arrow', 'Arrow'], ['bubble', 'Speech bubble'], ['check', 'Check mark'], ['cross', 'Cross'], ['cloud', 'Revision cloud'], ['marker', 'Numbered marker'],
-  ['stamp', 'Stamp'], ['note', 'Comment'], ['fav', 'Your ★ favourite signature'], ['signature', 'Last used signature'], ['quicksign', 'Quick sign: a form you signed before'],
+  ['stamp', 'Stamp'], ['note', 'Comment'], ['fav', 'Your ★ favourite signature'], ['signature', 'Last used signature'], ['quicksign', 'Quick sign & fill: a form you did before'],
   ['whiteout', 'Whiteout: box'], ['redact', 'Redact: box'], ['whiteoutsel', 'Whiteout: words'], ['redactsel', 'Redact: words'], ['loupe', 'Magnifier', '+ / − stronger, weaker'],
 ].map(([id, name, more]) => ({ id, name, more, def: { fav: 'Space', loupe: 'Q', quicksign: 'J' }[id] || [...TOOLS, ...SHAPES, ...HIDES, ...HLS].find((t) => t[0] === id && t[2])[2] }));
 const SOLO_KEY = 'quickpdf.keys.v1', soloOk = (k) => typeof k === 'string' && /^[A-Z0-9]$/.test(k);        // a letter or a number; the rest have jobs of their own
@@ -2224,8 +2224,9 @@ function asItWas() {
 }
 function cleanAgain() { if (S.dirty && asItWas()) { S.dirty = false; updateTitle(); notesChanged(); } }
 const thenClean = (r) => { if (r?.then) r.then(cleanAgain); else if (scriptsBusy()) scriptsIdle().then(cleanAgain); else cleanAgain(); };
-function undo() { thenClean(undoStep()); }
-function redo() { thenClean(redoStep()); }
+// (Quick sign can place things and fill in fields at once: two steps, tied together)
+function undo() { const r = undoStep(); if (!r?.then && S.undo.at(-1)?.tied) undoStep(); thenClean(r); }
+function redo() { const tied = S.redo.at(-1)?.tied, r = redoStep(); if (tied && S.redo.length && !S.redo.at(-1).tied) redoStep(); thenClean(r); }
 function undoStep() {
   if (PASTING.delete(pasteKey())) { status('Nothing was pasted.', 4000); return; }      // still being read: that is what you take back
   if (S.editor) commitEditor();
@@ -11656,13 +11657,14 @@ viewer.addEventListener('pointerup', async (e) => {
 }, true);
 window.addEventListener('keydown', (e) => { if (TB.pick && e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); tablePickEnd(); } }, true);
 
-/* ============================== Quick sign ============================== */
-// A form that was signed once is remembered: which signature, stamp, date or words go where. The next one like it is signed
+/* ============================== Quick sign & fill ============================== */
+// A form that was signed once is remembered: which signatures, stamps, marks, date or words go where. The next one like it is done
 // with one key. A form is known by its printed words (kept as numbers, not as text); the place, by the words beside it, so it is
 // found when the line is lower or on another page. When it is not sure, it asks; when the place can't be found, nothing is placed.
 // { id, name, pages, used, last, groups: [{ pi, heads, keys, spots: [{ what, sig, dx…, anchors: [{ t, dx, dy, d }], n, k, line, ink }] }] }
 const QS_KEY = 'quickpdf.quicksign.v1', QS_TELL_KEY = 'quickpdf.quicksignTell.v1', QS_HINT_KEY = 'quickpdf.quicksignHint.v1';
 const QS = { list: [], busy: false, known: null, cache: new WeakMap() };
+const QS_MARKS = ['check', 'cross'];
 const qNorm = (t) => t.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}]+/gu, ' ').trim();
 const qHash = (t) => { let n = 0x811c9dc5; for (let i = 0; i < t.length; i++) n = Math.imul(n ^ t.charCodeAt(i), 0x01000193); return (n >>> 0).toString(36); };
 function qsClean(l) {                            // what was stored, or came from a backup: only what can be used
@@ -11670,14 +11672,16 @@ function qsClean(l) {                            // what was stored, or came fro
   return list(l, (q) => q && str(q.id) && /^[\w-]{1,40}$/.test(q.id) && str(q.name)).map((q) => ({
     id: q.id, name: q.name.slice(0, 80), pages: num(q.pages) ? q.pages : 1, used: num(q.used) ? q.used : 0, last: num(q.last) ? q.last : 0,
     groups: list(q.groups, (g) => g && Number.isInteger(g.pi) && g.pi >= 0).map((g) => ({
-      pi: g.pi, heads: list(g.heads, str), keys: list(g.keys, str), spots: list(g.spots, (s) => s && ['sig', 'text', 'stamp'].includes(s.what) && num(s.w) && num(s.h) && s.w > 0 && s.h > 0).map((s) => {
-        const o = { what: s.what, w: s.w, h: s.h, anchors: list(s.anchors, (a) => a && str(a.t) && num(a.dx) && num(a.dy) && num(a.d)).map((a) => ({ t: a.t, dx: a.dx, dy: a.dy, d: a.d })), n: num(s.n) ? s.n : 1, k: num(s.k) ? s.k : 0, line: num(s.line) ? s.line : null, ink: num(s.ink) ? s.ink : 0 };
+      pi: g.pi, heads: list(g.heads, str), keys: list(g.keys, str), spots: list(g.spots, (s) => s && ['sig', 'text', 'stamp', 'mark'].includes(s.what) && num(s.w) && num(s.h) && s.w > 0 && s.h > 0).map((s) => {
+        const o = { what: s.what, w: s.w, h: s.h, anchors: list(s.anchors, (a) => a && str(a.t) && num(a.dx) && num(a.dy) && num(a.d)).map((a) => ({ t: a.t, dx: a.dx, dy: a.dy, d: a.d })), n: num(s.n) ? s.n : 1, k: num(s.k) ? s.k : 0, line: num(s.line) ? s.line : null, ink: num(s.ink) ? s.ink : 0 }; if (s.v === 2) o.v = 2;
+        if (s.what === 'mark') { const it = cleanMarks([{ ...s.item, id: 1, page: 0, x: 0, y: 0 }], 1)[0]; if (!it || !QS_MARKS.includes(it.kind)) return null; o.item = it; return o; }
         if (s.what !== 'text') { if (!str(s.ref)) return null; o.ref = s.ref; if (COLOUR.test(s.color || '')) o.color = s.color; if (num(s.rot) && s.rot) o.rot = s.rot; return o; }
         const it = cleanMarks([{ ...s.item, kind: 'text', id: 1, page: 0, x: 0, y: 0 }], 1)[0]; if (!it || !str(it.text)) return null;
         o.item = it; if (str(s.date) && QS_DATES.includes(s.date)) { o.date = s.date; o.pre = str(s.pre) ? s.pre : ''; o.post = str(s.post) ? s.post : ''; if (s.caps === true) o.caps = true; } return o;
       }).filter((s) => s && s.anchors.length),
-    })).filter((g) => g.keys.length && g.spots.length),
-  })).filter((q) => q.groups.length);
+    })).filter((g) => g.keys.length),
+    fields: list(q.fields, (f) => f && str(f.name) && f.name.length < 400 && FIELD_TYPES.has(f.type) && (str(f.val) || (Array.isArray(f.val) && f.val.every(str)))).map((f) => ({ name: f.name, type: f.type, val: str(f.val) ? f.val.slice(0, 5000) : f.val.slice(0, 200), ...(str(f.date) && QS_DATES.includes(f.date) ? { date: f.date, pre: str(f.pre) ? f.pre : '', post: str(f.post) ? f.post : '', ...(f.caps === true ? { caps: true } : {}) } : {}) })),
+  })).map((q) => ({ ...q, groups: q.groups.filter((g) => g.spots.length || q.fields.length) })).filter((q) => q.groups.length && (q.fields.length || q.groups.some((g) => g.spots.length)));
 }
 const qsSave = () => { try { localStorage.setItem(QS_KEY, JSON.stringify(QS.list)); return true; } catch (e) { alert('Could not keep this form: the storage is full.'); return false; } };
 // dates as people type them; the ones that are today's are written with the new day next time
@@ -11695,43 +11699,74 @@ function qsDateIn(t) {                           // is today's date in these wor
   }
   return null;
 }
-function qsPhrases(words) {                      // the printed words in small groups: "Customer: Acme Ltd" is two of them
+function qsPhrases(words) {                      // the printed words in small groups: "Customer: Acme Ltd" is two of them, the second a value
   const out = [];
   for (const row of textRows(words)) {
-    let cur = null, prev = null;
+    let cur = null, prev = null, val = false;
     for (const w of wordsOf(row.parts)) {
       const t = w.t.replace(/^[_.…·]{2,}|[_.…·]{2,}$/g, ''), gap = prev && w.x - prev.x - prev.w > 0.75 * row.size; prev = w;
       if (!/[\p{L}\d]/u.test(t)) { if (/^[_.…·\-–—]*$/.test(w.t)) cur = null; continue; }
-      if (!cur || gap || cur.f !== w.f || cur.end) { cur = { l: [], x: w.x, base: row.base, size: w.size, f: w.f }; out.push(cur); }
-      cur.l.push(t); cur.r = w.x + w.w; if (/[:_]$/.test(w.t)) cur.end = true;
+      if (!cur || gap || cur.f !== w.f || cur.end) { if (cur) val = !!cur.end; cur = { l: [], x: w.x, base: row.base, size: w.size, f: w.f, val }; out.push(cur); }
+      cur.l.push(t); cur.r = w.x + w.w; if (/[:_]$/.test(w.t)) { cur.end = true; cur.val = false; }
     }
   }
-  return out.map((c) => ({ ...c, s: c.l.join(' '), t: qNorm(c.l.join(' ')) })).filter((c) => c.t.length > 1);
+  return out.map((c) => { const s = c.l.join(' '), t = qNorm(s); return { ...c, s, t, val: c.val || /\d/.test(s) || t.split(' ').some((w) => MONTH_WORDS.some((m) => m === w || m.slice(0, 3) === w)) }; }).filter((c) => c.t.length > 1);
 }
 async function qsPage(pg) {
   const key = pg.transform.join(), was = QS.cache.get(pg.proxy); if (was?.key === key && was.ph.length) return was;
-  const ph = qsPhrases(await tableWords(pg, false)), sizes = ph.map((c) => c.size), mid = median(sizes), seen = new Set();
-  const heads = [...ph].sort((a, b) => b.size - a.size || a.base - b.base).filter((c) => c.size >= 1.2 * mid && c.t.length > 2 && !seen.has(c.t) && seen.add(c.t)).slice(0, 4);
-  const o = { key, ph, have: new Set(ph.map((c) => qHash(c.t))), heads, lines: null, scan: TB.read.has(pg.proxy) }; QS.cache.set(pg.proxy, o); return o;
+  const words = await tableWords(pg, false), ph = qsPhrases(words), mid = median(ph.map((c) => c.size)), seen = new Set();
+  const heads = [...ph].sort((a, b) => b.size - a.size || a.base - b.base).filter((c) => c.size >= 1.2 * mid && c.base < 0.45 * pg.h && !c.val && c.t.length > 2 && !seen.has(c.t) && seen.add(c.t)).slice(0, 4);
+  const o = { key, ph, words, mid, have: new Set(ph.map((c) => qHash(c.t))), heads, scan: TB.read.has(pg.proxy) || await pageHasPicture(pg).catch(() => false) }; QS.cache.set(pg.proxy, o); return o;
 }
-const qsLines = async (pg, o) => (o.lines ||= o.scan ? [] : (await pageLines(pg).catch(() => ({ hs: [] }))).hs);
+// The printed page round a place, as dots: the line there (drawn, typed as ____ or ....., or in a scan), and what is written by hand
+async function qsLook(pg, o, x, y, w, h) {
+  const k = 3, x0 = x - Math.max(w / 2, 40) - 4, y0 = y - Math.max(h, 20) - 16, W = Math.ceil((Math.max(w, 80) + 8) * k), H = Math.ceil((y + 24 - y0) * k), c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d', { willReadFrequently: true }); g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
+  await pg.proxy.render({ canvasContext: g, viewport: pg.proxy.getViewport({ scale: k, offsetX: -x0 * k, offsetY: -y0 * k }), annotationMode: S.pdfjs.AnnotationMode.DISABLE }).promise;
+  const px = g.getImageData(0, 0, W, H).data, d = new Uint8Array(W * H), X = (v) => clamp(Math.round((v - x0) * k), 0, W), Y = (v) => clamp(Math.round((v - y0) * k), 0, H);
+  for (let i = 0, j = 0; j < d.length; i += 4, j++) d[j] = px[i] * 0.3 + px[i + 1] * 0.59 + px[i + 2] * 0.11 < 178 ? 1 : 0;
+  const pen = Uint8Array.from(d), pad = o.scan ? 1.6 : 0.8;                      // without the printed words
+  for (const q of o.words) if (/[\p{L}\d]/u.test(q.t) && !/[_.…]{3,}/.test(q.t) && (!o.scan || (/[\p{L}\d]{2,}/u.test(q.t) && q.size < 1.6 * o.mid))) { const a = X(q.x - pad), b = X(q.x + q.w + pad); for (let r = Y(q.base - 0.85 * q.size - pad), e = Y(q.base + 0.26 * q.size + pad); r < e; r++) pen.fill(0, r * W + a, r * W + Math.max(a, b)); }
+  const rows = (m, a, b, gap, min, dens) => {              // rows with a long run in them, as lines: [y]
+    const out = [];
+    for (let r = 1; r < H - 1; r++) {
+      let from = -1, last = -1, n = 0, best = 0; const end = () => { if (from >= 0 && n >= dens * (last - from + 1)) best = Math.max(best, last - from + 1); };
+      for (let q = a; q < b; q++) if (m[r * W + q] || m[(r - 1) * W + q] || m[(r + 1) * W + q]) { if (from < 0 || q - last > gap) { end(); from = q; n = 0; } last = q; n++; } end();
+      if (best >= min) { const p = out.at(-1), dark = m.subarray(r * W + a, r * W + b).reduce((t, v) => t + v, 0); if (p && r - p.r === 1) { p.r = r; p.n++; p.s += r * dark; p.w += dark; } else out.push({ r, n: 1, s: r * dark, w: dark }); }
+    }
+    return out.filter((l) => l.w && l.n <= 5 * k).map((l) => (l.s / l.w + 0.5) / k + y0);
+  };
+  const a = X(x - 28), b = X(x + 28), solid = rows(d, a, b, 1, 30 * k, 0.9), lines = [...solid, ...rows(pen, a, b, 3.2 * k, 44 * k, 0.2).filter((l) => !solid.some((q) => Math.abs(q - l) < 3))];
+  // long straight lines are the form's own
+  for (let r = 0; r < H; r++) for (let q = 0, from = -1; q <= W; q++) { if (q < W && d[r * W + q]) { if (from < 0) from = q; } else { if (from >= 0 && q - from > 26 * k) for (let t = Math.max(0, r - 2); t <= Math.min(H - 1, r + 2); t++) pen.fill(0, t * W + from, t * W + q); from = -1; } }
+  for (let q = 0; q < W; q++) for (let r = 0, from = -1; r <= H; r++) { if (r < H && d[r * W + q]) { if (from < 0) from = r; } else { if (from >= 0 && r - from > 17 * k) for (let t = from; t < r; t++) for (let u = Math.max(0, q - 2); u <= Math.min(W - 1, q + 2); u++) pen[t * W + u] = 0; from = -1; } }
+  const ink = (base, up) => {                    // how much of the width has pen strokes above the line, 0 to 1: a name goes across, a speck doesn't
+    const n = Math.max(1, Math.floor(w / 4)), t = Y(base - clamp(up, 8, 32)), e = Y(base - 2.2); let hit = 0;
+    for (let i = 0; i < n; i++) { let v = 0; for (let r = t; r < e; r++) for (let q = X(x - w / 2 + 4 * i), z = X(x - w / 2 + 4 * i + 4); q < z; q++) v += pen[r * W + q]; if (v >= 7) hit++; } return hit / n;
+  };
+  return { lines, ink };
+}
+const qsNearLine = (look, at, max) => look.lines.filter((l) => Math.abs(l - at) < max).sort((a, b) => Math.abs(a - at) - Math.abs(b - at))[0];
 const qsSame = (a, b) => {                       // the same words, but for a letter or two misread in a scan
   if (a === b) return true; const n = Math.max(a.length, b.length), max = n >= 12 ? 2 : n >= 6 ? 1 : 0; if (!max || Math.abs(a.length - b.length) > max) return false;
   let row = Array.from({ length: b.length + 1 }, (_, i) => i);
   for (let i = 1; i <= a.length; i++) { const next = [i]; for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); row = next; }
   return row[b.length] <= max;
 };
+const qsStart = (a, b) => {                      // or the same first words: "Quality Manager, R. Delgado"
+  const x = a.split(' '), y = b.split(' '); let n = 0, l = 0; while (n < x.length && n < y.length && qsSame(x[n], y[n])) l += x[n++].length; return n >= 2 && l >= 9;
+};
 function qsFit(g, o) {                           // how sure is it that this page is that form: 2 sure, 1 perhaps, 0 no
-  const n = g.keys.filter((k) => o.have.has(k)).length, f = n / g.keys.length, h = g.heads.every((k) => o.have.has(k));
+  const n = g.keys.filter((k) => o.have.has(k)).length, f = n / g.keys.length, hn = g.heads.filter((k) => o.have.has(k)).length, h = hn === g.heads.length;
   if (n < Math.min(3, g.keys.length)) return { level: 0, f };
-  return { f: f + (h && g.heads.length ? 0.2 : 0), level: g.heads.length ? (h ? (f >= 0.45 ? 2 : f >= 0.15 ? 1 : 0) : f >= 0.6 ? 1 : 0) : f >= 0.6 ? 2 : f >= 0.35 ? 1 : 0 };
+  return { f: f + (h && hn ? 0.2 : 0), level: g.heads.length ? (h ? (f >= (hn > 1 ? 0.3 : 0.45) ? 2 : f >= 0.12 ? 1 : 0) : f >= (hn ? 0.35 : 0.6) ? 1 : 0) : f >= 0.6 ? 2 : f >= 0.35 ? 1 : 0 };
 }
 // Where the words beside the place say it is now. Each of them points somewhere; most of them must point to the same spot
 function qsPlaces(s, o) {
-  const near = o.scan ? 14 : 8, pts = s.anchors.flatMap((a, i) => o.ph.filter((c) => qsSame(a.t, c.t)).map((c) => ({ i, x: c.x + a.dx, y: c.base + a.dy, w: 1 / (1 + a.d / 40) }))), out = [];
+  const near = o.scan ? 14 : 8, pts = s.anchors.flatMap((a, i) => { const l = o.ph.filter((c) => qsSame(a.t, c.t)), m = l.length ? l : o.ph.filter((c) => qsStart(a.t, c.t)); return m.map((c) => ({ i, x: c.x + a.dx, y: c.base + a.dy, w: (Math.abs(a.dy) < 6 && a.d < 120 ? 3 : 1) / (1 + a.d / 40) })); }), out = [];      // (words on the same line count most)
   for (const p of pts) {
     const by = new Map(); for (const q of pts) { const d = Math.hypot(q.x - p.x, q.y - p.y); if (d < near && d < (by.get(q.i)?.dd ?? 1e9)) by.set(q.i, { ...q, dd: d }); }
-    const l = [...by.values()], best = l.reduce((a, b) => (b.w > a.w ? b : a)); out.push({ x: best.x, y: best.y, n: l.length, w: l.reduce((t, q) => t + q.w, 0), who: l.map((q) => q.i) });
+    const l = [...by.values()], w = l.reduce((t, q) => t + q.w, 0), best = o.scan ? { x: l.reduce((t, q) => t + q.x * q.w, 0) / w, y: l.reduce((t, q) => t + q.y * q.w, 0) / w } : l.reduce((a, b) => (b.w > a.w ? b : a)); out.push({ x: best.x, y: best.y, n: l.length, w, who: l.map((q) => q.i) });
   }
   const spots = []; for (const c of out.sort((a, b) => b.w - a.w)) if (!spots.some((q) => Math.hypot(q.x - c.x, q.y - c.y) < 2 * near)) spots.push(c);
   const top = spots[0]; return top ? spots.filter((c) => c.w > 0.85 * top.w).sort((a, b) => a.y - b.y || a.x - b.x) : [];
@@ -11739,132 +11774,164 @@ function qsPlaces(s, o) {
 async function qsLocate(s, pg, o) {
   const l = qsPlaces(s, o), p = l.length === 1 ? l[0] : l.length === s.n ? l[s.k] : null;
   if (!p || p.n < Math.min(2, s.anchors.length) || p.x < 0 || p.x > pg.w || p.y < 0 || p.y > pg.h) return null;
-  if (s.line !== null) { const at = p.y + s.line, h = (await qsLines(pg, o)).filter((q) => q.x1 < p.x + 12 && q.x2 > p.x - 12 && Math.abs(q.y - at) < 7).sort((a, b) => Math.abs(a.y - at) - Math.abs(b.y - at))[0]; if (h) return { ...p, y: h.y - s.line }; }
-  return p;
+  if (s.what === 'stamp' || s.what === 'mark') return p;
+  // onto the line, wherever it is now. (Remembered before the line was looked for: a signature goes on it.)
+  const look = await qsLook(pg, o, p.x, p.y, s.what === 'sig' ? s.w : 60, s.what === 'sig' ? s.h : 20), was = s.line ?? (s.v || s.what !== 'sig' ? null : 0), h = was === null ? undefined : qsNearLine(look, p.y + was, 14);
+  return h === undefined ? { ...p, look } : { ...p, look, y: h - was };
 }
+const qsNextTo = (a) => !a.p || a.s.anchors.slice(0, 3).some((q, i) => a.p.who.includes(i));       // the words right beside the line are still there
 async function qsFind(read = false) {            // the remembered forms that this PDF is: [{ q, level, f, at: [{ s, pg, p }], copies }], best first
   const pdf = S.pdf, n = S.pages.length, look = n <= 40 ? S.pages.map((p, i) => i) : [...new Set([0, 1, 2, n - 3, n - 2, n - 1, ...QS.list.flatMap((q) => q.groups.map((g) => g.pi))])].filter((i) => i < n), info = new Map(), out = [];
   if (read) { const blank = []; for (const i of look) if (!(await qsPage(S.pages[i])).ph.length && await pageHasPicture(S.pages[i])) blank.push(i); const want = blank.length > 3 ? blank.filter((i) => QS.list.some((q) => q.groups.some((g) => g.pi === i))) : blank; if (want.length) { try { await readScans(want, (t) => busy(true, t)); } finally { busy(false); } } }
   for (const i of look) { if (S.pdf !== pdf) return []; info.set(i, await qsPage(S.pages[i])); }
   for (const q of QS.list) {
-    let level = 2, f = 0, copies = null; const at = [], used = new Set();
+    let level = 2, f = 0, copies = null; const at = [], on = [], used = new Set();
     for (const g of q.groups) {
       const l = [...info].map(([i, o]) => ({ i, o, ...qsFit(g, o) })).filter((c) => c.level && !used.has(c.i)); for (const c of l) c.at = await Promise.all(g.spots.map(async (s) => ({ s, g, pg: S.pages[c.i], p: await qsLocate(s, S.pages[c.i], c.o) }))), c.got = c.at.filter((a) => a.p).length;
       const same = (c) => n === q.pages && c.i === g.pi, best = l.sort((a, b) => b.level - a.level || same(b) - same(a) || b.got - a.got || b.f - a.f || Math.abs(a.i - g.pi) - Math.abs(b.i - g.pi))[0];
       if (!best) { level = 0; break; }
-      level = Math.min(level, best.level, ...best.at.map((a) => (a.s.what === 'sig' && a.p && !a.p.who.includes(0) ? 1 : 2)));       // (the words right beside the line are others now: ask)
-      f += best.f / q.groups.length; at.push(...best.at); used.add(best.i);
-      if (q.groups.length === 1 && n !== q.pages) { const all = l.filter((c) => c.level === 2 && c.got === g.spots.length && c.at.every((a) => a.s.what !== 'sig' || a.p.who.includes(0))).sort((a, b) => a.i - b.i); if (all.length > 1) copies = all.map((c) => c.at); }
+      level = Math.min(level, best.level, ...best.at.map((a) => (a.s.what !== 'sig' || qsNextTo(a) ? 2 : 1)));       // (the words right beside the line are others now: ask)
+      f += best.f / q.groups.length; at.push(...best.at); on.push([g, S.pages[best.i]]); used.add(best.i);
+      if (q.groups.length === 1 && n !== q.pages && g.spots.length && !q.fields.length) { const all = l.filter((c) => c.level === 2 && c.got === g.spots.length && c.at.every((a) => a.s.what !== 'sig' || qsNextTo(a))).sort((a, b) => a.i - b.i); if (all.length > 1) copies = all.map((c) => c.at); }
     }
-    if (level) out.push({ q, level, f, at, copies });
+    if (level) out.push({ q, level, f, at, on, copies });
   }
   return out.sort((a, b) => b.level - a.level || b.f - a.f || b.q.last - a.q.last);
 }
 const qsSigOf = (it) => S.sigs.items.find((s) => (s.img ? it.img === s.imgKey : it.strokes && JSON.stringify(s.strokes) === JSON.stringify(it.strokes)));
 const qsMine = () => S.items.filter((it) => it.kind === 'signature' && !it.pic && qsSigOf(it));
-const qsPoint = (it) => (it.kind === 'text' ? { x: it.x, y: it.y + it.size * BASELINE } : { x: it.x + it.w / 2, y: it.kind === 'stamp' ? it.y + it.h / 2 : it.y + it.h * sigAt(qsSigOf(it)) });
-async function qsInk(pg, b) {                    // how much of a box on the printed page is dark
-  const k = 2, w = Math.max(4, Math.round(b.w * k)), h = Math.max(4, Math.round(b.h * k)), c = document.createElement('canvas'); c.width = w; c.height = h;
-  const g = c.getContext('2d', { willReadFrequently: true }); g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
-  await pg.proxy.render({ canvasContext: g, viewport: pg.proxy.getViewport({ scale: k, offsetX: -b.x * k, offsetY: -b.y * k }) }).promise;
-  const px = g.getImageData(0, 0, w, h).data; let n = 0; for (let i = 0; i < px.length; i += 4) if (px[i] * 0.3 + px[i + 1] * 0.59 + px[i + 2] * 0.11 < 165) n++; return n / (w * h);
-}
-const qsAbove = (x, y, w, h, at) => ({ x, y, w, h: Math.max(4, h * Math.min(at, 1) - 2.5) });          // the part of a signature that is above the line
+const qsPoint = (it) => (it.kind === 'text' ? { x: it.x, y: it.y + it.size * BASELINE } : { x: it.x + it.w / 2, y: it.kind !== 'signature' ? it.y + it.h / 2 : it.y + it.h * sigAt(qsSigOf(it)) });
 async function qsSpot(it, pg, o) {               // what to remember of one thing on the page; null when no words say where it is
-  const p = qsPoint(it), b = bbox(it), what = it.kind === 'signature' ? 'sig' : it.kind;
-  const all = o.ph.map((c) => { const gap = Math.max(0, c.x - b.x - b.w, b.x - c.r), dy = p.y - c.base; let d = Math.hypot(gap, 1.6 * dy); if (Math.abs(dy) < 1.2 * c.size && c.r < b.x + 12) d *= 0.5; return { t: c.t, s: c.s, dx: p.x - c.x, dy, d }; }).filter((a) => a.d < 300).sort((a, b) => a.d - b.d);
-  const h = what === 'stamp' ? null : (await qsLines(pg, o)).filter((q) => q.x1 < p.x + 12 && q.x2 > p.x - 12 && Math.abs(q.y - p.y) < 12).sort((a, c) => Math.abs(a.y - p.y) - Math.abs(c.y - p.y))[0];
-  const s = { what, w: it.w || b.w, h: it.h || b.h, n: 1, k: 0, line: h ? h.y - p.y : null, ink: 0 };
-  if (what === 'text') { const { id, page, x, y, group, cover, src, ...rest } = structuredClone(it), d = qsDateIn(it.text); if (d) delete rest.runs; Object.assign(s, { item: rest }, d || {}); }
+  const p = qsPoint(it), b = bbox(it), what = it.kind === 'signature' ? 'sig' : QS_MARKS.includes(it.kind) ? 'mark' : it.kind;
+  let all = o.ph.map((c) => { const gap = Math.max(0, c.x - b.x - b.w, b.x - c.r), dy = p.y - c.base; let d = Math.hypot(gap, 1.6 * dy); if (Math.abs(dy) < 1.2 * c.size && c.r < b.x + 12) d *= 0.5; return { t: c.t, s: c.s, val: c.val, dx: p.x - c.x, dy, d }; }).filter((a) => a.d < 300).sort((a, b) => a.d - b.d);
+  const fixed = all.filter((a) => !a.val); if (fixed.length > 2) all = fixed;            // (a date or a number beside it is another one next time)
+  const w = it.w || b.w, h = it.h || b.h, look = what === 'sig' || what === 'text' ? await qsLook(pg, o, p.x, p.y, what === 'sig' ? w : 60, what === 'sig' ? h : 20) : null, line = look ? qsNearLine(look, p.y, 12) : undefined;
+  const s = { v: 2, what, w, h, n: 1, k: 0, line: line === undefined ? null : line - p.y, ink: 0 };
+  if (what === 'text' || what === 'mark') { const { id, page, x, y, group, cover, src, ...rest } = structuredClone(it), d = what === 'text' && qsDateIn(it.text); if (d) delete rest.runs; Object.assign(s, { item: rest }, d || {}); }
   else { s.ref = what === 'sig' ? qsSigOf(it).id : it.design; if (it.color) s.color = it.color; if (it.rot && what === 'sig') s.rot = it.rot; }
   for (const n of [6, 12, 20]) {
     s.anchors = all.slice(0, n); if (!s.anchors.length) return null;
     const l = qsPlaces(s, o), k = l.findIndex((q) => Math.hypot(q.x - p.x, q.y - p.y) < 6); if (k < 0) continue;
     s.n = l.length; s.k = k; s.by = s.anchors[0].s; if (l.length > 1 && n < 20 && all.length > n) continue;
-    if (what === 'sig') s.ink = await qsInk(pg, qsAbove(it.x, it.y, it.w, it.h, sigAt(qsSigOf(it))));
+    if (what === 'sig') s.ink = look.ink(line ?? p.y, h * sigAt(qsSigOf(it)));
     return s;
   }
   return s.by ? s : null;
 }
+const qsAnswer = (w) => { const v = fieldValue(w); return w.type === 'checkbox' || w.type === 'radiobutton' ? (v === true ? String(w.exportValues) : '') : Array.isArray(v) ? (v.length ? v.map(String) : '') : String(v ?? ''); };
+function qsFields() {                            // the answers in a fillable form: one for each field's name
+  const out = new Map(); if (FORM.on) return []; for (const w of S.fieldById.values()) if (!out.has(w.name) && !w.password && !w.calc && w.editable !== false && qsAnswer(w).length && !(w.items?.length && !qsOwn(w) && qsAnswer(w) === String(w.items[0].exportValue))) out.set(w.name, w); return [...out.values()];
+}
+const qsOwn = (w) => String(fieldValue(w)) !== String(fieldStart(w) ?? ''), qsFilled = () => qsFields().some(qsOwn);   // answered here, not in the file already
+function qsToFill(q) {                           // [{ w, v }]: the ones that are empty here; an answer that is there stays
+  const out = [], miss = []; for (const f of q.fields) {
+    const l = [...S.fieldById.values()].filter((w) => w.name === f.name && w.type === f.type && w.editable !== false); if (!l.length) { miss.push(f); continue; }
+    if (f.type === 'checkbox' || f.type === 'radiobutton') { const w = l.find((o) => String(o.exportValues) === f.val); if (w && !l.some((o) => fieldValue(o) === true)) out.push({ w, v: true }); continue; }
+    const w = l[0], now = qsAnswer(w); let v = f.val; if (f.date) { const t = qsDate(f.date); v = f.pre + (f.caps ? t.toUpperCase() : t) + f.post; }
+    if (w.items?.length) { const has = (x) => w.items.some((o) => String(o.exportValue) === x); if ([v].flat().every(has) && (!now.length || String(now) === String(w.items[0].exportValue)) && String(now) !== String(v)) out.push({ w, v }); } else if (!String(now).trim()) out.push({ w, v });
+  }
+  return { fills: out, miss: miss.length };
+}
+function qsFillIn(fills, tied) {
+  ansFor = null; S.undo.push({ ans: Object.fromEntries(fills.flatMap(({ w }) => sameName(w).map((o) => [o.id, fieldValue(o)]))), ...(tied ? { tied: true } : {}) }); S.redo = []; const pages = new Set();
+  for (const { w, v } of fills) {
+    setField(w, v).forEach((p) => pages.add(p)); if (w.dateFmt) Object.assign(fieldState(w.id), { good: String(v), fixing: false });
+    if (scriptsOn() && w.el) { if (w.type === 'text') { const st = fieldState(w.id); st.committed = st.formatted = null; commitText(w, w.el, 1); } else scriptChoice(w, w.el); }
+  }
+  refreshFieldPages(new Set([...pages, ...runCalcs()])); S.dirty = true; updateTitle(); updateButtons(); fieldsSoon();
+}
+const qsAll = () => [...qsMine(), ...S.items.filter((i) => i.kind === 'stamp' && S.stamps.some((d) => d.id === i.design)), ...S.items.filter((i) => QS_MARKS.includes(i.kind) || (i.kind === 'text' && !i.cover && i.text.trim()))].filter((i) => S.pages[i.page]);
+$('#ff-quick').onclick = () => quickSign(true);
 const QS_ICO = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 15c2-4.5 3.8-7.5 5-7.5 1.700 0-.8 7 .8 7s2-3.8 3.300-3.8"/><path d="M3 20h10"/><path d="M18 3l-3.5 6.5h5L16 16"/></svg>';
-async function qsRemember() {                    // the window that remembers this form
+async function qsRemember(fill = false) {                    // the window that remembers this form
   if (!S.pdf || ORG.on || FORM.on) return; if (S.editor) commitEditor();
-  const list = [...qsMine(), ...S.items.filter((i) => i.kind === 'stamp' && S.stamps.some((d) => d.id === i.design)), ...S.items.filter((i) => i.kind === 'text' && !i.cover && i.text.trim())].filter((i) => S.pages[i.page]);
-  if (!qsMine().length) { toast('Sign the form first', `then press ${soloKey('quicksign') || 'Quick sign'} and pdFU remembers where it goes`, 5000, true); return; }
-  const pages = [...new Set(list.map((i) => i.page))], blank = []; for (const i of pages) if (!(await qsPage(S.pages[i])).ph.length && await pageHasPicture(S.pages[i])) blank.push(i);
+  const list = qsAll(), ans = qsFields();
+  if (!list.length && !ans.length) { toast('Sign or fill in the form first', `then press ${soloKey('quicksign') || 'Quick sign & fill'} and pdFU remembers what goes where`, 5000, true); return; }
+  const pages = [...new Set([...list.map((i) => i.page), ...ans.slice(0, 1).map((w) => w.page)])], blank = []; for (const i of pages) if (!(await qsPage(S.pages[i])).ph.length && await pageHasPicture(S.pages[i])) blank.push(i);
   if (blank.length) { try { await readScans(blank, (t) => busy(true, t)); } finally { busy(false); } }
   const rows = []; for (const it of list) { const pg = S.pages[it.page], o = await qsPage(pg), s = o.ph.length < 3 ? null : await qsSpot(it, pg, o); rows.push({ it, s, on: !!s && (it.kind !== 'text' || !!s.date) }); }
-  if (!rows.some((r) => r.s?.what === 'sig')) { toast('This form has too few printed words', 'to know it by, so it can\'t be remembered', 5000, true); return; }
+  const own = ans.some(qsOwn); for (const w of ans) { const val = qsAnswer(w), d = w.type === 'text' && qsDateIn(val); rows.push({ w, on: (fill && (!own || qsOwn(w))) || !!d, s: { what: 'field', name: w.name, type: w.type, val, ...(d || {}) } }); }
+  if (rows.length && !rows.some((r) => r.on)) for (const r of rows) r.on = !!r.s;
+  if (!rows.some((r) => r.s) || (await Promise.all(pages.map((i) => qsPage(S.pages[i])))).every((o) => o.ph.length < 3)) { toast('This form has too few printed words', 'to know it by, so it can\'t be remembered', 5000, true); return; }
   const was = (await qsFind()).find((h) => h.level === 2)?.q, first = await qsPage(S.pages[Math.min(...pages)]), d = $('#dlg-qs');
   $('#qs-title').textContent = was ? 'Remember this form again' : 'Remember this form';
-  $('#qs-note').innerHTML = was ? `This is <b>${esc(was.name)}</b>. How you signed it now takes the place of what was remembered.` : `Next time you open a form like this one, ${soloKey('quicksign') ? `press <kbd>${esc(soloKey('quicksign'))}</kbd>` : 'click <b>Quick sign</b> in the Sign ▾ menu'} and these go in the same places.`;
+  $('#qs-note').innerHTML = was ? `This is <b>${esc(was.name)}</b>. How it looks now takes the place of what was remembered.` : `Next time you open a form like this one, ${soloKey('quicksign') ? `press <kbd>${esc(soloKey('quicksign'))}</kbd>` : 'click <b>Quick sign</b> in the Sign ▾ menu'} and these go in the same places.`;
   $('#qs-name').value = was?.name || (first.heads[0]?.s || baseName()).slice(0, 60);
-  $('#qs-list').innerHTML = rows.map(({ it, s, on }, i) => `<label class="qs-row${s ? '' : ' off'}"><input type="checkbox" data-i="${i}"${on ? ' checked' : ''}${s ? '' : ' disabled'}>${it.kind === 'signature' ? '<canvas width="150" height="44"></canvas>' : `<span class="qs-t">${esc(it.kind === 'stamp' ? it.label : it.text.trim())}</span>`}<span class="qs-w"><b>${it.kind === 'signature' ? esc(qsSigOf(it).name) : it.kind === 'stamp' ? 'Stamp' : s?.date ? 'Today\'s date, each time' : 'These words, each time'}</b><span>${s ? `${S.pages.length > 1 ? `Page ${it.page + 1}, b` : 'B'}eside “${esc(s.by.length > 34 ? s.by.slice(0, 33) + '…' : s.by)}”` : 'No printed words near it to find it by'}</span></span></label>`).join('');
-  $('#qs-list').querySelectorAll('canvas').forEach((c, i) => drawSigPreview(c, qsSigOf(rows.filter((r) => r.it.kind === 'signature')[i].it)));
-  const ok = () => { const l = [...$('#qs-list').querySelectorAll('input:checked')].map((b) => rows[+b.dataset.i].s); $('#qs-ok').disabled = !l.some((s) => s.what === 'sig') || !$('#qs-name').value.trim(); return l; };
-  $('#qs-list').onchange = ok; $('#qs-name').oninput = ok; ok();
+  const shown = (w, v) => (w.type === 'checkbox' ? '✓ Ticked' : [v].flat().map((x) => (w.items || []).find((o) => String(o.exportValue) === x)?.displayValue ?? x).join(', '));
+  $('#qs-list').innerHTML = rows.map(({ it, w, s, on }, i) => (w ? `${rows[i - 1]?.w ? '' : `<label class="qs-head"><input type="checkbox" id="qs-allf"> Answers in the form's fields</label>`}<label class="qs-row"><input type="checkbox" data-i="${i}"${on ? ' checked' : ''}><span class="qs-t">${esc(shown(w, s.val))}</span><span class="qs-w"><b>${esc(fieldLabel(w))}</b><span>${s.date ? 'Today\'s date, each time' : 'This answer, each time'}</span></span></label>` : `<label class="qs-row${s ? '' : ' off'}"><input type="checkbox" data-i="${i}"${on ? ' checked' : ''}${s ? '' : ' disabled'}>${it.kind === 'signature' ? '<canvas width="150" height="44"></canvas>' : `<span class="qs-t">${esc(it.kind === 'stamp' ? it.label : QS_MARKS.includes(it.kind) ? (it.kind === 'check' ? '✓' : '✕') : it.text.trim())}</span>`}<span class="qs-w"><b>${it.kind === 'signature' ? esc(qsSigOf(it).name) : it.kind === 'stamp' ? 'Stamp' : it.kind === 'check' ? 'Check mark' : it.kind === 'cross' ? 'Cross' : s?.date ? 'Today\'s date, each time' : 'These words, each time'}</b><span>${s ? `${S.pages.length > 1 ? `Page ${it.page + 1}, b` : 'B'}eside “${esc(s.by.length > 34 ? s.by.slice(0, 33) + '…' : s.by)}”` : 'No printed words near it to find it by'}</span></span></label>`)).join('');
+  $('#qs-list').querySelectorAll('canvas').forEach((c, i) => drawSigPreview(c, qsSigOf(rows.filter((r) => r.it?.kind === 'signature')[i].it)));
+  const ok = () => { const af = $('#qs-allf'), fb = [...$('#qs-list').querySelectorAll('[data-i]')].filter((b) => rows[+b.dataset.i].w); if (af) { const n = fb.filter((b) => b.checked).length; af.checked = n === fb.length; af.indeterminate = n > 0 && n < fb.length; }
+    const l = [...$('#qs-list').querySelectorAll('[data-i]:checked')].map((b) => rows[+b.dataset.i].s); $('#qs-ok').disabled = !l.length || !$('#qs-name').value.trim(); return l; };
+  $('#qs-list').onchange = (e) => { if (e.target.id === 'qs-allf') for (const b of $('#qs-list').querySelectorAll('[data-i]')) if (rows[+b.dataset.i].w) b.checked = e.target.checked; ok(); }; $('#qs-name').oninput = ok; ok();
   $('#qs-cancel').onclick = () => d.close();
   $('#qs-form').onsubmit = async (e) => {
-    e.preventDefault(); if ($('#qs-ok').disabled) return; const on = new Set(ok()), groups = [];
+    e.preventDefault(); if ($('#qs-ok').disabled) return; const on = new Set(ok()), groups = [], fields = rows.filter((r) => r.w && on.has(r.s)).map(({ s: { what, ...f } }) => f);
     for (const pi of pages) {
-      const spots = rows.filter((r) => r.it.page === pi && on.has(r.s)).map(({ s }) => { const { by, ...q } = s; return { ...q, anchors: q.anchors.map(({ s: _, ...a }) => a) }; }); if (!spots.length) continue;
-      const o = await qsPage(S.pages[pi]); groups.push({ pi, heads: o.heads.map((c) => qHash(c.t)), keys: [...o.have].slice(0, 400), spots });
+      const spots = rows.filter((r) => r.it?.page === pi && on.has(r.s)).map(({ s }) => { const { by, ...q } = s; return { ...q, anchors: q.anchors.map(({ s: _, val, ...a }) => a) }; }); if (!spots.length && !(fields.length && pi === ans[0].page)) continue;
+      const o = await qsPage(S.pages[pi]); groups.push({ pi, heads: o.heads.map((c) => qHash(c.t)), keys: ((l) => (l.length > 4 ? l : [...o.have]))([...new Set(o.ph.filter((c) => !c.val).map((c) => qHash(c.t)))]).slice(0, 400), spots });
     }
-    const q = qsClean([{ id: was?.id || 'q' + Date.now().toString(36), name: $('#qs-name').value.trim(), pages: S.pages.length, used: was?.used || 0, last: Date.now(), groups }])[0]; if (!q) return;
+    const q = qsClean([{ id: was?.id || 'q' + Date.now().toString(36), name: $('#qs-name').value.trim(), pages: S.pages.length, used: was?.used || 0, last: Date.now(), groups, fields }])[0]; if (!q) return;
     const before = QS.list; QS.list = [q, ...QS.list.filter((x) => x.id !== q.id)]; if (!qsSave()) { QS.list = before; return; }
-    QS.known = { pdf: S.pdf, q }; d.close(); toast(`✓ ${q.name} is remembered`, soloKey('quicksign') ? `Next time, press ${soloKey('quicksign')} to sign it` : 'Next time: Sign ▾ → Quick sign', 4500);
+    QS.known = { pdf: S.pdf, q }; d.close(); toast(`✓ ${q.name} is remembered`, soloKey('quicksign') ? `Next time, press ${soloKey('quicksign')}` : 'Next time: Sign ▾ → Quick sign', 4500);
   };
   $('#toast').classList.remove('on'); d.showModal(); $('#qs-name').select();
 }
 const qsTaken = (a, b) => { const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x), h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y); return w > 0 && h > 0 && w * h > 0.25 * Math.min(a.w * a.h, b.w * b.h); };
 function qsItem({ s, pg, p }) {                  // the thing to place, or null when its signature or stamp is gone
   const it = { id: 0, page: pg.index };
+  if (s.what === 'mark') { Object.assign(it, structuredClone(s.item), { id: 0, page: pg.index, x: 0, y: 0 }); const b = bbox(it); it.x = p.x - b.w / 2; it.y = p.y - b.h / 2; return it; }
   if (s.what === 'text') { Object.assign(it, structuredClone(s.item), { id: 0, page: pg.index }); if (s.date) { const v = qsDate(s.date); it.text = s.pre + (s.caps ? v.toUpperCase() : v) + s.post; } it.x = p.x; it.y = p.y - it.size * BASELINE; return it; }
   if (s.what === 'stamp') { const d = S.stamps.find((q) => q.id === s.ref); if (!d) return null; Object.assign(it, { kind: 'stamp', h: s.h, color: s.color || S.colors.stamp, width: 2 }, stampFromDesign(d, true, pg.index)); it.w = it.h * stampAspect(it); it.x = p.x - it.w / 2; it.y = p.y - it.h / 2; return it; }
   const sig = sigById(s.ref); if (!sig) return null; let { w, h } = s; if (Math.abs(w / h / sig.aspect - 1) > 0.03) [w, h] = defaultSigSize(sig.aspect, sig);       // (another signature was chosen for this form)
   Object.assign(it, { kind: 'signature', x: p.x - w / 2, y: p.y - h * sigAt(sig), w, h, color: s.color || S.colors.signature, width: Math.max(1, w / 110) }); if (s.rot) it.rot = s.rot;
   if (sig.img) { S.images[sig.imgKey] = sig.img; it.img = sig.imgKey; } else it.strokes = sig.strokes; return it;
 }
-async function quickSign() {
+async function quickSign(fill = false) {
   if (!S.pdf || QS.busy) return;
   if (ORG.on || FORM.on) { status(`Finish ${ORG.on ? 'arranging pages' : 'preparing the form'} first (Done or Cancel at the top right), then sign.`, 6000); return; }
   if (S.editor) commitEditor(); QS.busy = true;
-  try { await qsRun(); } catch (e) { console.error(e); toast('Quick sign stopped', e.message, 5000, true); } finally { QS.busy = false; }
+  try { await qsRun(fill); } catch (e) { console.error(e); toast('Quick sign stopped', e.message, 5000, true); } finally { QS.busy = false; }
 }
-async function qsRun() {
+async function qsRun(fill) {
   const pdf = S.pdf, hits = QS.list.length ? await qsFind(true) : []; if (S.pdf !== pdf) return;
   let hit = hits[0]; const two = hits[1];
   if (!hit) {
-    if (qsMine().length) return qsRemember();
-    toast('pdFU doesn\'t know this form yet', `Sign it, then press ${soloKey('quicksign') || 'Quick sign'} again to remember it`, 6000); await useLastSig(); return;
+    if (qsAll().length || qsFilled() || (fill && qsFields().length)) return qsRemember(fill);
+    if (fill) { toast('Fill in the form first', 'then click Quick fill again: pdFU remembers the answers you choose', 5500); return; }
+    toast('pdFU doesn\'t know this form yet', `Sign it, then press ${soloKey('quicksign') || 'Quick sign & fill'} again to remember it`, 6000); await useLastSig(); return;
   }
-  if (two && two.level === hit.level && Math.abs(two.f - hit.f) < 0.03 && JSON.stringify(two.at.map((a) => [a.s.ref, a.p])) !== JSON.stringify(hit.at.map((a) => [a.s.ref, a.p]))) {
+  const sameAs = (h) => JSON.stringify(h.at.map((a) => [a.s.ref, a.p && Math.round(a.p.x / 4), a.p && Math.round(a.p.y / 4)]));
+  if (two && two.level === hit.level && Math.abs(two.f - hit.f) < 0.03 && sameAs(two) !== sameAs(hit)) {
     const r = await msgBox({ text: `Which form is this?\n\nIt looks like two you have signed before.`, kind: 'ask', ok: hit.q.name, other: two.q.name, cancel: 'Cancel' }); if (r.other) hit = two; else if (!r.ok) return; if (S.pdf !== pdf) return;
   }
   const { q } = hit, sigs = hit.at.filter((a) => a.s.what === 'sig'); let at = hit.at.filter((a) => a.p);
-  if (sigs.some((a) => !sigById(a.s.ref))) { toast(`The signature for ${q.name} was deleted`, 'Choose another one in Settings → Quick sign', 6000, true); return; }
+  if (sigs.some((a) => !sigById(a.s.ref))) { toast(`The signature for ${q.name} was deleted`, 'Choose another one in Settings → Quick sign & fill', 6000, true); return; }
   if (sigs.some((a) => !a.p)) {                  // never on a guess
     S.activeSig = sigs.find((a) => !a.p).s.ref; refreshSigSelect(); setTool('signature'); toast(`${q.name}: the place to sign isn't where it was`, 'Click where it goes', 6000, true); return;
   }
-  if (!hit.copies) {                             // signed by hand in another place on it: that is the new way
-    const mine = qsMine().filter((i) => sigs.some((a) => a.pg.index === i.page)); if (mine.length && !sigs.some((a) => { const b = bbox(qsItem(a)); return mine.some((i) => i.page === a.pg.index && qsTaken(bbox(i), b)); })) return qsRemember();
+  const { fills, miss } = qsToFill(q); if (!at.length && !q.fields.length) { toast(`${q.name}: the places to fill in aren't where they were`, 'Nothing was placed', 5000, true); return; }
+  if (!hit.copies) {                             // signed by hand, or moved, in another place on it: that is the new way
+    const mine = qsMine(), off = (a, i) => { const x = qsPoint(i), y = qsPoint(qsItem(a)); return Math.hypot(x.x - y.x, x.y - y.y); };
+    const here = mine.filter((i) => sigs.some((a) => a.pg.index === i.page)); if (here.length && !here.some((i) => sigs.some((a) => a.pg.index === i.page && off(a, i) < 1.5))) return qsRemember();
   }
-  let sure = hit.level === 2;
-  if (!sure) { if (!(await ask(`Is this ${bold(q.name)}?\n\nIt looks like it, but parts of it are different. Sign it the same way?`, { ok: 'Sign it', cancel: 'No' }))) return; }
-  if (hit.copies) { const r = await msgBox({ text: `${hit.copies.length} pages to sign\n\nThis PDF has ${hit.copies.length} pages that look like ${bold(q.name)}.`, kind: 'ask', ok: `Sign all ${hit.copies.length}`, other: 'Only the first', cancel: 'Cancel' }); if (r.ok) at = hit.copies.flat(); else if (r.other) at = hit.copies[0]; else return; }
+  if (hit.copies) { const r = await msgBox({ text: `${hit.copies.length} pages to do\n\nThis PDF has ${hit.copies.length} pages that look like ${bold(q.name)}.`, kind: 'ask', ok: `Do all ${hit.copies.length}`, other: 'Only the first', cancel: 'Cancel' }); if (r.ok) at = hit.copies.flat(); else if (r.other) at = hit.copies[0]; else return; }
   if (S.pdf !== pdf) return;
-  const make = at.map((a) => ({ a, it: qsItem(a) })).filter((m) => m.it), free = make.filter(({ it }) => { const b = bbox(it); return !S.items.some((o) => o.page === it.page && o.kind === it.kind && !o.cover && qsTaken(bbox(o), b)); });
-  if (!free.some((m) => m.a.s.what === 'sig')) { const m = make.find((x) => x.a.s.what === 'sig'); goToPage(m.it.page); toast('Already signed', q.name, 3000); return; }
-  for (const { a, it } of free) if (a.s.what === 'sig' && await qsInk(a.pg, qsAbove(it.x, it.y, it.w, it.h, sigAt(sigById(a.s.ref)))) > a.s.ink + 0.02) {
-    if (!(await ask(`Something is already on the line\n\nIt may be signed. Sign it anyway?`, { ok: 'Sign anyway', cancel: 'Cancel' }))) { goToPage(it.page); return; } break;
+  const sure = hit.level === 2, make = at.map((a) => ({ a, it: qsItem(a) })).filter((m) => m.it), free = make.filter(({ it }) => { const b = bbox(it); return !S.items.some((o) => o.page === it.page && o.kind === it.kind && !o.cover && qsTaken(bbox(o), b)); });
+  const main = (l) => l.find((m) => m.a.s.what === 'sig') || l[0], signs = make.some((m) => m.a.s.what === 'sig');
+  if (!fills.length && (!free.length || (signs && !free.some((m) => m.a.s.what === 'sig')))) { if (fill && qsFields().length) return qsRemember(true); if (make.length) goToPage(main(make).it.page); toast(signs ? 'Already signed' : 'Already filled in', q.name, 3000); return; }
+  // one question at most: is it this form, and is something written there already
+  const full = free.find(({ a, it }) => a.s.what === 'sig' && a.p.look.ink(a.p.y + (a.s.line ?? 0), it.h * sigAt(sigById(a.s.ref))) > (a.s.v ? a.s.ink : 0) + 0.4);
+  if (!sure || full) {
+    const text = (sure ? `Already signed?` : `Is this ${bold(q.name)}?`) + '\n\n' + [sure ? '' : 'It looks like it, but parts of it are different.', full ? `There ${sure ? 'seems to be' : 'also seems to be'} something written on the line${S.pages.length > 1 ? ` on page ${full.it.page + 1}` : ''}.` : ''].filter(Boolean).join(' ');
+    if (!(await ask(text, { ok: full ? 'Sign anyway' : signs ? 'Sign it' : 'Fill it in', cancel: sure ? 'Cancel' : 'No' }))) { if (full) goToPage(full.it.page); return; } if (S.pdf !== pdf) return;
   }
-  if (S.pdf !== pdf) return;
-  snapshot(); for (const { it } of free) it.id = S.nextId++;
+  if (fills.length) qsFillIn(fills, free.length > 0);
+  if (free.length) snapshot(); for (const { it } of free) it.id = S.nextId++;
   S.items.push(...free.map((m) => m.it)); for (const { it } of free) if (it.kind === 'stamp' && it.num !== undefined) takeNumbers(it.design, 1, [it.id], it.num);
-  const sig = free.find((m) => m.a.s.what === 'sig'); sigUsed(sig.a.s.ref); setTool('select'); S.selected = new Set(free.map((m) => m.it.id)); changed(); qsShow(sig.it);
-  qsLearn(q, free.map((m) => m.a), !sure); QS.known = { pdf: S.pdf, q };
-  const left = hit.at.filter((a) => !a.p).length, n = free.filter((m) => m.a.s.what === 'sig').length;
-  toast(n > 1 ? `✓ Signed in ${n} places` : '✓ Signed', left ? `${q.name} · ${left} other thing${left > 1 ? 's' : ''} not placed: look it over` : `${q.name} · Ctrl+Z takes it off`, 4500, !!left);
+  const first = main(free); if (first?.a.s.what === 'sig') sigUsed(first.a.s.ref); setTool('select'); if (first) { S.selected = new Set(free.map((m) => m.it.id)); changed(); qsShow(first.it); } else if (!S.fields.get(currentPage())?.length) goToPage(fills[0].w.page);
+  qsLearn(q, free.map((m) => m.a), hit.on, !sure); QS.known = { pdf: S.pdf, q };
+  const left = hit.at.filter((a) => !a.p).length + miss, n = free.filter((m) => m.a.s.what === 'sig').length;
+  toast(n > 1 ? `✓ Signed in ${n} places` : n ? (fills.length ? '✓ Filled in and signed' : '✓ Signed') : '✓ Filled in', left ? `${q.name} · ${left} other thing${left > 1 ? 's' : ''} not placed: look it over` : `${q.name} · Ctrl+Z takes it off`, 4500, !!left);
 }
 function qsShow(it) {                            // the signature in view, not only its page
   const r = S.pages[it.page].el.getBoundingClientRect(), v = viewer.getBoundingClientRect(), y = r.top + (it.y + it.h / 2) * S.zoom, x = r.left + (it.x + it.w / 2) * S.zoom;
@@ -11872,9 +11939,9 @@ function qsShow(it) {                            // the signature in view, not o
   if (x < v.left + 40 || x > v.right - 40) viewer.scrollLeft += x - v.left - viewer.clientWidth / 2;
 }
 // Each time a form is signed pdFU knows it better: words that aren't on this one (a customer's name, a line in a table) are not what it is known by
-function qsLearn(q, at, asked) {
-  for (const g of q.groups) {
-    const a = at.find((x) => x.g === g), o = a && QS.cache.get(a.pg.proxy); if (!o) continue;
+function qsLearn(q, at, on, asked) {
+  for (const [g, pg] of on) {
+    const o = QS.cache.get(pg.proxy); if (!o) continue;
     const keep = g.keys.filter((k) => o.have.has(k)); if (keep.length >= 5) g.keys = keep;
     if (asked) g.heads = g.heads.filter((k) => o.have.has(k));
     for (const { s, p } of at.filter((x) => x.g === g)) { const l = s.anchors.filter((x, i) => p.who.includes(i)); if (l.length > 2) s.anchors = l; }
@@ -11884,12 +11951,12 @@ function qsLearn(q, at, asked) {
 async function qsOpened(token) {                 // a form that is known: say so
   if (!QS.list.length || loadJson(QS_TELL_KEY, true) === false || S.signed) return;
   const h = (await qsFind().catch(() => []))[0]; if (token !== S.docToken || h?.level !== 2) return;
-  QS.known = { pdf: S.pdf, q: h.q }; const sig = h.at.find((a) => a.s.what === 'sig'); if (!sig?.p || !sigById(sig.s.ref)) return;
-  const b = bbox(qsItem(sig)); if (S.items.some((o) => o.page === sig.pg.index && o.kind === 'signature' && qsTaken(bbox(o), b))) return;
-  toast(h.q.name, soloKey('quicksign') ? `Press ${soloKey('quicksign')} to sign it like last time` : 'Sign ▾ → Quick sign signs it like last time', 5000);
+  QS.known = { pdf: S.pdf, q: h.q }; const first = h.at.find((a) => a.s.what === 'sig') || h.at[0], it = first?.p && qsItem(first), open = h.q.fields.length && qsToFill(h.q).fills.length; if (!it && !open) return;
+  const b = it && bbox(it); if (it && !open && S.items.some((o) => o.page === it.page && o.kind === it.kind && qsTaken(bbox(o), b))) return;
+  toast(h.q.name, soloKey('quicksign') ? `Press ${soloKey('quicksign')} to ${first?.s.what === 'sig' ? 'sign it' : 'fill it in'} like last time` : 'Sign ▾ → Quick sign does it like last time', 5000);
 }
 function qsMenu() {                              // its lines in the Sign ▾ menu
-  const k = soloKey('quicksign'), known = S.pdf && QS.known?.pdf === S.pdf && QS.list.some((q) => q.id === QS.known.q.id) ? QS.known.q : null, mine = S.pdf && qsMine().length, line = (act, t, key) => `<button data-act="${act}"><span class="qi">${QS_ICO}</span><span class="name">${t}</span>${key && k ? `<span class="k">${esc(k)}</span>` : ''}</button>`;
+  const k = soloKey('quicksign'), known = S.pdf && QS.known?.pdf === S.pdf && QS.list.some((q) => q.id === QS.known.q.id) ? QS.known.q : null, mine = S.pdf && (qsAll().length || qsFields().length), line = (act, t, key) => `<button data-act="${act}"><span class="qi">${QS_ICO}</span><span class="name">${t}</span>${key && k ? `<span class="k">${esc(k)}</span>` : ''}</button>`;
   return '<div class="sep"></div>' + (known || !mine ? line('quick', known ? `Quick sign: ${esc(known.name)}` : 'Quick sign', true) : '') + (mine ? line('learn', 'Remember this form…', !known) : '');
 }
 function qsHint() {                              // the first times something is signed by hand
@@ -11898,10 +11965,10 @@ function qsHint() {                              // the first times something is
 }
 function renderQuickSetting() {
   const k = soloKey('quicksign'), ul = $('#set-qs'); $('#set-qs-tell').checked = loadJson(QS_TELL_KEY, true) !== false;
-  $('#set-qs-info').innerHTML = `Sign a form once and pdFU remembers it. The next one like it is signed with ${k ? `<kbd>${esc(k)}</kbd>` : 'Sign ▾ → Quick sign'}. To remember a form: sign it${k ? `, then press <kbd>${esc(k)}</kbd>` : ', then Sign ▾ → Remember this form'}.`;
+  $('#set-qs-info').innerHTML = `<ol><li>Fill in and sign a form the usual way.</li><li>${k ? `Press <kbd>${esc(k)}</kbd>` : 'Click Sign ▾ → Remember this form'}, look over the list and click <b>Remember</b>.</li><li>Open the next one like it and ${k ? `press <kbd>${esc(k)}</kbd>` : 'click Sign ▾ → Quick sign'}.</li></ol>`;
   ul.innerHTML = QS.list.length ? [...QS.list].sort((a, b) => a.name.localeCompare(b.name)).map((q) => {
-    const s = q.groups.flatMap((g) => g.spots), sig = s.find((x) => x.what === 'sig')?.ref, more = [s.filter((x) => x.what === 'sig').length > 1 && `${s.filter((x) => x.what === 'sig').length} signatures`, s.some((x) => x.date) && 'the date', s.some((x) => x.what === 'stamp') && 'a stamp', s.some((x) => x.what === 'text' && !x.date) && 'your words'].filter(Boolean);
-    return `<li data-q="${esc(q.id)}"><span class="qs-n"><b>${esc(q.name)}</b><span>${[more.length ? 'With ' + more.join(', ') : '', q.used ? `signed ${q.used} time${q.used > 1 ? 's' : ''}` : 'not used yet'].filter(Boolean).join(' · ').replace(/^./, (c) => c.toUpperCase())}</span></span><select aria-label="Signature for ${esc(q.name)}">${sigById(sig) ? '' : '<option value="">Choose a signature</option>'}${S.sigs.items.map((g) => `<option value="${esc(g.id)}"${g.id === sig ? ' selected' : ''}>${esc(g.name)}</option>`).join('')}</select><button type="button" data-a="name">Rename…</button><button type="button" data-a="del">Delete</button></li>`;
+    const s = q.groups.flatMap((g) => g.spots), sig = s.find((x) => x.what === 'sig')?.ref, more = [s.filter((x) => x.what === 'sig').length > 1 && `${s.filter((x) => x.what === 'sig').length} signatures`, s.some((x) => x.date) && 'the date', s.some((x) => x.what === 'stamp') && 'a stamp', s.some((x) => x.what === 'mark') && 'check marks', s.some((x) => x.what === 'text' && !x.date) && 'your words', q.fields.length && `${q.fields.length} answer${q.fields.length > 1 ? 's' : ''}`].filter(Boolean), signs = s.some((x) => x.what === 'sig');
+    return `<li data-q="${esc(q.id)}"><span class="qs-n"><b>${esc(q.name)}</b><span>${[more.length ? 'With ' + more.join(', ') : '', q.used ? `used ${q.used} time${q.used > 1 ? 's' : ''}` : 'not used yet'].filter(Boolean).join(' · ').replace(/^./, (c) => c.toUpperCase())}</span></span>${!signs ? '' : `<select aria-label="Signature for ${esc(q.name)}">${sigById(sig) ? '' : '<option value="">Choose a signature</option>'}${S.sigs.items.map((g) => `<option value="${esc(g.id)}"${g.id === sig ? ' selected' : ''}>${esc(g.name)}</option>`).join('')}</select>`}<button type="button" data-a="name">Rename…</button><button type="button" data-a="del">Delete</button></li>`;
   }).join('') : '<li class="empty">No forms yet.</li>';
 }
 $('#set-qs').onclick = async (e) => {
@@ -14156,17 +14223,19 @@ function keepAnswer(w) {
 }
 function answerStep(from, to, next) {
   if (scriptsBusy()) { scriptsIdle().then(next); return; }                 // what was typed last counts first
-  const { ans } = from.pop(), all = Object.keys(ans).map((id) => S.fieldById.get(id)).filter(Boolean), ws = all.filter((w) => fieldValue(w) !== ans[w.id]);
+  const { ans, tied } = from.pop(), all = Object.keys(ans).map((id) => S.fieldById.get(id)).filter(Boolean), ws = all.filter((w) => fieldValue(w) !== ans[w.id]);
   ansFor = null;
   if (!ws.length) { updateButtons(); if (from.length) next(); return; }        // nothing came of it (typed and taken out again)
-  to.push({ ans: Object.fromEntries(all.map((w) => [w.id, fieldValue(w)])) });
+  to.push({ ans: Object.fromEntries(all.map((w) => [w.id, fieldValue(w)])), ...(tied ? { tied } : {}) });
   for (const w of ws) {
     storeField(w, ans[w.id]);
     if (w.el && 'value' in w.el && w.type !== 'checkbox' && w.type !== 'radiobutton') w.el.value = asTyped(w, ans[w.id] ?? '');
   }
-  const w = ws.find((o) => ans[o.id] === true) || ws[0], st = fieldState(w.id);
-  if (w.dateFmt) { st.good = w.el?.value ?? ''; st.fixing = false; }
-  if (scriptsOn()) { if (w.type === 'text' && w.el) { st.committed = st.formatted = null; commitText(w, w.el, 1); } else if (w.el) scriptChoice(w, w.el); }
+  const w = ws.find((o) => ans[o.id] === true) || ws[0];
+  for (const o of new Set(ws.map((q) => (q.name === w.name ? w : ws.find((x) => x.name === q.name))))) {
+    const st = fieldState(o.id); if (o.dateFmt) { st.good = o.el?.value ?? ''; st.fixing = false; }
+    if (scriptsOn()) { if (o.type === 'text' && o.el) { st.committed = st.formatted = null; commitText(o, o.el, 1); } else if (o.el) scriptChoice(o, o.el); }
+  }
   refreshFieldPages(new Set([...ws.map((o) => o.page), ...runCalcs()]));
   S.dirty = true; updateTitle(); updateButtons();
   if (w.page !== currentPage() && !ws.some((o) => o.page === currentPage())) goToPage(w.page);
@@ -17680,7 +17749,7 @@ const b64 = (u) => { let s = ''; for (let i = 0; i < u.length; i += 8192) s += S
 const unb64 = (t) => Uint8Array.from(atob(t), (c) => c.charCodeAt(0));
 // what a backup is really for, as one short number: tells whether anything was added or changed since the last one
 function backupPrint() {
-  const t = JSON.stringify([S.sigs.items.map((s) => [s.id, s.name, s.img || s.strokes]), S.stamps.map(({ h, w, ...d }) => d), hfPresets(), ...(QS.list.length ? [QS.list.map((q) => [q.id, q.name, q.groups.map((g) => g.spots.map((s) => [s.what, s.ref, s.w]))])] : [])]);
+  const t = JSON.stringify([S.sigs.items.map((s) => [s.id, s.name, s.img || s.strokes]), S.stamps.map(({ h, w, ...d }) => d), hfPresets(), ...(QS.list.length ? [QS.list.map((q) => [q.id, q.name, q.groups.map((g) => g.spots.map((s) => [s.what, s.ref, s.w])), ...(q.fields.length ? [q.fields] : [])])] : [])]);
   let n = 0x811c9dc5; for (let i = 0; i < t.length; i++) n = Math.imul(n ^ t.charCodeAt(i), 0x01000193);
   return (n >>> 0).toString(36) + t.length;
 }

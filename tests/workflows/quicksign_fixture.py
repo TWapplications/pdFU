@@ -60,3 +60,22 @@ def scan(src, out, turn):
     im = pdfium.PdfDocument(here + src)[0].render(scale=200 / 72).to_pil().convert('L').rotate(turn, fillcolor=255, resample=Image.BICUBIC); buf = io.BytesIO(); im.save(buf, 'JPEG', quality=60); buf.seek(0)
     c = canvas.Canvas(here + out, pagesize=letter, invariant=1); c.drawImage(ImageReader(buf), 0, 0, W, H); c.showPage(); c.save()
 scan('qs_a.pdf', 'qs_scan_a.pdf', 0.3); scan('qs_b.pdf', 'qs_scan_b.pdf', -0.4)
+
+# a form with fields to fill in and a line to sign, and an inspection sheet with three lines and two boxes to mark
+def fill(c, no):
+    T = lambda x, y, s, size=10, f='Helvetica': (c.setFont(f, size), c.drawString(x, H - y, s)); F = c.acroForm
+    T(60, 60, 'VENDOR REGISTRATION', 18, B); T(400, 60, 'Request ' + no); y = 110
+    for n, l in (('company', 'Company'), ('contact', 'Contact person'), ('amount', 'Amount asked'), ('day', 'Date filled in')): T(60, y, l); F.textfield(name=n, x=170, y=H - y - 5, width=220, height=18, borderWidth=1); y += 30
+    T(60, y, 'We pay taxes in this province'); F.checkbox(name='taxes', x=260, y=H - y - 2, size=12); y += 30
+    T(60, y, 'Region'); F.choice(name='region', value='Choose', options=['Choose', 'East', 'West'], x=170, y=H - y - 5, width=120, height=18, borderWidth=1); y += 60
+    T(60, y, 'Authorized signature'); c.line(170, H - y - 2, 390, H - y - 2)
+file('qf_a.pdf', lambda c: fill(c, 'A-17')); file('qf_b.pdf', lambda c: fill(c, 'B-42'))
+def sheet(c, unit, n):
+    T = lambda x, y, s, size=10, f='Helvetica': (c.setFont(f, size), c.drawString(x, H - y, s))
+    T(60, 60, 'INSPECTION SHEET', 18, B); T(60, 90, 'Unit:'); T(100, 90, unit); y = 130
+    for i in range(n): T(60, y, 'Reading %d taken at the pump: %d psi' % (i + 1, 40 + i)); y += 15
+    y += 20
+    for l in ('Accepted', 'Rejected'): c.rect(60, H - y - 1, 10, 10); T(78, y, l); y += 20
+    y += 30
+    for l in ('Inspector', 'Supervisor', 'Initials'): T(60, y, l); c.line(130, H - y - 2, 290, H - y - 2); T(330, y, 'Date'); c.line(360, H - y - 2, 460, H - y - 2); y += 45
+file('qs_sheet1.pdf', lambda c: sheet(c, 'P-101', 3)); file('qs_sheet2.pdf', lambda c: sheet(c, 'P-207', 8))
