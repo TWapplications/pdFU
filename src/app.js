@@ -16258,6 +16258,13 @@ function buildToolbar() {
   };
   $('#b-undo').onclick = undo; $('#b-redo').onclick = redo;
   $('#b-zin').onclick = () => zoomStep(1); $('#b-zout').onclick = () => zoomStep(-1);
+  let roll = 0, rolled = 0;                      // the wheel over the %, or over − and +: a step for each notch (a touchpad sends many small bits)
+  for (const id of ['#b-zout', '#zoom-label', '#b-zin']) $(id).addEventListener('wheel', (e) => {
+    e.preventDefault(); if (!S.pdf || !e.deltaY) return; closeZoomMenu();
+    if (e.timeStamp - rolled > 300 || Math.sign(roll) !== Math.sign(e.deltaY)) roll = 0; rolled = e.timeStamp;
+    roll += e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 100 : 1); if (Math.abs(roll) < 50) return;
+    zoomStep(roll < 0 ? 1 : -1); roll = 0;
+  }, { passive: false });
   buildZoomMenu(); buildViewMenu();
   $('#b-loupe').onclick = () => setLoupe(!LOUPE.on);
   $('#dlg-settings .ab-art').innerHTML = $('#help .ab-art').innerHTML;      // the same drawing on both About pages
