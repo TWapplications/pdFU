@@ -77,6 +77,7 @@ files with independent tools (qpdf through pikepdf, pypdf, pdftotext, pdffonts) 
 | `undoclean.js` | Everything undone or deleted again: no "Unsaved changes" left; anything still different (or not certain) stays unsaved |
 | `findscope.js` | Find the fields for me: This page or All pages, in Make form and in the Form fields panel |
 | `underline.js` | Underline text and Cross out text: placed on the words, saved, still editable; own shortcut keys stay |
+| `manyfiles.js` | Split, and Compress several PDFs: right pages and names, nothing overwritten, protected and signed files handled, originals unchanged |
 | `pagebar.js` | The page bar in the status bar: never over the page, at six widths and while making a form; page number, zoom menu, hover cards |
 | `pagelists.js` | "Only these pages" (2-3, 5) in Header & footer, Watermark, Export and stamps; a page that isn't there; two messages one after another |
 | `themes.js` | Settings → Appearance: Automatic follows Windows and changes with it; Light / Dark stay put and are remembered; light toolbar, dark dialogs, the page stays white |

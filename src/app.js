@@ -10691,7 +10691,7 @@ function openShrink() {
   $('#sh-now').textContent = `This PDF is ${fmtSize(size)}.` + (size > 20e6 ? ' Outlook and Gmail take attachments up to about 20–25 MB.' : '');
   $('#sh-levels').innerHTML = Object.entries(SHRINK_LEVELS).map(([k, l]) =>
     `<label class="sh-opt"><input type="radio" name="sh-level" value="${k}"${k === 'email' ? ' checked' : ''}> <span><b>${l.label}</b> <span class="sh-hint">${l.note}</span></span></label>`).join('');
-  $('#sh-choose').style.display = ''; $('#sh-prog').style.display = 'none'; $('#sh-ok').style.display = ''; $('#sh-cancel').disabled = false;
+  $('#sh-many').hidden = false; $('#sh-choose').style.display = ''; $('#sh-prog').style.display = 'none'; $('#sh-ok').style.display = ''; $('#sh-cancel').disabled = false;
   $('#sh-ok').onclick = () => runShrink(d, SHRINK_LEVELS[d.querySelector('input[name="sh-level"]:checked').value]);
   $('#sh-cancel').onclick = () => d.close();
   d.oncancel = (e) => { if ($('#sh-cancel').disabled) e.preventDefault(); };
@@ -10699,7 +10699,7 @@ function openShrink() {
 }
 async function runShrink(d, lvl) {
   const token = S.docToken, pdf = S.pdf, bar = $('#sh-bar i'), msg = $('#sh-msg');
-  $('#sh-choose').style.display = 'none'; $('#sh-prog').style.display = ''; $('#sh-ok').style.display = 'none'; $('#sh-cancel').disabled = true;
+  $('#sh-many').hidden = true; $('#sh-choose').style.display = 'none'; $('#sh-prog').style.display = ''; $('#sh-ok').style.display = 'none'; $('#sh-cancel').disabled = true;
   const progress = (i, n, text) => { bar.style.width = (100 * i / Math.max(1, n)).toFixed(1) + '%'; msg.textContent = text || `Compressing pictures… ${i + 1} of ${n}`; };
   progress(0, 1, 'Looking at the pictures…');
   try {
@@ -10926,6 +10926,183 @@ async function exportPictures(list, kind, { dpi, marks }, copy) {
   const zip = zipFiles(await Promise.all(shots.map(async (s) => ({ name: s.name, bytes: new Uint8Array(await s.blob.arrayBuffer()) }))));
   const where = await saveBlob(zip, `${baseName()} - pages.zip`, 'ZIP file', 'application/zip', '.zip');
   if (where) toast(`✓ ${shots.length} pictures saved`, where, 4500);
+}
+
+/* ============================== Several files at once: compress them, or split one ============================== */
+// New files go into a folder you pick (never over one that is there), or one ZIP where the browser has no folders
+async function manyOut(zipName) {                // null: cancelled. put(name, bytes, same): same = a plain copy, not needed where the file already is
+  let dir = null;
+  if (window.showDirectoryPicker) {
+    try { dir = await window.showDirectoryPicker({ id: 'quickpdf-export', mode: 'readwrite', ...(S.fileHandle ? { startIn: S.fileHandle } : {}) }); }
+    catch (e) { if (e.name === 'AbortError') return null; console.warn(e); }
+  }
+  const files = [], used = new Set(), low = (n) => n.toLowerCase();
+  const there = async (n) => { if (used.has(low(n))) return true; if (!dir) return false; try { return await (await dir.getFileHandle(n)).getFile(); } catch (e) { return e.name !== 'NotFoundError'; } };
+  return {
+    dir,
+    async put(name, bytes, same = false) {
+      const [, stem, ext] = name.match(/^(.*?)(\.[^.]*)?$/s); let n = name, k = 2, at;
+      while ((at = await there(n))) { if (same && at.size === bytes.length) return n; n = `${stem} (${k++})${ext || ''}`; }
+      used.add(low(n));
+      if (!dir) { files.push({ name: n, bytes }); return n; }
+      const h = await dir.getFileHandle(n, { create: true });
+      try { await writeFile(h, new Blob([bytes])); } catch (e) { await dropEmpty(h); throw e; }
+      return n;
+    },
+    async end() { return dir ? `in the folder ${dir.name}` : files.length ? saveBlob(zipFiles(files), zipName, 'ZIP file', 'application/zip', '.zip') : ''; },
+  };
+}
+const fileWord = (t) => t.replace(/[\\/:*?"<>|\x00-\x1f]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/[. ]+$/, '').slice(0, 80);
+// ---- Split: every few pages, at the bookmarks, or the groups you type ----
+function splitGroups(how, every, txt) {          // [{ name, list: [page indexes] }], or what is wrong
+  const n = S.pages.length, base = baseName(), run = (a, b) => Array.from({ length: b - a }, (_, k) => a + k);
+  const named = (list, extra = '') => ({ name: `${base}${extra} (page${list.length === 1 ? '' : 's'} ${pageRanges(list.map((i) => i + 1)).replace(/, /g, ',')}).pdf`, list });
+  if (how === 'every') {
+    if (!Number.isInteger(every) || every < 1) return 'Type how many pages go in each file';
+    const out = []; for (let i = 0; i < n; i += every) out.push(named(run(i, Math.min(n, i + every)))); return out.length > 1 ? out : `This PDF has ${n} pages, so that makes one file`;
+  }
+  if (how === 'marks') {
+    const at = splitMarks(), out = at.length && at[0].page > 0 ? [named(run(0, at[0].page))] : [];
+    at.forEach((b, k) => { const w = fileWord(b.title || ''), list = run(b.page, at[k + 1]?.page ?? n); out.push(w ? { name: `${base} - ${w}.pdf`, list } : named(list)); });
+    return out;
+  }
+  const out = [];
+  for (const part of txt.split(/[;\n]+|,/).map((t) => t.trim()).filter(Boolean)) { const r = parsePages(part.replace(/\s*-\s*/g, '-'), n); if (!(r instanceof Set)) return r; out.push(named([...r].sort((a, b) => a - b))); }
+  return out.length ? out : 'Type the pages of each file, e.g. 1-3, 4-6, 7';
+}
+const splitMarks = () => { const seen = new Set(); return S.bm.filter((b) => !b.url && Number.isInteger(b.page) && b.page >= 0 && b.page < S.pages.length).sort((a, b) => a.page - b.page).filter((b) => !seen.has(b.page) && seen.add(b.page)); };
+function openSplit() {
+  if (!S.pdf) return;
+  if (ORG.on || FORM.on) { status(`Finish ${ORG.on ? 'arranging pages' : 'preparing the form'} first (Done or Cancel at the top right), then split.`, 6000); return; }
+  if (S.editor) commitEditor();
+  if (S.pages.length < 2) { toast('Only one page', 'there is nothing to split', 3500, true); return; }
+  if (!pagesAllowed(S.lock, S.fileName || 'this PDF')) return;
+  const d = $('#dlg-split'), n = S.pages.length, marks = splitMarks(), how = () => d.querySelector('input[name="sp-how"]:checked').value;
+  $('#sp-now').textContent = `This PDF has ${n} pages. It stays as it is.`;
+  $('#sp-every').max = n - 1; if (+$('#sp-every').value >= n) $('#sp-every').value = 1;
+  const enough = marks.length > (marks[0]?.page > 0 ? 0 : 1); $('#sp-marks').disabled = !enough;
+  $('#sp-marks-note').textContent = enough ? `a file for each of the ${marks.length} at the top level` : marks.length ? 'only one to go by' : 'this PDF has none';
+  if (!enough && how() === 'marks') d.querySelector('input[name="sp-how"][value="every"]').checked = true;
+  $('#sp-list').value = ''; $('#sp-list').placeholder = n > 5 ? 'e.g. 1-3, 4-6, 7' : 'e.g. 1, 2-3';
+  const show = () => {
+    $('#sp-word').textContent = $('#sp-every').value === '1' ? 'page' : 'pages';
+    const g = splitGroups(how(), Number($('#sp-every').value), $('#sp-list').value), ok = Array.isArray(g), typing = how() === 'list' && !$('#sp-list').value.trim();
+    $('#sp-out').classList.toggle('err', !ok && !typing); $('#sp-ok').disabled = !ok; $('#sp-ok').textContent = ok ? `Save ${g.length} file${g.length === 1 ? '' : 's'}…` : 'Save…';
+    $('#sp-out').innerHTML = ok ? g.slice(0, 4).map((x) => `<div>${esc(x.name)}</div>`).join('') + (g.length > 4 ? `<div class="sh-hint">and ${g.length - 4} more</div>` : '') : esc(g);
+    return g;
+  };
+  d.oninput = (e) => { const k = { 'sp-every': 'every', 'sp-list': 'list' }[e.target.id]; if (k) d.querySelector(`input[name="sp-how"][value="${k}"]`).checked = true; show(); };
+  for (const id of ['sp-every', 'sp-list']) $('#' + id).onfocus = () => { d.querySelector(`input[name="sp-how"][value="${id.slice(3)}"]`).checked = true; show(); };
+  d.onkeydown = (e) => { if (e.key === 'Enter' && e.target.matches('input') && !$('#sp-ok').disabled) { e.preventDefault(); $('#sp-ok').click(); } };
+  $('#sp-cancel').onclick = () => d.close();
+  $('#sp-ok').onclick = () => { const g = show(); if (Array.isArray(g)) { d.close(); runSplit(g); } };
+  show(); d.showModal();
+}
+async function runSplit(groups) {
+  let redacted = false;
+  if (S.items.some((it) => it.kind === 'redact')) { const how = await askShareCovered('redact', true); if (how === 'cancel') return; redacted = how === 'redacted'; }
+  if (!(await lockAllows('save'))) return;
+  const out = await manyOut(`${baseName()} (split).zip`); if (!out) return;
+  const P = PDFLib, all = S.pages.length, tell = {}, token = S.docToken, saved = []; let stop = false, where = '', bad = '';
+  const say = (t) => busy(true, t, ['Stop', () => { stop = true; }]);
+  busy(true, 'Splitting…');
+  try {
+    let full = await buildPdf({ redacted, tell });
+    if (redacted && tell.flat?.length && loadJson(REDACT_OCR_KEY, true)) {
+      try { full = (await ocrRedacted(full, tell.flat, (k, pi) => busy(true, `Reading page ${pi + 1} for search…`, skipReading))).bytes; } catch (e) { console.error(e); ocrStop(); }
+    }
+    for (const [k, g] of groups.entries()) {
+      if (stop) break;
+      say(`Saving file ${k + 1} of ${groups.length}…`); await sleep(0);
+      const doc = await P.PDFDocument.load(full, { updateMetadata: false }), one = await P.PDFDocument.create({ updateMetadata: false });      // (a fresh one each time: laying pages out empties the rest of it)
+      await layPages(one, new Map([['doc', doc]]), g.list.map((i) => ({ src: 'doc', i, w: S.pages[i].w, h: S.pages[i].h, rot: 0 })));
+      try { const t = doc.getTitle(); if (t) one.setTitle(t); } catch (e) { /* ignore */ }
+      if (redacted) { unlinkFiles(one); pruneUnreferenced(one); }
+      saved.push(await out.put(redacted ? g.name.replace(/\.pdf$/, ' (redacted).pdf') : g.name, await protect(await one.save({ useObjectStreams: false }))));
+      if (S.docToken !== token) break;
+    }
+    busy(false);
+    where = await out.end();
+  } catch (e) { console.error(e); bad = e.message || String(e); } finally { busy(false); }
+  const files = `${saved.length} file${saved.length === 1 ? '' : 's'}`;
+  if (bad) { alert(`Could not split all of this PDF\n\n${bad}\n\n${saved.length && out.dir ? `${files} of ${groups.length} were saved in the folder ${out.dir.name}.` : 'Nothing was saved.'}`); return; }
+  if (!where) { status('Nothing was saved.', 4000); return; }
+  const more = [S.lock?.user ? 'same password as this file' : '', stop && saved.length < groups.length ? `stopped, ${groups.length - saved.length} not made` : ''].filter(Boolean).join(' · ');
+  toast(`✓ ${files} saved`, where + (more ? '  ·  ' + more : ''), 6000); status(`Split ${all} pages into ${files}, ${where}. This PDF is unchanged.`, 9000);
+  if (redacted) { const notes = linkNotes([[tell, new Set(S.pages.map((_, i) => i))]]); if (notes.length) alert(`Redacted pages saved\n\n${notes.map((t) => '• ' + t).join('\n')}`); }
+}
+// ---- Compress several PDFs: copies into a folder; the files themselves stay as they are ----
+const BATCH = { files: [], run: false, stop: false };
+function openBatch(files = []) {
+  const d = $('#dlg-batch'); if (d.open) { batchAdd(files); return; }
+  Object.assign(BATCH, { files: [], run: false, stop: false });
+  $('#bt-levels').innerHTML = Object.entries(SHRINK_LEVELS).map(([k, l]) => `<label class="sh-opt"><input type="radio" name="bt-level" value="${k}"${k === 'email' ? ' checked' : ''}> <span><b>${l.label}</b> <span class="sh-hint">${l.note}</span></span></label>`).join('');
+  $('#bt-levels').hidden = $('#bt-hint').hidden = $('#bt-drop').hidden = $('#bt-ok').hidden = false; $('#bt-bar').hidden = $('#bt-sum').hidden = true; $('#bt-cancel').textContent = 'Cancel';
+  batchAdd(files); d.showModal();
+}
+function batchAdd(files) {
+  if (BATCH.run) return;
+  const bad = [];
+  for (const f of files) { if (!isPdfName(f.name)) bad.push(f.name); else if (!BATCH.files.some((x) => x.file.name === f.name && x.file.size === f.size && x.file.lastModified === f.lastModified)) BATCH.files.push({ file: f, note: '' }); }
+  $('#bt-err').textContent = bad.length ? `Only PDFs can be compressed, so ${bad.length === 1 ? bad[0] + ' was' : `${bad.length} files were`} left out.` : '';
+  batchShow();
+}
+function batchShow() {
+  const l = BATCH.files, n = l.length;
+  $('#bt-list').hidden = !n; $('#bt-ok').disabled = !n; $('#bt-ok').textContent = n > 1 ? `Compress ${n} PDFs…` : 'Compress…'; $('#dlg-batch').classList.toggle('has', !!n);
+  $('#bt-list').innerHTML = l.map((x, i) => `<div class="bt-row${x.bad ? ' bad' : x.now ? ' now' : ''}"><span class="bt-name" title="${esc(x.file.name)}">${esc(x.file.name)}</span><span class="bt-note">${esc(x.note || fmtSize(x.file.size))}</span>${BATCH.run === false ? `<button type="button" data-x="${i}" title="Take it off this list">×</button>` : ''}</div>`).join('');
+}
+async function batchOne(x, lvl, out, show) {     // → { size, how }
+  const src = new Uint8Array(await x.file.arrayBuffer()), asIs = async (why) => { await out.put(x.file.name, src, true); return { size: src.length, why }; };
+  let bytes = src, lock = null;
+  if (looksEncrypted(src)) {
+    let u; try { u = await unlockPdf(src, x.file.name); } finally { busy(false); }
+    if (!u) return { skip: 'left out: no password given' };
+    ({ bytes, lock } = u); if (lock?.perms && !lock.owner && !lock.perms.all) return asIs("copied as it was: its author doesn't allow changes");
+  }
+  const pdf = await S.pdfjs.getDocument(docParams(bytes.slice())).promise; let signed = null;
+  try { signed = await pdf.getSignatures?.(); } catch (e) { /* unsigned */ } finally { closeDoc(pdf); }
+  if (signed?.length) return asIs('copied as it was: a change would break its digital signature');
+  const r = await shrinkBytes(bytes, lvl, (i, n) => show(i / Math.max(1, n)));
+  if (src.length - r.bytes.length < Math.max(src.length * 0.05, 50e3)) return asIs('copied as it was: already small');
+  const done = await protect(r.bytes, lock);
+  await out.put(x.file.name.replace(/\.pdf$/i, '') + ' (compressed).pdf', done);
+  return { size: done.length };
+}
+async function runBatch() {
+  const lvl = SHRINK_LEVELS[document.querySelector('input[name="bt-level"]:checked').value], d = $('#dlg-batch'), l = BATCH.files;
+  const out = await manyOut('Compressed PDFs.zip'); if (!out || !d.open) return;
+  BATCH.run = true; BATCH.stop = false; $('#bt-err').textContent = '';
+  $('#bt-levels').hidden = $('#bt-hint').hidden = $('#bt-drop').hidden = $('#bt-ok').hidden = true; $('#bt-bar').hidden = false; $('#bt-cancel').textContent = 'Stop';
+  const bar = (v) => { $('#bt-bar i').style.width = (100 * v).toFixed(1) + '%'; };
+  let was = 0, is = 0, made = 0, left = 0; bar(0);
+  for (const [k, x] of l.entries()) {
+    if (BATCH.stop) { x.note = 'not done'; left++; continue; }
+    x.now = true; x.note = 'Compressing…'; batchShow(); $('#bt-list').children[k]?.scrollIntoView({ block: 'nearest' }); await sleep(0);
+    try {
+      const r = await batchOne(x, lvl, out, (v) => bar((k + v) / l.length));
+      if (r.skip) { x.note = r.skip; x.bad = true; left++; } else { was += x.file.size; is += r.size; if (r.why) x.note = r.why; else { made++; x.note = `${fmtSize(x.file.size)} → ${fmtSize(r.size)}`; } }
+    } catch (e) { console.warn(e); x.bad = true; left++; x.note = e.name === 'NotFoundError' ? "left out: it isn't there any more" : e.name === 'QuotaExceededError' ? 'left out: the disk is full' : 'left out: it could not be read or saved'; }
+    x.now = false; bar((k + 1) / l.length); batchShow();
+  }
+  let where = ''; try { if (made || was) where = await out.end(); } catch (e) { console.warn(e); }
+  BATCH.run = null; batchShow(); $('#bt-bar').hidden = true; $('#bt-sum').hidden = false; $('#bt-cancel').textContent = 'Close';
+  $('#bt-sum').innerHTML = !where ? '<b>Nothing was saved.</b>' : `<b>${made ? `${made} PDF${made === 1 ? '' : 's'} compressed` : 'Nothing to compress: these are already small'}</b>${made ? `: ${fmtSize(was)} → ${fmtSize(is)} in all` : ''}<br>Saved ${esc(where)}. Your own files are unchanged.${left ? ` ${left} left out.` : ''}`;
+}
+{
+  const d = $('#dlg-batch'), over = (on) => $('#bt-drop').classList.toggle('drop', on);
+  $('#bt-add').onclick = () => $('#bt-file').click();
+  $('#bt-file').onchange = (e) => { batchAdd([...e.target.files]); e.target.value = ''; };
+  $('#bt-list').onclick = (e) => { const b = e.target.closest('[data-x]'); if (b && BATCH.run === false) { BATCH.files.splice(+b.dataset.x, 1); batchShow(); } };
+  $('#bt-ok').onclick = runBatch;
+  $('#bt-cancel').onclick = () => { if (BATCH.run) { BATCH.stop = true; $('#bt-cancel').textContent = 'Stopping…'; } else d.close(); };
+  d.addEventListener('cancel', (e) => { if (BATCH.run) e.preventDefault(); });
+  d.addEventListener('close', () => { BATCH.files = []; });
+  d.addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); e.stopPropagation(); over(!BATCH.run); } });
+  d.addEventListener('dragleave', (e) => { if (!d.contains(e.relatedTarget)) over(false); });
+  d.addEventListener('drop', (e) => { if (!e.dataTransfer?.files.length) return; e.preventDefault(); e.stopPropagation(); over(false); if (BATCH.run === false) batchAdd([...e.dataTransfer.files]); });
+  $('#b-batch').onclick = () => { closeFileMenu(); openBatch(); };
+  $('#sh-many').onclick = () => { $('#dlg-shrink').close(); openBatch(); };
 }
 
 /* ============================== Compare two versions ============================== */
@@ -11536,7 +11713,7 @@ function wireHeaderFooter() {
   $('#b-more').onclick = toggleMoreMenu;
   $('#toolmore-menu').onclick = (e) => { const b = e.target.closest('[data-t]'); if (!b) return; closeToolMore(); if (S.pdf) setTool(b.dataset.t); else status('Open a PDF first.', 3000); };
   $('#more-menu').addEventListener('click', (e) => { const b = e.target.closest('[data-fold]'); if (b && !b.disabled) { closeMoreMenu(); $('#' + b.dataset.fold).click(); } });
-  $('#more-menu').onclick = (e) => { const b = e.target.closest('[data-act]'); if (!b) return; closeMoreMenu(); ({ hf: openHeaderFooter, wm: openWatermark, bg: openBackground, link: addLinkTool, shrink: openShrink, lock: saveLocked, share: () => shareFile(), copyfile: () => shareFile('copy'), email: () => shareFile(true), compare: openCompare, export: openExport })[b.dataset.act](); };
+  $('#more-menu').onclick = (e) => { const b = e.target.closest('[data-act]'); if (!b) return; closeMoreMenu(); ({ hf: openHeaderFooter, wm: openWatermark, bg: openBackground, link: addLinkTool, shrink: openShrink, split: openSplit, lock: saveLocked, share: () => shareFile(), copyfile: () => shareFile('copy'), email: () => shareFile(true), compare: openCompare, export: openExport })[b.dataset.act](); };
   wireCompare();
   $('#hf-form').addEventListener('submit', (e) => e.preventDefault());
   $('#hf-form').addEventListener('input', hfRead);
@@ -15845,7 +16022,7 @@ const SHOW = {
   sign: { at: '#b-sign', where: 'Toolbar, towards the right', pdf: 1 }, hide: { at: '#b-hide', where: 'Toolbar, last of the tools', pdf: 1 },
   save: { at: '#b-save', where: 'Top left: the disk', pdf: 1 }, settings: { at: '#b-settings', where: 'Bottom right: the gear' }, password: { at: '#b-props', where: 'At the very bottom of the window', pdf: 1 },
   blank: { in: 'file', at: '#b-blank' }, saveas: { in: 'file', at: '#b-saveas', pdf: 1 },
-  compress: { in: 'more', at: '#more-menu [data-act=shrink]', pdf: 1 }, noedit: { in: 'file', at: '#b-noedit', pdf: 1 }, compare: { in: 'more', at: '#more-menu [data-act=compare]', pdf: 1 },
+  compress: { in: 'more', at: '#more-menu [data-act=shrink]', pdf: 1 }, split: { in: 'more', at: '#more-menu [data-act=split]', pdf: 1 }, batch: { in: 'file', at: '#b-batch', name: 'Compress several PDFs…' }, noedit: { in: 'file', at: '#b-noedit', pdf: 1 }, compare: { in: 'more', at: '#more-menu [data-act=compare]', pdf: 1 },
   newsig: { in: 'sign', at: '#sig-menu [data-act=new]', name: '+ New signature…', pdf: 1 }, redacted: { in: 'hide', at: '#hide-menu [data-act=redacted]', name: 'Save redacted copy…', pdf: 1 },
   insert: { in: 'pages', at: '#org-insert', pdf: 1 }, remove: { in: 'pages', at: '#org-del', pdf: 1 }, extract: { in: 'pages', at: '#org-extract', pdf: 1 }, findfields: { in: 'form', at: '#fp-auto', name: 'Find the fields for me', pdf: 1 },
   link: { in: 'more', at: '#more-menu [data-act=link]', name: 'Link', pdf: 1 },
