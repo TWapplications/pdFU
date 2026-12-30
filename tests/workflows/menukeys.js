@@ -9,7 +9,7 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
   await p.goto(BASE + '/'); await p.waitForFunction(() => window.QuickPDF);
   await p.setInputFiles('#file-input', SP + 'five.pdf'); await p.waitForFunction(() => QuickPDF.S.pages.length && QuickPDF.S.pages[0]?.base); await p.waitForTimeout(400);
   const isOpen = (m) => p.evaluate((m) => document.querySelector(m).classList.contains('open'), m), at = (m) => p.evaluate((m) => QuickPDF.menuItems(m).indexOf(document.activeElement), m), count = (m) => p.evaluate((m) => QuickPDF.menuItems(m).length, m);
-  for (const [m, btn] of [['#more-menu', '#b-more'], ['#shapes-menu', '#b-shapes'], ['#hl-menu', '#b-hl'], ['#hide-menu', '#b-hide'], ['#sig-menu', '#b-sign'], ['#stamp-menu', '#b-stamp'], ['#zoom-menu', '#zoom-label']]) {
+  for (const [m, btn] of [['#more-menu', '#b-more'], ['#shapes-menu', '#b-shapes'], ['#hl-menu', '#b-hl'], ['#view-menu', '#b-view'], ['#hide-menu', '#b-hide'], ['#sig-menu', '#b-sign'], ['#stamp-menu', '#b-stamp'], ['#zoom-menu', '#zoom-label']]) {
     await p.click(btn); const n = await count(m);
     await p.keyboard.press('ArrowDown'); const first = await at(m);
     const seen = new Set([first]); for (let i = 0; i < n * 2; i++) { await p.keyboard.press('ArrowDown'); seen.add(await at(m)); }

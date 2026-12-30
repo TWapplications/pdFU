@@ -1383,7 +1383,7 @@ function layoutPages() {
     pagesEl.style.gridTemplateColumns = `${a / dpr}px ${b / dpr}px`; pagesEl.style.columnGap = (gap + ((a + b + gap) % 2)) / dpr + 'px';
   } else pagesEl.style.gridTemplateColumns = pagesEl.style.columnGap = '';
 }
-// Two pages side by side (the zoom menu, Ctrl+3): 1 and 2, 3 and 4… Remembered like the zoom. The page you last went to or clicked counts as
+// Two pages side by side (the View button, Ctrl+3): 1 and 2, 3 and 4… Remembered like the zoom. The page you last went to or clicked counts as
 // the current one of the two (TWO.at), so Turn, Export and the like take the one you mean
 const TWO_KEY = 'quickpdf.two.v1', TWO_GAP = 14, TWO = { on: false, was: null, at: -1, ...loadJson(TWO_KEY, {}) };
 const twoUp = () => !!TWO.on && S.pages.length > 1;
@@ -1448,15 +1448,14 @@ function zoomStep(dir) {
 const FIT_ICONS = [`<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="1.5"/><polyline points="9,9.5 6.5,12 9,14.5"/><polyline points="15,9.5 17.5,12 15,14.5"/><line x1="7" y1="12" x2="17" y2="12"/></svg>`, `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="3" width="12" height="18" rx="1.5"/><path d="M3 7V3h4M21 7V3h-4M3 17v4h4M21 17v4h-4"/></svg>`];      // fit width, fit page (in the zoom menu)
 function buildZoomMenu() {
   const m = $('#zoom-menu');
-  m.innerHTML = `<div class="fits"><button data-fit="w" title="Fit width (Ctrl+1)">${FIT_ICONS[0]}Width</button><button data-fit="p" title="Fit page (Ctrl+2)">${FIT_ICONS[1]}Page</button><button data-fit="2" title="Two pages side by side (Ctrl+3)"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.500" y="5" width="8" height="14" rx="1.200"/><rect x="13.500" y="5" width="8" height="14" rx="1.200"/></svg>Two pages</button><button data-fit="f" title="Full screen (F11): only the page"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>Full screen</button></div>` +
+  m.innerHTML = `<div class="fits"><button data-fit="w" title="Fit width (Ctrl+1)">${FIT_ICONS[0]}Width</button><button data-fit="p" title="Fit page (Ctrl+2)">${FIT_ICONS[1]}Page</button></div>` +
     `<div class="grid">${ZOOM_STEPS.map((z) => `<button data-z="${z}">${z}%</button>`).join('')}</div>` +
     `<label class="custom">Other size <input id="zoom-custom" type="text" inputmode="numeric" placeholder="e.g. 135"> %</label>`;
   m.onclick = (e) => {
     const f = e.target.closest('[data-fit]');
-    if (f) { closeZoomMenu(); ({ w: fitWidth, p: fitPage, 2: toggleTwo, f: toggleFull })[f.dataset.fit](); return; }
+    if (f) { closeZoomMenu(); ({ w: fitWidth, p: fitPage })[f.dataset.fit](); return; }
     const b = e.target.closest('[data-z]'); if (b) { setPct(+b.dataset.z); closeZoomMenu(); }
   };
-  if (!canFull()) m.querySelector('[data-fit=f]').remove();      // (an older copy of the Windows app can't)
   $('#zoom-custom').onkeydown = (e) => {
     if (e.key === 'Enter') {
       const v = parseFloat(e.target.value);
@@ -1468,12 +1467,34 @@ function buildZoomMenu() {
   $('#zoom-label').onclick = () => (m.classList.contains('open') ? closeZoomMenu() : openZoomMenu());
   document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#zoom-menu, #zoom-label')) closeZoomMenu(); }, true);
 }
+// The View button beside it: how the pages are laid out
+function buildViewMenu() {
+  const m = $('#view-menu'), svg = (d) => `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  const row = (v, icon, name, key) => `<button data-view="${v}">${icon}<span class="name">${name}</span>${key ? `<span class="key">${key}</span>` : ''}</button>`;
+  m.innerHTML = row('one', svg('<rect x="6" y="3.500" width="12" height="17" rx="1.500"/>'), 'One page', '') + row('two', svg('<rect x="2.500" y="5" width="8" height="14" rx="1.200"/><rect x="13.500" y="5" width="8" height="14" rx="1.200"/>'), 'Two pages', 'Ctrl+3') + '<div class="sep"></div>' +
+    row('w', FIT_ICONS[0], 'Fit width', 'Ctrl+1') + row('p', FIT_ICONS[1], 'Fit page', 'Ctrl+2') + (canFull() ? '<div class="sep"></div>' + row('f', svg('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>'), 'Full screen', 'F11') : '');      // (an older copy of the Windows app can't)
+  m.onclick = (e) => {
+    const v = e.target.closest('[data-view]')?.dataset.view; if (!v) return;
+    closeViewMenu(); if (v === 'one' || v === 'two') { if ((v === 'two') !== twoUp()) toggleTwo(); } else ({ w: fitWidth, p: fitPage, f: toggleFull })[v]();
+  };
+  $('#b-view').onclick = () => {
+    if (m.classList.contains('open')) { closeViewMenu(); return; }
+    for (const b of m.querySelectorAll('[data-view=one], [data-view=two]')) b.classList.toggle('on', (b.dataset.view === 'two') === twoUp());
+    m.querySelector('[data-view=two]').disabled = S.pages.length < 2;
+    m.classList.add('open'); $('#b-view').classList.add('open');
+  };
+  document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#view-menu, #b-view')) closeViewMenu(); }, true);
+}
+function closeViewMenu() {
+  $('#view-menu').classList.remove('open'); $('#b-view').classList.remove('open');
+  if (document.activeElement?.closest?.('#pagenav')) $('#viewer').focus({ preventScroll: true });
+}
 function openZoomMenu() {
   const cur = zoomPct();
   document.querySelectorAll('#zoom-menu [data-z]').forEach((b) => b.classList.toggle('on', +b.dataset.z === cur));
-  { const b = $('#zoom-menu [data-fit="2"]'); b.classList.toggle('on', twoUp()); b.disabled = S.pages.length < 2; }
   $('#zoom-custom').value = '';
   $('#zoom-menu').classList.add('open'); $('#zoom-label').classList.add('open');
+  $('#zoom-menu').style.left = Math.min($('#zoom-label').offsetLeft - 30, $('#pagenav').offsetWidth - $('#zoom-menu').offsetWidth) + 'px';      // over the %, and never off the screen
 }
 function closeZoomMenu() {
   $('#zoom-menu').classList.remove('open'); $('#zoom-label').classList.remove('open');
@@ -15750,7 +15771,7 @@ function fitToolbar() {
 // what it does underneath, and its shortcut as little keys in the corner. Toolbar buttons show it at once,
 // everything else after a short pause. Inside an open dialog the card goes into the dialog, so it shows on top.
 const TIP_NAMES = { 'b-toolmore': 'More tools', 'b-undo': 'Undo', 'b-redo': 'Redo', 'b-quickprint': 'Quick print', 'sty-grip': 'Move this bar', 'find-grip': 'Move the search box', 'b-open': 'Open', 'b-save': 'Save', 'b-saveas2': 'Save as', 'b-print': 'Print', 'b-loupe': 'Magnifier', 'b-settings': 'Settings', 'b-help': 'Help',
-  'nav-find': 'Find', 'b-zout': 'Zoom out', 'b-zin': 'Zoom in', 'zoom-label': 'Zoom', 'nav-rl': 'Turn left', 'nav-rr': 'Turn right', 'nav-prev': 'Previous page',
+  'nav-find': 'Find', 'b-zout': 'Zoom out', 'b-zin': 'Zoom in', 'zoom-label': 'Zoom', 'b-view': 'View', 'nav-rl': 'Turn left', 'nav-rr': 'Turn right', 'nav-prev': 'Previous page',
   'nav-next': 'Next page', 'lb-out': 'Weaker', 'lb-in': 'Stronger', 'lb-close': 'Close the magnifier', 'sw-cur': 'Colour', 'tab-add': 'Open more files' };
 const ttip = document.createElement('div');
 ttip.id = 'ttip'; ttip.setAttribute('role', 'tooltip'); document.body.appendChild(ttip);
@@ -15947,7 +15968,7 @@ function buildToolbar() {
   };
   $('#b-undo').onclick = undo; $('#b-redo').onclick = redo;
   $('#b-zin').onclick = () => zoomStep(1); $('#b-zout').onclick = () => zoomStep(-1);
-  buildZoomMenu();
+  buildZoomMenu(); buildViewMenu();
   $('#b-loupe').onclick = () => setLoupe(!LOUPE.on);
   $('#dlg-settings .ab-art').innerHTML = $('#help .ab-art').innerHTML;      // the same drawing on both About pages
   for (const d of [$('#help'), $('#dlg-settings')]) {       // its mug falls over when clicked, and stays down until the window is closed
@@ -16512,7 +16533,7 @@ if (appWindow()) {
 // Arrows go by where things are on screen, so menus with columns or a row of sizes work too.
 const MENU_KEYS = [['#file-menu', '#b-file', () => closeFileMenu()], ['#more-menu', '#b-more', () => closeMoreMenu()], ['#shapes-menu', '#b-shapes', () => closeShapesMenu()], ['#hl-menu', '#b-hl', () => closeHlMenu()],
   ['#hide-menu', '#b-hide', () => closeHideMenu()], ['#sig-menu', '#b-sign', () => closeSigMenu()], ['#stamp-menu', '#b-stamp', () => closeStampMenu()],
-  ['#toolmore-menu', '#b-toolmore', () => closeToolMore()], ['#zoom-menu', '#zoom-label', () => closeZoomMenu()], ['#ctx-menu', '#recent [data-rcgear]', () => closeCtx()], ['#org-ins-menu', '.org-ins.open, #org-insert.open, #org-fit.open', () => closeOrgIns()]];
+  ['#toolmore-menu', '#b-toolmore', () => closeToolMore()], ['#zoom-menu', '#zoom-label', () => closeZoomMenu()], ['#view-menu', '#b-view', () => closeViewMenu()], ['#ctx-menu', '#recent [data-rcgear]', () => closeCtx()], ['#org-ins-menu', '.org-ins.open, #org-insert.open, #org-fit.open', () => closeOrgIns()]];
 const openMenu = () => MENU_KEYS.find(([m]) => $(m).classList.contains('open'));
 const menuItems = (m) => [...$(m).querySelectorAll('button, input')].filter((b) => !b.disabled && b.offsetParent !== null);
 function menuStep(list, cur, key) {              // the item the arrow leads to
