@@ -320,7 +320,7 @@ function msgBox({ text, kind, ok = 'OK', cancel = null, input = null, check = nu
   const run = () => new Promise((done) => {
     const d = $('#dlg-msg'), { title, body } = msgParts(text);
     kind ||= msgKind(title);
-    d.className = 'k-' + kind + (cancel ? ' has-cancel' : '') + (input !== null ? ' has-input' : '') + (check ? ' has-check' : '') + (check2 ? ' has-check2' : '') + (other ? ' has-other' : '') + (other === 'Try again' ? ' other-plain' : '');
+    d.className = 'k-' + kind + (cancel ? ' has-cancel' : '') + (input !== null ? ' has-input' : '') + (check ? ' has-check' : '') + (check2 ? ' has-check2' : '') + (other ? ' has-other' : '') + (['Try again', 'Share as it is'].includes(other) ? ' other-plain' : '');
     d.querySelector('.m-ico').innerHTML = MSG_ICONS[kind] || 'i';
     $('#msg-title').textContent = title; $('#msg-text').innerHTML = body;
     $('#msg-ok').textContent = ok; $('#msg-cancel').textContent = cancel || 'Cancel'; $('#msg-other').textContent = other || '';
@@ -1863,14 +1863,42 @@ function updateNav(cur) {
   thumbsEl.querySelector('.thumb.cur')?.classList.remove('cur');
   const th = S.pages[cur]?.thumb?.el;
   if (th) {
-    th.classList.add('cur');
+    th.classList.add('cur'); thDots(cur);
     if (thumbsShown()) {                       // keep the current page's preview in view
       const r = th.getBoundingClientRect(), v = thumbsEl.getBoundingClientRect();
       if (r.top < v.top || r.bottom > v.bottom) thumbsEl.scrollTop += r.top - v.top - (v.height - r.height) / 2;
     }
   }
 }
-thumbsEl.addEventListener('click', (e) => { const th = e.target.closest('.thumb'); if (th) goToPage(+th.dataset.index); });
+// One page from the side panel, without opening the Pages view: ⋯ on the page under the mouse (else the one showing), or right-click
+const TH = { dots: document.createElement('button'), i: -1 };
+TH.dots.className = 'th-dots'; TH.dots.type = 'button'; TH.dots.tabIndex = -1; TH.dots.title = 'Page options (or right-click)'; TH.dots.setAttribute('aria-label', 'Page options'); TH.dots.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true"><circle cx="3" cy="8" r="1.6"/><circle cx="8" cy="8" r="1.6"/><circle cx="13" cy="8" r="1.6"/></svg>';
+const thDots = (i) => { const pv = S.pages[i]?.thumb?.pv; if (pv && TH.dots.parentNode !== pv) pv.appendChild(TH.dots); };
+thumbsEl.addEventListener('pointerover', (e) => { const th = e.target.closest('.thumb'); if (th) thDots(+th.dataset.index); });
+thumbsEl.addEventListener('pointerleave', () => { if (!$('#ctx-menu').classList.contains('open')) thDots(navCur); });
+thumbsEl.addEventListener('contextmenu', (e) => { const th = e.target.closest('.thumb'); if (!th) return; e.preventDefault(); pageMenu(+th.dataset.index, e.clientX, e.clientY); });
+function pageMenu(i, x, y) {
+  if (!S.pdf || ORG.on) return;
+  if (FORM.on) { status('Finish the form first, then change the pages.', 4000); return; }
+  if (S.editor) commitEditor();
+  const m = $('#ctx-menu'); TH.i = i; thDots(i);
+  m.innerHTML = `<div class="hd">Page ${i + 1}</div><button data-a="rl">↺ Turn left</button><button data-a="rr">↻ Turn right</button><div class="sep"></div><button data-a="dup">Duplicate</button><button data-a="blank">Add a blank page after</button><button data-a="add">Add other pages after…</button>` +
+    `<div class="sep"></div><button data-a="own">Save as its own PDF…</button>${S.pages.length > 1 ? '<div class="sep"></div><button data-a="del" class="danger">Delete page</button>' : ''}`;
+  m.classList.add('open'); ctxItem = 'page';
+  m.style.left = Math.max(6, Math.min(x, innerWidth - m.offsetWidth - 6)) + 'px'; m.style.top = Math.max(6, Math.min(y, innerHeight - m.offsetHeight - 6)) + 'px';
+}
+async function pageDo(a) {
+  const i = TH.i, pg = S.pages[i]; if (!pg || ORG.on || FORM.on) return;
+  if (a === 'rl' || a === 'rr') return turnPage(i, a === 'rl' ? -1 : 1);
+  if (a === 'add') { openOrganizer(); if (!ORG.on) return; ORG.sel = new Set([ORG.list[i].id]); ORG.anchor = ORG.list[i].id; markOrgSel(); $('#org-grid').children[i]?.scrollIntoView({ block: 'center' }); openOrgIns($('#org-insert')); return; }
+  const list = S.pages.map((p) => ({ id: orgUid++, src: 'doc', i: p.index, w: p.w, h: p.h }));
+  if (a === 'own') { ORG.list = list; ORG.sel = new Set([list[i].id]); return orgSaveSelected(); }
+  if (a === 'del') { list.splice(i, 1); return rebuildPages(list, Math.min(i, list.length - 1), null, `Page ${i + 1} deleted. Ctrl+Z puts it back.`); }
+  list.splice(i + 1, 0, a === 'dup' ? { ...list[i], id: orgUid++ } : { id: orgUid++, src: 'blank', w: pg.w, h: pg.h });
+  return rebuildPages(list, i + 1, null, a === 'dup' ? `Page ${i + 1} duplicated. Ctrl+Z takes the copy out.` : `Blank page added after page ${i + 1}. Ctrl+Z takes it out.`);
+}
+$('#th-edit').onclick = () => $('#b-pages').click();
+thumbsEl.addEventListener('click', (e) => { if (e.target.closest('.th-dots')) { const r = TH.dots.getBoundingClientRect(); pageMenu(+e.target.closest('.thumb').dataset.index, r.left, r.bottom + 4); return; } const th = e.target.closest('.thumb'); if (th) goToPage(+th.dataset.index); });
 function topPage() {                 // the page at the top of the window (prev/next count from here)
   const top = viewer.getBoundingClientRect().top + 20;
   const i = S.pages.findIndex((pg) => pg.el.getBoundingClientRect().bottom > top);
@@ -2711,6 +2739,7 @@ $('#ctx-menu').onclick = (e) => {
   closeCtx();
   if (it === 'pic') { picDo(a); return; }
   if (it === 'tab') { tabMenu(a); return; }
+  if (it === 'page') { pageDo(a); return; }
   if (it === 'folders') { if (a === 'edit') editFolders(); else reorderFolders(true); return; }
   if (it === 'selection') {
     if (a === 'copy') copyWords(window.getSelection().toString());
@@ -8274,7 +8303,15 @@ function askShareCovered(what, pages = false) {   // 'redacted', 'plain' or 'can
 // the pages a redacted copy turns into flat pictures
 const flatPages = () => [...new Set(S.items.filter((i) => i.kind === 'whiteout' || i.kind === 'redact' || i.cover).map((i) => i.page))].sort((a, b) => a - b);
 // The PDF as it would leave pdFU, changes and all → { bytes, name, redacted, notes }, or null: cancelled, or it could not be made
-async function bytesToSend() {
+// signed: ask whether the signature should be fixed in place. (A digitally signed file is left alone: any change would break that)
+const hasSignature = () => !S.signed && S.items.some((i) => i.kind === 'signature' || (i.kind === 'stamp' && (i.sigStrokes || (i.sigLine && i.img))));
+async function askShareSigned() {                // 'lock', 'lock+notes', 'plain' or 'cancel'
+  const r = await msgBox({ kind: 'ask', ok: 'Share non-editable copy', other: 'Share as it is', cancel: 'Cancel',
+    text: 'This file is signed\n\nAs it is, whoever gets it can open it in pdFU and move or remove your signature.\n\nA non-editable copy makes the signature, markups and form answers part of the page. Your own file stays editable.',
+    check: S.items.some((i) => i.kind === 'note') ? { on: false, label: '<b>Keep the comments (sticky notes)</b><span>Off: they are left out of the non-editable copy</span>' } : null });
+  return r.ok ? (r.checked ? 'lock+notes' : 'lock') : r.other ? 'plain' : 'cancel';
+}
+async function bytesToSend(share = false) {
   if (!S.pdf) return null;
   if (S.editor) commitEditor();
   if (FORM.on && !(await applyFormMode())) return null;
@@ -8283,16 +8320,20 @@ async function bytesToSend() {
   const how = covered ? await askShareCovered(covered) : 'plain';
   if (how === 'cancel') return null;
   const redacted = how === 'redacted';
+  const lock = share && !redacted && hasSignature() ? await askShareSigned() : 'plain';
+  if (lock === 'cancel') return null;
+  const locked = lock !== 'plain';
   if (!(await lockAllows('save'))) return null;
-  const base = (S.fileName || 'document').replace(/\.pdf$/i, ''), name = base + (redacted ? ' (redacted).pdf' : '.pdf');
+  const base = (S.fileName || 'document').replace(/\.pdf$/i, ''), name = base + (redacted ? ' (redacted).pdf' : locked ? ' (non-editable).pdf' : '.pdf');
   let bytes = null; const tell = {};
-  if (!redacted && !S.dirty && S.fileHandle) {             // unchanged: the file exactly as it is (a digital signature stays valid)
+  if (!redacted && !locked && !S.dirty && S.fileHandle) {             // unchanged: the file exactly as it is (a digital signature stays valid)
     try { bytes = new Uint8Array(await (await S.fileHandle.getFile()).arrayBuffer()); } catch (e) { bytes = null; }
   }
   if (!bytes) {
     busy(true, 'Getting it ready to share…');
     try {
       bytes = await buildPdf({ redacted, tell });
+      if (locked) bytes = await lockPdf(bytes, lock === 'lock+notes');
       if (redacted && loadJson(REDACT_OCR_KEY, true)) {
         try { bytes = (await ocrRedacted(bytes, tell.flat, (k, pi) => busy(true, `Reading page ${pi + 1} for search…`, skipReading))).bytes; }
         catch (e) { console.error(e); ocrStop(); }        // still a proper redacted copy, only not searchable
@@ -8302,19 +8343,19 @@ async function bytesToSend() {
     catch (e) { console.error(e); busy(false); alert('Could not make the file to share: ' + (e.message || e)); return null; }
     busy(false);
   }
-  return { bytes, name, redacted, notes: redacted ? linkNotes([[tell, null]]) : [], asked: !!covered };
+  return { bytes, name, redacted, locked, notes: redacted ? linkNotes([[tell, null]]) : [], asked: !!covered };
 }
 async function shareFile(mail = false) {       // mail: a new message in your email program (the Windows app only)
-  const out = await bytesToSend();
+  const out = await bytesToSend(true);
   if (!out) return;
-  const { bytes, name, redacted, notes } = out;
+  const { bytes, name, redacted, locked, notes } = out;
   if (notes.length && !(await msgBox({ kind: 'info', ok: mail === 'copy' ? 'Copy' : mail ? 'Open the email' : 'Share', cancel: 'Cancel', text: `Before you send it\n\n${notes.map((t) => '• ' + t).join('\n')}` })).ok) return;
   const data = { files: [new File([bytes], name, { type: 'application/pdf' })], title: name };
   if (mail === 'copy') {
     let ok = false;
     try { const h = (await SHELL.call('mailfile', { name })).handles[0]; await writeFile(h, bytes); ok = (await SHELL.call('copy', {}, [h])).copied; } catch (e) { console.error(e); }
     if (!ok) { alert('The PDF could not be copied\n\nAnother program may be using the clipboard. Try once more.'); return; }
-    toast('✓ Copied', `${redacted ? 'A redacted copy: ' : ''}press Ctrl+V in an email, a chat or a folder`);
+    toast('✓ Copied', `${redacted ? 'A redacted copy: ' : locked ? 'A non-editable copy: ' : ''}press Ctrl+V in an email, a chat or a folder`);
     return;
   }
   if (mail) {
@@ -8331,6 +8372,7 @@ async function shareFile(mail = false) {       // mail: a new message in your em
       if (r.ok && !(await SHELL.call('newmail', { subject }).catch(() => ({}))).opened) alert('Your email program could not be opened\n\nOpen it yourself and press Ctrl+V in a new email: the PDF is still copied.');
     } else if (how > 1) alert('Your email program could not be opened with the PDF attached.\n\nSave the PDF and drag it into your email instead.');
     else if (redacted) status('Attached a redacted copy: what was under the boxes is not in it. Your working file is unchanged.', 7000);
+    else if (locked) status('Attached a non-editable copy. Your working file is unchanged.', 7000);
     else if (S.dirty) status('Attached a copy with your changes. The file on your computer is not saved yet.', 7000);
     return;
   }
@@ -8345,6 +8387,7 @@ async function shareFile(mail = false) {       // mail: a new message in your em
     try { await go(); } catch (e2) { if (e2.name !== 'AbortError') alert('Could not share the file:\n' + (e2.message || e2)); return; }
   }
   if (redacted) status('Shared a redacted copy: what was under the boxes is not in it. Your working file is unchanged.', 7000);
+  else if (locked) status('Shared a non-editable copy. Your working file is unchanged.', 7000);
   else if (S.dirty) status('Shared a copy with your changes. The file on your computer is not saved yet.', 7000);
 }
 async function saveAs(redacted = false, startIn = null) {
@@ -9933,8 +9976,10 @@ async function applyOrganizer() {
 // Turn the page being viewed (the ↺ ↻ buttons at the bottom right)
 async function turnCurrentPage(dir) {
   if (!S.pdf || ORG.on || FORM.on) return;
+  await turnPage(currentPage(), dir);
+}
+async function turnPage(cur, dir) {
   if (S.editor) commitEditor();
-  const cur = currentPage();
   const list = S.pages.map((pg) => ({ src: 'doc', i: pg.index, w: pg.w, h: pg.h, rot: 0 }));
   list[cur].rot = (dir + 4) % 4;
   await rebuildPages(list, cur, null, `Page ${cur + 1} turned ${dir > 0 ? 'right' : 'left'}. Ctrl+Z turns it back.`);

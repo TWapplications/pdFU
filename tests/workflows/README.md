@@ -73,6 +73,7 @@ files with independent tools (qpdf through pikepdf, pypdf, pdftotext, pdffonts) 
 | `namedlinks.js` | Links that name their place in the file go to the right page after combining, in a redacted copy and in pages saved as a new PDF (checked with pypdf) |
 | `saveall.js` | Save all: the button shows with 2+ files changed; Ctrl+Alt+S saves each in turn, leaves unchanged files alone, and comes back to the tab you were on |
 | `share.js` | More ▾ → Share: the PDF with its changes goes to the browser's Share window (a stand-in in the test); hidden where files can't be shared; anything still under a Redact or Whiteout box is asked about every time, and the redacted copy is clean; a slow build gets a one-click Share card; Help finds it |
+| `pagemenu.js` | The Pages side panel: Edit pages opens the Pages view, ⋯ on a page turns, duplicates, adds after, saves or deletes just that page |
 | `pagebar.js` | The page bar in the status bar: never over the page, at six widths and while making a form; page number, zoom menu, hover cards |
 | `pagelists.js` | "Only these pages" (2-3, 5) in Header & footer, Watermark, Export and stamps; a page that isn't there; two messages one after another |
 | `themes.js` | Settings → Appearance: Automatic follows Windows and changes with it; Light / Dark stay put and are remembered; light toolbar, dark dialogs, the page stays white |

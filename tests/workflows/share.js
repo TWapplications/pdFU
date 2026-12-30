@@ -84,6 +84,18 @@ const share = async (p) => { await p.click('#b-more'); await p.click('#mm-share'
   await box('whiteout', { x: 5, y: 5, w: 30, h: 20 });
   { const n = await count(); await share(p); await p.waitForFunction((n) => window.__shares.length === n + 1, n, { timeout: 8000 }).catch(() => {}); check((await count()) === n + 1, 'Whiteout over empty paper shares without a question'); }
 
+  // 5b. signed: asks whether the signature should be fixed in place
+  { const q = await b.newPage({ viewport: { width: 1280, height: 860 } }); q.on('pageerror', (e) => errs.push(e.message));
+    await q.addInitScript(() => { window.sent = []; Object.defineProperty(Navigator.prototype, 'canShare', { value: () => true, configurable: true }); Object.defineProperty(Navigator.prototype, 'share', { configurable: true, value: async (d) => { sent.push([d.files[0].name, [...new Uint8Array(await d.files[0].arrayBuffer())]]); } }); });
+    await q.goto(BASE + '/'); await q.waitForFunction(() => window.QuickPDF && window.PDFLib); await open(q, 'v1.pdf');
+    await q.evaluate(() => { S.items.push({ id: S.nextId++, kind: 'signature', page: 0, x: 100, y: 500, w: 150, h: 50, strokes: [[[0, .5], [.5, .1], [1, .6]]], color: '#1a237e', width: 2 }, { id: S.nextId++, kind: 'note', page: 0, x: 20, y: 20, w: 20, h: 20, text: 'hello', author: 'A', time: Date.now() }); changed(); });
+    const kinds = (k) => q.evaluate(async (k) => { const m = await readMarks(await S.pdfjs.getDocument(docParams(new Uint8Array(sent[k][1]))).promise, new Uint8Array(sent[k][1])); return m.items.map((i) => i.kind).sort().join(); }, k), go = async (btn, tick) => { await share(q); await q.waitForSelector('#dlg-msg[open]'); if (tick) await q.check('#msg-check'); const n = await q.evaluate(() => sent.length); await q.click(btn); if (btn !== '#msg-cancel') await q.waitForFunction((n) => sent.length === n + 1, n); };
+    await share(q); await q.waitForSelector('#dlg-msg[open]'); check(await q.textContent('#msg-title') === 'This file is signed', 'signed: asks before sharing'); if (process.env.QP_SHOTS) for (const t of ['dark', 'light']) { await q.evaluate((t) => document.documentElement.classList.toggle('light', t === 'light'), t); await q.waitForTimeout(200); await q.screenshot({ path: `${process.env.QP_SHOTS}/sharesigned_${t}.png` }); }
+    await q.click('#msg-cancel'); await q.waitForTimeout(300); check(await q.evaluate(() => sent.length) === 0, 'Cancel shares nothing');
+    await go('#msg-ok'); check(await kinds(0) === '' && await q.evaluate(() => sent[0][0]) === 'v1 (non-editable).pdf', 'the non-editable copy: nothing in it can be picked up', await kinds(0));
+    await go('#msg-ok', true); { const has = (k) => q.evaluate(async (k) => (await (await (await S.pdfjs.getDocument(docParams(new Uint8Array(sent[k][1]))).promise).getPage(1)).getAnnotations()).filter((x) => x.subtype === 'Text').length, k), h = [await has(0), await has(1)].join(); check(h === '0,1' && !/sig/.test(await kinds(1)), 'comments: left out, or kept when ticked', h); } await go('#msg-other'); check(await kinds(2) === 'note,signature' && await q.evaluate(() => sent[2][0]) === 'v1.pdf', 'or as it is', await kinds(2));
+    check(await q.evaluate(() => S.items.length) === 2, 'the open file keeps its signature'); await q.close(); }
+
   // 6. Help lists it
   await p.keyboard.press('Escape'); await p.click('#b-help'); await p.fill('#help-q', 'share');
   check(await p.locator('#help .h-feat:not(.h-hide) summary', { hasText: 'Share' }).isVisible(), 'Help finds Share');
