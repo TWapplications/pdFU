@@ -1375,9 +1375,13 @@ window.addEventListener('resize', () => {        // moved to another screen, or 
   const d = window.devicePixelRatio || 1;
   if (d !== lastDpr) { lastDpr = d; layoutPages(); }
 });
+// S.zoom is screen pixels per PDF point. A point is 1/72 inch and Windows counts 96 pixels to an inch, so true size (100%) is
+// 96/72, as in Adobe Reader. People only ever see and type the percentage
+const TRUE_SIZE = 96 / 72;
+const zoomPct = () => Math.round(S.zoom / TRUE_SIZE * 100), setPct = (n) => setZoom(n / 100 * TRUE_SIZE);
 function setZoom(z, anchor = null) {
   if (!S.pages.length) return;
-  z = clamp(z, 0.1, 12);
+  z = clamp(z, 0.1 * TRUE_SIZE, 12);
   rememberZoom(z);
   const vr = viewer.getBoundingClientRect();
   const ax = anchor ? anchor.x : vr.left + vr.width / 2, ay = anchor ? anchor.y : vr.top + vr.height / 2;
@@ -1395,16 +1399,16 @@ function setZoom(z, anchor = null) {
     viewer.scrollLeft += r2.left + ref.px * z - ax;
     viewer.scrollTop += r2.top + ref.py * z - ay;
   }
-  $('#zoom-label').textContent = Math.round(z * 100) + '%';
+  $('#zoom-label').textContent = zoomPct() + '%';
   if (S.selected.size) renderAllAnnots();      // resize handles depend on zoom
   scheduleRender(120);
 }
 // + / − buttons and Ctrl +/− step through these; the zoom menu lists them (Ctrl + wheel stays smooth)
 const ZOOM_STEPS = [25, 50, 75, 90, 100, 110, 120, 130, 140, 150, 175, 200, 250, 300, 400];
 function zoomStep(dir) {
-  const cur = Math.round(S.zoom * 100);
+  const cur = zoomPct();
   const next = dir > 0 ? ZOOM_STEPS.find((z) => z > cur) : [...ZOOM_STEPS].reverse().find((z) => z < cur);
-  if (next) setZoom(next / 100);
+  if (next) setPct(next);
 }
 const FIT_ICONS = [`<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="1.5"/><polyline points="9,9.5 6.5,12 9,14.5"/><polyline points="15,9.5 17.5,12 15,14.5"/><line x1="7" y1="12" x2="17" y2="12"/></svg>`, `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="3" width="12" height="18" rx="1.5"/><path d="M3 7V3h4M21 7V3h-4M3 17v4h4M21 17v4h-4"/></svg>`];      // fit width, fit page (in the zoom menu)
 function buildZoomMenu() {
@@ -1415,13 +1419,13 @@ function buildZoomMenu() {
   m.onclick = (e) => {
     const f = e.target.closest('[data-fit]');
     if (f) { closeZoomMenu(); ({ w: fitWidth, p: fitPage, f: toggleFull })[f.dataset.fit](); return; }
-    const b = e.target.closest('[data-z]'); if (b) { setZoom(+b.dataset.z / 100); closeZoomMenu(); }
+    const b = e.target.closest('[data-z]'); if (b) { setPct(+b.dataset.z); closeZoomMenu(); }
   };
   if (!canFull()) m.querySelector('[data-fit=f]').remove();      // (an older copy of the Windows app can't)
   $('#zoom-custom').onkeydown = (e) => {
     if (e.key === 'Enter') {
       const v = parseFloat(e.target.value);
-      if (v >= 10 && v <= 1200) { setZoom(v / 100); closeZoomMenu(); } else e.target.select();
+      if (v >= 10 && v <= 900) { setPct(v); closeZoomMenu(); } else e.target.select();
     }
     if (e.key === 'Escape') closeZoomMenu();
     e.stopPropagation();                                  // typing a number must not trigger tool shortcuts
@@ -1430,7 +1434,7 @@ function buildZoomMenu() {
   document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#zoom-menu, #zoom-label')) closeZoomMenu(); }, true);
 }
 function openZoomMenu() {
-  const cur = Math.round(S.zoom * 100);
+  const cur = zoomPct();
   document.querySelectorAll('#zoom-menu [data-z]').forEach((b) => b.classList.toggle('on', +b.dataset.z === cur));
   $('#zoom-custom').value = '';
   $('#zoom-menu').classList.add('open'); $('#zoom-label').classList.add('open');
@@ -1485,8 +1489,8 @@ document.addEventListener('mousemove', (e) => {                          // the 
 });
 $('#full-exit').onclick = toggleFull;
 // How new files open: the last zoom you chose (Fit width, Fit page or a size).
-// Until you choose, pages fit the width but are never shown larger than 150%.
-const ZOOM_KEY = 'quickpdf.zoom.v1';
+// Until you choose, pages fit the width but are never shown much larger than true size.
+const ZOOM_KEY = 'quickpdf.zoom.v1', ZOOM_TRUE_KEY = 'quickpdf.zoom.true';
 let zoomRemembering = true;
 function rememberZoom(v) {
   if (!zoomRemembering) return;
@@ -1495,6 +1499,8 @@ function rememberZoom(v) {
 function openZoom() {
   let pref = null;
   try { pref = JSON.parse(localStorage.getItem(ZOOM_KEY)); } catch (e) { /* ignore */ }
+  // up to build 331 "100%" was 1 pixel per point, too small: who chose it meant true size. Other sizes stay as they looked
+  try { if (!localStorage.getItem(ZOOM_TRUE_KEY)) { if (pref === 1) rememberZoom(pref = TRUE_SIZE); localStorage.setItem(ZOOM_TRUE_KEY, '1'); } } catch (e) { /* ignore */ }
   zoomRemembering = false;
   try {
     if (pref === 'width') fitWidth(false);
@@ -9037,7 +9043,7 @@ function mainKey(e) {
     if (e.key === 'PageDown' || e.key === 'PageUp') { e.preventDefault(); const by = e.key === 'PageDown' ? 1 : -1; e.shiftKey ? moveTab(S.listIdx, S.listIdx + by) : nextFile(by); return; }
     if (k === '=' || k === '+') { e.preventDefault(); zoomStep(1); return; }
     if (k === '-') { e.preventDefault(); zoomStep(-1); return; }
-    if (k === '0') { e.preventDefault(); setZoom(1); return; }
+    if (k === '0') { e.preventDefault(); setPct(100); return; }
     if (k === '1') { e.preventDefault(); fitWidth(); return; }
     if (k === '2') { e.preventDefault(); fitPage(); return; }
     // in a form field: the box's own undo while typing in it; pdFU's when it has nothing to undo itself
