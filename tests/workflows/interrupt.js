@@ -47,7 +47,7 @@ const fakePicker = () => {
   await p.evaluate(() => { window.__fs.mode = 'full'; }); dialogs = [];
   await p.evaluate(() => document.querySelector('#b-saveas').click()); await p.waitForTimeout(2500);
   let st = await p.evaluate(() => ({ dirty: QuickPDF.S.dirty, aborted: window.__fs.aborted, busy: document.querySelector('#busy').classList.contains('on') }));
-  check(dialogs.some((d) => /not enough free space/.test(d) && /not changed/.test(d)), 'plain message: disk full, file not changed', dialogs[0]?.split('\n')[0]);
+  check(dialogs.some((d) => /not enough free space/.test(d) && /Nothing was saved to .+\.pdf/.test(d)), 'plain message: disk full, nothing saved', dialogs[0]?.split('\n')[0]);
   check(st.dirty, 'still marked unsaved (changes kept)');
   check(st.aborted === 1, 'half-written temporary copy thrown away', String(st.aborted));
   check(!st.busy, 'app not stuck on "Saving…"');
