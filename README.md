@@ -6,7 +6,7 @@ A fast PDF viewer and editor that runs in Edge or Chrome. It can also be install
 
 Web address: https://twapplications.github.io/pdFU/
 
-Tools: text, highlight, box and circle outlines, line, underline, arrow, signatures that you draw, type in a handwriting font, or upload from a picture (Space places your ★ favourite), whiteout and redact boxes, and a "Redacted copy" that really removes what's under those boxes.
+Tools: text, highlight, box and circle outlines, line, underline, arrow, signatures that you draw, type in a handwriting font, or upload from a picture (Space places your ★ favourite; Quick sign remembers where a form is signed and signs the next one like it with one key), whiteout and redact boxes, and a "Redacted copy" that really removes what's under those boxes.
 
 Pictures (PNG, JPG, GIF, WebP, BMP) open as PDFs, one page each. OCR reads the words on scanned pages (English, using Tesseract inside the page) and adds them as hidden text, so you can find, select and copy them.
 

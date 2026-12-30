@@ -36,7 +36,7 @@ const fails = [], check = (ok, what, d = '') => { console.log((ok ? '  ok   ' : 
     for (const k of ['signatures.v1', 'lastSig.v1', 'hfPresets.v1', 'author.v1', 'splashFolders.v1', 'left.old']) o[k] = localStorage.getItem('quickpdf.' + k) !== null; o.theme = localStorage.getItem('quickpdf-theme'); return o; });
   const clear = async (which) => { await p.evaluate(() => { document.querySelectorAll('dialog[open]').forEach((d) => d.close()); }); await pane(); check(await p.isDisabled('#clr-go'), 'nothing ticked: nothing to clear'); for (const w of which) await p.check(w === 'all' ? '#clr-all' : `[data-clr=${w}]`); };
   await fill(); yes = false; await clear(['sigs']); await p.click('#clr-go'); await p.waitForTimeout(400);
-  let h = await have(); check(/Clear this for good/.test(said.at(-1)) && /Signatures and initials/.test(said.at(-1)) && h['signatures.v1'], 'it asks first; Cancel keeps everything', (said.at(-1) || '').replace(/\n+/g, ' / '));
+  let h = await have(); check(/Clear this for good/.test(said.at(-1)) && /Signatures, initials and Quick sign forms/.test(said.at(-1)) && h['signatures.v1'], 'it asks first; Cancel keeps everything', (said.at(-1) || '').replace(/\n+/g, ' / '));
   yes = true;
   const go = async () => { await Promise.all([p.waitForEvent('load'), p.click('#clr-go')]); await ready(); await p.waitForTimeout(700); };
   await go(); h = await have();

@@ -18,14 +18,14 @@ const fails = [], check = (ok, what, d = '') => { console.log((ok ? '  ok   ' : 
   const row = (id) => `#keys-rows [data-id="${id}"]`;
 
   const defs = await p.evaluate(() => SOLO.map((o) => [o.id, o.def])); let bad = [];
-  check(defs.length === 28 && new Set(defs.map((d) => d[1])).size === 28, 'twenty-eight of them, each with a key of its own');
-  for (const [id, k] of defs) if (!['fav', 'signature'].includes(id) && await press(k.toLowerCase()) !== id) bad.push(id);
+  check(defs.length === 29 && new Set(defs.map((d) => d[1])).size === 29, 'twenty-nine of them, each with a key of its own');
+  for (const [id, k] of defs) if (!['fav', 'signature', 'quicksign'].includes(id) && await press(k.toLowerCase()) !== id) bad.push(id);
   check(!bad.length, 'every key picks its tool', bad.join());
   // by hand: Settings → Manage shortcuts
   await p.evaluate(() => setTool('select')); await p.click('#b-settings'); await p.click('#dlg-settings .set-tab[data-pane=general]'); await p.click('#set-keys');
   check(await p.evaluate(() => $('#help').open && !$('#dlg-settings').open && !$('#keys-custom').hidden && $('#keys-view').hidden), 'Manage shortcuts closes Settings and opens Help at the switches');
-  await p.click(row('pen') + ' .ke-key'); await p.keyboard.press('j');
-  check(await p.evaluate(() => soloKey('pen')) === 'J' && await p.textContent(row('pen') + ' .ke-key') === 'J', 'a new key for Pen');
+  await p.click(row('pen') + ' .ke-key'); await p.keyboard.press('8');
+  check(await p.evaluate(() => soloKey('pen')) === '8' && await p.textContent(row('pen') + ' .ke-key') === '8', 'a new key for Pen');
   await p.click(row('text') + ' .ke-key'); await p.keyboard.press('/'); check(/letter or a number/.test(await p.textContent(row('text'))), 'a key with another job is refused, with a word why');
   await p.keyboard.press('Control+s'); check(/letter or a number/.test(await p.textContent(row('text'))), 'so is a Ctrl shortcut');
   await p.keyboard.press('Escape'); check(await p.evaluate(() => $('#help').open && soloKey('text') === 'T' && !KEYEDIT.listen), 'Esc leaves the key as it was, and Help open');
@@ -36,24 +36,24 @@ const fails = [], check = (ok, what, d = '') => { console.log((ok ? '  ok   ' : 
   await p.click(row('stamp') + ' .ke-key'); await p.click('#keys-all', { force: true }); await p.click('#keys-all', { force: true }); check(await p.evaluate(() => !KEYEDIT.listen && soloKey('stamp')) === 'C', 'going elsewhere while it waits changes nothing');
   await p.click(row('redact') + ' .switch'); await p.click(row('fav') + ' .switch'); await p.click(row('signature') + ' .switch');
   await p.click('#keys-edit'); check(await p.evaluate(() => $('#keys-custom').hidden && !$('#keys-view').hidden && $('#keys-edit').textContent === 'Customize'), 'Done goes back to the plain list');
-  const list = await p.evaluate(() => [...document.querySelectorAll('#keys-tools .h-key')].map((e) => e.textContent)); check(list.includes('JPen') && list.includes('HAdd text') && list.includes('GMagnifier (+ / − stronger, weaker)') && list.includes('OffRedact: box'), 'the list shows it as it is now', list.slice(0, 6).join());
+  const list = await p.evaluate(() => [...document.querySelectorAll('#keys-tools .h-key')].map((e) => e.textContent)); check(list.includes('8Pen') && list.includes('HAdd text') && list.includes('GMagnifier (+ / − stronger, weaker)') && list.includes('OffRedact: box'), 'the list shows it as it is now', list.slice(0, 6).join());
   await p.keyboard.press('Escape');
-  const now = await said(); check(now.pen === 'J' && now.text === 'H' && now.hand === 'T' && now.highlight === '5' && now.redact === '' && now.fav === '' && now.signature === '', 'menus, buttons and Help all say the new keys', JSON.stringify(now));
+  const now = await said(); check(now.pen === '8' && now.text === 'H' && now.hand === 'T' && now.highlight === '5' && now.redact === '' && now.fav === '' && now.signature === '', 'menus, buttons and Help all say the new keys', JSON.stringify(now));
   for (const L of ['P', 'Q', 'X', 'Space', 'S']) { const s = await strays(L); check(!s.length, `${L} is named nowhere any more`, s.join(' ; ')); }
   const t = await p.evaluate(() => [$('#b-loupe').title, $('#b-hl').title, $('#b-sign').title, drawName('highlightsel'), drawName('redactsel')].map((x) => x.slice(0, 64)));
   check(/^Magnifier \(G\):/.test(t[0]) && /box \(5\),/.test(t[1]) && !/\(/.test(t[2]) && t[3] === 'Highlight – Box (5)' && t[4] === 'Redact – Draw', 'hover cards and hints too', t.join(' | '));
-  const hits = []; for (const [k, want] of [['j', 'pen'], ['p', 'select'], ['h', 'text'], ['t', 'hand'], ['5', 'highlight'], ['g', 'loupe'], ['q', 'select'], ['x', 'select'], [' ', 'select'], ['s', 'select'], ['z', 'redactsel']]) { const got = await press(k); if (got !== want) hits.push(`${k}: ${got}`); }
+  const hits = []; for (const [k, want] of [['8', 'pen'], ['p', 'select'], ['h', 'text'], ['t', 'hand'], ['5', 'highlight'], ['g', 'loupe'], ['q', 'select'], ['x', 'select'], [' ', 'select'], ['s', 'select'], ['z', 'redactsel']]) { const got = await press(k); if (got !== want) hits.push(`${k}: ${got}`); }
   check(!hits.length, 'the new keys work, the old and the turned-off ones do nothing', hits.join());
   // typing is never a shortcut
   await p.evaluate(() => { setTool('rect'); [...document.querySelectorAll('#g-style input[type=number]')].find((x) => x.offsetWidth).focus(); }); await p.keyboard.press('5'); check(await tool() === 'rect' && await p.evaluate(() => document.activeElement.type === 'number' && /5/.test(document.activeElement.value)), 'a number typed in a box is only typed');
-  await p.keyboard.press('j'); check(await tool() === 'pen', 'a letter there still picks its tool');
+  await p.keyboard.press('h'); check(await tool() === 'text', 'a letter there still picks its tool');
   await p.keyboard.press('Escape'); await p.keyboard.press('Control+f'); await p.keyboard.type('jh5'); check(await tool() === 'select' && await p.inputValue('#find-input') === 'jh5', 'letters typed in the search box too'); await p.keyboard.press('Escape');
   // all off keeps each one as it was
   await p.keyboard.press('?'); await p.waitForTimeout(100); await p.click('#keys-edit'); await p.click('#keys-all'); check(await p.evaluate(() => $('#keys-rows .ke-key').disabled && soloKey('pen') === ''), 'all off');
   await p.click('#keys-edit'); check(await p.isVisible('#keys-off'), 'the plain list says so'); await p.keyboard.press('Escape');
-  const off = []; for (const k of ['j', 'h', 'z', '5', 'g']) if (await press(k) !== 'select') off.push(k); check(!off.length, 'no single key does anything', off.join());
-  const p2 = await ctx.newPage(); p2.on('pageerror', (e) => errs.push(e.message)); await go(p2); check(await p2.evaluate(() => !SOLOS.on && SOLOS.keys.pen === 'J' && SOLOS.off.has('redact')), 'remembered the next time');
-  await p2.keyboard.press('?'); await p2.click('#keys-turnon'); await p2.waitForTimeout(200); check(await p.evaluate(() => soloKey('pen') === 'J' && soloKey('redact') === ''), 'Turn on brings back each as it was, in the other window too');
+  const off = []; for (const k of ['8', 'h', 'z', '5', 'g']) if (await press(k) !== 'select') off.push(k); check(!off.length, 'no single key does anything', off.join());
+  const p2 = await ctx.newPage(); p2.on('pageerror', (e) => errs.push(e.message)); await go(p2); check(await p2.evaluate(() => !SOLOS.on && SOLOS.keys.pen === '8' && SOLOS.off.has('redact')), 'remembered the next time');
+  await p2.keyboard.press('?'); await p2.click('#keys-turnon'); await p2.waitForTimeout(200); check(await p.evaluate(() => soloKey('pen') === '8' && soloKey('redact') === ''), 'Turn on brings back each as it was, in the other window too');
   await p2.click('#keys-edit'); await p2.click('#keys-reset'); check(await p2.evaluate(() => SOLO.every((o) => soloKey(o.id) === o.def) && localStorage.getItem('quickpdf.keys.v1') === null && $('#keys-reset').disabled), 'Reset to defaults');
   for (const junk of ['x', '{"on":1,"off":"a","keys":{"pen":"H"}}', '{"off":["nope",4],"keys":{"pen":"<b>","fav":"K","zz":"J"}}', '[]', 'null']) { const r = await p2.evaluate((j) => { localStorage.setItem(SOLO_KEY, j); loadSolos(); return SOLO.every((o) => soloKey(o.id) === o.def); }, junk); if (!r) check(false, 'a damaged setting is left out', junk); }
   check(await p2.evaluate(() => BACKUP_KEYS.includes(SOLO_KEY)), 'they are in the backup');

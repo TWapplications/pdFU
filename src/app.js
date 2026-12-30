@@ -36,9 +36,9 @@ const SOLO = [
   ['select', 'Select'], ['hand', 'Hand', 'or drag with the middle mouse button'], ['text', 'Add text'], ['edittext', 'Edit the PDF\'s own text and pictures'], ['pen', 'Pen'],
   ['highlight', 'Highlight: box'], ['highlightsel', 'Highlight: words'], ['hlpen', 'Highlight: freehand'], ['underlinesel', 'Underline words'], ['strikesel', 'Cross out words'],
   ['rect', 'Box'], ['ellipse', 'Circle'], ['line', 'Line'], ['arrow', 'Arrow'], ['bubble', 'Speech bubble'], ['check', 'Check mark'], ['cross', 'Cross'], ['cloud', 'Revision cloud'], ['marker', 'Numbered marker'],
-  ['stamp', 'Stamp'], ['note', 'Comment'], ['fav', 'Your ★ favourite signature'], ['signature', 'Last used signature'],
+  ['stamp', 'Stamp'], ['note', 'Comment'], ['fav', 'Your ★ favourite signature'], ['signature', 'Last used signature'], ['quicksign', 'Quick sign: a form you signed before'],
   ['whiteout', 'Whiteout: box'], ['redact', 'Redact: box'], ['whiteoutsel', 'Whiteout: words'], ['redactsel', 'Redact: words'], ['loupe', 'Magnifier', '+ / − stronger, weaker'],
-].map(([id, name, more]) => ({ id, name, more, def: { fav: 'Space', loupe: 'Q' }[id] || [...TOOLS, ...SHAPES, ...HIDES, ...HLS].find((t) => t[0] === id && t[2])[2] }));
+].map(([id, name, more]) => ({ id, name, more, def: { fav: 'Space', loupe: 'Q', quicksign: 'J' }[id] || [...TOOLS, ...SHAPES, ...HIDES, ...HLS].find((t) => t[0] === id && t[2])[2] }));
 const SOLO_KEY = 'quickpdf.keys.v1', soloOk = (k) => typeof k === 'string' && /^[A-Z0-9]$/.test(k);        // a letter or a number; the rest have jobs of their own
 const SOLOS = { on: true, off: new Set(), keys: {} };          // all of them; the ones turned off; every one's key
 function loadSolos() {
@@ -47,7 +47,7 @@ function loadSolos() {
   d = d && typeof d === 'object' ? d : {};
   SOLOS.on = d.on !== false; SOLOS.off = new Set(Array.isArray(d.off) ? d.off.filter((id) => SOLO.some((o) => o.id === id)) : []);
   const keys = Object.fromEntries(SOLO.map((o) => [o.id, o.id !== 'fav' && soloOk(d.keys?.[o.id]) ? d.keys[o.id] : o.def]));
-  for (const id of ['underlinesel', 'strikesel']) {      // newer than some people's own keys: theirs stay, these take a free one
+  for (const id of ['underlinesel', 'strikesel', 'quicksign']) {      // newer than some people's own keys: theirs stay, these take a free one
     const taken = Object.entries(keys).filter(([k]) => k !== id).map(([, v]) => v);
     if (!d.keys?.[id] && taken.includes(keys[id])) keys[id] = [...'1234567890J'].find((k) => !taken.includes(k));
   }
@@ -138,7 +138,7 @@ document.querySelectorAll('.bname').forEach((e) => (e.textContent = e.classList.
 function loadJson(key, dflt) { try { const v = JSON.parse(localStorage.getItem(key)); return v ?? dflt; } catch (e) { return dflt; } }
 function saveJson(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch (e) { /* ignore */ } }
 // Settings → Privacy → Clear my data: which of the stored names belong to what; every other one is a setting
-const CLEAR_KEYS = { sigs: ['quickpdf.signatures.v1', 'quickpdf.lastSig.v1'], folders: ['quickpdf-folders-never', 'quickpdf.splashFolders.v1'],
+const CLEAR_KEYS = { sigs: ['quickpdf.signatures.v1', 'quickpdf.lastSig.v1', 'quickpdf.quicksign.v1'], folders: ['quickpdf-folders-never', 'quickpdf.splashFolders.v1'],
   stamps: ['stamps.v1', 'stampCur.v1', 'stampWord.v1', 'stampHere.v1', 'stampState.v1', 'stampScope.v1', 'stampSize.v1', 'hf.v1', 'hfPresets.v1', 'wm.v1', 'bg.v1'].map((k) => 'quickpdf.' + k) };
 function clearKeys(what) {
   const of = (k) => (k.startsWith('quickpdf.left.') ? 'drafts' : Object.keys(CLEAR_KEYS).find((g) => CLEAR_KEYS[g].includes(k)) || 'settings');
@@ -1203,7 +1203,7 @@ async function openFile(file, handle = null) {
         if (!S.lock) { if (!S.fieldById.size) ocrHint(token); return; }
         if (S.lock.user) toast('🔒 Password-protected PDF', 'it stays protected with the same password when you save', 5000);
         else toast('🔒 The author has limited this PDF', permsText(S.lock.perms).filter(([, v]) => v !== 'allowed').map(([k, v]) => `${k}: ${v}`).join(' · '), 7000, true);
-      });
+      }).then(() => { if (token === S.docToken) qsOpened(token); });
     return true;
   } catch (e) {
     console.error(e);
@@ -2713,7 +2713,7 @@ viewer.addEventListener('pointerup', (e) => {
     setTool('select');
     S.selected = new Set([it.id]);
     changed();
-    status('Signature placed. Drag to move it, drag a corner to resize it, Del removes it.', 5000);
+    status('Signature placed. Drag to move it, drag a corner to resize it, Del removes it.', 5000); qsHint();
   }
 });
 function pushBefore(before) {
@@ -2792,6 +2792,7 @@ function itemMenu(it, cx, cy) {
   m.innerHTML = (one && editLabel ? `<button data-a="edit">${editLabel}</button>` : '') +
     (one && it.kind === 'link' ? '<button data-a="follow">Open the link<span class="k">Ctrl+click</span></button>' : '') +
     (one && it.kind === 'stamp' && it.design && S.stamps.some((d) => d.id === it.design) ? '<button data-a="design">Change this stamp design…</button>' : '') +
+    (it.kind === 'signature' && !it.pic && qsSigOf(it) ? `<button data-a="learn">Remember this form…</button>` : '') +
     (rot ? '<div class="sep"></div><button data-a="rl">↺ Turn 5° left</button><button data-a="rr">↻ Turn 5° right</button>' +
            (it.rot ? '<button data-a="r0">Straighten</button>' : '') : '') +
     '<div class="sep"></div><button data-a="dup">Duplicate<span class="k">Ctrl+D</span></button><button data-a="front">Bring to front</button><button data-a="back">Send to back</button>' +
@@ -2872,6 +2873,7 @@ $('#ctx-menu').onclick = (e) => {
   }
   const sel = S.items.filter((i) => S.selected.has(i.id));
   if (a === 'edit') editItem(it);
+  else if (a === 'learn') qsRemember();
   else if (a === 'follow') followLink(linkOf(it));
   else if (a === 'design') openStampCreator(S.stamps.find((d) => d.id === it.design));
   else if (a === 'rl' || a === 'rr' || a === 'r0') {
@@ -4553,7 +4555,7 @@ function refreshSigSelect() {                 // the Sign button's menu
   $('#sig-menu').innerHTML = (S.sigs.items.length ? S.sigs.items.map((s) =>
     `<button data-sig="${esc(s.id)}" class="${cur && s.id === cur.id ? 'on' : ''}"><canvas width="150" height="40"></canvas><span class="name">${esc(s.name)}</span><span class="star">${s.id === S.sigs.fav ? '★' : ''}</span></button>`).join('')
     : '<div class="empty">No signatures yet.</div>') +
-    '<div class="sep"></div><button data-act="new"><span class="name">+ New signature…</span></button>' +
+    qsMenu() + '<div class="sep"></div><button data-act="new"><span class="name">+ New signature…</span></button>' +
     '<button data-act="manage"><span class="name">Manage, rename, choose ★ favourite…</span></button>';
   $('#sig-menu').querySelectorAll('[data-sig] canvas').forEach((c, i) => drawSigPreview(c, S.sigs.items[i]));
 }
@@ -4574,6 +4576,7 @@ $('#sig-menu').onclick = async (e) => {
   closeSigMenu();
   if (b.dataset.act === 'new') { await newSignature(); return; }
   if (b.dataset.act === 'manage') { openSigManager(); return; }
+  if (b.dataset.act === 'quick' || b.dataset.act === 'learn') { if (!S.pdf) status('Open a PDF first.', 3000); else if (b.dataset.act === 'quick') quickSign(); else qsRemember(); return; }
   S.activeSig = b.dataset.sig; sigUsed(S.activeSig);
   if (S.pdf) { setTool('signature'); viewer.focus(); status(`${currentSig().name}: click to place it, or drag to set the size. Esc to cancel.`); }
   else status('Open a PDF first.', 3000);
@@ -8527,7 +8530,7 @@ async function openSettings() {
   $('#set-keep-leave').checked = !!loadJson(KEEP_ON_LEAVE_KEY, false);
   const n = (await loadFolders().catch(() => [])).length;
   $('#set-folders-info').textContent = n ? `${n} folder${n === 1 ? '' : 's'} save without asking` : `No folders yet: ${br} asks before each save`;
-  renderRecentSetting(); renderBackupSetting(); await renderSplashSetting();
+  renderRecentSetting(); renderBackupSetting(); renderQuickSetting(); await renderSplashSetting();
   $('#dlg-settings').showModal();
 }
 $('#b-settings').onclick = openSettings;
@@ -9509,7 +9512,7 @@ function mainKey(e) {
   if (e.key === 'PageUp') { e.preventDefault(); turnTo(currentPage(), -1); return; }
   if (e.key === '?') { $('#help').showModal(); return; }
   const solo = SOLO.find((o) => soloKey(o.id).toLowerCase() === k);
-  if (solo && S.pdf) { e.preventDefault(); closeShapesMenu(); if (solo.id === 'signature') useLastSig(); else setTool(solo.id); }
+  if (solo && S.pdf) { e.preventDefault(); closeShapesMenu(); if (solo.id === 'signature') useLastSig(); else if (solo.id === 'quicksign') quickSign(); else setTool(solo.id); }
 }
 
 /* ============================== Shapes drop-down ============================== */
@@ -11041,7 +11044,7 @@ function openShrink() {
   $('#sh-now').textContent = `This PDF is ${fmtSize(size)}.` + (size > 20e6 ? ' Outlook and Gmail take attachments up to about 20–25 MB.' : '');
   $('#sh-levels').innerHTML = Object.entries(SHRINK_LEVELS).map(([k, l]) =>
     `<label class="sh-opt"><input type="radio" name="sh-level" value="${k}"${k === 'email' ? ' checked' : ''}> <span><b>${l.label}</b> <span class="sh-hint">${l.note}</span></span></label>`).join('');
-  $('#sh-many').hidden = false; $('#sh-choose').style.display = ''; $('#sh-prog').style.display = 'none'; $('#sh-ok').style.display = ''; $('#sh-cancel').disabled = false;
+  d.querySelector('.cmp-tabs').hidden = false; $('#sh-choose').style.display = ''; $('#sh-prog').style.display = 'none'; $('#sh-ok').style.display = ''; $('#sh-cancel').disabled = false;
   $('#sh-ok').onclick = () => runShrink(d, SHRINK_LEVELS[d.querySelector('input[name="sh-level"]:checked').value]);
   $('#sh-cancel').onclick = () => d.close();
   d.oncancel = (e) => { if ($('#sh-cancel').disabled) e.preventDefault(); };
@@ -11049,7 +11052,7 @@ function openShrink() {
 }
 async function runShrink(d, lvl) {
   const token = S.docToken, pdf = S.pdf, bar = $('#sh-bar i'), msg = $('#sh-msg');
-  $('#sh-many').hidden = true; $('#sh-choose').style.display = 'none'; $('#sh-prog').style.display = ''; $('#sh-ok').style.display = 'none'; $('#sh-cancel').disabled = true;
+  d.querySelector('.cmp-tabs').hidden = true; $('#sh-choose').style.display = 'none'; $('#sh-prog').style.display = ''; $('#sh-ok').style.display = 'none'; $('#sh-cancel').disabled = true;
   const progress = (i, n, text) => { bar.style.width = (100 * i / Math.max(1, n)).toFixed(1) + '%'; msg.textContent = text || `Compressing pictures… ${i + 1} of ${n}`; };
   progress(0, 1, 'Looking at the pictures…');
   try {
@@ -11223,8 +11226,8 @@ async function exportText(list, copy) {
 // (null: part of a merged cell)
 const TB = { list: [], cur: 0, token: 0, drawn: [], pick: false, busy: false, read: new WeakMap() };
 const median = (l) => (l.length ? [...l].sort((a, b) => a - b)[l.length >> 1] : 0);
-async function tableWords(pg) {                 // [{ t, x, w, base, size, b }], in page coordinates
-  const tc = await pg.proxy.getTextContent(), U = S.pdfjs.Util, out = [], bold = new Map(), items = S.items.filter((i) => i.page === pg.index);
+async function tableWords(pg, own = true) {                 // [{ t, x, w, base, size, b }], in page coordinates
+  const tc = await pg.proxy.getTextContent(), U = S.pdfjs.Util, out = [], bold = new Map(), items = own ? S.items.filter((i) => i.page === pg.index) : [];
   const isBold = (f) => { if (!bold.has(f)) { let n = ''; try { n = pg.proxy.commonObjs.get(f)?.name || ''; } catch (e) { /* not read yet */ } bold.set(f, /bold|black|heavy|semibd/i.test(n)); } return bold.get(f); };
   const hide = items.filter((i) => i.kind === 'redact' || i.kind === 'whiteout').map(bbox), gone = items.filter((i) => i.kind === 'text' && i.cover).flatMap(coverRects);
   for (const it of tc.items) {
@@ -11235,10 +11238,11 @@ async function tableWords(pg) {                 // [{ t, x, w, base, size, b }],
     for (const q of it.str.matchAll(/\S+(?: \S+)*/g)) {                              // (several spaces in a row: a gap)
       const x = q.index ? at(q.index) : m[4], r = at(q.index + q[0].length), t = hide.length ? [...q[0]].map((c, k, l) => (hide.some((h) => inRect(h, x + (r - x) * (k + 0.5) / l.length, mid)) ? '' : c)).join('') : q[0];
       if (!t.trim() || gone.some((c) => inRect(c, (x + r) / 2, mid))) continue;
-      out.push({ t, x, w: r - x, base: m[5], size, b });
+      out.push({ t, x, w: r - x, base: m[5], size, b, f: it.fontName });
     }
   }
   if (TB.read.has(pg.proxy) && !out.length) out.push(...TB.read.get(pg.proxy));
+  if (!own) return out;                          // only what is printed
   const mine = new Map(items.map((i) => [i.id, i]));
   for (const a of addedText(pg.index)) {          // text added or changed here, and the answers in a form
     const it = mine.get(a.it); if (it?.kind === 'bubble' || it?.prot) continue;
@@ -11261,7 +11265,7 @@ function chunksOf(row, white = 0.75) {                        // the pieces of a
   const out = [];
   for (const p of row.parts) {
     const c = out[out.length - 1];
-    if (c && p.x - c.r < white * row.size) { c.parts.push(p); c.r = Math.max(c.r, p.x + p.w); } else out.push({ parts: [p], x: p.x, r: p.x + p.w });
+    if (c && p.x - c.r < (p.box || c.parts.at(-1).box ? 0.9 : white) * row.size) { c.parts.push(p); c.r = Math.max(c.r, p.x + p.w); } else out.push({ parts: [p], x: p.x, r: p.x + p.w });
   }
   for (const c of out) { c.t = joinParts(c.parts); c.b = c.parts.every((p) => p.b); }
   return out;
@@ -11425,15 +11429,45 @@ const trimTable = (t) => {                       // without the empty rows and c
   }
   return { ...t, rows, cols };
 };
+// Tick boxes: little squares on the page, and the ones of a form, as the words ☐ and ☑. Their own lines are not a table's
+const TICK_FONT = { '\uf06f': '☐', '\uf0a8': '☐', '\uf071': '☐', '\uf072': '☐', '\uf0fe': '☑', '\uf052': '☑', '\uf0fd': '☒', '\uf0fc': '✓', '\uf0fb': '✗' };      // (as Word's Wingdings has them)
+async function tickBoxes(pg, lines, words, scan) {
+  words = words.map((w) => (/[\uf000-\uf0ff]/.test(w.t) ? { ...w, t: w.t.replace(/[\uf000-\uf0ff]/g, (c) => TICK_FONT[c] || c) } : w));
+  const near = (a, b) => Math.abs(a - b) < 1.5, H = lines.hs.filter((l) => l.x2 - l.x1 > 5 && l.x2 - l.x1 < 19), V = lines.vs.filter((l) => l.y2 - l.y1 > 5 && l.y2 - l.y1 < 19); let list = [];
+  if (scan) list = scan.squares.map((q) => ({ ...q })); else if (H.length < 2000) for (const t of H) for (const b of H) {
+    const w = t.x2 - t.x1, h = b.y - t.y; if (h < 5.5 || Math.abs(h - w) > 2.5 || !near(t.x1, b.x1) || !near(t.x2, b.x2)) continue;
+    const side = (x) => V.some((v) => near(v.x, x) && v.y1 < t.y + 1.5 && v.y2 > b.y - 1.5); if (side(t.x1) && side(t.x2) && !list.some((q) => near(q.x, t.x1) && near(q.y, t.y))) list.push({ x: t.x1, y: t.y, w, h });
+  }
+  // a small cell of a table, or one of a row of boxes for letters, is not a tick box
+  const touch = (a, b) => a !== b && a.x < b.x + b.w + 1.5 && a.x + a.w > b.x - 1.5 && a.y < b.y + b.h + 1.5 && a.y + a.h > b.y - 1.5, inner = (a, b) => a !== b && a.x > b.x - 0.5 && a.y > b.y - 0.5 && a.x + a.w < b.x + b.w + 0.5 && a.y + a.h < b.y + b.h + 0.5 && a.w < b.w - 0.5;
+  list = list.filter((q) => !list.some((o) => inner(q, o))); list = list.filter((q) => !list.some((o) => touch(q, o)) && !(!scan && (lines.hs.some((l) => l.x2 - l.x1 >= 19 && (near(l.y, q.y) || near(l.y, q.y + q.h)) && l.x1 < q.x + q.w - 1 && l.x2 > q.x + 1) || lines.vs.some((l) => l.y2 - l.y1 >= 19 && (near(l.x, q.x) || near(l.x, q.x + q.w)) && l.y1 < q.y + q.h - 1 && l.y2 > q.y + 1))));
+  const mid = (w) => [w.x + w.w / 2, w.base - w.size * 0.3], hold = (q) => words.filter((w) => inRect(q, ...mid(w)) && w.w < q.w + 4), sign = /^[xX✓✔✗✘☑☒√vV4*•●■]$/;
+  if (!scan) list = list.filter((q) => hold(q).every((w) => sign.test(w.t)));       // a letter or a number in a little box
+  for (const w of FORM.on ? [] : S.fields.get(pg.index) || []) if (w.type === 'checkbox' || w.type === 'radiobutton') {
+    const [a, b] = [apply6(pg.transform, w.rect[0], w.rect[1]), apply6(pg.transform, w.rect[2], w.rect[3])], q = { x: Math.min(a[0], b[0]), y: Math.min(a[1], b[1]), w: Math.abs(a[0] - b[0]), h: Math.abs(a[1] - b[1]), on: !!fieldValue(w), form: true };
+    if (q.w > 30 || q.h > 30) continue; const o = list.find((l) => touch(l, q)); if (o) { o.on = q.on; o.form = true; } else list.push(q);
+  }
+  if (!list.length) return { lines, words };
+  const marks = S.items.filter((i) => i.page === pg.index && ['check', 'cross', 'pen', 'text', 'highlight'].includes(i.kind) && !(i.kind === 'text' && !sign.test(i.text.trim()))), ink = scan?.ink || (list.some((q) => !q.form) ? (await scanLines(pg)).ink : null), gone = new Set(), out = [];
+  for (const q of list) {
+    const has = hold(q); has.forEach((w) => gone.add(w));
+    const on = !!q.on || (!q.form && ((!scan && has.length > 0) || ink({ x: q.x + 2, y: q.y + 2, w: q.w - 4, h: q.h - 4 }) > 0.06)) || marks.some((i) => { const b = bbox(i); return b.w < 4 * q.w && b.h < 4 * q.h && inRect({ x: q.x - 2, y: q.y - 2, w: q.w + 4, h: q.h + 4 }, b.x + b.w / 2, b.y + b.h / 2); });
+    const cy = q.y + q.h / 2, by = words.filter((w) => !has.includes(w) && cy > w.base - 1.1 * w.size && cy < w.base + 0.45 * w.size).sort((a, b) => Math.max(q.x - a.x - a.w, a.x - q.x - q.w) - Math.max(q.x - b.x - b.w, b.x - q.x - q.w))[0];
+    out.push({ t: on ? '☑' : '☐', x: q.x, w: q.w, base: by ? by.base : cy + 0.35 * q.h, size: by ? by.size : clamp(q.h, 7, 12), b: !!by?.b, box: true });
+  }
+  const part = (l, a, b, pos, A, B) => list.some((q) => l[a] > q[A] - 1.5 && l[b] < q[A] + (A === 'x' ? q.w : q.h) + 1.5 && l[pos] > q[B] - 1.5 && l[pos] < q[B] + (B === 'x' ? q.w : q.h) + 1.5);
+  return { words: [...words.filter((w) => !gone.has(w)), ...out], lines: { hs: lines.hs.filter((l) => !part(l, 'x1', 'x2', 'y', 'x', 'y')), vs: lines.vs.filter((l) => !part(l, 'y1', 'y2', 'x', 'y', 'x')) } };
+}
 async function pageTables(pg, box = null) {     // → the page's tables, top to bottom; box: only what is in it, taken as a table
-  let lines = await pageLines(pg).catch(() => ({ hs: [], vs: [] })), words = await tableWords(pg), scan = false;
+  let lines = await pageLines(pg).catch(() => ({ hs: [], vs: [] })), words = await tableWords(pg), scan = false, seen = null;
   if (!words.length) return [];
   if (lines.hs.length + lines.vs.length < 4 && await pageHasPicture(pg)) {               // a scan that was read: its lines from the picture
-    scan = true; const sc = await scanLines(pg, 215), join = (list, pos, a, b) => list.sort((p, q) => p[pos] - q[pos] || p[a] - q[a]).reduce((out, l) => { const m = out.find((o) => Math.abs(o[pos] - l[pos]) < 2 && l[a] <= o[b] + 4 && l[b] >= o[a] - 4); if (m) { m[a] = Math.min(m[a], l[a]); m[b] = Math.max(m[b], l[b]); } else out.push({ ...l }); return out; }, []);
+    scan = true; const sc = seen = await scanLines(pg, 215), join = (list, pos, a, b) => list.sort((p, q) => p[pos] - q[pos] || p[a] - q[a]).reduce((out, l) => { const m = out.find((o) => Math.abs(o[pos] - l[pos]) < 2 && l[a] <= o[b] + 4 && l[b] >= o[a] - 4); if (m) { m[a] = Math.min(m[a], l[a]); m[b] = Math.max(m[b], l[b]); } else out.push({ ...l }); return out; }, []);
     const cov = (l, a, b) => l.reduce((n, [p, q]) => n + Math.max(0, Math.min(q, b) - Math.max(p, a)), 0) > 0.5 * (b - a);       // rows of letters look like lines too
     const hs = sc.hs.filter((l) => !cov(words.filter((w) => l.y > w.base - 0.85 * w.size && l.y < w.base + 0.12 * w.size).map((w) => [w.x, w.x + w.w]), l.x1, l.x2)), vs = sc.vs.filter((l) => !cov(words.filter((w) => l.x > w.x && l.x < w.x + w.w).map((w) => [w.base - w.size, w.base + 0.25 * w.size]), l.y1, l.y2));
     lines = { hs: join(hs, 'y', 'x1', 'x2'), vs: join(vs, 'x', 'y1', 'y2') };
   }
+  ({ lines, words } = await tickBoxes(pg, lines, words, seen));
   if (box) {
     const cut = (l, a, b, p, lo, hi, from, to) => l.filter((q) => q[p] > lo - 3 && q[p] < hi + 3 && q[b] > from && q[a] < to).map((q) => ({ ...q, [a]: Math.max(q[a], from), [b]: Math.min(q[b], to) }));
     words = words.filter((w) => inRect(box, w.x + w.w / 2, w.base - w.size * 0.3));
@@ -11622,6 +11656,267 @@ viewer.addEventListener('pointerup', async (e) => {
 }, true);
 window.addEventListener('keydown', (e) => { if (TB.pick && e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); tablePickEnd(); } }, true);
 
+/* ============================== Quick sign ============================== */
+// A form that was signed once is remembered: which signature, stamp, date or words go where. The next one like it is signed
+// with one key. A form is known by its printed words (kept as numbers, not as text); the place, by the words beside it, so it is
+// found when the line is lower or on another page. When it is not sure, it asks; when the place can't be found, nothing is placed.
+// { id, name, pages, used, last, groups: [{ pi, heads, keys, spots: [{ what, sig, dx…, anchors: [{ t, dx, dy, d }], n, k, line, ink }] }] }
+const QS_KEY = 'quickpdf.quicksign.v1', QS_TELL_KEY = 'quickpdf.quicksignTell.v1', QS_HINT_KEY = 'quickpdf.quicksignHint.v1';
+const QS = { list: [], busy: false, known: null, cache: new WeakMap() };
+const qNorm = (t) => t.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}]+/gu, ' ').trim();
+const qHash = (t) => { let n = 0x811c9dc5; for (let i = 0; i < t.length; i++) n = Math.imul(n ^ t.charCodeAt(i), 0x01000193); return (n >>> 0).toString(36); };
+function qsClean(l) {                            // what was stored, or came from a backup: only what can be used
+  const num = (v) => Number.isFinite(v), str = (v) => typeof v === 'string', list = (v, ok) => (Array.isArray(v) ? v.filter(ok) : []);
+  return list(l, (q) => q && str(q.id) && /^[\w-]{1,40}$/.test(q.id) && str(q.name)).map((q) => ({
+    id: q.id, name: q.name.slice(0, 80), pages: num(q.pages) ? q.pages : 1, used: num(q.used) ? q.used : 0, last: num(q.last) ? q.last : 0,
+    groups: list(q.groups, (g) => g && Number.isInteger(g.pi) && g.pi >= 0).map((g) => ({
+      pi: g.pi, heads: list(g.heads, str), keys: list(g.keys, str), spots: list(g.spots, (s) => s && ['sig', 'text', 'stamp'].includes(s.what) && num(s.w) && num(s.h) && s.w > 0 && s.h > 0).map((s) => {
+        const o = { what: s.what, w: s.w, h: s.h, anchors: list(s.anchors, (a) => a && str(a.t) && num(a.dx) && num(a.dy) && num(a.d)).map((a) => ({ t: a.t, dx: a.dx, dy: a.dy, d: a.d })), n: num(s.n) ? s.n : 1, k: num(s.k) ? s.k : 0, line: num(s.line) ? s.line : null, ink: num(s.ink) ? s.ink : 0 };
+        if (s.what !== 'text') { if (!str(s.ref)) return null; o.ref = s.ref; if (COLOUR.test(s.color || '')) o.color = s.color; if (num(s.rot) && s.rot) o.rot = s.rot; return o; }
+        const it = cleanMarks([{ ...s.item, kind: 'text', id: 1, page: 0, x: 0, y: 0 }], 1)[0]; if (!it || !str(it.text)) return null;
+        o.item = it; if (str(s.date) && QS_DATES.includes(s.date)) { o.date = s.date; o.pre = str(s.pre) ? s.pre : ''; o.post = str(s.post) ? s.post : ''; if (s.caps === true) o.caps = true; } return o;
+      }).filter((s) => s && s.anchors.length),
+    })).filter((g) => g.keys.length && g.spots.length),
+  })).filter((q) => q.groups.length);
+}
+const qsSave = () => { try { localStorage.setItem(QS_KEY, JSON.stringify(QS.list)); return true; } catch (e) { alert('Could not keep this form: the storage is full.'); return false; } };
+// dates as people type them; the ones that are today's are written with the new day next time
+const QS_DATES = ['MMMM D, YYYY', 'MMM D, YYYY', 'MMM DD, YYYY', 'MMM D/YY', 'MMM DD YYYY', 'MMM D YYYY', 'D MMMM YYYY', 'D MMM YYYY', 'DD MMM YYYY', 'D-MMM-YYYY', 'DD-MMM-YYYY', 'D-MMM-YY', 'DD-MMM-YY', 'YYYY-MM-DD', 'YYYY/MM/DD', 'YYYY.MM.DD',
+  'MM/DD/YYYY', 'DD/MM/YYYY', 'M/D/YYYY', 'D/M/YYYY', 'MM-DD-YYYY', 'DD-MM-YYYY', 'DD.MM.YYYY', 'MM/DD/YY', 'DD/MM/YY', 'M/D/YY', 'D/M/YY', 'MM-DD-YY', 'DD-MM-YY', 'MMMM D', 'MMM D'];
+function qsDate(fmt, d = new Date()) {
+  const p = (n) => String(n).padStart(2, '0'), cap = (s) => s[0].toUpperCase() + s.slice(1), mon = cap(MONTH_WORDS[d.getMonth()]);
+  return fmt.replace(/YYYY|YY|MMMM|MMM|MM|M|DD|D/g, (k) => ({ YYYY: d.getFullYear(), YY: p(d.getFullYear() % 100), MMMM: mon, MMM: mon.slice(0, 3), MM: p(d.getMonth() + 1), M: d.getMonth() + 1, DD: p(d.getDate()), D: d.getDate() })[k]);
+}
+function qsDateIn(t) {                           // is today's date in these words? { date, pre, post, caps }
+  const low = t.toLowerCase(), dayFirst = defaultDateFmt().startsWith('d'), list = [...QS_DATES].sort((a, b) => (/^M+\/|^M+-/.test(a) && dayFirst) - (/^M+\/|^M+-/.test(b) && dayFirst));
+  for (const f of list) {
+    const v = qsDate(f), i = low.indexOf(v.toLowerCase()); if (i < 0 || /[\d/.-]/.test(t[i - 1] || '') || /[\d/-]/.test(t[i + v.length] || '')) continue;
+    const as = t.slice(i, i + v.length); return { date: f, pre: t.slice(0, i), post: t.slice(i + v.length), ...(/[a-z]/i.test(as) && as === as.toUpperCase() ? { caps: true } : {}) };
+  }
+  return null;
+}
+function qsPhrases(words) {                      // the printed words in small groups: "Customer: Acme Ltd" is two of them
+  const out = [];
+  for (const row of textRows(words)) {
+    let cur = null, prev = null;
+    for (const w of wordsOf(row.parts)) {
+      const t = w.t.replace(/^[_.…·]{2,}|[_.…·]{2,}$/g, ''), gap = prev && w.x - prev.x - prev.w > 0.75 * row.size; prev = w;
+      if (!/[\p{L}\d]/u.test(t)) { if (/^[_.…·\-–—]*$/.test(w.t)) cur = null; continue; }
+      if (!cur || gap || cur.f !== w.f || cur.end) { cur = { l: [], x: w.x, base: row.base, size: w.size, f: w.f }; out.push(cur); }
+      cur.l.push(t); cur.r = w.x + w.w; if (/[:_]$/.test(w.t)) cur.end = true;
+    }
+  }
+  return out.map((c) => ({ ...c, s: c.l.join(' '), t: qNorm(c.l.join(' ')) })).filter((c) => c.t.length > 1);
+}
+async function qsPage(pg) {
+  const key = pg.transform.join(), was = QS.cache.get(pg.proxy); if (was?.key === key && was.ph.length) return was;
+  const ph = qsPhrases(await tableWords(pg, false)), sizes = ph.map((c) => c.size), mid = median(sizes), seen = new Set();
+  const heads = [...ph].sort((a, b) => b.size - a.size || a.base - b.base).filter((c) => c.size >= 1.2 * mid && c.t.length > 2 && !seen.has(c.t) && seen.add(c.t)).slice(0, 4);
+  const o = { key, ph, have: new Set(ph.map((c) => qHash(c.t))), heads, lines: null, scan: TB.read.has(pg.proxy) }; QS.cache.set(pg.proxy, o); return o;
+}
+const qsLines = async (pg, o) => (o.lines ||= o.scan ? [] : (await pageLines(pg).catch(() => ({ hs: [] }))).hs);
+const qsSame = (a, b) => {                       // the same words, but for a letter or two misread in a scan
+  if (a === b) return true; const n = Math.max(a.length, b.length), max = n >= 12 ? 2 : n >= 6 ? 1 : 0; if (!max || Math.abs(a.length - b.length) > max) return false;
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) { const next = [i]; for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); row = next; }
+  return row[b.length] <= max;
+};
+function qsFit(g, o) {                           // how sure is it that this page is that form: 2 sure, 1 perhaps, 0 no
+  const n = g.keys.filter((k) => o.have.has(k)).length, f = n / g.keys.length, h = g.heads.every((k) => o.have.has(k));
+  if (n < Math.min(3, g.keys.length)) return { level: 0, f };
+  return { f: f + (h && g.heads.length ? 0.2 : 0), level: g.heads.length ? (h ? (f >= 0.45 ? 2 : f >= 0.15 ? 1 : 0) : f >= 0.6 ? 1 : 0) : f >= 0.6 ? 2 : f >= 0.35 ? 1 : 0 };
+}
+// Where the words beside the place say it is now. Each of them points somewhere; most of them must point to the same spot
+function qsPlaces(s, o) {
+  const near = o.scan ? 14 : 8, pts = s.anchors.flatMap((a, i) => o.ph.filter((c) => qsSame(a.t, c.t)).map((c) => ({ i, x: c.x + a.dx, y: c.base + a.dy, w: 1 / (1 + a.d / 40) }))), out = [];
+  for (const p of pts) {
+    const by = new Map(); for (const q of pts) { const d = Math.hypot(q.x - p.x, q.y - p.y); if (d < near && d < (by.get(q.i)?.dd ?? 1e9)) by.set(q.i, { ...q, dd: d }); }
+    const l = [...by.values()], best = l.reduce((a, b) => (b.w > a.w ? b : a)); out.push({ x: best.x, y: best.y, n: l.length, w: l.reduce((t, q) => t + q.w, 0), who: l.map((q) => q.i) });
+  }
+  const spots = []; for (const c of out.sort((a, b) => b.w - a.w)) if (!spots.some((q) => Math.hypot(q.x - c.x, q.y - c.y) < 2 * near)) spots.push(c);
+  const top = spots[0]; return top ? spots.filter((c) => c.w > 0.85 * top.w).sort((a, b) => a.y - b.y || a.x - b.x) : [];
+}
+async function qsLocate(s, pg, o) {
+  const l = qsPlaces(s, o), p = l.length === 1 ? l[0] : l.length === s.n ? l[s.k] : null;
+  if (!p || p.n < Math.min(2, s.anchors.length) || p.x < 0 || p.x > pg.w || p.y < 0 || p.y > pg.h) return null;
+  if (s.line !== null) { const at = p.y + s.line, h = (await qsLines(pg, o)).filter((q) => q.x1 < p.x + 12 && q.x2 > p.x - 12 && Math.abs(q.y - at) < 7).sort((a, b) => Math.abs(a.y - at) - Math.abs(b.y - at))[0]; if (h) return { ...p, y: h.y - s.line }; }
+  return p;
+}
+async function qsFind(read = false) {            // the remembered forms that this PDF is: [{ q, level, f, at: [{ s, pg, p }], copies }], best first
+  const pdf = S.pdf, n = S.pages.length, look = n <= 40 ? S.pages.map((p, i) => i) : [...new Set([0, 1, 2, n - 3, n - 2, n - 1, ...QS.list.flatMap((q) => q.groups.map((g) => g.pi))])].filter((i) => i < n), info = new Map(), out = [];
+  if (read) { const blank = []; for (const i of look) if (!(await qsPage(S.pages[i])).ph.length && await pageHasPicture(S.pages[i])) blank.push(i); const want = blank.length > 3 ? blank.filter((i) => QS.list.some((q) => q.groups.some((g) => g.pi === i))) : blank; if (want.length) { try { await readScans(want, (t) => busy(true, t)); } finally { busy(false); } } }
+  for (const i of look) { if (S.pdf !== pdf) return []; info.set(i, await qsPage(S.pages[i])); }
+  for (const q of QS.list) {
+    let level = 2, f = 0, copies = null; const at = [], used = new Set();
+    for (const g of q.groups) {
+      const l = [...info].map(([i, o]) => ({ i, o, ...qsFit(g, o) })).filter((c) => c.level && !used.has(c.i)); for (const c of l) c.at = await Promise.all(g.spots.map(async (s) => ({ s, g, pg: S.pages[c.i], p: await qsLocate(s, S.pages[c.i], c.o) }))), c.got = c.at.filter((a) => a.p).length;
+      const same = (c) => n === q.pages && c.i === g.pi, best = l.sort((a, b) => b.level - a.level || same(b) - same(a) || b.got - a.got || b.f - a.f || Math.abs(a.i - g.pi) - Math.abs(b.i - g.pi))[0];
+      if (!best) { level = 0; break; }
+      level = Math.min(level, best.level, ...best.at.map((a) => (a.s.what === 'sig' && a.p && !a.p.who.includes(0) ? 1 : 2)));       // (the words right beside the line are others now: ask)
+      f += best.f / q.groups.length; at.push(...best.at); used.add(best.i);
+      if (q.groups.length === 1 && n !== q.pages) { const all = l.filter((c) => c.level === 2 && c.got === g.spots.length && c.at.every((a) => a.s.what !== 'sig' || a.p.who.includes(0))).sort((a, b) => a.i - b.i); if (all.length > 1) copies = all.map((c) => c.at); }
+    }
+    if (level) out.push({ q, level, f, at, copies });
+  }
+  return out.sort((a, b) => b.level - a.level || b.f - a.f || b.q.last - a.q.last);
+}
+const qsSigOf = (it) => S.sigs.items.find((s) => (s.img ? it.img === s.imgKey : it.strokes && JSON.stringify(s.strokes) === JSON.stringify(it.strokes)));
+const qsMine = () => S.items.filter((it) => it.kind === 'signature' && !it.pic && qsSigOf(it));
+const qsPoint = (it) => (it.kind === 'text' ? { x: it.x, y: it.y + it.size * BASELINE } : { x: it.x + it.w / 2, y: it.kind === 'stamp' ? it.y + it.h / 2 : it.y + it.h * sigAt(qsSigOf(it)) });
+async function qsInk(pg, b) {                    // how much of a box on the printed page is dark
+  const k = 2, w = Math.max(4, Math.round(b.w * k)), h = Math.max(4, Math.round(b.h * k)), c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d', { willReadFrequently: true }); g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
+  await pg.proxy.render({ canvasContext: g, viewport: pg.proxy.getViewport({ scale: k, offsetX: -b.x * k, offsetY: -b.y * k }) }).promise;
+  const px = g.getImageData(0, 0, w, h).data; let n = 0; for (let i = 0; i < px.length; i += 4) if (px[i] * 0.3 + px[i + 1] * 0.59 + px[i + 2] * 0.11 < 165) n++; return n / (w * h);
+}
+const qsAbove = (x, y, w, h, at) => ({ x, y, w, h: Math.max(4, h * Math.min(at, 1) - 2.5) });          // the part of a signature that is above the line
+async function qsSpot(it, pg, o) {               // what to remember of one thing on the page; null when no words say where it is
+  const p = qsPoint(it), b = bbox(it), what = it.kind === 'signature' ? 'sig' : it.kind;
+  const all = o.ph.map((c) => { const gap = Math.max(0, c.x - b.x - b.w, b.x - c.r), dy = p.y - c.base; let d = Math.hypot(gap, 1.6 * dy); if (Math.abs(dy) < 1.2 * c.size && c.r < b.x + 12) d *= 0.5; return { t: c.t, s: c.s, dx: p.x - c.x, dy, d }; }).filter((a) => a.d < 300).sort((a, b) => a.d - b.d);
+  const h = what === 'stamp' ? null : (await qsLines(pg, o)).filter((q) => q.x1 < p.x + 12 && q.x2 > p.x - 12 && Math.abs(q.y - p.y) < 12).sort((a, c) => Math.abs(a.y - p.y) - Math.abs(c.y - p.y))[0];
+  const s = { what, w: it.w || b.w, h: it.h || b.h, n: 1, k: 0, line: h ? h.y - p.y : null, ink: 0 };
+  if (what === 'text') { const { id, page, x, y, group, cover, src, ...rest } = structuredClone(it), d = qsDateIn(it.text); if (d) delete rest.runs; Object.assign(s, { item: rest }, d || {}); }
+  else { s.ref = what === 'sig' ? qsSigOf(it).id : it.design; if (it.color) s.color = it.color; if (it.rot && what === 'sig') s.rot = it.rot; }
+  for (const n of [6, 12, 20]) {
+    s.anchors = all.slice(0, n); if (!s.anchors.length) return null;
+    const l = qsPlaces(s, o), k = l.findIndex((q) => Math.hypot(q.x - p.x, q.y - p.y) < 6); if (k < 0) continue;
+    s.n = l.length; s.k = k; s.by = s.anchors[0].s; if (l.length > 1 && n < 20 && all.length > n) continue;
+    if (what === 'sig') s.ink = await qsInk(pg, qsAbove(it.x, it.y, it.w, it.h, sigAt(qsSigOf(it))));
+    return s;
+  }
+  return s.by ? s : null;
+}
+const QS_ICO = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 15c2-4.5 3.8-7.5 5-7.5 1.700 0-.8 7 .8 7s2-3.8 3.300-3.8"/><path d="M3 20h10"/><path d="M18 3l-3.5 6.5h5L16 16"/></svg>';
+async function qsRemember() {                    // the window that remembers this form
+  if (!S.pdf || ORG.on || FORM.on) return; if (S.editor) commitEditor();
+  const list = [...qsMine(), ...S.items.filter((i) => i.kind === 'stamp' && S.stamps.some((d) => d.id === i.design)), ...S.items.filter((i) => i.kind === 'text' && !i.cover && i.text.trim())].filter((i) => S.pages[i.page]);
+  if (!qsMine().length) { toast('Sign the form first', `then press ${soloKey('quicksign') || 'Quick sign'} and pdFU remembers where it goes`, 5000, true); return; }
+  const pages = [...new Set(list.map((i) => i.page))], blank = []; for (const i of pages) if (!(await qsPage(S.pages[i])).ph.length && await pageHasPicture(S.pages[i])) blank.push(i);
+  if (blank.length) { try { await readScans(blank, (t) => busy(true, t)); } finally { busy(false); } }
+  const rows = []; for (const it of list) { const pg = S.pages[it.page], o = await qsPage(pg), s = o.ph.length < 3 ? null : await qsSpot(it, pg, o); rows.push({ it, s, on: !!s && (it.kind !== 'text' || !!s.date) }); }
+  if (!rows.some((r) => r.s?.what === 'sig')) { toast('This form has too few printed words', 'to know it by, so it can\'t be remembered', 5000, true); return; }
+  const was = (await qsFind()).find((h) => h.level === 2)?.q, first = await qsPage(S.pages[Math.min(...pages)]), d = $('#dlg-qs');
+  $('#qs-title').textContent = was ? 'Remember this form again' : 'Remember this form';
+  $('#qs-note').innerHTML = was ? `This is <b>${esc(was.name)}</b>. How you signed it now takes the place of what was remembered.` : `Next time you open a form like this one, ${soloKey('quicksign') ? `press <kbd>${esc(soloKey('quicksign'))}</kbd>` : 'click <b>Quick sign</b> in the Sign ▾ menu'} and these go in the same places.`;
+  $('#qs-name').value = was?.name || (first.heads[0]?.s || baseName()).slice(0, 60);
+  $('#qs-list').innerHTML = rows.map(({ it, s, on }, i) => `<label class="qs-row${s ? '' : ' off'}"><input type="checkbox" data-i="${i}"${on ? ' checked' : ''}${s ? '' : ' disabled'}>${it.kind === 'signature' ? '<canvas width="150" height="44"></canvas>' : `<span class="qs-t">${esc(it.kind === 'stamp' ? it.label : it.text.trim())}</span>`}<span class="qs-w"><b>${it.kind === 'signature' ? esc(qsSigOf(it).name) : it.kind === 'stamp' ? 'Stamp' : s?.date ? 'Today\'s date, each time' : 'These words, each time'}</b><span>${s ? `${S.pages.length > 1 ? `Page ${it.page + 1}, b` : 'B'}eside “${esc(s.by.length > 34 ? s.by.slice(0, 33) + '…' : s.by)}”` : 'No printed words near it to find it by'}</span></span></label>`).join('');
+  $('#qs-list').querySelectorAll('canvas').forEach((c, i) => drawSigPreview(c, qsSigOf(rows.filter((r) => r.it.kind === 'signature')[i].it)));
+  const ok = () => { const l = [...$('#qs-list').querySelectorAll('input:checked')].map((b) => rows[+b.dataset.i].s); $('#qs-ok').disabled = !l.some((s) => s.what === 'sig') || !$('#qs-name').value.trim(); return l; };
+  $('#qs-list').onchange = ok; $('#qs-name').oninput = ok; ok();
+  $('#qs-cancel').onclick = () => d.close();
+  $('#qs-form').onsubmit = async (e) => {
+    e.preventDefault(); if ($('#qs-ok').disabled) return; const on = new Set(ok()), groups = [];
+    for (const pi of pages) {
+      const spots = rows.filter((r) => r.it.page === pi && on.has(r.s)).map(({ s }) => { const { by, ...q } = s; return { ...q, anchors: q.anchors.map(({ s: _, ...a }) => a) }; }); if (!spots.length) continue;
+      const o = await qsPage(S.pages[pi]); groups.push({ pi, heads: o.heads.map((c) => qHash(c.t)), keys: [...o.have].slice(0, 400), spots });
+    }
+    const q = qsClean([{ id: was?.id || 'q' + Date.now().toString(36), name: $('#qs-name').value.trim(), pages: S.pages.length, used: was?.used || 0, last: Date.now(), groups }])[0]; if (!q) return;
+    const before = QS.list; QS.list = [q, ...QS.list.filter((x) => x.id !== q.id)]; if (!qsSave()) { QS.list = before; return; }
+    QS.known = { pdf: S.pdf, q }; d.close(); toast(`✓ ${q.name} is remembered`, soloKey('quicksign') ? `Next time, press ${soloKey('quicksign')} to sign it` : 'Next time: Sign ▾ → Quick sign', 4500);
+  };
+  $('#toast').classList.remove('on'); d.showModal(); $('#qs-name').select();
+}
+const qsTaken = (a, b) => { const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x), h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y); return w > 0 && h > 0 && w * h > 0.25 * Math.min(a.w * a.h, b.w * b.h); };
+function qsItem({ s, pg, p }) {                  // the thing to place, or null when its signature or stamp is gone
+  const it = { id: 0, page: pg.index };
+  if (s.what === 'text') { Object.assign(it, structuredClone(s.item), { id: 0, page: pg.index }); if (s.date) { const v = qsDate(s.date); it.text = s.pre + (s.caps ? v.toUpperCase() : v) + s.post; } it.x = p.x; it.y = p.y - it.size * BASELINE; return it; }
+  if (s.what === 'stamp') { const d = S.stamps.find((q) => q.id === s.ref); if (!d) return null; Object.assign(it, { kind: 'stamp', h: s.h, color: s.color || S.colors.stamp, width: 2 }, stampFromDesign(d, true, pg.index)); it.w = it.h * stampAspect(it); it.x = p.x - it.w / 2; it.y = p.y - it.h / 2; return it; }
+  const sig = sigById(s.ref); if (!sig) return null; let { w, h } = s; if (Math.abs(w / h / sig.aspect - 1) > 0.03) [w, h] = defaultSigSize(sig.aspect, sig);       // (another signature was chosen for this form)
+  Object.assign(it, { kind: 'signature', x: p.x - w / 2, y: p.y - h * sigAt(sig), w, h, color: s.color || S.colors.signature, width: Math.max(1, w / 110) }); if (s.rot) it.rot = s.rot;
+  if (sig.img) { S.images[sig.imgKey] = sig.img; it.img = sig.imgKey; } else it.strokes = sig.strokes; return it;
+}
+async function quickSign() {
+  if (!S.pdf || QS.busy) return;
+  if (ORG.on || FORM.on) { status(`Finish ${ORG.on ? 'arranging pages' : 'preparing the form'} first (Done or Cancel at the top right), then sign.`, 6000); return; }
+  if (S.editor) commitEditor(); QS.busy = true;
+  try { await qsRun(); } catch (e) { console.error(e); toast('Quick sign stopped', e.message, 5000, true); } finally { QS.busy = false; }
+}
+async function qsRun() {
+  const pdf = S.pdf, hits = QS.list.length ? await qsFind(true) : []; if (S.pdf !== pdf) return;
+  let hit = hits[0]; const two = hits[1];
+  if (!hit) {
+    if (qsMine().length) return qsRemember();
+    toast('pdFU doesn\'t know this form yet', `Sign it, then press ${soloKey('quicksign') || 'Quick sign'} again to remember it`, 6000); await useLastSig(); return;
+  }
+  if (two && two.level === hit.level && Math.abs(two.f - hit.f) < 0.03 && JSON.stringify(two.at.map((a) => [a.s.ref, a.p])) !== JSON.stringify(hit.at.map((a) => [a.s.ref, a.p]))) {
+    const r = await msgBox({ text: `Which form is this?\n\nIt looks like two you have signed before.`, kind: 'ask', ok: hit.q.name, other: two.q.name, cancel: 'Cancel' }); if (r.other) hit = two; else if (!r.ok) return; if (S.pdf !== pdf) return;
+  }
+  const { q } = hit, sigs = hit.at.filter((a) => a.s.what === 'sig'); let at = hit.at.filter((a) => a.p);
+  if (sigs.some((a) => !sigById(a.s.ref))) { toast(`The signature for ${q.name} was deleted`, 'Choose another one in Settings → Quick sign', 6000, true); return; }
+  if (sigs.some((a) => !a.p)) {                  // never on a guess
+    S.activeSig = sigs.find((a) => !a.p).s.ref; refreshSigSelect(); setTool('signature'); toast(`${q.name}: the place to sign isn't where it was`, 'Click where it goes', 6000, true); return;
+  }
+  if (!hit.copies) {                             // signed by hand in another place on it: that is the new way
+    const mine = qsMine().filter((i) => sigs.some((a) => a.pg.index === i.page)); if (mine.length && !sigs.some((a) => { const b = bbox(qsItem(a)); return mine.some((i) => i.page === a.pg.index && qsTaken(bbox(i), b)); })) return qsRemember();
+  }
+  let sure = hit.level === 2;
+  if (!sure) { if (!(await ask(`Is this ${bold(q.name)}?\n\nIt looks like it, but parts of it are different. Sign it the same way?`, { ok: 'Sign it', cancel: 'No' }))) return; }
+  if (hit.copies) { const r = await msgBox({ text: `${hit.copies.length} pages to sign\n\nThis PDF has ${hit.copies.length} pages that look like ${bold(q.name)}.`, kind: 'ask', ok: `Sign all ${hit.copies.length}`, other: 'Only the first', cancel: 'Cancel' }); if (r.ok) at = hit.copies.flat(); else if (r.other) at = hit.copies[0]; else return; }
+  if (S.pdf !== pdf) return;
+  const make = at.map((a) => ({ a, it: qsItem(a) })).filter((m) => m.it), free = make.filter(({ it }) => { const b = bbox(it); return !S.items.some((o) => o.page === it.page && o.kind === it.kind && !o.cover && qsTaken(bbox(o), b)); });
+  if (!free.some((m) => m.a.s.what === 'sig')) { const m = make.find((x) => x.a.s.what === 'sig'); goToPage(m.it.page); toast('Already signed', q.name, 3000); return; }
+  for (const { a, it } of free) if (a.s.what === 'sig' && await qsInk(a.pg, qsAbove(it.x, it.y, it.w, it.h, sigAt(sigById(a.s.ref)))) > a.s.ink + 0.02) {
+    if (!(await ask(`Something is already on the line\n\nIt may be signed. Sign it anyway?`, { ok: 'Sign anyway', cancel: 'Cancel' }))) { goToPage(it.page); return; } break;
+  }
+  if (S.pdf !== pdf) return;
+  snapshot(); for (const { it } of free) it.id = S.nextId++;
+  S.items.push(...free.map((m) => m.it)); for (const { it } of free) if (it.kind === 'stamp' && it.num !== undefined) takeNumbers(it.design, 1, [it.id], it.num);
+  const sig = free.find((m) => m.a.s.what === 'sig'); sigUsed(sig.a.s.ref); setTool('select'); S.selected = new Set(free.map((m) => m.it.id)); changed(); qsShow(sig.it);
+  qsLearn(q, free.map((m) => m.a), !sure); QS.known = { pdf: S.pdf, q };
+  const left = hit.at.filter((a) => !a.p).length, n = free.filter((m) => m.a.s.what === 'sig').length;
+  toast(n > 1 ? `✓ Signed in ${n} places` : '✓ Signed', left ? `${q.name} · ${left} other thing${left > 1 ? 's' : ''} not placed: look it over` : `${q.name} · Ctrl+Z takes it off`, 4500, !!left);
+}
+function qsShow(it) {                            // the signature in view, not only its page
+  const r = S.pages[it.page].el.getBoundingClientRect(), v = viewer.getBoundingClientRect(), y = r.top + (it.y + it.h / 2) * S.zoom, x = r.left + (it.x + it.w / 2) * S.zoom;
+  if (y < v.top + 60 || y > v.bottom - 60) viewer.scrollTop += y - v.top - viewer.clientHeight * 0.6;
+  if (x < v.left + 40 || x > v.right - 40) viewer.scrollLeft += x - v.left - viewer.clientWidth / 2;
+}
+// Each time a form is signed pdFU knows it better: words that aren't on this one (a customer's name, a line in a table) are not what it is known by
+function qsLearn(q, at, asked) {
+  for (const g of q.groups) {
+    const a = at.find((x) => x.g === g), o = a && QS.cache.get(a.pg.proxy); if (!o) continue;
+    const keep = g.keys.filter((k) => o.have.has(k)); if (keep.length >= 5) g.keys = keep;
+    if (asked) g.heads = g.heads.filter((k) => o.have.has(k));
+    for (const { s, p } of at.filter((x) => x.g === g)) { const l = s.anchors.filter((x, i) => p.who.includes(i)); if (l.length > 2) s.anchors = l; }
+  }
+  q.used++; q.last = Date.now(); qsSave();
+}
+async function qsOpened(token) {                 // a form that is known: say so
+  if (!QS.list.length || loadJson(QS_TELL_KEY, true) === false || S.signed) return;
+  const h = (await qsFind().catch(() => []))[0]; if (token !== S.docToken || h?.level !== 2) return;
+  QS.known = { pdf: S.pdf, q: h.q }; const sig = h.at.find((a) => a.s.what === 'sig'); if (!sig?.p || !sigById(sig.s.ref)) return;
+  const b = bbox(qsItem(sig)); if (S.items.some((o) => o.page === sig.pg.index && o.kind === 'signature' && qsTaken(bbox(o), b))) return;
+  toast(h.q.name, soloKey('quicksign') ? `Press ${soloKey('quicksign')} to sign it like last time` : 'Sign ▾ → Quick sign signs it like last time', 5000);
+}
+function qsMenu() {                              // its lines in the Sign ▾ menu
+  const k = soloKey('quicksign'), known = S.pdf && QS.known?.pdf === S.pdf && QS.list.some((q) => q.id === QS.known.q.id) ? QS.known.q : null, mine = S.pdf && qsMine().length, line = (act, t, key) => `<button data-act="${act}"><span class="qi">${QS_ICO}</span><span class="name">${t}</span>${key && k ? `<span class="k">${esc(k)}</span>` : ''}</button>`;
+  return '<div class="sep"></div>' + (known || !mine ? line('quick', known ? `Quick sign: ${esc(known.name)}` : 'Quick sign', true) : '') + (mine ? line('learn', 'Remember this form…', !known) : '');
+}
+function qsHint() {                              // the first times something is signed by hand
+  const n = loadJson(QS_HINT_KEY, 0); if (n > 1 || QS.list.length || !soloKey('quicksign')) return; saveJson(QS_HINT_KEY, n + 1);
+  toast('Do you sign this form often?', `Press ${soloKey('quicksign')} and pdFU remembers it for next time`, 5500);
+}
+function renderQuickSetting() {
+  const k = soloKey('quicksign'), ul = $('#set-qs'); $('#set-qs-tell').checked = loadJson(QS_TELL_KEY, true) !== false;
+  $('#set-qs-info').innerHTML = `Sign a form once and pdFU remembers it. The next one like it is signed with ${k ? `<kbd>${esc(k)}</kbd>` : 'Sign ▾ → Quick sign'}. To remember a form: sign it${k ? `, then press <kbd>${esc(k)}</kbd>` : ', then Sign ▾ → Remember this form'}.`;
+  ul.innerHTML = QS.list.length ? [...QS.list].sort((a, b) => a.name.localeCompare(b.name)).map((q) => {
+    const s = q.groups.flatMap((g) => g.spots), sig = s.find((x) => x.what === 'sig')?.ref, more = [s.filter((x) => x.what === 'sig').length > 1 && `${s.filter((x) => x.what === 'sig').length} signatures`, s.some((x) => x.date) && 'the date', s.some((x) => x.what === 'stamp') && 'a stamp', s.some((x) => x.what === 'text' && !x.date) && 'your words'].filter(Boolean);
+    return `<li data-q="${esc(q.id)}"><span class="qs-n"><b>${esc(q.name)}</b><span>${[more.length ? 'With ' + more.join(', ') : '', q.used ? `signed ${q.used} time${q.used > 1 ? 's' : ''}` : 'not used yet'].filter(Boolean).join(' · ').replace(/^./, (c) => c.toUpperCase())}</span></span><select aria-label="Signature for ${esc(q.name)}">${sigById(sig) ? '' : '<option value="">Choose a signature</option>'}${S.sigs.items.map((g) => `<option value="${esc(g.id)}"${g.id === sig ? ' selected' : ''}>${esc(g.name)}</option>`).join('')}</select><button type="button" data-a="name">Rename…</button><button type="button" data-a="del">Delete</button></li>`;
+  }).join('') : '<li class="empty">No forms yet.</li>';
+}
+$('#set-qs').onclick = async (e) => {
+  const a = e.target.closest('[data-a]')?.dataset.a, q = QS.list.find((x) => x.id === e.target.closest('li')?.dataset.q); if (!a || !q) return;
+  if (a === 'name') { const n = await askText('New name for this form', q.name, 'Rename'); if (n?.trim()) q.name = n.trim().slice(0, 80); }
+  else if (await ask(`Delete "${q.name}"?\n\nForms you signed with it are not affected.`, { ok: 'Delete' })) QS.list = QS.list.filter((x) => x !== q); else return;
+  qsSave(); renderQuickSetting();
+};
+$('#set-qs').onchange = (e) => {                 // another signature: for every place that had the first one
+  const q = QS.list.find((x) => x.id === e.target.closest('li')?.dataset.q); if (!q || !e.target.value) return; const l = q.groups.flatMap((g) => g.spots).filter((s) => s.what === 'sig'), was = l[0].ref;
+  for (const s of l) if (s.ref === was) s.ref = e.target.value; qsSave(); renderQuickSetting();
+};
+$('#set-qs-tell').onchange = (e) => saveJson(QS_TELL_KEY, e.target.checked);
+QS.list = qsClean(loadJson(QS_KEY, []));
+
 async function exportPictures(list, kind, { dpi, marks }, copy) {
   const jpg = kind === 'jpg', mime = jpg ? 'image/jpeg' : 'image/png', ext = jpg ? '.jpg' : '.png';
   let pdf = null, own = false;
@@ -11794,7 +12089,7 @@ function openBatch(files = []) {
   Object.assign(BATCH, { files: [], run: false, stop: false });
   $('#bt-levels').innerHTML = Object.entries(SHRINK_LEVELS).map(([k, l]) => `<label class="sh-opt"><input type="radio" name="bt-level" value="${k}"${k === 'email' ? ' checked' : ''}> <span><b>${l.label}</b> <span class="sh-hint">${l.note}</span></span></label>`).join('');
   $('#bt-levels').hidden = $('#bt-hint').hidden = $('#bt-drop').hidden = $('#bt-ok').hidden = false; $('#bt-bar').hidden = $('#bt-sum').hidden = true; $('#bt-cancel').textContent = 'Cancel';
-  batchAdd(files); d.showModal();
+  d.querySelector('[data-cmp=one]').disabled = !S.pdf; batchAdd(files); d.showModal();
 }
 function batchAdd(files) {
   if (BATCH.run) return;
@@ -11857,8 +12152,12 @@ async function runBatch() {
   d.addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); e.stopPropagation(); over(!BATCH.run); } });
   d.addEventListener('dragleave', (e) => { if (!d.contains(e.relatedTarget)) over(false); });
   d.addEventListener('drop', (e) => { if (!e.dataTransfer?.files.length) return; e.preventDefault(); e.stopPropagation(); over(false); if (BATCH.run === false) batchAdd([...e.dataTransfer.files]); });
-  $('#b-shrink').onclick = () => { closeFileMenu(); if (S.pdf) openShrink(); else openBatch(); };
-  $('#sh-many').onclick = () => { $('#dlg-shrink').close(); openBatch(); };
+  $('#b-shrink').onclick = () => { closeFileMenu(); BATCH.files = []; if (S.pdf) openShrink(); else openBatch(); };
+  for (const b of document.querySelectorAll('.cmp-tabs button')) b.onclick = () => {      // This PDF | Multiple PDFs: the size chosen, and the files, stay
+    const d = b.closest('dialog'), many = b.dataset.cmp === 'many'; if (many === (d.id === 'dlg-batch') || BATCH.run) return;
+    const lvl = d.querySelector('[name$="-level"]:checked')?.value, files = BATCH.files; d.close(); if (many) { openBatch(); BATCH.files = files; batchShow(); } else openShrink();
+    const to = $(many ? '#dlg-batch' : '#dlg-shrink'), r = to.querySelector(`[name$="-level"][value="${lvl}"]`); if (r) r.checked = true; to.querySelector('.cmp-tabs .on').focus({ focusVisible: false });
+  };
 }
 
 /* ============================== Compare two versions ============================== */
@@ -16790,6 +17089,7 @@ const SHOW = {
   insert: { in: 'pages', at: '#org-insert', pdf: 1 }, remove: { in: 'pages', at: '#org-del', pdf: 1 }, extract: { in: 'pages', at: '#org-extract', pdf: 1 }, findfields: { in: 'form', at: '#fp-auto', name: 'Find the fields for me', pdf: 1 },
   link: { in: 'more', at: '#more-menu [data-act=link]', name: 'Link', pdf: 1 },
   bookmarks: { at: '#side-tabs [data-side=bm]', where: 'Down the right side: the ribbon', name: 'Bookmarks', pdf: 1 }, bmadd: { in: 'bookmarks', at: '#bm-add', name: '+ Add', pdf: 1 },
+  quicksign: { in: 'settings', at: '#dlg-settings .set-tab[data-pane=quick]', pane: 'quick' },
   setsaving: { in: 'settings', at: '#dlg-settings .set-tab[data-pane=saving]', pane: 'saving' }, folders: { in: 'settings', at: '#set-folders', pane: 'saving' },
   setbackup: { in: 'settings', at: '#dlg-settings .set-tab[data-pane=backup]', pane: 'backup' }, backup: { in: 'settings', at: '#set-backup', pane: 'backup' }, restore: { in: 'settings', at: '#set-restore', pane: 'backup' },
 };
@@ -17196,6 +17496,7 @@ window.addEventListener('storage', (e) => {
   if (e.key === SIG_KEY) { const was = S.activeSig; loadSigs(); if (sigById(was)) { S.activeSig = was; refreshSigSelect(); } if ($('#dlg-sigs').open) renderSigList(S.sigs.fav); }
   else if (e.key === STAMPS_KEY && e.newValue) { S.stamps = loadStamps(); updateStampButton(); if ($('#stamp-menu').classList.contains('open')) renderStampMenu(); }
   else if (e.key === SIG_LAST_KEY) { if (e.newValue) sigLast = loadJson(SIG_LAST_KEY, sigLast); }
+  else if (e.key === QS_KEY) QS.list = qsClean(loadJson(QS_KEY, []));
   else if (e.key === THEME_KEY) applyTheme();
   else if (e.key === RECENT_PREF_KEY && !S.pdf) renderRecent();
 });
@@ -17372,14 +17673,14 @@ if (justCleared) setTimeout(() => toast('✓ Cleared', 'pdFU no longer has it on
 // user keeps; with a password its contents are AES-256 encrypted. Not in it: what belongs to this browser alone
 // (recent files, quick saving folders, drafts, window layout).
 const BACKUP_KEY = 'quickpdf.backup.v1', BACKUP_REMIND_KEY = 'quickpdf.backupRemind.v1', BACKUP_APP = 'pdFU backup', BACKUP_ROUNDS = 600000;
-const BACKUP_KEYS = [PAPER_KEY, SIG_KEY, STAMPS_KEY, STAMP_CUR_KEY, STAMP_SIZE_KEY, STAMP_SCOPE_KEY, HF_KEY, HF_PRESETS_KEY, WM_KEY, TEXT_STYLE_KEY, RADIUS_KEY, MARK_SIZE_KEY, HLW_KEY, FINDCOL_KEY,
+const BACKUP_KEYS = [PAPER_KEY, QS_KEY, QS_TELL_KEY, SIG_KEY, STAMPS_KEY, STAMP_CUR_KEY, STAMP_SIZE_KEY, STAMP_SCOPE_KEY, HF_KEY, HF_PRESETS_KEY, WM_KEY, TEXT_STYLE_KEY, RADIUS_KEY, MARK_SIZE_KEY, HLW_KEY, FINDCOL_KEY,
   THEME_KEY, SOLO_KEY, RECENT_PREF_KEY, KEEP_ON_LEAVE_KEY, FOLDERS_NEVER_KEY, REDACT_OCR_KEY, SCRIPTS_KEY, DATE_FMT_KEY, AUTHOR_KEY, AUTHOR_ASKED_KEY, PRINT_NOTES_KEY, BACKUP_REMIND_KEY, STAMP_STATE_KEY];
 const BACKUP_PLAIN = new Set([STAMP_CUR_KEY, STAMP_SIZE_KEY, THEME_KEY]);       // kept as plain text, the rest as JSON
 const b64 = (u) => { let s = ''; for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode(...u.subarray(i, i + 8192)); return btoa(s); };
 const unb64 = (t) => Uint8Array.from(atob(t), (c) => c.charCodeAt(0));
 // what a backup is really for, as one short number: tells whether anything was added or changed since the last one
 function backupPrint() {
-  const t = JSON.stringify([S.sigs.items.map((s) => [s.id, s.name, s.img || s.strokes]), S.stamps.map(({ h, w, ...d }) => d), hfPresets()]);
+  const t = JSON.stringify([S.sigs.items.map((s) => [s.id, s.name, s.img || s.strokes]), S.stamps.map(({ h, w, ...d }) => d), hfPresets(), ...(QS.list.length ? [QS.list.map((q) => [q.id, q.name, q.groups.map((g) => g.spots.map((s) => [s.what, s.ref, s.w]))])] : [])]);
   let n = 0x811c9dc5; for (let i = 0; i < t.length; i++) n = Math.imul(n ^ t.charCodeAt(i), 0x01000193);
   return (n >>> 0).toString(36) + t.length;
 }
@@ -17408,6 +17709,7 @@ function backupRead(data) {                      // { key: value } with only goo
   const sig = out[SIG_KEY], good = (l) => (Array.isArray(l) ? l.filter((x) => x && typeof x === 'object' && x.id) : []);
   if (SIG_KEY in out) out[SIG_KEY] = { fav: sig?.fav ?? null, items: good(sig?.items).filter((s) => +s.aspect > 0 && ((s.img?.startsWith('data:') && s.imgKey) || goodDots(s.strokes))) };
   if (STAMPS_KEY in out) { out[STAMPS_KEY] = good(out[STAMPS_KEY]).filter((s) => typeof s.main === 'string').map(cleanDesign).filter(Boolean); if (!out[STAMPS_KEY].length) delete out[STAMPS_KEY]; }
+  if (QS_KEY in out) { out[QS_KEY] = qsClean(out[QS_KEY]); if (!out[QS_KEY].length) delete out[QS_KEY]; }
   if (HF_PRESETS_KEY in out && (!out[HF_PRESETS_KEY] || Array.isArray(out[HF_PRESETS_KEY]) || typeof out[HF_PRESETS_KEY] !== 'object')) delete out[HF_PRESETS_KEY];
   return out;
 }
@@ -17426,6 +17728,7 @@ function backupApply(got) {
   if (got[SIG_KEY]) { const items = add(got[SIG_KEY].items, S.sigs.items), fav = [got[SIG_KEY].fav, S.sigs.fav].find((f) => items.some((s) => s.id === f)); next[SIG_KEY] = { fav: fav ?? items[0]?.id ?? null, items }; }
   if (got[STAMPS_KEY]) next[STAMPS_KEY] = add(got[STAMPS_KEY], localStorage.getItem(STAMPS_KEY) === null ? [] : S.stamps);      // (the ready-made stamps, never touched here: only the backup's)
   if (got[HF_PRESETS_KEY]) next[HF_PRESETS_KEY] = { ...hfPresets(), ...got[HF_PRESETS_KEY] };
+  if (got[QS_KEY]) next[QS_KEY] = add(got[QS_KEY], QS.list);
   const before = Object.keys(next).map((k) => [k, localStorage.getItem(k)]);
   try { for (const [k, v] of Object.entries(next)) localStorage.setItem(k, BACKUP_PLAIN.has(k) ? v : JSON.stringify(v)); }
   catch (e) {                                    // full: everything back as it was
@@ -17433,7 +17736,7 @@ function backupApply(got) {
     for (const [k, v] of before) if (v !== null) localStorage.setItem(k, v);
     throw e;
   }
-  S.stamps = loadStamps(); loadSigs(); updateStampButton();
+  S.stamps = loadStamps(); loadSigs(); QS.list = qsClean(loadJson(QS_KEY, [])); updateStampButton();
   S.textStyle = loadTextStyle(); S.radius = loadJson(RADIUS_KEY, 0); S.hlWidth = loadJson(HLW_KEY, 12); findColour(loadJson(FINDCOL_KEY, null)); S.markSize = { ...STAMP_SIZE, ...loadJson(MARK_SIZE_KEY, {}) };
   applyTheme(); updateStyleBar(); renderRecent();
 }
