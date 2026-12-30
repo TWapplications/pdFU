@@ -11381,7 +11381,7 @@ async function runSplit(groups) {
   toast(`✓ ${files} saved`, where + (more ? '  ·  ' + more : ''), 6000); status(`Split ${all} pages into ${files}, ${where}. This PDF is unchanged.`, 9000);
   if (redacted) { const notes = linkNotes([[tell, new Set(S.pages.map((_, i) => i))]]); if (notes.length) alert(`Redacted pages saved\n\n${notes.map((t) => '• ' + t).join('\n')}`); }
 }
-// ---- Compress several PDFs: copies into a folder; the files themselves stay as they are ----
+// ---- Compress multiple PDFs: copies into a folder; the files themselves stay as they are ----
 const BATCH = { files: [], run: false, stop: false };
 function openBatch(files = []) {
   const d = $('#dlg-batch'); if (d.open) { batchAdd(files); return; }
@@ -11451,7 +11451,7 @@ async function runBatch() {
   d.addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); e.stopPropagation(); over(!BATCH.run); } });
   d.addEventListener('dragleave', (e) => { if (!d.contains(e.relatedTarget)) over(false); });
   d.addEventListener('drop', (e) => { if (!e.dataTransfer?.files.length) return; e.preventDefault(); e.stopPropagation(); over(false); if (BATCH.run === false) batchAdd([...e.dataTransfer.files]); });
-  $('#b-batch').onclick = () => { closeFileMenu(); openBatch(); };
+  $('#b-shrink').onclick = () => { closeFileMenu(); if (S.pdf) openShrink(); else openBatch(); };
   $('#sh-many').onclick = () => { $('#dlg-shrink').close(); openBatch(); };
 }
 
@@ -12063,7 +12063,7 @@ function wireHeaderFooter() {
   $('#b-more').onclick = toggleMoreMenu;
   $('#toolmore-menu').onclick = (e) => { const b = e.target.closest('[data-t]'); if (!b) return; closeToolMore(); if (S.pdf) setTool(b.dataset.t); else status('Open a PDF first.', 3000); };
   $('#more-menu').addEventListener('click', (e) => { const b = e.target.closest('[data-fold]'); if (b && !b.disabled) { closeMoreMenu(); $('#' + b.dataset.fold).click(); } });
-  $('#more-menu').onclick = (e) => { const b = e.target.closest('[data-act]'); if (!b) return; closeMoreMenu(); ({ hf: openHeaderFooter, wm: openWatermark, bg: openBackground, link: addLinkTool, shrink: openShrink, split: openSplit, lock: saveLocked, share: () => shareFile(), copyfile: () => shareFile('copy'), email: () => shareFile(true), compare: openCompare, export: openExport })[b.dataset.act](); };
+  $('#more-menu').onclick = (e) => { const b = e.target.closest('[data-act]'); if (!b) return; closeMoreMenu(); ({ hf: openHeaderFooter, wm: openWatermark, bg: openBackground, link: addLinkTool, split: openSplit, lock: saveLocked, share: () => shareFile(), copyfile: () => shareFile('copy'), email: () => shareFile(true), compare: openCompare, export: openExport })[b.dataset.act](); };
   wireCompare();
   $('#hf-form').addEventListener('submit', (e) => e.preventDefault());
   $('#hf-form').addEventListener('input', hfRead);
@@ -16372,7 +16372,7 @@ const SHOW = {
   sign: { at: '#b-sign', where: 'Toolbar, towards the right', pdf: 1 }, hide: { at: '#b-hide', where: 'Toolbar, last of the tools', pdf: 1 },
   save: { at: '#b-save', where: 'Top left: the disk', pdf: 1 }, settings: { at: '#b-settings', where: 'Bottom right: the gear' }, password: { at: '#b-props', where: 'At the very bottom of the window', pdf: 1 },
   blank: { in: 'file', at: '#b-blank' }, saveas: { in: 'file', at: '#b-saveas', pdf: 1 },
-  compress: { in: 'more', at: '#more-menu [data-act=shrink]', pdf: 1 }, split: { in: 'more', at: '#more-menu [data-act=split]', pdf: 1 }, batch: { in: 'file', at: '#b-batch', name: 'Compress several PDFs…' }, noedit: { in: 'file', at: '#b-noedit', pdf: 1 }, compare: { in: 'more', at: '#more-menu [data-act=compare]', pdf: 1 },
+  compress: { in: 'file', at: '#b-shrink' }, split: { in: 'more', at: '#more-menu [data-act=split]', pdf: 1 }, noedit: { in: 'file', at: '#b-noedit', pdf: 1 }, compare: { in: 'more', at: '#more-menu [data-act=compare]', pdf: 1 },
   newsig: { in: 'sign', at: '#sig-menu [data-act=new]', name: '+ New signature…', pdf: 1 }, redacted: { in: 'hide', at: '#hide-menu [data-act=redacted]', name: 'Save redacted copy…', pdf: 1 },
   insert: { in: 'pages', at: '#org-insert', pdf: 1 }, remove: { in: 'pages', at: '#org-del', pdf: 1 }, extract: { in: 'pages', at: '#org-extract', pdf: 1 }, findfields: { in: 'form', at: '#fp-auto', name: 'Find the fields for me', pdf: 1 },
   link: { in: 'more', at: '#more-menu [data-act=link]', name: 'Link', pdf: 1 },

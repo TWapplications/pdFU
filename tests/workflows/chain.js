@@ -141,7 +141,7 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
   const box = p.locator('.page[data-index="1"] .qp-field.f-checkbox').first();
   if (await box.count()) await box.click();
   await p.mouse.click(5, 450); await p.waitForTimeout(300);
-  await p.click('#b-more'); await p.click('#more-menu [data-act="shrink"]'); await p.waitForTimeout(400);
+  await p.click('#b-file'); await p.click('#b-shrink'); await p.waitForTimeout(400);
   await p.click('#sh-ok'); await p.waitForFunction(() => !document.querySelector('#dlg-shrink').open, null, { timeout: 90000 }); await p.waitForTimeout(800);
   const out2 = C + 'chain_out2.pdf';
   await saveDownload(p, out2);

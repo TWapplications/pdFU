@@ -92,7 +92,7 @@ const fakePicker = () => {
   await p.setInputFiles('#file-input', SP + 'big.pdf'); await p.waitForTimeout(3000);
   await p.evaluate(() => { QuickPDF.S.items.push({ id: 601, page: 0, kind: 'rect', x: 80, y: 80, w: 60, h: 30, color: '#43a047', width: 2 }); QuickPDF.changed(); });
   await p.waitForTimeout(3000);
-  await p.click('#b-more'); await p.click('#more-menu [data-act="shrink"]'); await p.waitForTimeout(400); await p.click('#sh-ok');
+  await p.click('#b-file'); await p.click('#b-shrink'); await p.waitForTimeout(400); await p.click('#sh-ok');
   await p.waitForTimeout(700);
   await p.close({ runBeforeUnload: false });
   p = await ctx.newPage(); hook(p);

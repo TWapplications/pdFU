@@ -1,4 +1,4 @@
-// Split (every few pages, at bookmarks, own groups) and Compress several PDFs: into a folder, nothing overwritten, the originals unchanged. And the chosen row of a menu stays readable under the mouse.
+// Split (every few pages, at bookmarks, own groups) and Compress multiple PDFs: into a folder, nothing overwritten, the originals unchanged. And the chosen row of a menu stays readable under the mouse.
 const BASE = process.env.QP_URL || 'http://127.0.0.1:8125', SP = process.env.QP_FIXTURES || __dirname + '/fixtures/', SH = process.env.QP_SHOTS, fs = require('fs');
 const fails = [], check = (ok, what, d = '') => { console.log((ok ? '  ok   ' : '  FAIL ') + what + (d ? '  [' + d + ']' : '')); if (!ok) fails.push(what); };
 (async () => {
@@ -32,7 +32,7 @@ const fails = [], check = (ok, what, d = '') => { console.log((ok ? '  ok   ' : 
   const marked = await p.evaluate(async (a) => { const keep = S.items; const x = await orgSource('m', new Uint8Array(a)); return [...await buildPdf({ of: { ...S, baseBytes: x.bytes, items: [{ id: 1, kind: 'rect', page: 0, x: 10, y: 10, w: 50, h: 50, color: '#e53935', width: 2 }], pages: x.pages, pdf: x.pdf, hf: null, wm: null, bg: null, bm: [], bmTouched: false, formVals: {}, fields: new Map(), fieldById: new Map() } })]; }, scan);
   const locked = await p.evaluate(async (a) => [...await protect(new Uint8Array(a), { user: 'pw1', perms: null, owner: null, mine: true })], scan);
   const f = (name, a) => ({ name, mimeType: 'application/pdf', buffer: Buffer.from(a) });
-  await p.click('#b-file'); await p.click('#b-batch'); check(await p.isDisabled('#bt-ok'), 'nothing chosen yet');
+  await p.click('#b-file'); await p.click('#b-shrink'); await p.click('#sh-many'); check(await p.isDisabled('#bt-ok'), 'nothing chosen yet');
   await p.setInputFiles('#bt-file', [f('scan.pdf', scan), f('with marks.pdf', marked), f('locked.pdf', locked), f('small.pdf', fs.readFileSync(SP + 'five.pdf')), f('signed.pdf', fs.readFileSync(SP + 'signed.pdf')), f('broken.pdf', Buffer.from('not a pdf')), { name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('x') }]); await p.waitForTimeout(200);
   check(await p.textContent('#bt-ok') === 'Compress 6 PDFs…' && /a\.txt was left out/.test(await p.textContent('#bt-err')), 'six PDFs listed, the text file left out'); await shot('batch');
   await p.click('#bt-ok'); await p.waitForSelector('#dlg-pass[open]', { timeout: 20000 }); await p.fill('#pass-input', 'pw1'); await p.click('#pass-ok'); await p.waitForFunction(() => document.querySelector('#bt-cancel').textContent === 'Close', null, { timeout: 40000 }); await shot('done');
@@ -43,5 +43,6 @@ const fails = [], check = (ok, what, d = '') => { console.log((ok ? '  ok   ' : 
   const inside = await p.evaluate(async () => { const g = async (n) => new Uint8Array(await (await (await out.getFileHandle(n)).getFile()).arrayBuffer()), m = await g('with marks (compressed).pdf'), r = await readMarks(await S.pdfjs.getDocument(docParams(m.slice())).promise, m); return [looksEncrypted(await g('locked (compressed).pdf')), r.items.map((i) => i.kind).join()]; });
   check(inside[0], 'the protected one is still protected'); check(inside[1] === 'rect', 'markups can still be edited', inside[1]); await p.click('#bt-cancel');
   check(await p.evaluate(() => S.fileName === 'five.pdf' && !document.querySelector('#dlg-batch').open), 'back where you were');
+  const e = await b.newPage(); await require('./qpmsg')(e); await e.goto(BASE + '/'); await e.waitForFunction(() => window.QuickPDF); await e.click('#b-file'); await e.click('#b-shrink'); check(await e.isVisible('#dlg-batch') && !await e.isVisible('#dlg-shrink'), 'no PDF open: Compress starts with multiple PDFs'); await e.close();
   check(!errs.length, 'no page errors', errs.join(' | ')); await b.close(); console.log(fails.length ? 'FAILED: ' + fails.join('; ') : 'ALL PASSED'); process.exit(fails.length ? 1 : 0);
 })().catch((e) => { console.log('  FAIL ' + e.stack); process.exit(1); });
