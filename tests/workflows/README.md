@@ -78,6 +78,7 @@ files with independent tools (qpdf through pikepdf, pypdf, pdftotext, pdffonts) 
 | `findscope.js` | Find the fields for me: This page or All pages, in Make form and in the Form fields panel |
 | `underline.js` | Underline text and Cross out text: placed on the words, saved, still editable; own shortcut keys stay |
 | `manyfiles.js` | Split, and Compress several PDFs: right pages and names, nothing overwritten, protected and signed files handled, originals unchanged |
+| `paragraph.js` | Edit by paragraph: which lines belong together, lines breaking where they did, wrapping while typing, the warning when it runs into other text, saved, opened again, undone, searched, exported, on a turned page; the Line / Paragraph switch; no letters lost from fonts on the computer |
 | `twopages.js` | Two pages side by side: pairs, sharp, stepping by two, the clicked page is current, remembered, back to the old zoom |
 | `pagebar.js` | The page bar in the status bar: never over the page, at six widths and while making a form; page number, zoom menu, hover cards |
 | `pagelists.js` | "Only these pages" (2-3, 5) in Header & footer, Watermark, Export and stamps; a page that isn't there; two messages one after another |

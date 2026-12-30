@@ -27,6 +27,15 @@ PDFJS = LIBS / "pdfjs" / "package"
 PDFLIB = LIBS / "pdflib" / "package"
 
 
+def fontkit_js():
+    """fontkit cuts a font down to the letters used, but keeps where each letter starts divided by two, so letters
+    of an odd length came out missing in the saved file (Carlito, many free fonts): each is now filled up to 4 bytes."""
+    js = (LIBS / "fontkit" / "package" / "dist" / "fontkit.umd.min.js").read_text("utf-8")
+    was = "return this.glyf.push(o),this.loca.offsets.push(this.offset)"
+    assert js.count(was) == 1, "fontkit changed: look at the letter-length fix again"
+    return js.replace(was, "o.length%4&&(o=b.concat([o,b.alloc(4-o.length%4)]));" + was).encode("utf-8")
+
+
 def pack(data: bytes) -> str:
     return base64.b64encode(gzip.compress(data, 9, mtime=0)).decode()
 
@@ -103,7 +112,7 @@ resources = {
     "pdf.mjs": (PDFJS / "build" / "pdf.min.mjs").read_bytes(),
     "pdf.worker.js": classic_worker(fit_text((PDFJS / "build" / "pdf.worker.min.mjs").read_text())),
     "pdf-lib.js": (PDFLIB / "dist" / "pdf-lib.min.js").read_bytes(),
-    "fontkit.js": (LIBS / "fontkit" / "package" / "dist" / "fontkit.umd.min.js").read_bytes(),
+    "fontkit.js": fontkit_js(),
     "qpdf.js": (LIBS / "qpdf" / "package" / "dist" / "qpdf.js").read_bytes(),
     "qpdf.wasm": (LIBS / "qpdf" / "package" / "dist" / "qpdf.wasm").read_bytes(),
     "ocr-worker.js": ((LIBS / "tesseract" / "package" / "tesseract-core-simd-lstm.js").read_text() + "\n" +

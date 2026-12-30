@@ -59,13 +59,13 @@ const soloPar = (id) => (soloKey(id) ? ` (${soloKey(id)})` : '');
 // where there are no words to select (a scan): the tool to use there
 const drawName = (sel) => { const t = [...HIDES, ...HLS].find((x) => x[0] === HIDE_SEL[sel]) || SHAPES.find((x) => x?.[0] === 'line'); return t[1] + soloPar(t[0]); };
 // a hover card with a line for each thing, where the one line of the status bar says too little
-const TOOL_CARDS = { edittext: "Edit: Click PDF text to change it\nDrag edited text to move it\nKeeps the original font and size when possible\nBoxes button: Show all editable text\n\nClick a picture to move, resize, rotate or replace it" };
+const TOOL_CARDS = { edittext: "Edit: Click PDF text to change it\nLine or Paragraph: What a click takes\nDrag edited text to move it\nKeeps the original font and size when possible\nBoxes button: Show all editable text\n\nClick a picture to move, resize, rotate or replace it" };
 const TOOL_TIPS = {
   field: 'Add a form field: click on the page, or drag a box. Click a field to pick it. Esc stops',
   select: 'Select: click an item, drag to move, drag a corner to resize, Del to delete, double-click text to edit',
   hand: 'Hand: drag to scroll the page (middle mouse button works in any tool)',
   text: 'Add text: click where you want to type. Esc or click elsewhere to finish',
-  edittext: "Edit: click a line of the PDF's own text, or a picture in it, to change it. Drag an edited line to move it",
+  edittext: "Edit: click the PDF's own text, or a picture in it, to change it. Drag an edited line or paragraph to move it",
   highlight: 'Highlight – Box: drag a see-through box over anything',
   highlightsel: 'Highlight – Select text: drag across words (double-click a word, triple-click a line) and they are highlighted line by line',
   underlinesel: 'Underline text: drag across words (double-click a word, triple-click a line) and they are underlined',
@@ -407,7 +407,7 @@ const skipReading = ['Skip reading', () => { OCR.cancel = true; ocrStop(); }];
 const isBusy = () => $('#busy').classList.contains('on') && !document.querySelector('dialog[open]');
 for (const ev of ['keydown', 'keyup', 'paste']) window.addEventListener(ev, (e) => { if (isBusy()) { e.stopImmediatePropagation(); if (ev !== 'keyup' && !/^F\d+$/.test(e.key || '')) e.preventDefault(); } }, true);
 const measureCtx = document.createElement('canvas').getContext('2d');
-measureCtx.fontKerning = 'none';          // widths as the PDF will have them (PDF text isn't kerned)
+measureCtx.fontKerning = 'none'; measureCtx.textRendering = 'optimizeSpeed';      // widths as the PDF will have them: not kerned, and no joined letters (ti, ft), which Word doesn't use either
 // A text box's words as runs: { t, b, i, u, s } (bold, italic, underline, strikethrough). A box in one style has no
 // it.runs: its style is the box's own (it.font, it.underline, it.strike). A box with mixed styles keeps it.runs,
 // and it.text stays the plain words (search, export, copy).
@@ -415,6 +415,17 @@ function textRuns(it) { return it.runs?.length ? it.runs : [{ t: it.text, b: !!i
 const runKey = (r) => (r.b ? 'b' : '') + (r.i ? 'i' : '');
 function runLines(it) {                     // the runs cut into lines
   const lines = [[]];
+  if (it.para) {                                 // a paragraph also where its words wrapped (those lines are .soft)
+    const cuts = new Set(it.para.br || []); let at = 0;
+    for (const r of textRuns(it)) {
+      let s = 0; const add = (j) => { if (j > s) lines[lines.length - 1].push({ ...r, t: r.t.slice(s, j) }); };
+      for (let j = 0; j < r.t.length; j++) {
+        if (r.t[j] === '\n') { add(j); s = j + 1; lines.push([]); } else if (cuts.has(at + j)) { add(j); s = j; lines[lines.length - 1].soft = true; lines.push([]); }
+      }
+      add(r.t.length); at += r.t.length;
+    }
+    return lines;
+  }
   for (const r of textRuns(it)) r.t.split('\n').forEach((p, k) => { if (k) lines.push([]); if (p) lines[lines.length - 1].push({ ...r, t: p }); });
   return lines;
 }
@@ -422,6 +433,20 @@ const runCss = (it, r) => `${r.i ? 'italic ' : ''}${r.b ? 'bold ' : ''}${it.size
 const screenWidth = (it) => (r) => { measureCtx.font = runCss(it, r); return measureCtx.measureText(r.t).width; };
 // where each piece of each line goes: lines [{ y (baseline), w, segs: [{ ...run, x, w }] }]
 function textLayout(it, widthOf) {
+  if (it.para) {
+    const p = it.para, ls = (p.ls || 0) * it.size, wide = (r) => widthOf(r) + ls * r.t.length;
+    return runLines(it).map((line, i) => {
+      const ind = i ? 0 : p.ind || 0, room = p.w - ind;
+      let segs = line; const last = segs[segs.length - 1];
+      if (last && (line.soft || p.al !== 'l')) segs = [...segs.slice(0, -1), { ...last, t: last.t.trimEnd() }].filter((r) => r.t);
+      if (p.al === 'j' && line.soft) segs = segs.flatMap((r) => (r.t.match(/^\s+|\S+\s*/g) || []).map((t) => ({ ...r, t })));
+      segs = segs.map((r) => ({ ...r, w: wide(r) }));
+      const w = segs.reduce((n, r) => n + r.w, 0), gaps = segs.slice(0, -1).filter((r) => /\s$/.test(r.t)).length, more = p.al === 'j' && line.soft && gaps ? (room - w) / gaps : 0;
+      let x = it.x + ind + (p.al === 'c' ? (room - w) / 2 : p.al === 'r' ? room - w : 0); const x0 = x;
+      segs.forEach((r, k) => { r.x = x; if (more && k < segs.length - 1 && /\s$/.test(r.t)) r.w += more; x += r.w; });
+      return { y: it.y + it.size * BASELINE + i * it.size * p.lh, x: x0, w: x - x0, segs };
+    });
+  }
   return runLines(it).map((line, i) => {
     let x = it.x;
     const segs = line.map((r) => { const w = widthOf(r), sg = { ...r, x, w }; x += w; return sg; });
@@ -442,7 +467,8 @@ function setRuns(it, runs) {
 }
 function textSize(it) {
   const L = textLayout(it, screenWidth(it));
-  return { w: Math.max(4, ...L.map((l) => l.w)), h: L.length * it.size * LINE_H, lines: it.text.split('\n') };
+  if (it.para) { const x = Math.min(...L.map((l) => l.x)); return { x, w: Math.max(4, ...L.map((l) => l.x + l.w - x)), h: (L.length - 1) * it.size * it.para.lh + it.size * LINE_H, lines: L }; }
+  return { x: it.x, w: Math.max(4, ...L.map((l) => l.w)), h: L.length * it.size * LINE_H, lines: it.text.split('\n') };
 }
 function bbox(it) {
   if (BOX_KINDS.has(it.kind) || SQUARE_KINDS.has(it.kind) || it.kind === 'note' || it.kind === 'field') return { x: it.x, y: it.y, w: it.w, h: it.h };
@@ -462,10 +488,10 @@ function bbox(it) {
   }
   const t = textSize(it);
   if (it.cover) {                                  // an edit of the PDF's text: its cover counts too
-    const c = it.cover, x = Math.min(it.x, c.x), y = Math.min(it.y, c.y);
-    return { x, y, w: Math.max(it.x + t.w, c.x + c.w) - x, h: Math.max(it.y + t.h, c.y + c.h) - y };
+    const c = it.cover, x = Math.min(t.x, c.x), y = Math.min(it.y, c.y);
+    return { x, y, w: Math.max(t.x + t.w, c.x + c.w) - x, h: Math.max(it.y + t.h, c.y + c.h) - y };
   }
-  return { x: it.x, y: it.y, w: t.w, h: t.h };
+  return { x: t.x, y: it.y, w: t.w, h: t.h };
 }
 function arrowHead(it) {
   const L = Math.max(9, it.width * 4), a = Math.atan2(it.y2 - it.y1, it.x2 - it.x1), d = (150 * Math.PI) / 180;
@@ -1217,7 +1243,11 @@ function cleanMarks(list, pages) {                                       // the 
     if ((o.strokes && !goodDots(it.strokes)) || (o.sigStrokes && !goodDots(it.sigStrokes))) return null;
     it.color ??= '#000000';
     if (it.kind === 'link') { if (!GOOD_LINK.test(it.url || '')) delete it.url; if (!Number.isInteger(it.to) || it.to < 0 || it.to >= pages) delete it.to; }
-    if (it.cover) { const c = it.cover; if (![c.x, c.y, c.w, c.h].every(Number.isFinite)) return null; c.c ??= '#ffffff'; }
+    if (it.cover) { const c = it.cover; if (![c.x, c.y, c.w, c.h].every(Number.isFinite)) return null; c.c ??= '#ffffff'; if (c.r && !(Array.isArray(c.r) && c.r.length && c.r.every((q) => Array.isArray(q) && q.length === 4 && q.every(Number.isFinite)))) delete c.r; }
+    for (const at of [it, it.look]) if (at?.para) {
+      const p = at.para, ok = Number.isFinite(p.w) && Number.isFinite(p.lh); if (!ok) { delete at.para; continue; }
+      at.para = { w: clamp(p.w, 1, 1e5), lh: clamp(p.lh, 0.3, 10), al: ['l', 'c', 'r', 'j'].includes(p.al) ? p.al : 'l', ...(Number.isFinite(p.ind) ? { ind: clamp(p.ind, -2000, 2000) } : {}), ...(Number.isFinite(p.ls) ? { ls: clamp(p.ls, -0.5, 5) } : {}), br: Array.isArray(p.br) ? p.br.filter(Number.isInteger) : [] };
+    }
     if ('width' in o) it.width = it.width === undefined ? 2 : clamp(it.width, 0.1, 200);
     if ('size' in o) it.size = it.size === undefined ? 12 : clamp(it.size, 1, 2000);
     if (!Number.isInteger(it.id) || ids.has(it.id)) { while (ids.has(next) || list.some((q) => q?.id === next)) next++; it.id = next; }
@@ -2018,7 +2048,7 @@ function itemSvg(it, z, inline = false) {
     return `<g stroke-dasharray="${da}" stroke-linecap="round">${itemSvg({ ...it, dash: null }, z, inline)}</g>`;
   }
   const editing = S.editor && S.editor.item && S.editor.item.id === it.id;
-  if (editing && it.cover) return `<rect x="${it.cover.x}" y="${it.cover.y}" width="${it.cover.w}" height="${it.cover.h}" fill="${esc(it.cover.c)}"/>`;
+  if (editing && it.cover) return coverSvg(it);
   if (editing && it.kind !== 'bubble') return '';
   const k = it.kind, c = esc(it.color);
   switch (k) {
@@ -2087,11 +2117,11 @@ function itemSvg(it, z, inline = false) {
       return `<path d="${sigPath(it.strokes, it.x, it.y, it.w, it.h)}" fill="none" stroke="${c}" stroke-width="${it.width}" stroke-linecap="round" stroke-linejoin="round"/>`;
     case 'text': {
       const f = it.font;
-      const cov = it.cover ? `<rect x="${it.cover.x}" y="${it.cover.y}" width="${it.cover.w}" height="${it.cover.h}" fill="${esc(it.cover.c)}"/>` : '';
+      const cov = it.cover ? coverSvg(it) : '';
       if (S.editor?.item === it) return cov;               // being edited: the text box shows the words
       const L = textLayout(it, screenWidth(it));
-      return cov + textDecoSvg(it, c, L) + `<text font-family="${esc(f ? f.css : FONT_CSS)}" font-size="${it.size}" fill="${c}" xml:space="preserve">` +
-        L.map((l) => `<tspan x="${it.x}" y="${l.y}">` + (l.segs.length ? l.segs.map((sg) => `<tspan${sg.b ? ' font-weight="bold"' : ''}${sg.i ? ' font-style="italic"' : ''}>${esc(sg.t)}</tspan>`).join('') : ' ') + '</tspan>').join('') + '</text>';
+      return cov + textDecoSvg(it, c, L) + `<text font-family="${esc(f ? f.css : FONT_CSS)}" font-size="${it.size}" fill="${c}"${it.para?.ls ? ` letter-spacing="${it.para.ls * it.size}"` : ''} xml:space="preserve">` +
+        L.map((l) => `<tspan x="${l.x ?? it.x}" y="${l.y}">` + (l.segs.length ? l.segs.map((sg) => `<tspan${it.para?.al === 'j' ? ` x="${sg.x}"` : ''}${sg.b ? ' font-weight="bold"' : ''}${sg.i ? ' font-style="italic"' : ''}>${esc(sg.t)}</tspan>`).join('') : ' ') + '</tspan>').join('') + '</text>';
     }
   }
   return '';
@@ -2159,7 +2189,7 @@ function renderAnnots(pi) {
   if (FORM.on && FORM.tabView) FORM.tabNums = new Map(tabOrderOf(pi).map((f, i) => [f.id, i + 1]));
   if (FORM.on && FORM.pick) FORM.pickDeps = new Set(calcDeps(S.items.find((i) => isField(i) && i.name === FORM.pickFor)?.calc));
   for (const it of S.items) {
-    if (it.page !== pi) continue;
+    if (it.page !== pi || S.editor?.eats?.has(it.id)) continue;      // (a changed line that is part of the paragraph being edited)
     if (it.kind === 'highlight' || it.hl) hl += itemSvg(it, S.zoom); else ann += itemSvg(it, S.zoom);
     if (editMarked(it)) sel += editMark(it, S.zoom);
     if (S.selected.has(it.id)) sel += selectionSvg(it, S.zoom);
@@ -2503,7 +2533,8 @@ viewer.addEventListener('pointerdown', (e) => {
       S.selected = new Set([hit.id]);
       S.drag = { type: 'move', x, y, pg, items: [[hit, { ...hit }]], before: JSON.stringify(S.items), moved: false, clickEdit: hit };
       renderAllAnnots();
-    } else editPdfText(pg, x, y);
+    } else if (PARA.on) S.drag = { type: 'para', pg, x, y, cx: x, cy: y };      // a click takes the paragraph, a drag the lines in the box
+    else editPdfText(pg, x, y);
     return;
   }
   if (S.tool === 'text') {
@@ -2560,6 +2591,12 @@ viewer.addEventListener('pointermove', (e) => {
   const pg = d.pg || S.pages[d.it?.page];
   if (!pg) return;
   const [x, y] = toPage(pg, e);
+  if (d.type === 'para') {
+    if (!d.moved && Math.hypot(x - d.x, y - d.y) * S.zoom < 5) return;
+    Object.assign(d, { moved: true, cx: clamp(x, 0, pg.w), cy: clamp(y, 0, pg.h) }); editHoverKey = '';
+    pg.preview = `<rect class="para-pick" x="${Math.min(d.x, d.cx)}" y="${Math.min(d.y, d.cy)}" width="${Math.abs(d.cx - d.x)}" height="${Math.abs(d.cy - d.y)}" fill="#1e88e514" stroke="#1e88e5" stroke-width="1.5" stroke-dasharray="5 3" vector-effect="non-scaling-stroke"/>`;
+    renderAnnots(pg.index); return;
+  }
   if (d.type === 'draw' && d.it.kind === 'pen') {
     const pts = d.it.points, last = pts[pts.length - 1];
     if (Math.hypot(x - last[0], y - last[1]) >= 1 / S.zoom) { pts.push([x, y]); renderAnnots(pg.index); }
@@ -2598,6 +2635,16 @@ viewer.addEventListener('pointerup', (e) => {
   guideOff();
   document.body.classList.remove('panning');
   if (!d) return;
+  if (d.type === 'para') {
+    const pg = d.pg; pg.preview = ''; editHoverKey = ''; renderAnnots(pg.index);
+    pageRuns(pg).then(async (runs) => {
+      if (S.editor || S.drag || S.pages[pg.index] !== pg) return;
+      if (!d.moved) { const b = blockAt(runs, d.x, d.y); if (!b || !await editPara(pg, b.lines, b.al)) editPdfText(pg, d.x, d.y); return; }
+      const lines = linesIn(runs, { x: Math.min(d.x, d.cx), y: Math.min(d.y, d.cy), w: Math.abs(d.cx - d.x), h: Math.abs(d.cy - d.y) }, d.x), of = pageBlocks(runs).filter((b) => b.lines.some((l) => lines.some((q) => q.runs === l.runs)));
+      if (!lines.length || !await editPara(pg, lines, of.length === 1 ? of[0].al : 'l')) status('No text in that box to edit. (Scanned pages are pictures, so they have no text.)', 5000);
+    });
+    return;
+  }
   if (d.type === 'pic') { if (PIC.sel?.moved) picChange({ to: { ...PIC.sel.f } }); else picBar(); return; }
   if (d.type === 'draw' && d.it.kind === 'pen') {
     const it = d.it;
@@ -2770,7 +2817,7 @@ function placeDots() {
   if (S.pdf && !FORM.on && !(S.drag && S.drag.type !== 'pan')) {
     if (ed) {
       const typed = ed.rich ? ed.ta.textContent : ed.ta.value;
-      if (ed.item.kind === 'text' && (S.items.includes(ed.item) || (typed.trim() && typed !== ed.item.orig))) { it = ed.item; left = it.x * z - 22; top = it.y * z - 1 + Math.max(0, (ed.ta.offsetHeight - 20) / 2) + 23; }
+      if (ed.item.kind === 'text' && (S.items.includes(ed.item) || (typed.trim() && typed !== ed.item.orig))) { it = ed.item; left = (it.x + Math.min(0, it.para?.ind || 0)) * z - 22; top = ed.ta.offsetTop + Math.max(0, (ed.ta.offsetHeight - 20) / 2) + 23; }
     } else if (['select', 'edittext', 'text'].includes(S.tool)) {
       it = S.items.includes(DOTS.over) ? DOTS.over : S.items.findLast((i) => S.selected.has(i.id));
       if (it && (it.kind === 'note' || isField(it) || !S.pages[it.page])) it = null;
@@ -3006,6 +3053,7 @@ function openEditor(pg, item, x, y, noSnapshot = false) {
     });
   }
   pg.el.appendChild(ta);
+  if (it.para) { ta.classList.add('para'); paraTools(S.editor); }
   styleEditor();
   ta.focus({ preventScroll: true });
   renderAnnots(pg.index);
@@ -3066,9 +3114,14 @@ function styleEditor() {
                             background: item.cover ? item.cover.c : '' });
   Object.assign(ta.style, { left: item.x * z - 1 + 'px', top: item.y * z - 1 + 'px', fontSize: item.size * z + 'px', color: item.color,
                             minWidth: Math.max(30, item.size * z) + 'px', minHeight: item.size * LINE_H * z + 'px', paddingRight: item.size * z + 'px' });
+  if (item.para) {
+    Object.assign(ta.style, { background: '', minWidth: 0, minHeight: item.para.lh * item.size * z + 'px', paddingRight: 0, top: (item.y + (0.6 - item.para.lh / 2) * item.size) * z - 1 + 'px' }, paraStyle(item, z));
+    Object.assign(S.editor.wide.style, { left: (item.x + item.para.w) * z + 1 + 'px', top: ta.offsetTop + (ta.offsetHeight - 24) / 2 + 'px' });
+    paraWarn(S.editor);
+  }
   const h = ta.offsetHeight;
   dotsSoon();
-  if (S.editor.grip) Object.assign(S.editor.grip.style, { left: item.x * z - 22 + 'px', top: item.y * z - 1 + Math.max(0, (h - 20) / 2) + 'px' });
+  if (S.editor.grip) Object.assign(S.editor.grip.style, { left: (item.x + Math.min(0, item.para?.ind || 0)) * z - 22 + 'px', top: ta.offsetTop + Math.max(0, (h - 20) / 2) + 'px' });
 }
 function commitEditor() {
   const ed = S.editor;
@@ -3077,7 +3130,7 @@ function commitEditor() {
   setTimeout(() => { updateStyleBar(); scheduleDraft(); }, 0);      // (words taken out again leave no recovery copy)
   const read = ed.rich ? richRead(ed.ta) : null;
   const text = read ? read.text : ed.ta.value.replace(/\s+$/, '');
-  ed.ta.remove(); ed.grip?.remove();
+  ed.ta.remove(); ed.grip?.remove(); ed.wide?.remove(); ed.tip?.remove();
   const exists = S.items.includes(ed.item);
   if (ed.item.kind === 'bubble') {                    // a bubble stays even when empty
     if (text !== ed.item.text) {
@@ -3088,7 +3141,7 @@ function commitEditor() {
     } else renderAnnots(ed.pg.index);
     return;
   }
-  if (!exists && ed.item.orig !== undefined && text === ed.item.orig && !ed.styled) { renderAnnots(ed.pg.index); return; }   // looked, didn't change
+  if (!exists && ed.item.orig !== undefined && text === (ed.text0 ?? ed.item.orig) && !ed.styled) { renderAnnots(ed.pg.index); return; }   // looked, didn't change
   if (!text && !ed.item.cover) {
     if (exists) { snapshot(); S.items = S.items.filter((i) => i !== ed.item); changed(); }
     else renderAnnots(ed.pg.index);
@@ -3097,6 +3150,8 @@ function commitEditor() {
   if (exists && text === ed.item.text && !ed.styled) { renderAnnots(ed.pg.index); return; }
   snapshot();
   if (read) setRuns(ed.item, read.runs); else ed.item.text = text;
+  paraFlow(ed.item);
+  if (ed.eats) S.items = S.items.filter((i) => !ed.eats.has(i.id));
   if (!exists) S.items.push(ed.item);
   changed();
 }
@@ -3155,12 +3210,13 @@ function pageRuns(pg) {
             p.fontName === run.parts[run.parts.length - 1].fontName) {          // a change of font (e.g. a bold label) starts a new piece
           // a gap is one or more spaces (PDFs keep several spaces as one wide gap): as many as fit, at least one
           if (gap > 0.18 * p.size && !/\s$/.test(run.text) && !/^\s/.test(p.str)) run.text += ' '.repeat(Math.max(1, Math.round(gap / spaceWidth(p))));
-          run.text += p.str; run.w = Math.max(run.w, p.x + p.w - run.x); run.parts.push(p); run.size = Math.max(run.size, p.size);
+          p.at = run.text.length; run.text += p.str; run.w = Math.max(run.w, p.x + p.w - run.x); run.parts.push(p); run.size = Math.max(run.size, p.size);
         } else runs.push(run = { text: p.str, x: p.x, w: p.w, base: p.base, size: p.size, parts: [p] });
       }
     }
     for (const r of runs) {
       const main = r.parts.reduce((a, b) => (b.str.trim().length > a.str.trim().length ? b : a));
+      const lead = r.text.length - r.text.trimStart().length; for (const p of r.parts) p.at = Math.max(0, (p.at || 0) - lead);      // where in the words it starts
       Object.assign(r, { text: r.text.trim(), fontName: main.fontName, family: main.family, size: main.size,
                          top: r.base - r.size * main.asc, bottom: r.base + r.size * main.desc });
     }
@@ -3255,6 +3311,233 @@ async function editPdfText(pg, x, y) {
     : font.ps ? `Editing in ${font.local} from this computer, the same font as the original. Esc or click elsewhere when done.`
     : `The original font (${font.name}) isn't on this computer, so this uses a close look-alike (${STD_LABEL[font.std] || font.std}${font.bold ? ' bold' : ''}${font.italic ? ' italic' : ''}).`, 8000);
 }
+/* ---------- Edit, by paragraph ---------- */
+// The style bar's Line | Paragraph switch. By paragraph, a click takes the whole block of lines as one text box whose words
+// wrap (it.para: w its width, lh the line pitch and ls the letter spacing, both per point of text size, al l c r j, ind the first
+// line's indent, br where its lines break: kept, so that it reads the same on every computer). Dragging a box picks the lines yourself.
+// Nothing else on the page moves; running into other text only shows, in orange
+const PARA = { on: false };                      // each time pdFU opens it starts on Line
+const paraMode = () => PARA.on && S.tool === 'edittext';
+const coverRects = (it) => (!it.cover ? [] : it.cover.r ? it.cover.r.map(([x, y, w, h]) => ({ x: it.cover.x + x, y: it.cover.y + y, w, h })) : [it.cover]);      // a paragraph covers line by line, so nothing beside a short line goes
+const coverSvg = (it) => coverRects(it).map((c) => `<rect x="${c.x}" y="${c.y}" width="${c.w}" height="${c.h}" fill="${esc(it.cover.c)}"/>`).join('');
+const inRect = (c, x, y) => x >= c.x && x <= c.x + c.w && y >= c.y && y <= c.y + c.h;
+const runKeyOf = (r) => `${r.x.toFixed(1)},${r.base.toFixed(1)}`, runMid = (r) => [r.x + r.w / 2, (r.top + r.bottom) / 2];
+const BULLET = '\u2022\u00b7\u25cf\u25cb\u25aa\u25ab\u25a0\u25a1\u25e6\u2043\u2219\u2713\u2714\u27a2\uf000-\uf0ff', NUMBERED = '\\(?(?:\\d{1,3}|[a-z]|[ivxl]{1,5})[.)]|\\d+(?:\\.\\d+)+\\.?';
+const LABEL = new RegExp(`^(?:[${BULLET}*o\u2013\u2014-]|${NUMBERED})$`, 'i'), MARKER = new RegExp(`^(?:[${BULLET}*\u2013\u2014-]|${NUMBERED})\\s`, 'i');
+const roughWidth = (t) => { measureCtx.font = `100px ${FONT_CSS}`; return measureCtx.measureText(t).width || 1; };
+const BLOCKS = new WeakMap();
+function pageBlocks(runs) {                      // the page's text as blocks: [{ lines: [{ runs, x, right, base, size, soft }], al }]
+  if (BLOCKS.has(runs)) return BLOCKS.get(runs);
+  const segs = [];                               // the pieces side by side on one line, without a gap as between columns
+  for (const r of runs) {
+    const label = LABEL.test(r.text), s = !label && segs.findLast((s) => !s.label && Math.abs(s.base - r.base) < 0.3 * Math.min(s.size, r.size) && r.x - s.right < 0.9 * Math.max(s.size, r.size) && r.x - s.right > -s.size && Math.max(s.size, r.size) / Math.min(s.size, r.size) < 1.3);
+    if (!s) { segs.push({ runs: [r], x: r.x, right: r.x + r.w, base: r.base, size: r.size, label }); continue; }
+    if (r.text.length > Math.max(...s.runs.map((q) => q.text.length))) s.size = r.size;
+    s.runs.push(r); s.right = Math.max(s.right, r.x + r.w);
+  }
+  segs.sort((a, b) => a.base - b.base || a.x - b.x);
+  // a small raised 2 or footnote number belongs to the line it stands in, not to a block of its own
+  const inLine = (s) => s.right - s.x < 3 * s.size && segs.some((l) => l.size > 1.12 * s.size && s.base > l.base - 0.8 * l.size && s.base < l.base + 0.35 * l.size && s.x > l.x && s.x < l.right + 0.3 * l.size);
+  for (const s of segs.filter(inLine)) segs.splice(segs.indexOf(s), 1);
+  for (const s of segs) {
+    s.text = s.runs.map((r) => r.text).join(' ');
+    const same = segs.filter((o) => o !== s && Math.abs(o.base - s.base) < 0.3 * Math.min(o.size, s.size));
+    s.start = MARKER.test(s.text) || same.some((o) => o.label && o.right <= s.x + 1 && s.x - o.right < 4 * s.size);
+    s.alone = !same.some((o) => !o.label && Math.abs(o.base - s.base) < 0.06 * s.size);
+  }
+  const over = (a, b) => a.x < b.right && b.x < a.right;
+  const under = (a) => {                         // the line that goes on below
+    const l = segs.filter((b) => !b.label && b.base - a.base > 0.8 * Math.min(a.size, b.size) && b.base - a.base < 2.1 * a.size && over(a, b)), top = l.length && Math.min(...l.map((b) => b.base)), next = l.filter((b) => b.base - top < 0.3 * b.size);
+    return next.length === 1 ? next[0] : null;
+  };
+  const firstWord = (b) => (b.right - b.x) * roughWidth(b.text.split(/\s/)[0]) / roughWidth(b.text);
+  const used = new Set(), blocks = [], near = (a, b, s) => Math.abs(a - b) < 0.35 * s;
+  for (const s0 of segs) {
+    if (used.has(s0)) continue;
+    const L = [s0]; used.add(s0); let modes = null, pitch = 0;
+    while (!s0.label) {
+      const a = L[L.length - 1], b = under(a), z = a.size;
+      if (!b || used.has(b) || b.start || Math.max(a.size, b.size) / Math.min(a.size, b.size) > 1.15 || !b.runs.some((r) => a.runs.some((q) => q.fontName === r.fontName))) break;
+      const d = b.base - a.base; if (pitch && Math.abs(d - pitch) > (/^\p{Ll}/u.test(b.text) ? 0.45 : 0.15) * z) break;      // (a raised 2 can push a line down a little)
+      const m = new Set([near(a.x, b.x, z) && 'l', near(a.x + a.right, b.x + b.right, 2 * z) && 'c', near(a.right, b.right, z) && 'r'].filter(Boolean));
+      if (L.length === 1) {
+        const reach = a.right + 0.25 * z + firstWord(b) > b.right;
+        if (!m.has('l') && reach && ((a.x > b.x && a.x - b.x < 5 * z && !m.has('c')) || (a.start && b.x > a.x && b.x - a.x < 5 * z))) { m.clear(); m.add('l'); }      // the first line set in, or hanging out
+      }
+      const both = modes ? new Set([...m].filter((k) => modes.has(k))) : m;
+      if (!both.size) break;
+      modes = both; pitch ||= d; L.push(b); used.add(b);
+    }
+    // where a line ended because the next word had no room, the paragraph goes on; else a new one starts
+    const right = Math.max(...L.map((l) => l.right)), wide = Math.max(...L.map((l) => l.right - l.x)), al = !modes || modes.has('l') ? 'l' : modes.has('c') ? 'c' : 'r';
+    const caps = L.every((l) => /^[\p{Lu}\d(#$+]/u.test(l.text)), rows = L.filter((l) => !l.alone).length > 0.7 * L.length;
+    const short = caps && (rows || L.every((l) => l.text.length < 45));      // an address, a list of names, cells of a table: lines of their own
+    L.forEach((l, i) => { const b = L[i + 1]; if (b) l.soft = !short && (/[a-z]-$/i.test(l.text) || (al === 'l' ? l.right : l.right - l.x) + 0.25 * l.size + firstWord(b) > (al === 'l' ? right : wide) - 0.1 * l.size); });
+    const parts = [[]]; L.forEach((l, i) => { parts[parts.length - 1].push(l); if (L[i + 1] && !l.soft) parts.push([]); });
+    let last = null;
+    for (const p of parts) {                     // single lines one under the other (an address) stay together, but not the rows of a table
+      if (last && short && !rows) last.lines.push(p[0]); else blocks.push(last = { lines: p, al });
+    }
+  }
+  BLOCKS.set(runs, blocks);
+  return blocks;
+}
+const lineBox = (l) => { const t = Math.min(...l.runs.map((r) => r.top)), b = Math.max(...l.runs.map((r) => r.bottom)); return { x: l.x, y: t, w: l.right - l.x, h: b - t }; };
+function blockBox(b) { const l = b.lines.map(lineBox), x = Math.min(...l.map((r) => r.x)), y = Math.min(...l.map((r) => r.y)); return { x, y, w: Math.max(...l.map((r) => r.x + r.w)) - x, h: Math.max(...l.map((r) => r.y + r.h)) - y }; }
+const blockAt = (runs, x, y) => {                // (also between two of its lines)
+  const r = runAt(runs, x, y), all = pageBlocks(runs);
+  return (r && all.find((b) => b.lines.some((l) => l.runs.includes(r)))) || all.map((b) => [b, blockBox(b)]).filter(([, c]) => inRect(c, x, y)).sort((a, b) => a[1].w * a[1].h - b[1].w * b[1].h)[0]?.[0];
+};
+function linesIn(runs, box, x0) {                // a box dragged round some lines: those lines, of the one column it started in
+  const all = pageBlocks(runs).flatMap((b) => b.lines).filter((l) => { const r = lineBox(l), y = r.y + r.h / 2; return y > box.y && y < box.y + box.h && r.x < box.x + box.w && r.x + r.w > box.x; }).sort((a, b) => a.base - b.base || a.x - b.x);
+  const real = all.filter((l) => !l.label); if (!real.length) return all.slice(0, 1);
+  const off = (l) => Math.max(l.x - x0, x0 - l.right, 0), first = real.reduce((a, b) => (off(b) < off(a) ? b : a)), out = new Set([first]);
+  let lo = first.x, hi = first.right;
+  for (let more = true; more;) { more = false; for (const l of real) if (!out.has(l) && l.x < hi && l.right > lo && ![...out].some((o) => Math.abs(o.base - l.base) < 0.3 * l.size)) { out.add(l); lo = Math.min(lo, l.x); hi = Math.max(hi, l.right); more = true; } }
+  const L = real.filter((l) => out.has(l)), pitch = Math.min(...L.slice(1).map((l, i) => l.base - L[i].base));
+  return L.map((l, i) => ({ ...l, gap: L[i + 1] && !l.soft ? clamp(Math.round((L[i + 1].base - l.base) / pitch), 1, 4) : 0 }));
+}
+function cutRun(r, sup) {                        // a line that goes on after a small raised number, cut in two where that stands
+  const next = r.parts.find((p) => p.at > 0 && p.x > sup.x && p.x < sup.x + sup.w + r.size); let at = next?.at, x = next?.x;
+  if (!at) {                                     // (one piece of text: the space nearest to it)
+    const all = roughWidth(r.text), put = (i) => r.x + r.w * roughWidth(r.text.slice(0, i)) / all, sp = [...r.text.matchAll(/ /g)].map((m) => m.index).sort((a, b) => Math.abs(put(a) - sup.x) - Math.abs(put(b) - sup.x));
+    if (!sp.length || Math.abs(put(sp[0]) - sup.x) > 2 * r.size) return [r]; at = sp[0]; x = sup.x + sup.w;
+  }
+  return [{ ...r, text: r.text.slice(0, at).trimEnd(), w: Math.min(sup.x, x) - r.x, parts: r.parts.filter((p) => p.at < at) }, { ...r, text: r.text.slice(at), x, w: r.x + r.w - x, parts: r.parts.filter((p) => p.at >= at).map((p) => ({ ...p, at: p.at - at })) }];
+}
+async function editPara(pg, picked, al = 'l') {  // → true when a box opened (or one was there already)
+  const runs = await pageRuns(pg), mine = S.items.filter((i) => i.page === pg.index && i.kind === 'text' && i.cover), pdf = S.pdf;
+  const byKey = new Map(mine.filter((i) => !i.para).map((i) => [i.src, i])), paras = mine.filter((i) => i.para), inPara = (r) => paras.find((i) => coverRects(i).some((c) => inRect(c, ...runMid(r))));
+  const eats = new Set(), lines = [];
+  for (const l of picked) {
+    const own = l.runs.filter((r) => { const it = byKey.get(runKeyOf(r)); return !inPara(r) && !(it && (it.prot || Math.abs(it.x - r.x) > 0.6 || Math.abs(it.y - (r.base - r.size * BASELINE)) > 0.6)); });      // not what is in another box, or moved away
+    if (own.length) lines.push({ ...l, runs: own, x: own[0].x, right: Math.max(...own.map((r) => r.x + r.w)) });
+  }
+  if (!lines.length) { const it = picked.length && inPara(picked[0].runs[0]); if (it) openEditor(pg, it); return !!it; }
+  // a small raised 2, or the 2 of CO₂, is a piece of its own: it goes along, in its place
+  const taken = new Set(lines.flatMap((l) => l.runs));
+  for (const r of runs) if (!taken.has(r) && !inPara(r)) {
+    const l = lines.find((l) => { const b = lineBox(l), [x, y] = runMid(r); return r.size < 0.85 * l.size && y > b.y - 0.2 * l.size && y < b.y + b.h + 0.1 * l.size && x > l.x && r.x < l.right + 0.3 * l.size; });
+    if (l) { l.runs = l.runs.flatMap((q) => (!q.small && !byKey.has(runKeyOf(q)) && r.x > q.x + 0.3 * q.size && r.x < q.x + q.w - 0.5 * q.size ? cutRun(q, r) : [q])); l.runs = [...l.runs, { ...r, small: true, up: r.base < l.base - 0.15 * l.size }].sort((a, b) => a.x - b.x); l.right = Math.max(l.right, r.x + r.w); taken.add(r); }
+  }
+  const size = +lines.reduce((a, b) => (b.text.length > a.text.length ? b : a)).size.toFixed(2);
+  const fonts = new Map(), count = new Map();
+  for (const r of lines.flatMap((l) => l.runs)) if (!r.small) count.set(r.fontName, (count.get(r.fontName) || 0) + r.text.length);
+  const main = [...count].sort((a, b) => b[1] - a[1])[0][0];
+  for (const r of lines.flatMap((l) => l.runs)) if (!fonts.has(r.fontName)) fonts.set(r.fontName, await fontForRun(pg, r, r.fontName === main));
+  if (S.pdf !== pdf) return true;
+  const font = fonts.get(main);
+  // each line's words with their bold and italic, and what joins it to the next: as they were, or as they are now where a line was changed before
+  const words = (now) => lines.map((l, i) => {
+    const out = [];
+    l.runs.forEach((r, k) => {
+      const f = fonts.get(r.fontName), it = now && byKey.get(runKeyOf(r)), prev = l.runs[k - 1]; if (it) eats.add(it.id);
+      if (prev && r.x - (prev.x + prev.w) > 0.15 * size && !r.small && out.length) out.push({ ...out[out.length - 1], b: out[out.length - 1].b && f.bold, i: out[out.length - 1].i && f.italic, t: ' ' });
+      if (it) out.push(...textRuns(it).map((q) => ({ ...q }))); else out.push({ t: r.up ? r.text.replace(/[123]/g, (c) => '\u00b9\u00b2\u00b3'[c - 1]) : r.text, b: f.bold, i: f.italic });
+    });
+    for (const r of out) r.t = r.t.replace(/ {2,}/g, (s, at) => (al === 'l' && s.length === 2 && /[.?!:]/.test(r.t[at - 1] || '') ? s : ' ')).replace(/\u00ad$/, '-');
+    const last = out[out.length - 1];
+    if (last && lines[i + 1] && !(l.soft && (!last.t || /[a-z]-$/i.test(last.t)))) out.push({ ...last, t: l.soft ? ' ' : '\n'.repeat(l.gap || 1) });
+    return out;
+  });
+  const soft = lines.filter((l, i) => l.soft && lines[i + 1]), left = Math.min(...(al === 'l' && lines[0].soft && lines.length > 1 ? lines.slice(1) : lines).map((l) => l.x)), ind = al === 'l' && soft.length ? lines[0].x - left : 0;
+  const right = Math.max(...lines.map((l) => l.right));
+  if (al === 'l' && soft.length > 1 && soft.every((l) => Math.abs(l.right - right) < 0.12 * size)) al = 'j';      // both sides straight
+  const pad = size * 0.1, n2 = (v) => +v.toFixed(2);
+  const rects = lines.map((l) => { const b = lineBox(l); return { x: b.x - pad, y: b.y - pad / 2, w: l.right - b.x + 2 * pad, h: b.h + pad }; }), cx = Math.min(...rects.map((c) => c.x)), cy = Math.min(...rects.map((c) => c.y));
+  const { bg, fg } = sampleColours(pg, rects.reduce((a, b) => (b.w > a.w ? b : a)));
+  const cover = { x: cx, y: cy, w: Math.max(...rects.map((c) => c.x + c.w)) - cx, h: Math.max(...rects.map((c) => c.y + c.h)) - cy, c: bg, r: rects.map((c) => [c.x - cx, c.y - cy, c.w, c.h].map(n2)) };
+  const pitch = lines.slice(1).map((l, i) => (l.base - lines[i].base) / (lines[i].gap || 1)).sort((a, b) => a - b);
+  const it = { id: S.nextId++, page: pg.index, kind: 'text', x: n2(left), y: lines[0].base - size * BASELINE, size, text: '', color: fg, font, cover, src: runKeyOf(lines[0].runs[0]),
+               para: { w: n2(right - left), lh: +clamp(pitch.length ? pitch[(pitch.length - 1) >> 1] / size : LINE_H, 0.5, 6).toFixed(4), al, ...(Math.abs(ind) > 0.35 * size ? { ind: n2(ind) } : {}) } };
+  const was = words(false), len = (l) => l.reduce((n, r) => n + r.t.length, 0);
+  setRuns(it, was.flat()); it.orig = it.text;
+  // the same words in a look-alike font are a little wider or narrower: spread over the letters, so the lines still end where they did
+  const wide = was.map((l) => { let w = 0; l.forEach((r, k) => { measureCtx.font = runCss({ ...it, size: 100 }, r); w += measureCtx.measureText(k === l.length - 1 ? r.t.trimEnd() : r.t).width / 100 * size; }); return w; });
+  const off = lines.map((l, i) => ({ n: len(was[i]), v: (l.right - l.x - wide[i]) / len(was[i]) / size, last: !l.soft })).filter((o) => o.n > 7), free = off.filter((o) => o.last && o.n > 14);
+  const mean = (l) => l.reduce((n, o) => n + o.v * o.n, 0) / l.reduce((n, o) => n + o.n, 0), avg = off.length && mean(off), more = off.map((o) => (o.v - avg) * o.n);
+  if (al === 'j' && soft.some((l) => Math.abs(l.right - right) > 0.02 * size) && Math.max(...more) - Math.min(...more) < 0.35) it.para.al = al = 'l';      // (they only happen to end level)
+  const some = al === 'j' && free.length ? free : off, ls = some.length ? clamp(al === 'j' ? Math.min(...some.map((o) => o.v)) : mean(some), -0.08, 0.08) : 0;
+  if (Math.abs(ls) > 0.002) it.para.ls = +ls.toFixed(5);
+  if (!soft.length && al === 'l') {                // single lines: there is room up to where the page's text ends, or to what stands beside them
+    const t = cover.y, b = cover.y + cover.h, beside = runs.filter((r) => !taken.has(r) && r.x > right && r.bottom > t && r.top < b).map((r) => r.x - size);
+    it.para.w = n2(Math.max(right - left + 0.1 * size, Math.max(...wide.map((w, i) => w + (it.para.ls || 0) * size * len(was[i]))) + 0.1 * size, Math.min(Math.max(...runs.map((r) => r.x + r.w)), ...beside) - left));
+  } else {
+    let at = 0; const ends = []; lines.forEach((l, i) => { at += len(was[i]); if (l.soft && lines[i + 1]) ends.push(at); });
+    const w0 = right - left; for (const w of [w0, ...[0.05, 0.15, 0.3, 0.6, 1, -0.1, -0.3].map((k) => w0 + k * size), w0]) { it.para.w = n2(w); if (paraFlow(it).para.br.join() === ends.join()) break; }
+  }
+  it.look = JSON.parse(JSON.stringify({ size, color: fg, font, x: it.x, runs: it.runs, para: it.para }));
+  const now = words(true).flat(); if (eats.size) setRuns(it, now);
+  pg.preview = '';
+  openEditor(pg, it);
+  if (eats.size) { Object.assign(S.editor, { eats, text0: it.text }); renderAnnots(pg.index); }
+  status(font.exact || font.ps ? `Editing ${lines.length > 1 ? `${lines.length} lines` : 'this line'} as a paragraph, in ${font.exact ? font.name : font.local}. Pull the right side to change its width. Esc or click elsewhere when done.`
+    : `The original font (${font.name}) isn't on this computer, so this uses a close look-alike (${STD_LABEL[font.std] || font.std}).`, 8000);
+  return true;
+}
+// Where a paragraph's lines break: laid out unseen the way the box shows it while typing, so both always agree
+let FLOW = null;
+const paraStyle = (it, z) => ({ width: it.para.w * z + 'px', lineHeight: it.para.lh * it.size * z + 'px', textAlign: { c: 'center', r: 'right', j: 'justify' }[it.para.al] || 'left', textIndent: (it.para.ind || 0) * z + 'px', letterSpacing: (it.para.ls || 0) * it.size * z + 'px' });
+function paraFlow(it) {
+  if (!it.para) return it;
+  const z = S.zoom, br = [], r = document.createRange();
+  if (!FLOW) { FLOW = document.createElement('div'); FLOW.className = 'editor rich para flow'; FLOW.setAttribute('aria-hidden', 'true'); document.body.appendChild(FLOW); }
+  richFill(FLOW, it);
+  Object.assign(FLOW.style, { fontFamily: it.font ? it.font.css : '', fontSize: it.size * z + 'px' }, paraStyle(it, z));
+  let at = 0, top = null; const step = it.para.lh * it.size * z * 0.5, see = (o, y) => { if (top !== null && y > top + step) br.push(o); top = y; };
+  for (const sp of FLOW.childNodes) {
+    const n = sp.firstChild, t = n.data;
+    for (const m of t.matchAll(/\n|[^\s/\u2010-\u2014-]+[/\u2010-\u2014-]*|[/\u2010-\u2014-]+/g)) {
+      if (m[0] === '\n') { top = null; continue; }
+      const a = m.index, b = a + m[0].length; r.setStart(n, a); r.setEnd(n, b);
+      const q = [...r.getClientRects()].map((c) => c.top); if (!q.length) continue;
+      if (Math.max(...q) - Math.min(...q) < step) { see(at + a, q[0]); continue; }
+      for (let i = a; i < b; i++) { r.setStart(n, i); r.setEnd(n, i + 1); const c = r.getClientRects(); if (c.length) see(at + i, c[c.length - 1].top); }      // a word longer than a line
+    }
+    at += t.length;
+  }
+  FLOW.textContent = '';
+  it.para.br = br;
+  return it;
+}
+// While typing: the handle that changes the width, and the warning when the words run into something
+function paraTools(ed) {
+  const { pg, item: it, ta } = ed, h = document.createElement('div'), tip = document.createElement('div');
+  h.className = 'editor-w'; h.title = 'Drag to make the paragraph wider or narrower'; tip.className = 'para-tip'; tip.setAttribute('role', 'status');
+  Object.assign(ed, { wide: h, tip }); pg.el.append(h, tip);
+  h.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); e.stopPropagation(); h.setPointerCapture(e.pointerId);
+    const x0 = e.clientX, w0 = it.para.w, moved = (ev) => {
+      if (S.items.includes(it) && !ed.moveSnap) { snapshot(); ed.moveSnap = true; }
+      it.para.w = +clamp(w0 + (ev.clientX - x0) / S.zoom, Math.min(w0, 3 * it.size), Math.max(w0, pg.w - it.x)).toFixed(2); ed.styled = true; styleEditor();
+    };
+    const up = () => { h.removeEventListener('pointermove', moved); h.removeEventListener('pointerup', up); h.removeEventListener('pointercancel', up); ta.focus({ preventScroll: true }); };
+    h.addEventListener('pointermove', moved); h.addEventListener('pointerup', up); h.addEventListener('pointercancel', up);
+  });
+  pageRuns(pg).then((runs) => { if (S.editor !== ed) return; ed.near = runs.filter((r) => !coverRects(it).some((c) => inRect(c, ...runMid(r)))); ed.before = new Set(S.items.includes(it) ? [] : paraHits(ed)); paraWarn(ed); });
+}
+function paraHits(ed) {                          // the page's other words that the text being typed lies over
+  const b = ed.pg.el.getBoundingClientRect(), z = S.zoom, r = document.createRange(), it = ed.item; r.selectNodeContents(ed.ta);
+  const mine = [...r.getClientRects()].map((c) => ({ x: (c.left - b.left) / z, r: Math.min((c.right - b.left) / z, it.x + it.para.w), y: (c.top - b.top + c.height * 0.2) / z, b: (c.bottom - b.top - c.height * 0.15) / z })).filter((c) => c.r - c.x > 0.5);
+  ed.low = Math.max(0, ...mine.map((c) => c.b));
+  const others = S.items.filter((i) => i !== it && i.page === it.page && i.kind === 'text' && !i.prot && i.text.trim() && !ed.eats?.has(i.id)), hid = others.filter((i) => i.cover).flatMap(coverRects);
+  const list = [...ed.near.filter((q) => !hid.some((c) => inRect(c, ...runMid(q)))).map((q) => [q, q.x, q.top, q.x + q.w, q.bottom]), ...others.map((i) => { const t = textSize(i); return [i.id, t.x, i.y, t.x + t.w, i.y + t.h]; })];
+  return list.filter(([, x, y, X, Y]) => { const s = (Y - y) * 0.18; return mine.some((c) => c.x < X && c.r > x && c.y < Y - s && c.b > y + s); }).map(([k]) => k);
+}
+function paraWarn(ed) {
+  if (!ed.near) return;
+  const it = ed.item, hit = paraHits(ed).some((k) => !ed.before?.has(k)), off = ed.low > ed.pg.h, z = S.zoom;
+  ed.ta.classList.toggle('over', hit || off); ed.wide.classList.toggle('over', hit || off); ed.tip.classList.toggle('on', hit || off);
+  if (!hit && !off) return;
+  ed.tip.textContent = `This ${hit ? 'runs into other text' : 'runs off the page'}. Make it wider, use a smaller size, or shorten it.`;
+  const W = ed.pg.w * z, right = (it.x + it.para.w) * z + 18, beside = right + 254 < W, top = ed.ta.offsetTop; ed.tip.classList.toggle('long', !beside);
+  const w = ed.tip.offsetWidth, h = ed.tip.offsetHeight; ed.tip.style.left = Math.max(4, beside ? right : Math.min(it.x * z, W - w - 4)) + 'px'; ed.tip.style.top = (beside ? top : top > h + 10 ? top - h - 8 : top + ed.ta.offsetHeight + 8) + 'px';
+}
+for (const [id, on] of [['#p-line', false], ['#p-para', true]]) $(id).onclick = () => {
+  if (PARA.on === on) return;
+  PARA.on = on; updateStyleBar(); S.pages.forEach((pg) => { pg.preview = ''; renderAnnots(pg.index); }); editHoverKey = '';
+  status(on ? 'Click a paragraph to rewrite it, or drag a box round the lines you want.' : 'Click a line of text to change it.', 6000);
+};
 /* ---------- Whiteout / Redact by selecting text ---------- */
 // The words the browser has selected on the pages' text layers, as one tight box per line (page points).
 async function selectionBoxes() {
@@ -3341,7 +3624,8 @@ function textBoxes(pg) {
   const p = pageRuns(pg);
   if (pg.runs?.of !== p) { p.then((l) => { if (pg.runsP !== p) return; pg.runs = { of: p, l }; if (textBoxesOn()) renderAnnots(pg.index); }, () => {}); return ''; }
   const mine = S.items.filter((i) => i.page === pg.index && i.kind === 'text' && i !== S.editor?.item), changed = new Set(mine.map((i) => i.src).concat(S.editor?.item.src || [])), n = (v) => +v.toFixed(1);
-  const d = pg.runs.l.filter((r) => !changed.has(`${r.x.toFixed(1)},${r.base.toFixed(1)}`)).map((r) => [r.x - 2, r.top - 1, r.w + 4, r.bottom - r.top + 2]).concat(mine.filter((i) => !i.rot).map((i) => { const b = bbox(i); return [b.x - 2, b.y - 1, b.w + 4, b.h + 2]; }));
+  const under = mine.concat(S.editor?.item.page === pg.index ? S.editor.item : []).filter((i) => i.para && i.cover).flatMap(coverRects), free = (r) => !changed.has(runKeyOf(r)) && !under.some((c) => inRect(c, ...runMid(r)));
+  const d = (PARA.on ? pageBlocks(pg.runs.l).filter((b) => b.lines.some((l) => l.runs.some(free))).map(blockBox).map((b) => ({ x: b.x, w: b.w, top: b.y, bottom: b.y + b.h })) : pg.runs.l.filter(free)).map((r) => [r.x - 2, r.top - 1, r.w + 4, r.bottom - r.top + 2]).concat(mine.filter((i) => !i.rot).map((i) => { const b = bbox(i); return [b.x - 2, b.y - 1, b.w + 4, b.h + 2]; }));
   return `<path class="text-boxes" d="${d.map(([x, y, w, h]) => `M${n(x)} ${n(y)}h${n(w)}v${n(h)}h${n(-w)}z`).join('')}" fill="none" stroke="#1e88e5" stroke-opacity=".55" stroke-width="1" vector-effect="non-scaling-stroke"/>`;
 }
 $('#f-boxes').onclick = () => { textBoxesWanted = !textBoxesWanted; localStorage.setItem(TEXT_BOXES_KEY, JSON.stringify(textBoxesWanted)); updateStyleBar(); S.pages.forEach((pg) => renderAnnots(pg.index)); };
@@ -3350,13 +3634,13 @@ function editHover(pg, e) {
   if (!pg || S.editor || S.drag || PIC.busy) { clear(); if (!pg) picHover(null, 0, 0); return; }
   if (!pg.runsP) { pageRuns(pg); return; }
   pg.runsP.then((runs) => {
-    const [x, y] = toPage(pg, e), r = runAt(runs, x, y), key = r ? `${pg.index}:${r.x},${r.base}` : '';
+    const [x, y] = toPage(pg, e), bl = PARA.on && blockAt(runs, x, y), r = bl || runAt(runs, x, y), b = bl ? blockBox(bl) : r && { x: r.x, y: r.top, w: r.w, h: r.bottom - r.top }, key = r ? `${pg.index}:${b.x},${b.y}` : '';
     if (S.tool === 'edittext' && !S.drag && !PIC.busy) { const s = PIC.sel; picHover(pg, x, y, r && !(s?.pg === pg && (inPic(s.f, x, y) || picHandle(s, x, y) >= 0))); }
     if (key === editHoverKey) return;
     clear();
     if (!r || hitItem(pg.index, x, y)) return;
     editHoverKey = key;
-    pg.preview = `<rect x="${r.x - 2}" y="${r.top - 1}" width="${r.w + 4}" height="${r.bottom - r.top + 2}" fill="#1e88e512" stroke="#1e88e5" stroke-dasharray="3 2" vector-effect="non-scaling-stroke"/>`;
+    pg.preview = `<rect x="${b.x - 2}" y="${b.y - 1}" width="${b.w + 4}" height="${b.h + 2}" fill="#1e88e512" stroke="#1e88e5" stroke-dasharray="3 2" vector-effect="non-scaling-stroke"/>`;
     renderAnnots(pg.index);
   });
 }
@@ -3784,7 +4068,7 @@ function updateStyleBar() {
   const lineOn = t === 'hlpen' || (DRAW_TOOLS.has(t) && LINE_STYLE_KINDS.has(t)) || targets.some((i) => LINE_STYLE_KINDS.has(i.kind));
   $('#i-dash').style.display = t === 'hlpen' || (targets.length && targets.every((i) => i.hl)) ? 'none' : '';
   $('#sty-text').style.display = textOn ? '' : 'none';
-  $('#sty-boxes').style.display = t === 'edittext' ? '' : 'none'; $('#f-boxes').classList.toggle('on', textBoxesWanted); $('#f-boxes').setAttribute('aria-pressed', textBoxesWanted);
+  $('#sty-boxes').style.display = $('#sty-para').style.display = t === 'edittext' ? '' : 'none'; for (const [id, on] of [['#p-line', !PARA.on], ['#p-para', PARA.on]]) { $(id).classList.toggle('on', on); $(id).setAttribute('aria-pressed', on); } $('#f-boxes').classList.toggle('on', textBoxesWanted); $('#f-boxes').setAttribute('aria-pressed', textBoxesWanted);
   $('#sty-line').style.display = lineOn ? '' : 'none';
   const cornerOn = t === 'rect' || targets.some((i) => i.kind === 'rect' || i.kind === 'rrect');
   $('#sty-corner').style.display = cornerOn ? '' : 'none';
@@ -3834,6 +4118,8 @@ async function setTextStyle(change) {
     if ('underline' in change) it.underline = change.underline;
     if ('strike' in change) it.strike = change.strike;
     if (it.runs && fmt) setRuns(it, it.runs.map((r) => ({ ...r, [FMT_FLAG[fmt]]: change[fmt] })));
+    if ('fam' in change && it.para) delete it.para.ls;      // (it was for the font before)
+    if (!ed) paraFlow(it);
   }
   if (ed && targets.length) { ed.styled = true; styleEditor(); renderAnnots(ed.pg.index); }
   else if (targets.length) changed();
@@ -4184,7 +4470,7 @@ function applyStyleToSelection() {
   if (!sel.length) return;
   snapshot();
   for (const i of sel) {
-    if (i.kind === 'text') i.size = S.fontSize;
+    if (i.kind === 'text') { i.size = S.fontSize; paraFlow(i); }
     else if (i.kind === 'bubble') { i.size = S.fontSize; i.width = Math.min(S.width, 6); i.h = Math.max(i.h, bubbleTextHeight(i)); }
     else if (i.hl) i.width = S.hlWidth;
     else if (!SQUARE_KINDS.has(i.kind) && !['highlight', 'whiteout', 'redact', 'link'].includes(i.kind)) i.width = S.width;
@@ -4198,13 +4484,15 @@ async function origGone(it) {                // → true when the page itself no
   const c = it.cover, t = (it.orig || '').trim();
   if (!c || !t) return false;
   const runs = await pageRuns(S.pages[it.page]);
-  return !runs.some((u) => u.text.trim() && u.x < c.x + c.w - 1 && u.x + u.w > c.x + 1 && (u.top + u.bottom) / 2 > c.y && (u.top + u.bottom) / 2 < c.y + c.h);
+  return !coverRects(it).some((c) => runs.some((u) => u.text.trim() && u.x < c.x + c.w - 1 && u.x + u.w > c.x + 1 && (u.top + u.bottom) / 2 > c.y && (u.top + u.bottom) / 2 < c.y + c.h));
 }
 function writeOrig(it) {
   const l = it.look || {}, size = l.size || it.size, c = it.cover, base = +(it.src || '').split(',')[1];
   delete it.runs; delete it.rot; delete it.underline; delete it.strike;
-  Object.assign(it, { text: it.orig, size, color: l.color || it.color, font: l.font || it.font, x: c.x + size * 0.1, back: true });
+  Object.assign(it, { text: it.orig, size, color: l.color || it.color, font: l.font || it.font, x: l.x ?? c.x + size * 0.1, back: true });
+  delete it.para; if (l.para) it.para = JSON.parse(JSON.stringify(l.para)); if (l.runs) it.runs = JSON.parse(JSON.stringify(l.runs));
   if (base > c.y && base < c.y + c.h) it.y = base - size * BASELINE;
+  paraFlow(it);
 }
 async function deleteSelected() {
   if (!S.selected.size) return;
@@ -5801,15 +6089,15 @@ function itemOps(it, ctx) {
       ops.push(P.stroke());
       break;
     case 'text': {
-      if (it.cover) { ops.push(P.setFillingRgbColor(...hexRgb(it.cover.c))); rect(it.cover.x, it.cover.y, it.cover.w, it.cover.h); ops.push(P.fill()); }
+      if (it.cover) { ops.push(P.setFillingRgbColor(...hexRgb(it.cover.c))); for (const c of coverRects(it)) rect(c.x, c.y, c.w, c.h); ops.push(P.fill()); }
       if (!it.text.trim()) break;
       const more = (sg) => { const [fname, font, set, f] = ctx.fontFor(it, sg); return { t: sg.t, b: !!sg.b, i: !!sg.i, fname, font, set, color: it.color, css: it.font ? it.font.css : FONT_CSS, sans: !f || (!f.ps && (f.std || 'Helvetica') === 'Helvetica'), skew: f?.fauxItalic ? 0.2 : 0, fauxBold: !!f?.fauxBold, id: fname }; };
-      const L = textLayout(it, (sg) => { const [, fnt, fset] = ctx.fontFor(it, sg), t = plainChars(sg.t); return hasAll(fset, t) ? fnt.widthOfTextAtSize(t, it.size) : ctx.extra.width(more(sg), it.size); });
+      const L = textLayout(it, (sg) => { const [, fnt, fset] = ctx.fontFor(it, sg), t = plainChars(sg.t); return hasAll(fset, t) ? plainWidth(fnt, t) * it.size : ctx.extra.width(more(sg), it.size); });
       ops.push(P.setFillingRgbColor(r, g, b));
       const bars = textDecoBars(it, L);
       for (const [bx, by, bw, bh] of bars) rect(bx, by, bw, bh);
       if (bars.length) ops.push(P.fill());
-      ops.push(P.beginText(), P.setStrokingRgbColor(r, g, b), P.setLineWidth(it.size * 0.035));
+      ops.push(P.beginText(), P.setStrokingRgbColor(r, g, b), P.setLineWidth(it.size * 0.035), ...(it.para?.ls ? [P.setCharacterSpacing(it.para.ls * it.size)] : []));
       let stroked = false;
       for (const line of L) for (const sg of line.segs) {
         const [fname, fnt, fset, f] = ctx.fontFor(it, sg), fb = !!f?.fauxBold, skew = f?.fauxItalic ? 0.2 : 0, t = plainChars(sg.t);
@@ -6056,7 +6344,7 @@ async function buildPdf({ redacted = false, editable = false, notes = true, of: 
     try {
       if (f.ps) {
         const bytes = await localFontBytes(f.ps);
-        if (bytes) { await loadFontkit(); doc.registerFontkit(window.fontkit); fonts[key] = await doc.embedFont(bytes, { subset: true }); }
+        if (bytes) { await loadFontkit(); doc.registerFontkit(window.fontkit); fonts[key] = await doc.embedFont(bytes, { subset: true, features: { liga: false, clig: false } }); }
       } else fonts[key] = await doc.embedFont(stdFace(f));
     } catch (e) { console.warn('font', f.ps, e); }
     const k = fonts[key] ? key : 'S:' + stdFace(f); fkOf.set(it, k);
@@ -6134,7 +6422,7 @@ async function buildPdf({ redacted = false, editable = false, notes = true, of: 
     if (edits.length) {                                   // the original words under edited lines leave the file
       if (!refUse) { refUse = new Map(); for (const pg of pages) for (const r of contentRefs(pg.node)) refUse.set(refKey(r), (refUse.get(refKey(r)) || 0) + 1); }
       const inv = invert(S.pages[pi].transform);
-      const rects = edits.map(({ cover: c }) => {
+      const rects = edits.flatMap(coverRects).map((c) => {
         const pts = [[c.x, c.y], [c.x + c.w, c.y], [c.x, c.y + c.h], [c.x + c.w, c.y + c.h]].map(([x, y]) => apply6(inv, x, y));
         return [Math.min(...pts.map((q) => q[0])), Math.min(...pts.map((q) => q[1])), Math.max(...pts.map((q) => q[0])), Math.max(...pts.map((q) => q[1]))];
       });
@@ -6546,10 +6834,8 @@ function trimResources(doc, node) {
 // The boxes of a page that cover something (Redact, Whiteout, changed words), in the file's own coordinates
 function coverBoxes(S, i) {
   const inv = invert(S.pages[i].transform);
-  return S.items.filter((it) => it.page === i && (it.kind === 'redact' || it.kind === 'whiteout' || it.cover)).map((it) => {
-    const b = it.cover && it.kind === 'text' ? it.cover : bbox(it);
-    return Object.assign(boxAt(inv, [b.x, b.y, b.x + b.w, b.y + b.h]), { on: b, box: !it.cover });
-  });
+  return S.items.filter((it) => it.page === i && (it.kind === 'redact' || it.kind === 'whiteout' || it.cover)).flatMap((it) => (it.cover && it.kind === 'text' ? coverRects(it) : [bbox(it)]).map((b) =>
+    Object.assign(boxAt(inv, [b.x, b.y, b.x + b.w, b.y + b.h]), { on: b, box: !it.cover })));
 }
 const boxAt = (m, [a, b, c, d]) => { const p = [[a, b], [c, b], [a, d], [c, d]].map(([x, y]) => apply6(m, x, y)), X = p.map((q) => q[0]), Y = p.map((q) => q[1]); return [Math.min(...X), Math.min(...Y), Math.max(...X), Math.max(...Y)]; };
 const boxAnd = (a, b) => (!b ? a : !a ? b : [Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])]);
@@ -8014,14 +8300,15 @@ function typing() {
   if (ed) {
     const it = ed.item, there = S.items.includes(it), read = ed.rich ? richRead(ed.ta) : null, text = read ? read.text : ed.ta.value.replace(/\s+$/, '');
     if (it.kind !== 'bubble') {
-      if (!there && it.orig !== undefined && text === it.orig && !ed.styled) return null;
+      if (!there && it.orig !== undefined && text === (ed.text0 ?? it.orig) && !ed.styled) return null;
       if (!text && !it.cover) return there ? S.items.filter((i) => i !== it) : null;
     }
     if (there && text === it.text && !ed.styled) return null;
     const c = own(it);
     if (read) setRuns(c, read.runs); else c.text = text;
+    paraFlow(c);
     if (c.kind === 'bubble') c.h = Math.max(c.h, bubbleTextHeight(c));
-    return there ? S.items.map((i) => (i === it ? c : i)) : [...S.items, c];
+    return there ? S.items.map((i) => (i === it ? c : i)) : [...S.items.filter((i) => !ed.eats?.has(i.id)), c];
   }
   const t = NOTE && $('#np-text').value;
   if (!NOTE || !t.trim() || t === (NOTE.it.text || '')) return null;
@@ -9901,7 +10188,10 @@ function fitItem(it, f) {                        // a markup goes where its page
   if (it.points) it.points = it.points.map(([x, y]) => [X(x), Y(y)]);
   if (it.pc) it.pc = [X(it.pc[0]), Y(it.pc[1])];
   if (it.cover) it.cover = { ...it.cover, x: X(it.cover.x), y: Y(it.cover.y), w: it.cover.w * s, h: it.cover.h * s };
-  if (it.look?.size) it.look = { ...it.look, size: it.look.size * s };
+  if (it.cover?.r) it.cover.r = it.cover.r.map((c) => c.map((v) => v * s));
+  const wider = (p) => ({ ...p, w: p.w * s, ...(p.ind ? { ind: p.ind * s } : {}) });
+  if (it.para) it.para = wider(it.para);
+  if (it.look?.size) it.look = { ...it.look, size: it.look.size * s, ...(it.look.x !== undefined ? { x: X(it.look.x) } : {}), ...(it.look.para ? { para: wider(it.look.para) } : {}) };
   if (it.src) { const [x, y] = it.src.split(',').map(Number); if (isFinite(x) && isFinite(y)) it.src = `${X(x).toFixed(1)},${Y(y).toFixed(1)}`; }
 }
 // draw an entry in a box on the page: its picture with the markups on top
@@ -10907,7 +11197,7 @@ async function exportText(list, copy) {
       };
       const mine = S.items.filter((it) => it.page === i);
       const hide = mine.filter((it) => it.kind === 'redact' || it.kind === 'whiteout').map(box);
-      const edits = mine.filter((it) => it.kind === 'text' && it.cover).map((it) => [box(it.cover), it.text]);
+      const edits = mine.filter((it) => it.kind === 'text' && it.cover).flatMap((it) => coverRects(it).map((c, k) => [box(c), k ? '' : it.text]));
       let t = await pageText(S.pdf, i, hide, edits);
       const added = mine.filter((it) => (it.kind === 'text' && !it.cover && it.text.trim()) || (it.kind === 'bubble' && it.text?.trim())).sort((a, b) => a.y - b.y || a.x - b.x);
       if (added.length) t += (t ? '\n\n' : '') + added.map((it) => it.text).join('\n');
@@ -12246,7 +12536,7 @@ function wireBackground() {
 // Searches the words of every page (not only the pages drawn so far), highlights each match on the page
 // and steps through them. Text is read from the PDF once per page and kept while the document is open.
 const FIND = { q: '', hits: [], cur: -1, token: 0, texts: new Map(), pdf: null, searching: false, timer: 0 };
-const findMeasure = document.createElement('canvas').getContext('2d');
+const findMeasure = document.createElement('canvas').getContext('2d'); findMeasure.fontKerning = 'none'; findMeasure.textRendering = 'optimizeSpeed';
 async function pageFindText(pi) {
   if (FIND.pdf !== S.pdf) { FIND.texts.clear(); FIND.pdf = S.pdf; }
   let t = FIND.texts.get(pi);
@@ -12280,8 +12570,8 @@ function addedText(pi) {
     const bub = it.kind === 'bubble', pad = bub ? bubblePad(it) : 0, turn = (x, y) => (it.prot ? protPt(it, x, y) : [x, y]);
     const lines = bub ? wrapText(it.text, it.size, Math.max(10, it.w - 2 * pad)).map((t) => ({ segs: [{ t, x: it.x + pad }] })) : textLayout(it, screenWidth(it));
     out.push({ it: it.id, lines: lines.map(({ segs }, i) => {
-      const y = it.y + pad + i * it.size * LINE_H;
-      const at = (n) => { for (const g of segs) { if (n <= g.t.length) { ctx.font = bub ? `${it.size}px ${FONT_CSS}` : runCss(it, g); return g.x + ctx.measureText(g.t.slice(0, n)).width; } n -= g.t.length; } return it.x; };
+      const ls = (it.para?.ls || 0) * it.size, y = it.y + pad + i * it.size * (it.para ? it.para.lh : LINE_H);
+      const at = (n) => { for (const g of segs) { if (n <= g.t.length) { ctx.font = bub ? `${it.size}px ${FONT_CSS}` : runCss(it, g); return g.x + ctx.measureText(g.t.slice(0, n)).width + ls * n; } n -= g.t.length; } return it.x; };
       return { t: segs.map((g) => g.t).join(''), box: (a, b) => { const l = at(a), r = at(b); return [turn(l, y), turn(r, y), turn(r, y + it.size * LINE_H), turn(l, y + it.size * LINE_H)]; } };
     }) });
   }
@@ -12377,7 +12667,7 @@ async function runFind(q) {
     const t = await pageFindText(pi);
     if (token !== FIND.token) return;
     if (t.s) anyText = true;
-    const covers = S.items.filter((i) => i.page === pi && i.cover).map((i) => i.cover), here = [];
+    const covers = S.items.filter((i) => i.page === pi && i.cover).flatMap(coverRects), here = [];
     for (let at = t.s.indexOf(q); at >= 0; at = t.s.indexOf(q, at + q.length)) {
       const h = { page: pi, a: at, b: at + q.length }, o = covers.length && findPolys(h)[0], x = o && (o[0][0] + o[2][0]) / 2, y = o && (o[0][1] + o[2][1]) / 2;
       if (!o || !covers.some((c) => x >= c.x && x <= c.x + c.w && y >= c.y && y <= c.y + c.h)) here.push(h);      // (words changed with Edit text read as they are now)
