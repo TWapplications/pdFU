@@ -1143,7 +1143,7 @@ async function openFile(file, handle = null) {
     rememberRecent(handle);
     Object.assign(S, { pdf, baseBytes: bytes, fileName: file.name, fileHandle: handle, items, hf, wm, bg, others, undo: [], redo: [],
                        dirty: false, selected: new Set(), lock: lock && { ...lock, plain: bytes }, bm, bmTouched: false, disk });
-    S.clean = wholeNow({});
+    S.clean = wholeNow({}); FORM.one = false;
     bmSel = bmCur = null;
     if (bm.length && outlineMode && sideTab() !== 'bm') setSideTab('bm');      // the file asks to open with its bookmarks showing
     renderBookmarks();
@@ -11635,7 +11635,7 @@ function renderFields() {
   $('#fields-count').textContent = left ? (left > 99 ? '99+' : left) : '';
   if (sideTab() !== 'fields' || !S.pdf) { FF.html = ''; return; }
   $('#ff-panel').classList.toggle('some', !!rows.length); $('#ff-panel').classList.toggle('done', !!count.length && !left);
-  if (!rows.length) return;
+  if (!rows.length) { const h = findScope('ff-scope'); if ($('#ff-scope').dataset.h !== h) { $('#ff-scope').dataset.h = h; $('#ff-scope').innerHTML = h; } return; }
   $('#ff-n').textContent = count.length ? `${count.length - left} of ${count.length} filled in` : `${rows.length} field${rows.length === 1 ? '' : 's'}`;
   $('#ff-bar').hidden = !count.length; $('#ff-bar i').style.width = (count.length ? (100 * (count.length - left)) / count.length : 0) + '%';
   const cur = document.activeElement?.closest?.('.qp-field')?.dataset.fid;
@@ -11670,7 +11670,7 @@ for (const id of ['#ff-all', '#ff-empty']) $(id).onchange = () => { FF.only = $(
 pagesEl.addEventListener('focusin', (e) => { const el = e.target.closest('.qp-field'); if (el && sideTab() === 'fields') { if (FF.only) fieldsSoon(); markField(el.dataset.fid); } });
 pagesEl.addEventListener('focusout', (e) => { if (e.target.closest('.qp-field') && sideTab() === 'fields') { markField(null); if (FF.only) fieldsSoon(); } });
 $('#ff-change').onclick = $('#ff-place').onclick = () => enterFormMode();
-$('#ff-find').onclick = async () => { await enterFormMode(); if (FORM.on) autoDetectFields(); };
+$('#ff-find').onclick = async () => { const only = FORM.one && S.pages.length > 1 ? currentPage() : null; await enterFormMode(); if (FORM.on) autoDetectFields(only); };
 $('#ff-show').onclick = async () => { await enterFormMode(); if (FORM.on) showMe('form', () => 'Make form'); };      // opens it, and its button glows for a moment: next time you know where it is
 
 /* ============================== Watermark ============================== */
@@ -13693,13 +13693,21 @@ function applyFound(it, c) {
     if (c.value) it.bg = c.bg || '#ffffff';
   }
 }
-async function autoDetectFields() {
+// Look on every page, or only the one showing (a form of one page inside a long PDF). Each file starts on every page
+const findScope = (name) => S.pages.length < 2 ? '' : `<div class="seg fp-scope" role="radiogroup" aria-label="Where to look">${[['This page', 1], ['All pages', 0]].map(([t, one]) => `<label><input type="radio" name="${name}" value="${one ? 'one' : 'all'}"${!!FORM.one === !!one ? ' checked' : ''}><span>${t}</span></label>`).join('')}</div>`;
+const findWhere = () => (FORM.one && S.pages.length > 1 ? 'on the page you\'re looking at' : S.pages.length > 1 ? 'on every page' : 'on the page');
+document.addEventListener('change', (e) => {
+  if (!e.target.matches?.('.fp-scope input')) return;
+  FORM.one = e.target.value === 'one';
+  for (const el of document.querySelectorAll('.fp-where')) el.textContent = findWhere();
+});
+async function autoDetectFields(only = FORM.one && S.pages.length > 1 ? currentPage() : null) {
   if (!FORM.on) return;
   busy(true, 'Looking for the fields…');
   const found = [], busyPages = [];
   try {
-    for (const pg of S.pages) {
-      busy(true, S.pages.length > 1 ? `Looking for the fields (page ${pg.index + 1} of ${S.pages.length})…` : 'Looking for the fields…');
+    for (const pg of only == null ? S.pages : [S.pages[only]]) {
+      busy(true, only != null ? `Looking for the fields on page ${only + 1}…` : S.pages.length > 1 ? `Looking for the fields (page ${pg.index + 1} of ${S.pages.length})…` : 'Looking for the fields…');
       let list = [];
       try { list = await detectPageFields(pg); } catch (e) { console.warn('auto-detect page', pg.index + 1, e); }
       if (list.busy) busyPages.push(pg.index + 1);
@@ -13708,7 +13716,9 @@ async function autoDetectFields() {
     }
   } finally { busy(false); }
   if (!found.length) {
-    alert(busyPages.length === S.pages.length ? 'These pages look like drawings rather than a form (too many lines), so nothing was added. Add the fields by hand.'
+    if (only != null) alert(busyPages.length ? `Page ${only + 1} looks like a drawing rather than a form (too many lines), so nothing was added. Add the fields by hand.`
+                                             : `Nothing new was found on page ${only + 1}: no empty boxes, write-on lines or ☐ squares that don't have a field already. Go to another page, choose All pages, or add the fields by hand.`);
+    else alert(busyPages.length === S.pages.length ? 'These pages look like drawings rather than a form (too many lines), so nothing was added. Add the fields by hand.'
                : 'No empty boxes, write-on lines or ☐ squares were found that don\'t have a field already. Add the fields by hand.');
     return;
   }
@@ -13723,7 +13733,7 @@ async function autoDetectFields() {
   S.selected = new Set();
   changed(); renderFormPanel(true);
   const pages = new Set(added.map((i) => i.page)).size;
-  status(`Found ${added.length} field${added.length === 1 ? '' : 's'}${S.pages.length > 1 ? ` on ${pages} page${pages === 1 ? '' : 's'}` : ''}. Check them: click one to change it, Del removes a wrong one, Ctrl+Z takes them all away. One missing? Use "Missing one? Click it" at the right.${busyPages.length ? ` Skipped page${busyPages.length === 1 ? '' : 's'} ${busyPages.join(', ')}: ${busyPages.length === 1 ? 'it looks' : 'they look'} like a drawing.` : ''}`, 12000);
+  status(`Found ${added.length} field${added.length === 1 ? '' : 's'}${only != null ? ` on page ${only + 1}` : S.pages.length > 1 ? ` on ${pages} page${pages === 1 ? '' : 's'}` : ''}. Check them: click one to change it, Del removes a wrong one, Ctrl+Z takes them all away. One missing? Use "Missing one? Click it" at the right.${busyPages.length ? ` Skipped page${busyPages.length === 1 ? '' : 's'} ${busyPages.join(', ')}: ${busyPages.length === 1 ? 'it looks' : 'they look'} like a drawing.` : ''}`, 12000);
 }
 
 /* ---------- Missing one? Click it: a harder look at one spot ---------- */
@@ -14496,8 +14506,8 @@ function formPanel(force) {
   if (!sel.length) {
     if (FORM.miss) { el.innerHTML = ''; return; }
     el.innerHTML = `<h3>Make form</h3>
-      <button type="button" id="fp-auto" class="fp-auto" title="Adds a field at each empty box, write-on line, ____ and ☐ on every page. On a filled-in report, also over each value (table values, underlined values, Label: value), keeping it, so next time you only change what's new. You can check and change them afterwards">${eico('spark')}Find the fields for me</button>
-      <p class="fp-hint fp-autohint">Adds a field at each empty box, write-on line, ____ and ☐ on every page, and over the values of a filled-in report (keeping them).</p>
+      <button type="button" id="fp-auto" class="fp-auto" title="Adds a field at each empty box, write-on line, ____ and ☐. On a filled-in report, also over each value (table values, underlined values, Label: value), keeping it, so next time you only change what's new. You can check and change them afterwards">${eico('spark')}Find the fields for me</button>${findScope('fp-scope')}
+      <p class="fp-hint fp-autohint">Adds a field at each empty box, write-on line, ____ and ☐ <span class="fp-where">${findWhere()}</span>, and over the values of a filled-in report (keeping them).</p>
       <button type="button" id="fp-miss" class="fp-miss" title="Click where a field should be: pdFU looks harder at that spot, sizes the field to it and names it">Missing one? Click it</button>
       <p class="fp-hint fp-autohint">Or place them yourself:</p>
       <p>1. Pick a kind of field in the bar above.<br>2. Click on the page where it goes, or drag a box.<br>3. Set it up here: click a field to see its settings.</p>
