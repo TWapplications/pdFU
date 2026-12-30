@@ -7402,10 +7402,11 @@ async function dropAttached(a) {
 async function saveAttached(a) {
   let bytes; try { bytes = await attBytes(a); } catch (e) { bytes = null; }
   if (!bytes) { alert(`${a.name} could not be read from this PDF.`); return; }
+  let h = null;
   if (window.showSaveFilePicker) try {
-    const ext = /\.[a-z0-9]{1,8}$/i.exec(a.name)?.[0], h = await window.showSaveFilePicker({ suggestedName: a.name, ...(ext ? { types: [{ description: ext.slice(1).toUpperCase() + ' file', accept: { 'application/octet-stream': [ext] } }] } : {}) });
+    const ext = /\.[a-z0-9]{1,8}$/i.exec(a.name)?.[0]; h = await window.showSaveFilePicker({ suggestedName: a.name, ...(ext ? { types: [{ description: ext.slice(1).toUpperCase() + ' file', accept: { 'application/octet-stream': [ext] } }] } : {}) });
     await writeFile(h, bytes); status(`Saved a copy of ${h.name}.`, 5000); return;
-  } catch (e) { if (e.name === 'AbortError') return; if (e.name !== 'SecurityError' && e.name !== 'TypeError') { alert(saveError(e, `Could not save ${a.name}`)); return; } }
+  } catch (e) { if (!h && e.name === 'AbortError') return; await dropEmpty(h); if (e.name !== 'SecurityError' && e.name !== 'TypeError') { alert(saveError(e, `Could not save ${a.name}`, h)); return; } }
   download(bytes, a.name, 'application/octet-stream');
 }
 $('#att-add').onclick = () => { if (S.pdf && !FORM.on) $('#att-file').click(); };
@@ -8391,7 +8392,7 @@ async function saveAs(redacted = false, startIn = null) {
     if (handle) { await writeFile(handle, bytes); if (!redacted) disk = await diskMark(handle, bytes); return handle.name; }
     download(bytes, suggested); sent = bytes;
     return suggested + ' (to your Downloads folder)';
-  }, !redacted);
+  }, !redacted, handle);
   // a download can't be read back: the tab keeps what was saved, so coming back to it doesn't show the file from before
   if (ok && sent && !redacted && S.list[S.listIdx]) S.list[S.listIdx].kept = { file: new File([sent], S.fileName || suggested, { type: 'application/pdf' }), disk: await S.disk };
   if (ok && handle) rememberRecent(handle);
@@ -8410,7 +8411,7 @@ async function saveAs(redacted = false, startIn = null) {
       (editable && tell.blind ? `• Comments and bookmarks are left out: part of what you covered is a picture, so pdFU can't tell which of them repeat it\n• Your working file is unchanged` : editable ? `• Comments and bookmarks on the other pages are kept, except any that repeat a covered word. Look through them if they might say it another way\n• Your working file is unchanged` : `• Comments and bookmarks are left out, and your working file is unchanged`), 'ok');
   }
 }
-async function writeOut(fn, marksClean = true) {
+async function writeOut(fn, marksClean = true, picked = null) {       // picked: the place chosen in the Save window
   if (S.editor) commitEditor();
   busy(true, 'Saving…');
   try {
@@ -8423,7 +8424,8 @@ async function writeOut(fn, marksClean = true) {
     return true;
   } catch (e) {
     console.error(e);
-    alert(saveError(e, 'Could not save'));
+    await dropEmpty(picked);
+    alert(saveError(e, 'Could not save', picked));
     return false;
   } finally { busy(false); }
 }
@@ -8434,11 +8436,20 @@ async function writeFile(handle, data) {
   try { await w.write(data); await w.close(); }
   catch (e) { try { await w.abort(); } catch (e2) { /* already gone */ } throw e; }
 }
-function saveError(e, head) {
+// The Save window puts an empty file where the new one goes. If nothing came of it, that file is taken away again, so it
+// isn't mistaken for a saved PDF. Never one with something in it, and never a file that is open in a tab
+async function dropEmpty(h) {
+  try {
+    if (!h || (await h.getFile()).size) return;
+    for (const o of [S.fileHandle, ...S.list.map((x) => x.handle)]) if (o && await o.isSameEntry(h)) return;
+    await h.remove();
+  } catch (e) { /* it stays */ }
+}
+function saveError(e, head, picked = null) {
   const why = e?.name === 'QuotaExceededError' ? 'There is not enough free space on the disk.'
     : e?.name === 'NoModificationAllowedError' || e?.name === 'NotReadableError' ? 'The file is open in another program, or it is read-only.'
       : e?.name === 'NotAllowedError' ? `${BR} was not allowed to change the file.` : e?.message || String(e);
-  return `${head}: ${why}\n\nThe file on disk was not changed, and your changes are still here. Free some space or close the file in the other program, then save again, or use Save as to save somewhere else.`;
+  return `${head}: ${why}\n\n${picked ? `Nothing was saved to ${picked.name}` : 'The file on disk was not changed'}, and your changes are still here. Free some space or close the file in the other program, then save again, or use Save as to save somewhere else.`;
 }
 function download(bytes, name, type = 'application/pdf') {
   const a = document.createElement('a');
@@ -10661,13 +10672,15 @@ function zipFiles(files) {                       // [{ name, bytes }] -> a ZIP (
 }
 async function saveBlob(blob, name, desc, mime, ext) {   // Save dialog where Edge has one, else Downloads; false if cancelled
   if (window.showSaveFilePicker) {
+    let h = null;
     try {
-      const h = await window.showSaveFilePicker({ suggestedName: name, types: [{ description: desc, accept: { [mime]: [ext] } }] });
+      h = await window.showSaveFilePicker({ suggestedName: name, types: [{ description: desc, accept: { [mime]: [ext] } }] });
       await writeFile(h, blob);
       return h.name;
     } catch (e) {
-      if (e.name === 'AbortError') return false;
-      if (e.name === 'QuotaExceededError' || e.name === 'NoModificationAllowedError' || e.name === 'NotReadableError') { alert(saveError(e, 'Not saved')); return false; }
+      if (!h && e.name === 'AbortError') return false;
+      await dropEmpty(h);
+      if (e.name === 'QuotaExceededError' || e.name === 'NoModificationAllowedError' || e.name === 'NotReadableError') { alert(saveError(e, 'Not saved', h)); return false; }
     }
   }
   const a = document.createElement('a');

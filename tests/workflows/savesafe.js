@@ -30,6 +30,17 @@ const fails = [], check = (ok, what, d = '') => { console.log((ok ? '  ok   ' : 
   q = await asked(); check(q === 'This file has changed', 'after a visit to another tab: asks', q); await p.click('#msg-other'); await idle(); await p.waitForFunction(() => !S.dirty); check(await size('mine.pdf') !== bytes.length, 'Replace it: yours is saved');
   await mark(130); await p.evaluate(async () => (await navigator.storage.getDirectory()).removeEntry('mine.pdf')); q = await asked(); check(!q && !(await p.evaluate(() => S.dirty)), 'the file is gone: saved again, nothing to lose', q);
 
+  // Save as that fails: the Save window has already put an empty file there
+  const there = (n) => p.evaluate(async (n) => { try { return (await (await (await navigator.storage.getDirectory()).getFileHandle(n)).getFile()).size; } catch (e) { return -1; } }, n);
+  const failAs = async (n) => { await p.evaluate((n) => { window.showSaveFilePicker = async () => __h(n); window.__cw = FileSystemFileHandle.prototype.createWritable; FileSystemFileHandle.prototype.createWritable = async () => { throw new DOMException('full', 'QuotaExceededError'); }; window.__s = saveAs(); }, n);
+    await p.waitForSelector('#dlg-msg[open]'); const t = await p.evaluate(() => { FileSystemFileHandle.prototype.createWritable = __cw; return document.querySelector('#dlg-msg').textContent; }); await p.click('#msg-ok'); await p.evaluate(() => __s); return t; };
+  await mark(140); let said = await failAs('new.pdf');
+  check(await there('new.pdf') === -1 && /Nothing was saved to new\.pdf/.test(said) && await p.evaluate(() => S.dirty), 'Save as fails: no empty file is left behind, the work is still unsaved', said.slice(0, 160));
+  await p.evaluate(() => __put('full.pdf', __orig)); await failAs('full.pdf'); check(await there('full.pdf') === bytes.length, 'a file that has something in it stays');
+  await p.evaluate(() => __put('b.pdf', new Uint8Array(0))); await failAs('b.pdf'); check(await there('b.pdf') === 0, 'nor is a file taken away that is open in a tab'); await p.evaluate(() => __put('b.pdf', __orig));
+  await p.evaluate(async () => { window.showSaveFilePicker = async () => __h('z.zip'); FileSystemFileHandle.prototype.createWritable = async () => { throw new DOMException('no', 'UnknownError'); }; await saveBlob(new Blob(['x']), 'z.zip', 'Zip', 'application/zip', '.zip'); FileSystemFileHandle.prototype.createWritable = __cw; });
+  check(await there('z.zip') === -1, 'an export that goes to Downloads instead leaves none either');
+
   // keys while a redacted copy is being made
   await p.evaluate(async () => { S.dirty = false; await openEntry(1); }); await p.waitForFunction(() => S.fileName === 'b.pdf' && S.pages.length === 3 && S.pages[0].base); await p.waitForTimeout(400);
   await p.evaluate(() => { for (const page of [0, 1, 2]) { snapshot(); S.items.push({ id: S.nextId++, page, kind: 'redact', color: '#000000', x: 60, y: 70, w: 250, h: 40, width: 2 }); } changed(); window.__p = buildPdf({ redacted: true }).then((u) => { busy(false); window.__u = [...u]; }); });

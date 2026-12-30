@@ -162,7 +162,7 @@ namespace PdFU {
             if (tab != null) { var t = tab; tab = null; Bring(t, tabFile, true); }
             List<string> h, no;
             lock (waiting) { h = InOrder(waiting); waiting.Clear(); no = gone.ToList(); gone.Clear(); }
-            if (h.Count > 0) Tell(new { @event = "files" }, h);
+            if (h.Count > 0) no.AddRange(Tell(new { @event = "files" }, h));
             if (no.Count > 0) Tell(new { @event = "gone", names = no.Select(Path.GetFileName).ToList(), paths = no });
         }
         void Bring(string token, string file, bool fresh = false) => Tell(new { @event = "tab", token, fresh }, file == null ? null : new List<string> { file });
@@ -170,7 +170,8 @@ namespace PdFU {
             if (!ready) return;                                  // it is done once pdFU is there
             List<KeyValuePair<string, List<string>>> all;
             lock (waiting) { all = jobs.Where((j) => j.Value.Count > 0).ToList(); jobs.Clear(); }
-            foreach (var j in all) Tell(new { @event = "job", job = j.Key.TrimStart('-') }, InOrder(j.Value));
+            foreach (var j in all) lock (waiting) gone.AddRange(Tell(new { @event = "job", job = j.Key.TrimStart('-') }, InOrder(j.Value)));
+            if (gone.Count > 0) Hand();
         }
         object Handle_(string path, bool folder) {
             var env = web.CoreWebView2.Environment; var rw = CoreWebView2FileSystemHandlePermission.ReadWrite;
@@ -198,12 +199,16 @@ namespace PdFU {
             await Task.WhenAny(Task.WhenAll(look), Task.Delay(2000));
             return some.Where((f, i) => look[i].Status == TaskStatus.RanToCompletion && look[i].Result).ToList();
         }
-        void Tell(object what, List<string> files = null, bool folder = false) {
-            var m = json.Serialize(what);
-            if (files == null || files.Count == 0) { web.CoreWebView2.PostWebMessageAsJson(m); return; }
-            Know(files);
-            var keys = files.Select((f) => { var k = "f" + given.Count; given[k] = f; return k; }).ToList();
-            web.CoreWebView2.PostWebMessageAsJson(m.Substring(0, m.Length - 1) + ",\"keys\":" + json.Serialize(keys) + "}", files.Select((f) => Handle_(f, folder || Directory.Exists(f))).ToList());
+        // returns the files that couldn't be handed over (just deleted, a drive that went away): the others still arrive
+        List<string> Tell(object what, List<string> files = null, bool folder = false) {
+            var m = json.Serialize(what); var lost = new List<string>(); var handles = new List<object>(); var keys = new List<string>();
+            foreach (var f in files ?? new List<string>())
+                try { handles.Add(Handle_(f, folder || Directory.Exists(f))); var k = "f" + given.Count; given[k] = f; keys.Add(k); }
+                catch (Exception) when (files.Count > 1 || m.StartsWith("{\"event\"")) { lost.Add(f); }      // a single file pdFU asked for: it is told why
+            if (handles.Count == 0) { if (lost.Count == 0 || !m.StartsWith("{\"event\"") || m.StartsWith("{\"event\":\"tab\"")) web.CoreWebView2.PostWebMessageAsJson(m); return lost; }
+            Know(files.Except(lost));
+            web.CoreWebView2.PostWebMessageAsJson(m.Substring(0, m.Length - 1) + ",\"keys\":" + json.Serialize(keys) + "}", handles);
+            return lost;
         }
 
         /* ---------- what pdFU asks for ---------- */
@@ -293,8 +298,8 @@ namespace PdFU {
                     case "x": Close(); break;                     // as the X does: pdFU is asked first
                     case "close": mayClose = true; Close(); break;
                 }
-            } catch (Exception x) when (id != null) {
-                Tell(new { id, error = x is UnauthorizedAccessException ? "NoModificationAllowedError" : "UnknownError", message = x.Message });
+            } catch (Exception x) {
+                if (id != null) Tell(new { id, error = x is UnauthorizedAccessException ? "NoModificationAllowedError" : "UnknownError", message = x.Message });
             }
         }
         void Answer(object id, List<string> paths, bool folder = false) {
