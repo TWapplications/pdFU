@@ -25,7 +25,7 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
     check(await p.isVisible('#find-input') && await p.evaluate(() => document.activeElement.id === 'find-input' && !!document.querySelector('#nav-find').closest('#corner')), 'the search button at the top right opens the search box, ready to type'); await p.keyboard.press('Escape');
     await p.click('#b-file');
     const items = await p.evaluate(() => [...document.querySelectorAll('#file-menu button')].map((b) => b.querySelector('.name').firstChild.textContent + (b.disabled ? '!' : '')).join());
-    check(items === 'Open…,New blank PDF,Save,Save as…,Redacted copy…,Non-editable copy…,Properties…,Print…', 'File ▾ has all eight', items);
+    check(items === 'Open…,New blank PDF,Save,Save as…,Redacted copy…,Non-editable copy…,Compress several PDFs…,Properties…,Print…', 'File ▾ has all nine', items);
     const said = async (b) => { if (!(await p.isVisible('#file-menu'))) await p.click('#b-file'); const d = p.waitForEvent('dialog', { timeout: 8000 }); await p.click(b); const m = await d; await m.dismiss(); await p.waitForFunction(() => !document.querySelector('dialog[open]'), null, { timeout: 8000 }); return m.message(); };
     const none = await said('#file-menu [data-go=b-redacted]'); check(/Nothing is covered yet/.test(none), 'Redacted copy without anything covered says what to do first', none.slice(0, 60));
     const fixed = await said('#b-noedit'); check(/Save a non-editable copy/.test(fixed), 'Non-editable copy opens its window', fixed.slice(0, 60));

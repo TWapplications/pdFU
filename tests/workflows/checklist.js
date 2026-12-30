@@ -110,6 +110,11 @@ const textOf = (f) => execFileSync('python3', ['-c', 'import sys,pypdf;r=pypdf.P
   check((await wrote()) === 0 && /Checked/.test(textOf(sc)), '"Save as a copy" leaves the signed file alone and the copy has the change');
   await open(sc);
   check(await p.evaluate(() => QuickPDF.S.pages.length) === 5, 'the copy reopens');
+  await open(SP + 'signed.pdf'); await p.waitForFunction(() => QuickPDF.S.signed && !QuickPDF.S.signedOk);
+  await p.evaluate(async () => { const r = await navigator.storage.getDirectory(), h = await r.getFileHandle('orig.pdf', { create: true }), w = await h.createWritable(); await w.write('signed original'); await w.close(); QuickPDF.S.fileHandle = h; window.showSaveFilePicker = async (o) => { window.asked = o.suggestedName; return r.getFileHandle('orig.pdf'); }; });
+  await p.click('#b-file'); await p.click('#b-saveas'); await p.waitForTimeout(600); const left = await p.evaluate(async () => (await (await (await navigator.storage.getDirectory()).getFileHandle('orig.pdf')).getFile()).size);
+  check(await dlgOpen('dlg-signed') && left === 15 && await p.evaluate(() => asked) === 'signed (changed).pdf', 'Save as onto the signed file itself asks too, and suggests another name', `${left} ${await p.evaluate(() => asked)}`);
+  await p.click('#signed-cancel'); await p.evaluate(() => { delete window.showSaveFilePicker; window.showSaveFilePicker = undefined; QuickPDF.S.fileHandle = null; });
 
   console.log('== U, Q and the magnifier');
   await p.keyboard.press('u');

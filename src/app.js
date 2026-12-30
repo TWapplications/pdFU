@@ -1369,6 +1369,7 @@ async function buildPages() {
 // Each page box is a whole number of SCREEN pixels (not CSS pixels), so the page image can be drawn
 // exactly 1:1 with the screen. Any stretching, even by one pixel, makes text look soft.
 function layoutPages() {
+  const two = twoUp(); pagesEl.classList.toggle('two', two);
   const dpr = window.devicePixelRatio || 1;
   pagesEl.style.setProperty('--total-scale-factor', S.zoom);         // the text layers follow the zoom by themselves
   for (const pg of S.pages) {
@@ -1377,7 +1378,33 @@ function layoutPages() {
     pg.el.style.width = pg.devW / dpr + 'px';
     pg.el.style.height = pg.devH / dpr + 'px';
   }
+  if (two) {                                     // two columns as wide as their widest page; an even number of screen pixels in all, so both start on a whole one
+    const wide = (side) => Math.max(...S.pages.filter((pg) => pg.index % 2 === side).map((pg) => pg.devW)), a = wide(0), b = wide(1), gap = Math.round(TWO_GAP * dpr);
+    pagesEl.style.gridTemplateColumns = `${a / dpr}px ${b / dpr}px`; pagesEl.style.columnGap = (gap + ((a + b + gap) % 2)) / dpr + 'px';
+  } else pagesEl.style.gridTemplateColumns = pagesEl.style.columnGap = '';
 }
+// Two pages side by side (the zoom menu, Ctrl+3): 1 and 2, 3 and 4… Remembered like the zoom. The page you last went to or clicked counts as
+// the current one of the two (TWO.at), so Turn, Export and the like take the one you mean
+const TWO_KEY = 'quickpdf.two.v1', TWO_GAP = 14, TWO = { on: false, was: null, at: -1, ...loadJson(TWO_KEY, {}) };
+const twoUp = () => !!TWO.on && S.pages.length > 1;
+const pageRow = (i) => (twoUp() ? i - (i % 2) : i);
+const turnTo = (from, dir) => goToPage(clamp(pageRow(from) + dir * (twoUp() ? 2 : 1), 0, S.pages.length - 1));      // the next page, or the next two
+function toggleTwo() {
+  if (S.pages.length < 2) return;
+  if (S.editor) commitEditor();
+  const cur = currentPage(); let pref = null; try { pref = JSON.parse(localStorage.getItem(ZOOM_KEY)); } catch (e) { /* none */ }
+  TWO.on = !TWO.on;
+  const back = TWO.was; TWO.was = TWO.on ? pref ?? S.zoom : null; saveJson(TWO_KEY, { on: TWO.on, was: TWO.was });
+  layoutPages();
+  const fit = TWO.on ? pref : back;
+  if (fit === 'page' || FULL.on) fitPage();
+  else if (fit === 'width' || (TWO.on && usualWidth(cur) * 2 * S.zoom + TWO_GAP > viewer.clientWidth - 64)) fitWidth(false);
+  else if (typeof fit === 'number') setZoom(fit);
+  viewer.scrollLeft = (viewer.scrollWidth - viewer.clientWidth) / 2; goToPage(cur);
+  scheduleRender(0); dotsSoon();
+  status(TWO.on ? 'Two pages side by side. Ctrl+3 goes back to one.' : 'One page at a time.', 4000);
+}
+viewer.addEventListener('pointerdown', (e) => { const p = twoUp() && e.target.closest?.('.page'); if (p) { TWO.at = +p.dataset.index; updateNav(currentPage()); } }, true);
 let lastDpr = window.devicePixelRatio || 1;
 window.addEventListener('resize', () => {        // moved to another screen, or browser zoom changed
   const d = window.devicePixelRatio || 1;
@@ -1421,12 +1448,12 @@ function zoomStep(dir) {
 const FIT_ICONS = [`<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="1.5"/><polyline points="9,9.5 6.5,12 9,14.5"/><polyline points="15,9.5 17.5,12 15,14.5"/><line x1="7" y1="12" x2="17" y2="12"/></svg>`, `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="3" width="12" height="18" rx="1.5"/><path d="M3 7V3h4M21 7V3h-4M3 17v4h4M21 17v4h-4"/></svg>`];      // fit width, fit page (in the zoom menu)
 function buildZoomMenu() {
   const m = $('#zoom-menu');
-  m.innerHTML = `<div class="fits"><button data-fit="w" title="Fit width (Ctrl+1)">${FIT_ICONS[0]}Width</button><button data-fit="p" title="Fit page (Ctrl+2)">${FIT_ICONS[1]}Page</button><button data-fit="f" title="Full screen (F11): only the page"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>Full screen</button></div>` +
+  m.innerHTML = `<div class="fits"><button data-fit="w" title="Fit width (Ctrl+1)">${FIT_ICONS[0]}Width</button><button data-fit="p" title="Fit page (Ctrl+2)">${FIT_ICONS[1]}Page</button><button data-fit="2" title="Two pages side by side (Ctrl+3)"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.500" y="5" width="8" height="14" rx="1.200"/><rect x="13.500" y="5" width="8" height="14" rx="1.200"/></svg>Two pages</button><button data-fit="f" title="Full screen (F11): only the page"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>Full screen</button></div>` +
     `<div class="grid">${ZOOM_STEPS.map((z) => `<button data-z="${z}">${z}%</button>`).join('')}</div>` +
     `<label class="custom">Other size <input id="zoom-custom" type="text" inputmode="numeric" placeholder="e.g. 135"> %</label>`;
   m.onclick = (e) => {
     const f = e.target.closest('[data-fit]');
-    if (f) { closeZoomMenu(); ({ w: fitWidth, p: fitPage, f: toggleFull })[f.dataset.fit](); return; }
+    if (f) { closeZoomMenu(); ({ w: fitWidth, p: fitPage, 2: toggleTwo, f: toggleFull })[f.dataset.fit](); return; }
     const b = e.target.closest('[data-z]'); if (b) { setPct(+b.dataset.z); closeZoomMenu(); }
   };
   if (!canFull()) m.querySelector('[data-fit=f]').remove();      // (an older copy of the Windows app can't)
@@ -1444,6 +1471,7 @@ function buildZoomMenu() {
 function openZoomMenu() {
   const cur = zoomPct();
   document.querySelectorAll('#zoom-menu [data-z]').forEach((b) => b.classList.toggle('on', +b.dataset.z === cur));
+  { const b = $('#zoom-menu [data-fit="2"]'); b.classList.toggle('on', twoUp()); b.disabled = S.pages.length < 2; }
   $('#zoom-custom').value = '';
   $('#zoom-menu').classList.add('open'); $('#zoom-label').classList.add('open');
 }
@@ -1456,14 +1484,17 @@ const usualWidth = (cur) => Math.max(...S.pages.map((p) => p.w).filter((w) => w 
 function fitWidth(keep = true) {
   if (!S.pages.length) return;
   const cur = currentPage();
-  setZoom((viewer.clientWidth - 64) / usualWidth(cur));
+  setZoom(twoUp() ? (viewer.clientWidth - 64 - TWO_GAP) / (2 * usualWidth(cur)) : (viewer.clientWidth - 64) / usualWidth(cur));
   rememberZoom('width');
   if (keep) goToPage(cur);
 }
 function fitPage() {
   if (!S.pages.length) return;
   const cur = currentPage(), pg = S.pages[cur];
-  setZoom(Math.min((viewer.clientWidth - 64) / pg.w, (viewer.clientHeight - 40) / pg.h));
+  if (twoUp()) {
+    const two = S.pages.slice(pageRow(cur), pageRow(cur) + 2);
+    setZoom(Math.min((viewer.clientWidth - 64 - TWO_GAP) / (two.length > 1 ? two[0].w + two[1].w : 2 * pg.w), (viewer.clientHeight - 40) / Math.max(...two.map((p) => p.h))));
+  } else setZoom(Math.min((viewer.clientWidth - 64) / pg.w, (viewer.clientHeight - 40) / pg.h));
   rememberZoom('page');
   goToPage(cur);
 }
@@ -1515,7 +1546,7 @@ function openZoom() {
     else if (pref === 'page') { fitPage(); }
     else if (typeof pref === 'number' && pref > 0) setZoom(pref);
     else {
-      setZoom(Math.min((viewer.clientWidth - 64) / usualWidth(0), 1.5));
+      setZoom(Math.min(twoUp() ? (viewer.clientWidth - 64 - TWO_GAP) / (2 * usualWidth(0)) : (viewer.clientWidth - 64) / usualWidth(0), 1.5));
     }
   } finally { zoomRemembering = true; }
   viewer.scrollTop = 0; viewer.scrollLeft = (viewer.scrollWidth - viewer.clientWidth) / 2;       // the pages sit in the middle, beside a wider one too
@@ -1528,6 +1559,7 @@ function currentPage() {
     const d = cy < r.top ? r.top - cy : cy > r.bottom ? cy - r.bottom : 0;
     if (d < bd) { bd = d; best = pg.index; }
   }
+  if (twoUp() && S.pages[TWO.at] && pageRow(TWO.at) === pageRow(best)) return TWO.at;
   return best;
 }
 // Where the window's top is: the page there and how far down it (page pixels). A last strip of a page is not what you
@@ -1545,7 +1577,10 @@ function viewSpot() {
 function goToPage(i) {
   if (!S.pages.length) return;
   i = clamp(i, 0, S.pages.length - 1);
-  viewer.scrollTop += S.pages[i].el.getBoundingClientRect().top - viewer.getBoundingClientRect().top - 12;
+  TWO.at = i;
+  const r = S.pages[i].el.getBoundingClientRect(), v = viewer.getBoundingClientRect();
+  viewer.scrollTop += r.top - v.top - 12;
+  if (twoUp()) { if (r.left < v.left) viewer.scrollLeft += r.left - v.left - 12; else if (r.right > v.left + viewer.clientWidth) viewer.scrollLeft += Math.min(r.left - v.left - 12, r.right - v.left - viewer.clientWidth + 12); updateNav(currentPage()); }      // zoomed in: the other one may be out to the side
 }
 
 let renderTimer = null, rendering = false, renderAgain = false;
@@ -1866,8 +1901,8 @@ function updateNav(cur) {
   navCur = cur;
   const input = $('#nav-input');
   if (document.activeElement !== input) input.value = cur + 1;
-  $('#nav-prev').disabled = cur <= 0;
-  $('#nav-next').disabled = cur >= S.pages.length - 1;
+  $('#nav-prev').disabled = pageRow(cur) <= 0;
+  $('#nav-next').disabled = pageRow(cur) + (twoUp() ? 2 : 1) >= S.pages.length;
   thumbsEl.querySelector('.thumb.cur')?.classList.remove('cur');
   const th = S.pages[cur]?.thumb?.el;
   if (th) {
@@ -1912,8 +1947,8 @@ function topPage() {                 // the page at the top of the window (prev/
   const i = S.pages.findIndex((pg) => pg.el.getBoundingClientRect().bottom > top);
   return i < 0 ? S.pages.length - 1 : i;
 }
-$('#nav-prev').onclick = () => goToPage(topPage() - 1);
-$('#nav-next').onclick = () => goToPage(topPage() + 1);
+$('#nav-prev').onclick = () => turnTo(topPage(), -1);
+$('#nav-next').onclick = () => turnTo(topPage(), 1);
 // the strip down the right: an icon opens its panel, and closes it again. Remembered for the next file, except that
 // a look at the edits, attached files or form fields doesn't make every file open with a panel
 function railClick(t) {
@@ -8420,7 +8455,7 @@ async function saveAs(redacted = false, startIn = null) {
   if (!S.pdf) return;
   if (!startIn && !S.fileHandle) startIn = S.list[S.listIdx]?.from || null;      // made from files in a folder: that folder
   const base = (S.fileName || 'document.pdf').replace(/\.pdf$/i, '');
-  const suggested = redacted ? `${base} (redacted).pdf` : `${base}.pdf`;
+  const suggested = redacted ? `${base} (redacted).pdf` : S.signed && !S.signedOk ? `${base} (changed).pdf` : `${base}.pdf`;      // signed: not the signed file's own name
   if (S.editor) commitEditor();
   if (!(await fieldsReady())) return;
   if (!redacted && !(await redactGate())) return;
@@ -8453,6 +8488,9 @@ async function saveAs(redacted = false, startIn = null) {
     try {
       handle = await window.showSaveFilePicker({ suggestedName: suggested, ...(startIn && { startIn }), types: [{ description: 'PDF', accept: { 'application/pdf': ['.pdf'] } }] });
     } catch (e) { if (e.name === 'AbortError') return; handle = null; }
+  }
+  if (handle && S.signed && !S.signedOk && S.fileHandle && await handle.isSameEntry?.(S.fileHandle).catch(() => false)) {      // the signed file itself was picked: the same question as Save
+    const c = await askSigned(); if (c === 'cancel') return; if (c === 'copy') return saveAs(redacted, startIn);
   }
   const ok = await writeOut(async () => {
     let bytes = await buildPdf({ redacted, editable, tell });
@@ -9115,6 +9153,7 @@ function mainKey(e) {
     if (k === '0') { e.preventDefault(); setPct(100); return; }
     if (k === '1') { e.preventDefault(); fitWidth(); return; }
     if (k === '2') { e.preventDefault(); fitPage(); return; }
+    if (k === '3') { e.preventDefault(); toggleTwo(); return; }
     // in a form field: the box's own undo while typing in it; pdFU's when it has nothing to undo itself
     const [fw] = /^[zy]$/.test(k) && !document.querySelector('dialog[open]') ? fieldInUse() : [];
     if (typing && !(fw && (fw.type !== 'text' || ansFor !== fw.id || (scriptsOn() && hasAction(fw, 'Keystroke'))))) return;
@@ -9157,9 +9196,9 @@ function mainKey(e) {
     changed();
     return;
   }
-  if (FULL.on && /^Arrow(Left|Right)$/.test(e.key)) { e.preventDefault(); goToPage(currentPage() + (e.key === 'ArrowRight' ? 1 : -1)); return; }
-  if (e.key === 'PageDown') { e.preventDefault(); goToPage(currentPage() + 1); return; }
-  if (e.key === 'PageUp') { e.preventDefault(); goToPage(currentPage() - 1); return; }
+  if (FULL.on && /^Arrow(Left|Right)$/.test(e.key)) { e.preventDefault(); turnTo(currentPage(), e.key === 'ArrowRight' ? 1 : -1); return; }
+  if (e.key === 'PageDown') { e.preventDefault(); turnTo(currentPage(), 1); return; }
+  if (e.key === 'PageUp') { e.preventDefault(); turnTo(currentPage(), -1); return; }
   if (e.key === '?') { $('#help').showModal(); return; }
   const solo = SOLO.find((o) => soloKey(o.id).toLowerCase() === k);
   if (solo && S.pdf) { e.preventDefault(); closeShapesMenu(); if (solo.id === 'signature') useLastSig(); else setTool(solo.id); }
