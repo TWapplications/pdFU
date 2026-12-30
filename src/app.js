@@ -1016,7 +1016,7 @@ $('#st-cancel').onclick = () => { stampNoAnswer(); $('#dlg-stamp').close(); };
 $('#dlg-stamp').addEventListener('cancel', () => stampNoAnswer());
 function stampNoAnswer() {                        // a stamp that asks, not answered: it isn't put on the page
   const it = stampDialog.it; if (!$('#dlg-stamp').dataset.isNew || !stampAsks(it).length) return;
-  S.items = S.items.filter((i) => i !== it && i.id !== it.id); S.selected.delete(it.id); S.undo.pop(); changed(); refreshStampGhost();
+  S.items = S.items.filter((i) => i !== it && i.id !== it.id); S.selected.delete(it.id); S.undo.pop(); changed(); cleanAgain(); refreshStampGhost();
 }
 $('#stamp-form').addEventListener('submit', (e) => {
   const it = stampDialog.it, dlg = $('#dlg-stamp'), n = S.pages.length;
@@ -1143,6 +1143,7 @@ async function openFile(file, handle = null) {
     rememberRecent(handle);
     Object.assign(S, { pdf, baseBytes: bytes, fileName: file.name, fileHandle: handle, items, hf, wm, bg, others, undo: [], redo: [],
                        dirty: false, selected: new Set(), lock: lock && { ...lock, plain: bytes }, bm, bmTouched: false, disk });
+    S.clean = wholeNow({});
     bmSel = bmCur = null;
     if (bm.length && outlineMode && sideTab() !== 'bm') setSideTab('bm');      // the file asks to open with its bookmarks showing
     renderBookmarks();
@@ -2120,7 +2121,19 @@ function snapshot() {
 function changed() { S.dirty = true; renderAllAnnots(); updateTitle(); }
 let notesListTimer = 0;
 function notesChanged() { cancelAnimationFrame(notesListTimer); notesListTimer = requestAnimationFrame(() => { renderNotesList(); renderEdits(); renderFields(); }); }
-function undo() {
+// The whole of it as it was when opened or last saved. Undone back to exactly that, there is nothing left to save. Anything that
+// can't be told for certain counts as changed: a dot too many is better than work thrown away
+const wholeNow = (vals = { ...S.formVals }) => ({ base: S.baseBytes, vals, rest: JSON.stringify([S.items, S.hf || null, S.wm || null, S.bg || null, S.bm, S.lock ? [S.lock.user || '', S.lock.perms || null, S.lock.owner || null] : null]) });
+function asItWas() {
+  const c = S.clean; if (!c || !S.pdf || FORM.on || typing() || scriptsBusy()) return false;
+  const now = wholeNow(); if (now.base !== c.base || now.rest !== c.rest) return false;
+  return Object.keys({ ...c.vals, ...now.vals }).every((id) => { const w = S.fieldById.get(id); return !!w && fieldValue(w) === (id in c.vals ? c.vals[id] : fieldStart(w)); });
+}
+function cleanAgain() { if (S.dirty && asItWas()) { S.dirty = false; updateTitle(); notesChanged(); } }
+const thenClean = (r) => { if (r?.then) r.then(cleanAgain); else if (scriptsBusy()) scriptsIdle().then(cleanAgain); else cleanAgain(); };
+function undo() { thenClean(undoStep()); }
+function redo() { thenClean(redoStep()); }
+function undoStep() {
   if (PASTING.delete(pasteKey())) { status('Nothing was pasted.', 4000); return; }      // still being read: that is what you take back
   if (S.editor) commitEditor();
   if (FORM.on && S.undo.length <= FORM.undoLen) { status('That is where the form changes started. Cancel (top right) throws them all away.', 5000); return; }
@@ -2130,7 +2143,7 @@ function undo() {
   if (S.undo.at(-1)?.hf !== undefined) { S.redo.push({ hf: JSON.stringify(S.hf || null) }); S.hf = JSON.parse(S.undo.pop().hf); changed(); return; }
   if (S.undo.at(-1)?.bm !== undefined && !S.undo.at(-1).doc) { bmRestore(S.undo.pop(), S.redo); return; }
   if (S.undo.at(-1)?.ans) { answerStep(S.undo, S.redo, undo); return; }
-  if (typeof S.undo.at(-1) === 'object') { restoreDocState(S.undo.pop(), S.redo); return; }   // a page change (Pages view)
+  if (typeof S.undo.at(-1) === 'object') return restoreDocState(S.undo.pop(), S.redo);   // a page change (Pages view)
   if (FORM.tabView && FORM.tabNext) FORM.tabNext.n = Math.max(0, FORM.tabNext.n - 1);   // choosing the tab order: back one click
   S.redo.push(JSON.stringify(S.items));
   S.items = JSON.parse(S.undo.pop());
@@ -2138,14 +2151,14 @@ function undo() {
   changed();
   if (FORM.on) renderFormPanel(true);
 }
-function redo() {
+function redoStep() {
   if (!S.redo.length) return;
   if (S.redo.at(-1)?.bg !== undefined) { S.undo.push({ bg: JSON.stringify(S.bg || null) }); S.bg = JSON.parse(S.redo.pop().bg); changed(); return; }
   if (S.redo.at(-1)?.wm !== undefined) { S.undo.push({ wm: JSON.stringify(S.wm || null) }); S.wm = JSON.parse(S.redo.pop().wm); changed(); return; }
   if (S.redo.at(-1)?.hf !== undefined) { S.undo.push({ hf: JSON.stringify(S.hf || null) }); S.hf = JSON.parse(S.redo.pop().hf); changed(); return; }
   if (S.redo.at(-1)?.bm !== undefined && !S.redo.at(-1).doc) { bmRestore(S.redo.pop(), S.undo); return; }
   if (S.redo.at(-1)?.ans) { answerStep(S.redo, S.undo, redo); return; }
-  if (typeof S.redo.at(-1) === 'object') { restoreDocState(S.redo.pop(), S.undo); return; }
+  if (typeof S.redo.at(-1) === 'object') return restoreDocState(S.redo.pop(), S.undo);
   S.undo.push(JSON.stringify(S.items));
   S.items = JSON.parse(S.redo.pop());
   S.selected = new Set([...S.selected].filter((id) => S.items.some((i) => i.id === id)));
@@ -4133,7 +4146,7 @@ async function deleteSelected() {
   S.items = S.items.filter((i) => !S.selected.has(i.id) || gone.has(i.id));
   for (const it of S.items) if (gone.has(it.id)) { if (isBack(it)) { it.text = ''; delete it.back; delete it.runs; } else writeOrig(it); }
   S.selected.clear();
-  changed();
+  changed(); cleanAgain();
 }
 
 /* ============================== signatures ============================== */
@@ -8130,7 +8143,7 @@ async function recoverDraft(session) {
   if (meta.formMode && FORM.on && meta.formUndoLen != null) FORM.undoLen = Math.min(meta.formUndoLen, S.undo.length);
   S.redo = Array.isArray(meta.redo) ? meta.redo.slice() : [];  // Undo and Redo carry on where they were
   updateButtons();
-  S.dirty = true;
+  S.dirty = true; S.clean = null;
   renderAllAnnots(); updateTitle();
   goToPage(Math.min(meta.page || 0, S.pages.length - 1));
   await dropDraft(session);
@@ -8466,7 +8479,7 @@ async function writeOut(fn, marksClean = true, picked = null) {       // picked:
   try {
     const where = await fn();
     if (where === null) return false;            // stopped by the person
-    if (marksClean) { S.dirty = false; updateTitle(); }
+    if (marksClean) { S.dirty = false; S.clean = wholeNow(); updateTitle(); }
     status('Saved ' + where, 6000);
     if (marksClean) markListSaved();
     toast('✓ Saved', where + (S.listIdx < S.list.length - 1 ? '  ·  next file: Ctrl+PgDn' : ''));
@@ -10020,7 +10033,7 @@ async function rebuildPages(list, goTo, before = null, doneMsg = '') {
     remapBookmarks(list);                          // the new file has no outline of its own: written from S.bm when saved
     await loadBaseBytes(bytes, items);
     renderBookmarks();
-    S.undo.push(undoEntry); S.redo = [];
+    S.undo.push(undoEntry); S.redo = []; updateButtons();
     goToPage(goTo);
     if (doneMsg) { status(doneMsg, 5000); return true; }
     status(`Pages arranged: ${n} page${n === 1 ? '' : 's'}` + (gone ? ` (${gone} markup${gone === 1 ? '' : 's'} on removed pages went with them)` : '') +
@@ -10530,7 +10543,7 @@ async function runOcr(list, d) {
     const undoEntry = { doc: src, items: JSON.stringify(S.items), bm: JSON.stringify(S.bm), bmT: S.bmTouched };
     const page = currentPage(), items = S.items;
     await loadBaseBytes(out.bytes, items);
-    S.undo.push(undoEntry); S.redo = [];
+    S.undo.push(undoEntry); S.redo = []; updateButtons();
     goToPage(page);
     const n = results.size;
     toast(`🔎 Text recognized on ${n} page${n === 1 ? '' : 's'}`, `${out.words} words · Find, select and copy now work${OCR.cancel ? ' (stopped early: the pages read so far)' : ''}`, 5000);
@@ -10686,7 +10699,7 @@ async function runShrink(d, lvl) {
     const undoEntry = { doc: src, items: JSON.stringify(S.items), bm: JSON.stringify(S.bm), bmT: S.bmTouched };
     const page = currentPage();
     await loadBaseBytes(r.bytes, S.items);
-    S.undo.push(undoEntry); S.redo = [];
+    S.undo.push(undoEntry); S.redo = []; updateButtons();
     goToPage(page);
     toast(`${fmtSize(before)} → ${fmtSize(r.bytes.length)}`, `${Math.round(100 - 100 * r.bytes.length / before)}% smaller · ${r.changed} picture${r.changed === 1 ? '' : 's'} compressed`, 6000);
     status('Look over the pages: Ctrl+Z puts the full quality back. Save as keeps the original file as it was.', 10000);
@@ -12853,7 +12866,9 @@ async function loadFormFields(vals = null) {
   return S.fieldById.size;
 }
 function fieldValue(w) {                      // what the field holds now: text, true/false for ticks, export value for lists
-  if (w.id in S.formVals) return S.formVals[w.id];
+  return w.id in S.formVals ? S.formVals[w.id] : fieldStart(w);
+}
+function fieldStart(w) {                      // what the file itself has in it
   if (w.type === 'checkbox' || w.type === 'radiobutton') return w.value === w.exportValues;
   if (w.type === 'text') return scriptsOn() ? w.value || '' : asTyped(w, w.value || '');
   return w.value ?? '';
@@ -14114,7 +14129,7 @@ function cancelFormMode() {
   S.undo.length = Math.min(S.undo.length, FORM.undoLen); S.redo = FORM.redoBefore || [];
   S.selected.clear();
   leaveFormMode();
-  renderAllAnnots();
+  renderAllAnnots(); cleanAgain();
   status(now === FORM.itemsBefore ? 'Form unchanged.' : 'Form changes thrown away.', 4000);
 }
 function formProblems() {
@@ -14169,7 +14184,7 @@ async function applyFormMode() {
   const others = S.items.filter((i) => !isField(i));
   if (fields.every((f) => f.src) && FORM.orig.every((o) => fieldSig(fields.filter((f) => f.src === o.name)) === o.sig) && tabSigOf(fields) === FORM.tabSig) {
     S.undo.length = Math.min(S.undo.length, FORM.undoLen); S.redo = FORM.redoBefore || [];
-    leaveFormMode(); renderAllAnnots(); status('Form unchanged.', 3000); return true;
+    leaveFormMode(); renderAllAnnots(); cleanAgain(); status('Form unchanged.', 3000); return true;
   }
   busy(true, 'Writing the form…');
   try {
@@ -14182,7 +14197,7 @@ async function applyFormMode() {
     await loadBaseBytes(bytes, others);
     const sums = runCalcs();
     if (sums.size) refreshFieldPages(sums);
-    S.undo.push(entry); S.redo = [];
+    S.undo.push(entry); S.redo = []; updateButtons();
     goToPage(cur);
     status(`Form ready: ${n} field${n === 1 ? '' : 's'}. Click a field to try it. Save to keep it. Ctrl+Z undoes the form changes.`, 9000);
     return true;
@@ -14987,7 +15002,7 @@ function deleteNote() {
   $('#note-pop').classList.remove('open');
   if (!isNew) pushBefore(before);
   S.items = S.items.filter((i) => i !== it); S.selected.delete(it.id);
-  if (isNew) { renderAllAnnots(); scheduleDraft(); } else { changed(); status('Comment deleted. Ctrl+Z brings it back.', 4000); }
+  if (isNew) { renderAllAnnots(); scheduleDraft(); } else { changed(); cleanAgain(); status('Comment deleted. Ctrl+Z brings it back.', 4000); }
 }
 $('#np-text').addEventListener('input', () => scheduleDraft());
 $('#np-text').addEventListener('keydown', (e) => {
@@ -16023,7 +16038,7 @@ async function combineFiles(handles) {
   await orgInsertFiles(await Promise.all(rest.map((h) => h.getFile().catch(() => new File([], h.name, { type: 'application/pdf' })))), ORG.list.length);
   const n = ORG.ext.size + 1;
   if (!(await applyOrganizer()) || !here()) return;
-  S.undo = []; S.redo = []; S.dirty = true; S.fromPictures = 0;            // one new, unsaved PDF: there is nothing before it to go back to
+  S.undo = []; S.redo = []; S.dirty = true; S.clean = null; S.fromPictures = 0;            // one new, unsaved PDF: there is nothing before it to go back to
   updateButtons(); updateTitle(); scheduleDraft(); goToPage(0);
   toast(`✓ ${n} files combined: ${S.pages.length} pages`, 'by file name · Pages changes the order · Ctrl+S saves it', 9000);
 }
@@ -16673,7 +16688,7 @@ async function stashCurrent() {
   await writeDraft();                              // its recovery copy is up to date before it is put aside
   e.stash = { bytes: S.baseBytes, name: S.fileName, handle: S.fileHandle, lock: S.lock, items: S.items, hf: S.hf, wm: S.wm, bg: S.bg,
               form: { ...S.formVals }, fill: Object.fromEntries(Object.keys(S.formVals).map((id) => [id, S.pdf.annotationStorage.getRawValue(id) || { value: S.formVals[id] }])), bm: S.bm, bmTouched: S.bmTouched, undo: S.undo, redo: S.redo, nextId: S.nextId,
-              page: currentPage(), zoom: S.zoom, signedOk: S.signedOk, redactOk: S.redactOk, disk: S.disk, savedAs: S.savedAs, pictures: S.fromPictures, drafted: DRAFT.written };
+              page: currentPage(), zoom: S.zoom, signedOk: S.signedOk, redactOk: S.redactOk, disk: S.disk, savedAs: S.savedAs, clean: S.clean, pictures: S.fromPictures, drafted: DRAFT.written };
   S.dirty = false;
   DRAFT.written = false; DRAFT.bytes = null;       // the next tab's copy starts fresh
 }
@@ -16713,7 +16728,8 @@ async function openEntryAt(i) {
     if (st.bmTouched) { S.bm = st.bm; S.bmTouched = true; bmUid = Math.max(bmUid, ...[...bmWalk()].map(([b]) => b.id)); }
     renderBookmarks();
     await loadFormFields(st.form);
-    S.dirty = true; S.savedAs = st.savedAs; DRAFT.written = st.drafted; DRAFT.bytes = null;
+    S.dirty = true; S.savedAs = st.savedAs; S.clean = st.clean?.base === st.bytes ? { ...st.clean, base: S.baseBytes } : st.clean || null; DRAFT.written = st.drafted;      // (the same document, read again)
+    DRAFT.bytes = null;
     setTimeout(() => { if (S.list[S.listIdx] === e) { S.signedOk = st.signedOk; S.redactOk = st.redactOk; } }, 1500);   // after the signature check resets them
     if (st.zoom && st.zoom !== S.zoom) setZoom(st.zoom);
     showLock(); renderAllAnnots(); updateTitle(); updateButtons();
