@@ -11216,6 +11216,412 @@ async function exportText(list, copy) {
   const where = await saveBlob(new Blob(['\ufeff' + txt.replace(/\n/g, '\r\n')], { type: 'text/plain' }), name, 'Text', 'text/plain', '.txt');
   if (where) toast('✓ Text saved', where, 4000);
 }
+/* ============================== Tables to Excel ============================== */
+// The tables on a page, found by their lines or, without lines, by the white gaps between the columns, and written as an Excel
+// file made here: nothing is sent anywhere. The words are read as the page shows them: with changed text and form answers,
+// without what is covered. A table: { page, x, y, w, h, cols: [[x, right]], rows: [[cell]], lines }, a cell: { t, b, cs, rs } or null
+// (null: part of a merged cell)
+const TB = { list: [], cur: 0, token: 0, drawn: [], pick: false, busy: false, read: new WeakMap() };
+const median = (l) => (l.length ? [...l].sort((a, b) => a - b)[l.length >> 1] : 0);
+async function tableWords(pg) {                 // [{ t, x, w, base, size, b }], in page coordinates
+  const tc = await pg.proxy.getTextContent(), U = S.pdfjs.Util, out = [], bold = new Map(), items = S.items.filter((i) => i.page === pg.index);
+  const isBold = (f) => { if (!bold.has(f)) { let n = ''; try { n = pg.proxy.commonObjs.get(f)?.name || ''; } catch (e) { /* not read yet */ } bold.set(f, /bold|black|heavy|semibd/i.test(n)); } return bold.get(f); };
+  const hide = items.filter((i) => i.kind === 'redact' || i.kind === 'whiteout').map(bbox), gone = items.filter((i) => i.kind === 'text' && i.cover).flatMap(coverRects);
+  for (const it of tc.items) {
+    if (!it.str?.trim()) continue;
+    const m = U.transform(pg.transform, it.transform), size = Math.abs(m[3]);
+    if (Math.abs(m[1]) > 1e-3 || Math.abs(m[2]) > 1e-3 || m[0] <= 0 || size < 1) continue;     // upright text only
+    const all = roughWidth(it.str), at = (i) => m[4] + it.width * roughWidth(it.str.slice(0, i)) / all, mid = m[5] - size * 0.3, b = isBold(it.fontName);
+    for (const q of it.str.matchAll(/\S+(?: \S+)*/g)) {                              // (several spaces in a row: a gap)
+      const x = q.index ? at(q.index) : m[4], r = at(q.index + q[0].length), t = hide.length ? [...q[0]].map((c, k, l) => (hide.some((h) => inRect(h, x + (r - x) * (k + 0.5) / l.length, mid)) ? '' : c)).join('') : q[0];
+      if (!t.trim() || gone.some((c) => inRect(c, (x + r) / 2, mid))) continue;
+      out.push({ t, x, w: r - x, base: m[5], size, b });
+    }
+  }
+  if (TB.read.has(pg.proxy) && !out.length) out.push(...TB.read.get(pg.proxy));
+  const mine = new Map(items.map((i) => [i.id, i]));
+  for (const a of addedText(pg.index)) {          // text added or changed here, and the answers in a form
+    const it = mine.get(a.it); if (it?.kind === 'bubble' || it?.prot) continue;
+    for (const l of a.lines) { const c = l.box(0, l.t.length), X = c.map((p) => p[0]), Y = c.map((p) => p[1]), x = Math.min(...X), y = Math.min(...Y), h = Math.max(...Y) - y, size = it ? it.size : Math.min(h * 0.7, 11); if (l.t.trim()) out.push({ t: l.t.trim(), x, w: Math.min(Math.max(...X) - x, roughWidth(l.t) / 100 * size * 1.1), base: it ? y + size * BASELINE : y + h / 2 + size * 0.35, size, b: !!it?.font?.bold }); }
+  }
+  return out;
+}
+function textRows(words) {                      // the words by line, top to bottom: [{ base, size, parts }]
+  const rows = [];
+  for (const w of [...words].sort((a, b) => a.base - b.base || a.x - b.x)) {
+    const r = rows.findLast((r) => Math.abs(r.base - w.base) < 0.35 * Math.max(r.size, w.size));
+    if (r) { r.parts.push(w); r.size = Math.max(r.size, w.size); } else rows.push({ base: w.base, size: w.size, parts: [w] });
+  }
+  for (const r of rows) r.parts.sort((a, b) => a.x - b.x);
+  return rows.sort((a, b) => a.base - b.base);
+}
+const joinParts = (parts) => parts.reduce((t, p, i) => t + (i && p.x - (parts[i - 1].x + parts[i - 1].w) > 0.12 * p.size && !/\s$/.test(t) ? ' ' : '') + p.t, '').trim();
+const wordsOf = (parts) => parts.flatMap((p) => { const all = roughWidth(p.t); return [...p.t.matchAll(/\S+/g)].map((q) => ({ ...p, t: q[0], x: p.x + p.w * roughWidth(p.t.slice(0, q.index)) / all, w: p.w * roughWidth(q[0]) / all })); });
+function chunksOf(row, white = 0.75) {                        // the pieces of a line with clear white between them
+  const out = [];
+  for (const p of row.parts) {
+    const c = out[out.length - 1];
+    if (c && p.x - c.r < white * row.size) { c.parts.push(p); c.r = Math.max(c.r, p.x + p.w); } else out.push({ parts: [p], x: p.x, r: p.x + p.w });
+  }
+  for (const c of out) { c.t = joinParts(c.parts); c.b = c.parts.every((p) => p.b); }
+  return out;
+}
+// The words in one cell. Lines that wrapped become one again; where a line ended early, the cell keeps the new line
+function cellOf(words, room) {
+  if (!words.length) return { t: '', b: false };
+  let t = '', w = 0, per = 0.5;
+  for (const [i, r] of textRows(words).entries()) {
+    const line = joinParts(r.parts), first = r.parts[0].t.split(' ')[0];
+    t += (i ? (w + per * roughWidth(' ' + first) > room - 0.15 * r.size ? ' ' : '\n') : '') + line; w = Math.max(...r.parts.map((p) => p.x + p.w)) - r.parts[0].x; per = w / (roughWidth(line) || 1);
+  }
+  return { t, b: words.every((w) => w.b) };
+}
+function gridTables({ hs, vs }) {                 // tables drawn with lines: [{ xs, ys, lines(...) }]
+  const H = hs.filter((h) => h.x2 - h.x1 >= 8), V = vs.filter((v) => v.y2 - v.y1 >= 5), all = [...H, ...V], up = all.map((l, i) => i), find = (i) => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; }, tol = 4;
+  if (H.length + V.length > 3000) return [];
+  H.forEach((h, i) => V.forEach((v, k) => { if (v.x > h.x1 - tol && v.x < h.x2 + tol && h.y > v.y1 - tol && h.y < v.y2 + tol) up[find(i)] = find(H.length + k); }));
+  const parts = new Map(); all.forEach((l, i) => { const k = find(i); if (!parts.has(k)) parts.set(k, { H: [], V: [] }); parts.get(k)[i < H.length ? 'H' : 'V'].push(l); });
+  const group = (l) => { const out = []; for (const v of l.sort((a, b) => a - b)) { const g = out[out.length - 1]; if (g && v - g[g.length - 1] < 4.5) g.push(v); else out.push([v]); } return out.map((g) => (g[0] + g[g.length - 1]) / 2); };
+  const out = [];
+  for (const { H, V } of parts.values()) {
+    if (!H.length || !V.length) continue;
+    // sides that are not drawn (only lines between the columns) are where the other lines end
+    const xs = group([...V.map((v) => v.x), ...[Math.min(...H.map((h) => h.x1)), Math.max(...H.map((h) => h.x2))]]), ys = group([...H.map((h) => h.y), ...[Math.min(...V.map((v) => v.y1)), Math.max(...V.map((v) => v.y2))]]);
+    if (xs.length < 3 || ys.length < 2 || (xs.length - 1) * (ys.length - 1) < 3) continue;
+    const drawn = (l, a, b, from, to) => { let n = 0; for (const q of l) n += Math.max(0, Math.min(q[b], to) - Math.max(q[a], from)); return n > 0.55 * (to - from); };
+    out.push({ xs, ys, v: (x, a, b) => drawn(V.filter((l) => Math.abs(l.x - x) < 4.5), 'y1', 'y2', a, b), h: (y, a, b) => drawn(H.filter((l) => Math.abs(l.y - y) < 4.5), 'x1', 'x2', a, b) });
+  }
+  return out;
+}
+function gridCells(g, words) {                   // the cells of such a table, with those that were merged
+  const { xs, ys } = g, C = xs.length - 1, R = ys.length - 1, id = Array.from({ length: R * C }, (_, i) => i), box = (k) => { let r0 = R, r1 = 0, c0 = C, c1 = 0; id.forEach((v, i) => { if (v === k) { const r = (i / C) | 0, c = i % C; r0 = Math.min(r0, r); r1 = Math.max(r1, r); c0 = Math.min(c0, c); c1 = Math.max(c1, c); } }); return [r0, r1, c0, c1]; };
+  const join = (a, b) => { const from = id[b], to = id[a]; if (from !== to) id.forEach((v, i) => { if (v === from) id[i] = to; }); };
+  const found = words.filter((w) => w.x + w.w / 2 > xs[0] - 2 && w.x + w.w / 2 < xs[C] + 2 && w.base - w.size * 0.3 > ys[0] - 1 && w.base - w.size * 0.3 < ys[R] + 1), idx = (l, v) => clamp(l.findIndex((e) => e > v) - 1, 0, l.length - 2);
+  const inside = found.flatMap((w) => {                                    // words read as one, that run over a line, are in two cells
+    const mid = w.base - w.size * 0.3, k = idx(ys, clamp(mid, ys[0], ys[R] - 1)); if (!/ /.test(w.t) || !xs.some((x) => x > w.x + 1 && x < w.x + w.w - 1 && g.v(x, ys[k], ys[k + 1]))) return [w];
+    const out = []; let last = -1; for (const q of wordsOf([w])) { const c = idx(xs, clamp(q.x + q.w / 2, xs[0], xs[C] - 1)); if (c === last) { const o = out.at(-1); o.t += ' ' + q.t; o.w = q.x + q.w - o.x; } else out.push(q); last = c; } return out;
+  });
+  const own = new Map(); for (const w of inside) { const k = idx(ys, clamp(w.base - w.size * 0.3, ys[0], ys[R] - 1)) * C + idx(xs, clamp(w.x + w.w / 2, xs[0], xs[C] - 1)); if (!own.has(k)) own.set(k, []); own.get(k).push(w); }
+  const at = (r, c) => own.get(r * C + c) || [];       // no line between two cells, but clear white between their words: two cells all the same
+  const apart = (a, b, side, white) => a.length && b.length && Math.min(...b.map((w) => side(w)[0])) - Math.max(...a.map((w) => side(w)[1])) > white * Math.max(a[0].size, b[0].size);
+  for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) {
+    if (c + 1 < C && !g.v(xs[c + 1], ys[r], ys[r + 1]) && !apart(at(r, c), at(r, c + 1), (w) => [w.x, w.x + w.w], 0.75)) join(r * C + c, r * C + c + 1);
+    if (r + 1 < R && !g.h(ys[r + 1], xs[c], xs[c + 1]) && !apart(at(r, c), at(r + 1, c), (w) => [w.base - w.size, w.base], 0.5)) join(r * C + c, (r + 1) * C + c);
+  }
+  for (let again = true; again;) { again = false; for (const k of new Set(id)) { const [r0, r1, c0, c1] = box(k); for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) if (id[r * C + c] !== k) { join(r0 * C + c0, r * C + c); again = true; } if (again) break; } }
+  const by = new Map();
+  for (const w of inside) { const c = idx(xs, w.x + w.w / 2 >= xs[C] ? xs[C] - 1 : w.x + w.w / 2), mid = w.base - w.size * 0.3, r = idx(ys, mid >= ys[R] ? ys[R] - 1 : mid), k = id[r * C + c]; if (!by.has(k)) by.set(k, []); by.get(k).push(w); }
+  let rows = [];
+  for (let r = 0; r < R; r++) rows.push(Array.from({ length: C }, (_, c) => { const k = id[r * C + c], [r0, r1, c0, c1] = box(k); return r === r0 && c === c0 ? { words: by.get(k) || [], cs: c1 - c0 + 1, rs: r1 - r0 + 1, right: xs[c1 + 1], left: xs[c0] } : null; }));
+  // a tall row holding many lines (only lines between the columns, as on many invoices): a row for each line
+  rows = rows.flatMap((row) => {
+    if (row.some((c) => !c || c.rs > 1)) return [row];
+    const lines = row.map((c) => textRows(c.words)), own = lines.map((l, k) => {       // columns whose lines don't wrap say where the rows are
+      if (l.length < 2) return false; const c = row[k]; let wraps = 0;
+      l.forEach((q, i) => { const n = l[i + 1]; if (n && q.parts.at(-1).x + q.parts.at(-1).w + roughWidth(n.parts[0].t.split(' ')[0] + ' ') / 100 * q.size > c.right - 0.4 * q.size) wraps++; });
+      return wraps < 0.35 * l.length || l.every((q) => /^[-+($€£]*[\d.,% )]+$/.test(joinParts(q.parts)));
+    });
+    const good = own.filter(Boolean).length; if (good < 2 && !(good && lines.length > 1 && lines.some((l, k) => own[k] && l.length > 2 && l.every((q) => /\d/.test(joinParts(q.parts)))))) return [row];
+    const first = lines.findIndex((l, k) => own[k] && l.length === Math.max(...lines.filter((m, j) => own[j]).map((m) => m.length))), starts = [];
+    lines.forEach((l, k) => { if (own[k]) for (const q of l) if (!starts.some((s) => Math.abs(s - q.base) < 0.6 * q.size)) starts.push(q.base); }); starts.sort((a, b) => a - b);
+    if (first < 0 || starts.length < 3) return [row];
+    const top = (k) => (k ? starts[k] - 0.6 * median(row[first].words.map((w) => w.size)) : -1e9);
+    return starts.map((s, k) => row.map((c) => ({ ...c, words: c.words.filter((w) => w.base >= top(k) && w.base < (starts[k + 1] === undefined ? 1e9 : top(k + 1))) })));
+  });
+  const used = new Set(found);
+  return { rows: rows.map((r) => r.map((c) => c && { ...cellOf(c.words, c.right - c.left - 2 * (c.words.length ? clamp(Math.min(...c.words.map((w) => w.x)) - c.left, 0, 8) : 0)), cs: c.cs, rs: c.rs })), used };
+}
+const gapsIn = (rows, white = 0.5) => {                       // the white columns that run through these lines: [[from, to]]
+  const many = rows.filter((r) => r.chunks.length > 1), list = many.length ? many : rows, x0 = Math.min(...list.map((r) => r.chunks[0].x)), x1 = Math.max(...list.map((r) => r.chunks.at(-1).r)), ev = [];
+  for (const r of list) for (const c of r.chunks) ev.push([c.x, 1], [c.r, -1]);
+  ev.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const allow = Math.floor(0.08 * list.length), size = median(list.map((r) => r.size)), out = []; let n = 0, from = null;
+  for (const [x, d] of ev) { if (n <= allow && from !== null && n + d > allow) { if (x - from >= white * size && from > x0 && x < x1) out.push([from, x]); from = null; } n += d; if (n <= allow && from === null) from = x; }
+  return out;
+};
+function plainTables(words, lines, force, scan) {       // tables without lines round the cells: columns with white between them
+  const rows = textRows(words); for (const r of rows) r.chunks = chunksOf(r, force ? 0.45 : 0.75);
+  const cutsIn = (x0, x1) => lines.hs.filter((h) => h.x1 < x0 + 0.25 * (x1 - x0) && h.x2 > x1 - 0.25 * (x1 - x0)).map((h) => h.y).sort((a, b) => a - b), ruledBy = (R, x0, x1) => { const n = cutsIn(x0, x1).filter((y) => y > R[0].base && y < R.at(-1).base).length; return n >= 3 && n > 0.25 * (R.length - 1); };
+  const out = [], done = new Set();
+  for (let i = 0; i < rows.length; i++) {
+    if (!force && (done.has(rows[i]) || rows[i].chunks.length < 2)) continue;
+    let R = [rows[i]], wait = [], gaps = gapsIn(R);
+    if (force) { R = rows; gaps = gapsIn(R, 0.3); } else for (let k = i + 1; k < rows.length; k++) {
+      const r = rows[k], before = rows[k - 1]; if (r.base - before.base > 3.4 * Math.max(r.size, before.size)) break;
+      if (r.chunks.length < 2) { wait.push(r); if (wait.length > 3) break; continue; }
+      const g = gapsIn([...R, r]); if (g.length < Math.max(1, Math.ceil((R.length > 1 ? 0.6 : 0.5) * Math.min(gaps.length, R.length > 1 ? 1e9 : r.chunks.length - 1)))) break;
+      R.push(...wait, r); wait = []; gaps = g;
+    }
+    if (!force) for (const r of wait) { const c = r.chunks[0], last = R.at(-1), col = gaps.filter(([a, b]) => (a + b) / 2 < c.x).length; const goes = !col && /^[a-z(&]/.test(c.t) && last.chunks[0].x - c.x < 2 && c.x - last.chunks[0].x < 2 && last.chunks[0].r + c.parts[0].w / roughWidth(c.parts[0].t) * roughWidth(c.parts[0].t.split(' ')[0] + ' ') > gaps[0]?.[0] - 0.15 * r.size; if (r.base - last.base < 1.45 * r.size && (col > 0 || goes) && !gaps.some(([a, b]) => c.x < a && c.r > b)) R.push(r); else break; }
+    if (!force && R.length > 1) for (let k = i - 1; k >= Math.max(0, i - 2) && !done.has(rows[k]); k--) {     // a heading set so tight that its words nearly touch: they stand over their columns
+      const r = rows[k], body = R.filter((q) => q.chunks.length > 1), at = gaps.map(([a, b]) => { const l = body.flatMap((q) => q.chunks.filter((c) => c.x >= b - 1).slice(0, 1)); return [Math.min(...l.map((c) => c.x)), Math.max(...l.map((c) => c.r))]; });
+      if (R[0].base - r.base > 3 * r.size) break; const C3 = gaps.length > 1 && R[0].base - r.base < 1.6 * (R[1].base - R[0].base) && r.parts.at(-1).x + r.parts.at(-1).w < Math.max(...body.map((q) => q.chunks.at(-1).r)) + 30;
+      const words = wordsOf(r.parts), near = C3 && r.parts.length <= gaps.length ? 4 : 2.5, list = near > 3 ? words : r.parts;
+      const cut = list.filter((p, j) => j && p.x - list[j - 1].x - list[j - 1].w > 0.2 * r.size && at.some(([a, b]) => Math.abs(p.x - a) < near || Math.abs(p.x + p.w - b) < near)); if (r.chunks.length > gaps.length || cut.length !== gaps.length) break;
+      const own = list.reduce((l, p) => { if (!l.length || cut.includes(p)) l.push([p]); else l.at(-1).push(p); return l; }, []).map((l) => ({ parts: l, x: l[0].x, r: Math.max(...l.map((p) => p.x + p.w)), t: joinParts(l), b: l.every((p) => p.b) })), all = [{ ...r, chunks: own }, ...R], g = gapsIn(all, 0.2);
+      if (g.length !== gaps.length) break; R = all; R[0].parts = list; gaps = g; done.add(r); break;
+    }
+    if (!force && R.filter((r) => r.chunks.length > 1).length > 2) {        // words to the left over numbers to the right don't stand over each other: go by the rows below, the heading in order
+      const g = gapsIn(R.slice(1)); if (R[0].chunks.length === g.length + 1 && g.length > 0) { gaps = g; R = [{ ...R[0], order: true, was: R[0].was || R[0] }, ...R.slice(1)]; }
+    }
+    for (const r of R) if (r.chunks.length === 1) for (const g of gaps) { const c = r.chunks[0]; if (c.x < g[0] && c.r > g[0] && c.r < g[1] - 1) g[0] = c.r; else if (c.r > g[1] && c.x < g[1] && c.x > g[0] + 1) g[1] = c.x; }
+    if (!force && R.length > 2) {                  // two columns that nearly touch in some rows, and stand clearly apart in others
+      const W = R.map((r) => ({ ...r, chunks: wordsOf(r.parts).map((w) => ({ x: w.x, r: w.x + w.w })) })), clear = (g) => R.filter((r, i) => W[i].chunks.some((c, k, l) => k && c.x >= g[1] - 0.5 && l[k - 1].r <= g[0] + 0.5 && c.x - l[k - 1].r > 0.6 * r.size && !gaps.some(([a, b]) => a > l[k - 1].r - 1 && b < c.x + 1))).length;
+      const more = gapsIn(W, 0.12).filter((g) => !gaps.some(([a, b]) => g[0] < b + 0.5 && g[1] > a - 0.5) && clear(g) >= Math.max(2, 0.3 * R.length));
+      if (more.length) {
+        const at = more.map(([a, b]) => (a + b) / 2); gaps = [...gaps, ...more].sort((a, b) => a[0] - b[0]);
+        R = R.map((r) => { const hit = r.chunks.some((c) => at.some((x) => c.x < x && c.r > x)); if (!hit) return r; const l = wordsOf(r.parts), old = r.chunks.map((c) => c.x), chunks = l.reduce((out, w, i) => { const cut = !i || at.some((x) => l[i - 1].x + l[i - 1].w <= x + 0.5 && w.x >= x - 0.5) || old.some((x) => Math.abs(x - w.x) < 0.5); if (cut) out.push([w]); else out.at(-1).push(w); return out; }, []).map((q) => ({ parts: q, x: q[0].x, r: Math.max(...q.map((p) => p.x + p.w)), t: joinParts(q), b: q.every((p) => p.b) })); return { ...r, parts: l, chunks, was: r.was || r }; });
+      }
+    }
+    const many = R.filter((r) => r.chunks.length > 1), C = gaps.length + 1;
+    if (!force && (C < 2 || many.length < 3)) continue;
+    const x0 = Math.min(...R.map((r) => r.chunks[0].x)), x1 = Math.max(...R.map((r) => r.chunks.at(-1).r)), edge = [x0 - 1, ...gaps.map(([a, b]) => (a + b) / 2), x1 + 1], colOf = (x) => clamp(edge.findIndex((e) => e > x) - 1, 0, C - 1);
+    const per = Array.from({ length: C }, () => []); for (const r of many) r.chunks.forEach((c, k) => per[r.order && r.chunks.length === C ? k : colOf((c.x + c.r) / 2)].push(c));
+    if (!force) {                                // text in columns, as in a newspaper, is not a table
+      const prose = many.filter((r) => r.chunks.filter((c) => c.t.length > 24).length > 1).length; if (prose > 1 && prose >= 0.35 * many.length && !ruledBy(R, x0, x1)) continue;
+      if (C === 2 && !(per[1].filter((c) => cellNumber(c.t) || /^\S*\d\S*$/.test(c.t)).length > 0.5 * per[1].length) && (prose || per[0].filter((c) => LABEL.test(c.t) || MARKER.test(c.t)).length > 0.4 * per[0].length)) continue;     // writing side by side, a list with bullets or numbers
+      if (C === 2 && per[0].every((c) => LABEL.test(c.t))) continue;
+      const off = many.map((r) => (r.chunks.at(-1).parts[0].base - r.chunks[0].parts[0].base) / r.size), mid = median(off); if (!scan && off.filter((d) => Math.abs(d - mid) > 0.1).length > 0.4 * many.length) continue;     // things side by side that don't share their lines
+    }
+    R.forEach((r) => done.add(r.was || r));
+    let cells = R.map((r) => {
+      const row = Array.from({ length: C }, () => ({ words: [], cs: 1, rs: 1 }));
+      if (r.order && r.chunks.length === C) { r.chunks.forEach((c, k) => row[k].words.push(...c.parts)); return { row, base: r.base, size: r.size }; }
+      for (const c of r.chunks) { const a = colOf(Math.max(c.x, x0) + 0.3 * r.size), b = colOf(Math.min(c.r, x1) - 0.3 * r.size); if (a < b && !row.slice(a, b + 1).some((q) => !q || q.words.length)) { row[a].cs = b - a + 1; for (let k = a + 1; k <= b; k++) row[k] = null; row[a].words.push(...c.parts); } else (row[colOf((c.x + c.r) / 2)] || row.findLast((q, k) => q && k < colOf((c.x + c.r) / 2)) || row.find(Boolean)).words.push(...c.parts); }
+      return { row, base: r.base, size: r.size };
+    });
+    // lines that belong to the row above: between the same two drawn lines, or with nothing in the first column and closer than the rows are
+    const cuts = cutsIn(x0, x1), ruled = ruledBy(R, x0, x1), y0 = R[0].base, y1 = R.at(-1).base, band = (r) => cuts.filter((y) => y < r.base - 0.3 * r.size).length;
+    const step = cells.slice(1).map((r, k) => [r, r.base - cells[k].base]), full = step.filter(([r]) => r.row[0]?.words.length).map(([, d]) => d), pitch = median(full);
+    cells = cells.reduce((l, r, k) => {
+      const up = l.at(-1), plain = up && [...r.row, ...up.row].every((c) => c && c.cs === 1);
+      const w0 = r.row[0]?.words || [], u0 = up?.row[0]?.words || [], wide = Math.max(...per[0].map((c) => c.r)), below = up && plain && !ruled && w0.length && u0.length && r.row.every((c, j) => !j || !c.words.length) && /^[a-z(&]/.test(w0[0].t) && step[k - 1][1] < 1.5 * r.size && Math.abs(w0[0].x - u0[0].x) < 2 && Math.max(...u0.filter((w) => w.base > r.base - 1.6 * r.size).map((w) => w.x + w.w)) + w0[0].w / roughWidth(w0[0].t) * roughWidth(w0[0].t.split(' ')[0] + ' ') > wide - 0.15 * r.size;
+      const on = below || up && plain && (ruled ? band(r) === band(up) : !r.row[0].words.length && r.row.filter((c) => c.words.length).length <= Math.max(1, C >> 1) && step[k - 1][1] < 1.5 * r.size && (step[k - 1][1] < 0.85 * pitch || r.row.every((c, j) => !c.words.length || (up.row[j].words.length && !c.words.every((w) => /^[\d.,$%()-]+$/.test(w.t))))));
+      if (on) r.row.forEach((c, j) => up.row[j].words.push(...c.words)); else l.push(r);
+      return l;
+    }, []);
+    const cur = (t) => /^(?:[A-Z]{0,2}\$|€|£)$/.test(t), join2 = (l) => joinParts([...l].sort((a, b) => a.x - b.x));       // Excel sets the $ apart from its number
+    for (let k = per.length - 2; k >= 0; k--) {
+      const l = cells.map(({ row }) => row[k]), n = l.filter((c) => c?.words.length); if (n.filter((c) => cur(join2(c.words))).length < Math.max(1, n.length - 1) || l.some((c) => !c || c.cs > 1) || cells.some(({ row }) => !row[k + 1])) continue;
+      for (const { row } of cells) { const m = row[k + 1], sign = cur(join2(row[k].words)) && !/\d/.test(join2(m.words)); m.words = [...(sign && m.words.length ? [] : row[k].words), ...m.words]; row.splice(k, 1); }
+      per[k + 1].push(...per[k]); per.splice(k, 1); edge.splice(k + 1, 1);
+    }
+    out.push({ x: x0, y: R[0].base - R[0].size, w: x1 - x0, h: y1 - y0 + R[0].size * 1.3, cols: per.map((l, k) => [Math.min(edge[k + 1], ...l.map((c) => c.x)), Math.max(edge[k], ...l.map((c) => c.r))]), rows: cells.map(({ row }) => row.map((c, j) => c && { ...cellOf(c.words, Math.max(...per[j + c.cs - 1].map((q) => q.r), edge[j] + 1) - Math.min(...per[j].map((q) => q.x), edge[j + 1] - 1)), cs: c.cs, rs: 1 })), lines: false });
+    if (force) break;
+  }
+  return out;
+}
+const trimTable = (t) => {                       // without the empty rows and columns that only the lines or the gaps made
+  const rows = t.rows.map((r) => r.map((c) => c && { ...c })), cols = [...t.cols], bare = (l) => l.every((c) => !c || (!c.t && c.cs === 1 && c.rs === 1));
+  for (let i = rows.length - 1; i >= 0; i--) {
+    if (rows.length < 2 || !bare(rows[i]) || (t.lines && !rows[i].includes(null) && i && i < rows.length - 1)) continue;
+    rows[i].forEach((c, k) => { if (!c) for (let u = i - 1; u >= 0; u--) { const q = rows[u].slice(0, k + 1).findLast((q, j) => q && j + q.cs > k); if (q && u + q.rs > i) { q.dn = 1; break; } } });
+    for (const r of rows) for (const c of r) if (c?.dn) { c.rs--; delete c.dn; } rows.splice(i, 1);
+  }
+  for (let k = cols.length - 1; k >= 0; k--) {
+    const l = rows.map((r) => r[k]); if (cols.length < 2 || !bare(l) || (t.lines && !l.includes(null) && cols.length < 3)) continue;
+    rows.forEach((r, i) => { if (!r[k]) for (let u = i; u >= 0; u--) { const j = rows[u].findLastIndex((q, j) => q && j < k && j + q.cs > k && u + q.rs > i); if (j >= 0) { rows[u][j].dn = 1; break; } } });
+    for (const r of rows) for (const c of r) if (c?.dn) { c.cs--; delete c.dn; } for (const r of rows) r.splice(k, 1); cols.splice(k, 1);
+  }
+  return { ...t, rows, cols };
+};
+async function pageTables(pg, box = null) {     // → the page's tables, top to bottom; box: only what is in it, taken as a table
+  let lines = await pageLines(pg).catch(() => ({ hs: [], vs: [] })), words = await tableWords(pg), scan = false;
+  if (!words.length) return [];
+  if (lines.hs.length + lines.vs.length < 4 && await pageHasPicture(pg)) {               // a scan that was read: its lines from the picture
+    scan = true; const sc = await scanLines(pg, 215), join = (list, pos, a, b) => list.sort((p, q) => p[pos] - q[pos] || p[a] - q[a]).reduce((out, l) => { const m = out.find((o) => Math.abs(o[pos] - l[pos]) < 2 && l[a] <= o[b] + 4 && l[b] >= o[a] - 4); if (m) { m[a] = Math.min(m[a], l[a]); m[b] = Math.max(m[b], l[b]); } else out.push({ ...l }); return out; }, []);
+    const cov = (l, a, b) => l.reduce((n, [p, q]) => n + Math.max(0, Math.min(q, b) - Math.max(p, a)), 0) > 0.5 * (b - a);       // rows of letters look like lines too
+    const hs = sc.hs.filter((l) => !cov(words.filter((w) => l.y > w.base - 0.85 * w.size && l.y < w.base + 0.12 * w.size).map((w) => [w.x, w.x + w.w]), l.x1, l.x2)), vs = sc.vs.filter((l) => !cov(words.filter((w) => l.x > w.x && l.x < w.x + w.w).map((w) => [w.base - w.size, w.base + 0.25 * w.size]), l.y1, l.y2));
+    lines = { hs: join(hs, 'y', 'x1', 'x2'), vs: join(vs, 'x', 'y1', 'y2') };
+  }
+  if (box) {
+    const cut = (l, a, b, p, lo, hi, from, to) => l.filter((q) => q[p] > lo - 3 && q[p] < hi + 3 && q[b] > from && q[a] < to).map((q) => ({ ...q, [a]: Math.max(q[a], from), [b]: Math.min(q[b], to) }));
+    words = words.filter((w) => inRect(box, w.x + w.w / 2, w.base - w.size * 0.3));
+    lines = { hs: cut(lines.hs, 'x1', 'x2', 'y', box.y, box.y + box.h, box.x, box.x + box.w), vs: cut(lines.vs, 'y1', 'y2', 'x', box.x, box.x + box.w, box.y, box.y + box.h) };
+  }
+  const out = [], used = new Set(), grids = [];
+  for (const g of gridTables(lines).sort((a, b) => a.ys[0] - b.ys[0])) {          // (each row drawn as a box of its own: one table)
+    const { rows, used: mine } = gridCells(g, words), o = { rows, mine, xs: g.xs, ys: [...g.ys] }, tall = (g.ys.at(-1) - g.ys[0]) / (g.ys.length - 1), up = grids.find((q) => q.xs.length === o.xs.length && q.xs.every((x, i) => Math.abs(x - o.xs[i]) < 5) && g.ys[0] - q.ys.at(-1) < 1.2 * tall && !words.some((w) => w.base > q.ys.at(-1) + 1 && w.base < g.ys[0] + 1 && w.x < o.xs.at(-1) && w.x + w.w > o.xs[0]));
+    if (up && (g.ys.length === 2 || up.one)) { up.rows.push(...rows); up.ys.push(...g.ys.slice(1)); mine.forEach((w) => up.mine.add(w)); } else grids.push({ ...o, one: g.ys.length === 2 });
+  }
+  for (const { rows, mine, xs, ys } of grids) {
+    const n = rows.flat().filter((c) => c?.t).length;
+    const real = rows.flat().filter(Boolean).length > 2 && n > 2 && (rows.filter((r) => r.filter((c) => c?.t).length > 1).length > 1 || (rows.length > 2 && rows.filter((r) => r[0]?.t).length > 0.7 * rows.length)); if (!real) continue;
+    mine.forEach((w) => used.add(w)); out.push({ x: xs[0], y: ys[0], w: xs.at(-1) - xs[0], h: ys.at(-1) - ys[0], cols: xs.slice(1).map((x, i) => [xs[i], x]), rows, lines: true });
+  }
+  const rest = words.filter((w) => !used.has(w));
+  if (!box) out.push(...plainTables(rest, lines, false, scan)); else if (!out.length && rest.length) out.push(...plainTables(rest, lines, true, scan));
+  return out.map(trimTable).filter((t) => t.rows.length && (box || (t.cols.length > 1 && t.rows.length > 1))).sort((a, b) => a.y - b.y || a.x - b.x).map((t) => ({ ...t, page: pg.index, last: pg.index }));
+}
+function joinTables(list) {                      // a table that goes on at the top of the next page becomes one, its repeated heading left out
+  const out = [], key = (r) => r.map((c) => c?.t || '').join('\t');
+  for (const t of list) {
+    const p = out.at(-1), H = p && S.pages[p.last]?.h, same = p && t.page === p.last + 1 && t.cols.length === p.cols.length && t === list.find((q) => q.page === t.page), head = same && key(t.rows[0]) === key(p.rows[0]);
+    const near = same && t.cols.every((c, i) => Math.min(Math.abs(c[0] - p.cols[i][0]), Math.abs(c[1] - p.cols[i][1])) < 8);
+    if (same && (head || (near && p.end > 0.6 * H && t.y < 0.3 * S.pages[t.page].h))) { let n = 0; while (head && n < 4 && n < t.rows.length - 1 && key(t.rows[n]) === key(p.rows[n])) n++; Object.assign(p, { rows: [...p.rows, ...t.rows.slice(n)], last: t.page, end: t.y + t.h }); } else out.push({ ...t, end: t.y + t.h });
+  }
+  return out;
+}
+// What Excel should see: a number (with how it is shown) where it surely is one, else the words as they are
+const MONTH_WORDS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+function cellDate(t) {                           // dates that can only be read one way; 03/04/2026 stays as written
+  let y, m, d, f, q; const mon = (w) => { const i = MONTH_WORDS.findIndex((n) => n === w.toLowerCase() || n.slice(0, 3) === w.toLowerCase()); return i < 0 ? null : [i + 1, w.length > 3 ? 'mmmm' : 'mmm']; };
+  if ((q = /^(\d{4})-(\d\d)-(\d\d)$/.exec(t))) { [y, m, d] = q.slice(1).map(Number); f = 'yyyy-mm-dd'; }
+  else if ((q = /^([A-Za-z]{3,9}) (\d\d?), ?(\d{4})$/.exec(t))) { const n = mon(q[1]); if (!n) return null; [m, d, y, f] = [n[0], +q[2], +q[3], `${n[1]} d, yyyy`]; }
+  else if ((q = /^(\d\d?)([ -])([A-Za-z]{3,9})\2(\d{4})$/.exec(t))) { const n = mon(q[3]); if (!n) return null; [m, d, y, f] = [n[0], +q[1], +q[4], `d${q[2]}${n[1]}${q[2]}yyyy`]; }
+  else return null;
+  const u = new Date(Date.UTC(y, m - 1, d)); if (y < 1901 || u.getUTCMonth() !== m - 1 || u.getUTCDate() !== d) return null;
+  return { v: Math.round((u - Date.UTC(1899, 11, 30)) / 864e5), f };
+}
+function cellNumber(t) {
+  if (/^\d{4}-|[A-Za-z]{3}.*\d{4}$/.test(t)) { const d = cellDate(t.trim()); if (d) return d; }
+  let s = t.replace(/[\u2212\u2013]/g, '-').trim().replace(/^((?:[A-Z]{0,2}\$|€|£)) *\((.+)\)$/, '($1$2)'), k = 1, m; const round = s[0] === '('; if (!/\d/.test(s) || s.length > 24) return null;
+  if ((m = /^\((.+)\)$/.exec(s))) { s = m[1].trim(); k = -1; } else if ((m = /^(.+?)\s*-$/.exec(s)) && /[\d.,]$/.test(m[1])) { s = m[1]; k = -1; }
+  if ((m = /^-\s*(.+)$/.exec(s))) { if (k < 0) return null; s = m[1]; k = -1; }
+  let cur = '', after = false, pct = false;
+  if ((m = /^((?:C|CA|US|A|AU)?\$|€|£|CHF|CAD|USD|EUR|GBP)\s*(-?)\s*(.+)$/.exec(s))) { cur = m[1]; if (m[2]) k = -k; s = m[3]; } else if ((m = /^(.+?)\s*(\$|€|£|CAD|USD|EUR|GBP|CHF)$/.exec(s))) { cur = m[2]; after = true; s = m[1]; } else if ((m = /^(.+?)\s*%$/.exec(s))) { pct = true; s = m[1]; }
+  let thou = false, dec = 0;
+  if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) { thou = true; s = s.replace(/,/g, ''); }
+  else if (/^\d{1,3}([.\u00a0\u202f ]\d{3})+,\d{1,4}$/.test(s)) { thou = true; s = s.replace(/[.\u00a0\u202f ]/g, '').replace(',', '.'); }
+  else if (/^\d+,\d{2}$/.test(s) && (cur || pct)) s = s.replace(',', '.');
+  else if (!/^(\d+(\.\d+)?|\.\d+)$/.test(s)) return null;
+  if (/^0\d/.test(s) || s.replace(/\D/g, '').length > 15) return null;                       // 00123, a card or part number: kept as written
+  dec = (s.split('.')[1] || '').length; if (dec > 10) return null;
+  let f = (thou || (cur && dec) ? '#,##0' : '0') + (dec ? '.' + '0'.repeat(dec) : ''); if (pct) f += '%'; if (cur) f = after ? `${f} "${cur}"` : `"${cur}"${/[A-Z]$/.test(cur) ? ' ' : ''}${f}`;
+  if (round) f = `${f};(${f})`;
+  return { v: pct ? +(k * s / 100).toPrecision(15) : k * s, f: f === '0' ? '' : f };
+}
+function xlsxFile(sheets) {                       // [{ name, tables }] → the bytes of an Excel file
+  const enc = new TextEncoder(), X = (s) => s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '').slice(0, 32000).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const NS = 'http://schemas.openxmlformats.org/', head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n', styles = new Map([['', 0]]), fmts = new Map(), files = [];
+  const style = (o) => { const k = `${o.b ? 1 : 0}|${o.line ? 1 : 0}|${o.wrap ? 1 : 0}|${o.mid ? 1 : 0}|${o.f || ''}`; if (k === '0|0|0|0|') return 0; if (o.f && !fmts.has(o.f)) fmts.set(o.f, 164 + fmts.size); if (!styles.has(k)) styles.set(k, styles.size); return styles.get(k); };
+  const col = (c) => { let s = ''; for (c++; c; c = ((c - 1) / 26) | 0) s = String.fromCharCode(65 + ((c - 1) % 26)) + s; return s; };
+  const add = (name, xml) => files.push({ name, bytes: enc.encode(head + xml) });
+  sheets.forEach((sh, si) => {
+    const rows = [], merges = [], wide = []; let at = 0;
+    sh.tables.forEach((t, ti) => {
+      if (ti) at++;                              // an empty row between two tables
+      t.rows.forEach((r, ri) => {
+        let x = '', tall = 1; const n = at + ri + 1;
+        r.forEach((c, ci) => {
+          const ref = col(ci) + n; if (!c) { if (t.lines) x += `<c r="${ref}" s="${style({ line: true })}"/>`; return; }
+          if (c.cs > 1 || c.rs > 1) merges.push(`${ref}:${col(ci + c.cs - 1)}${n + c.rs - 1}`);
+          const num = cellNumber(c.t), L = c.t.split('\n'), len = Math.max(...L.map((q) => q.length)) * (c.b ? 1.12 : 1); if (c.cs === 1) wide[ci] = Math.max(wide[ci] || 0, Math.min(len, 60)); if (c.rs === 1) tall = Math.max(tall, L.length, c.cs === 1 ? L.reduce((q, l) => q + Math.ceil(l.length / 58), 0) : 1);
+          const st = style({ b: c.b, line: t.lines, wrap: !num && (L.length > 1 || len > 58), mid: c.cs > 1, f: num?.f });
+          if (!c.t) { if (st) x += `<c r="${ref}" s="${st}"/>`; } else x += num ? `<c r="${ref}"${st ? ` s="${st}"` : ''}><v>${num.v}</v></c>` : `<c r="${ref}" t="inlineStr"${st ? ` s="${st}"` : ''}><is><t xml:space="preserve">${X(c.t)}</t></is></c>`;
+        });
+        rows.push(`<row r="${n}"${tall > 1 ? ` ht="${15 * tall}" customHeight="1"` : ''}>${x}</row>`);
+      });
+      at += t.rows.length;
+    });
+    const cols = Array.from(wide, (w, i) => `<col min="${i + 1}" max="${i + 1}" width="${(Math.max(w || 0, 6) * 1.08 + 2).toFixed(1)}" customWidth="1"/>`).join('');
+    add(`xl/worksheets/sheet${si + 1}.xml`, `<worksheet xmlns="${NS}spreadsheetml/2006/main"><sheetFormatPr defaultRowHeight="15"/>${cols ? `<cols>${cols}</cols>` : ''}<sheetData>${rows.join('')}</sheetData>${merges.length ? `<mergeCells count="${merges.length}">${merges.map((m) => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>` : ''}</worksheet>`);
+  });
+  const side = (n) => `<${n} style="thin"><color rgb="FFBFBFBF"/></${n}>`, xf = (k) => { if (!k) return '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'; const [b, line, wrap, mid, ...f] = k.split('|'), fmt = f.join('|'); return `<xf numFmtId="${fmt ? fmts.get(fmt) : 0}" fontId="${b}" fillId="0" borderId="${line}" xfId="0" applyFont="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment vertical="top"${mid === '1' ? ' horizontal="center"' : ''}${wrap === '1' ? ' wrapText="1"' : ''}/></xf>`; };
+  add('xl/styles.xml', `<styleSheet xmlns="${NS}spreadsheetml/2006/main">${fmts.size ? `<numFmts count="${fmts.size}">${[...fmts].map(([f, i]) => `<numFmt numFmtId="${i}" formatCode="${X(f)}"/>`).join('')}</numFmts>` : ''}<fonts count="2"><font><sz val="11"/><name val="Calibri"/><family val="2"/></font><font><b/><sz val="11"/><name val="Calibri"/><family val="2"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border>${['left', 'right', 'top', 'bottom'].map(side).join('')}<diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${styles.size}">${[...styles.keys()].map(xf).join('')}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`);
+  add('xl/workbook.xml', `<workbook xmlns="${NS}spreadsheetml/2006/main" xmlns:r="${NS}officeDocument/2006/relationships"><sheets>${sheets.map((s, i) => `<sheet name="${X(s.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets></workbook>`);
+  const REL = `${NS}officeDocument/2006/relationships/`;
+  add('xl/_rels/workbook.xml.rels', `<Relationships xmlns="${NS}package/2006/relationships">${sheets.map((s, i) => `<Relationship Id="rId${i + 1}" Type="${REL}worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}<Relationship Id="rId${sheets.length + 1}" Type="${REL}styles" Target="styles.xml"/></Relationships>`);
+  add('_rels/.rels', `<Relationships xmlns="${NS}package/2006/relationships"><Relationship Id="rId1" Type="${REL}officeDocument" Target="xl/workbook.xml"/></Relationships>`);
+  const CT = 'application/vnd.openxmlformats-officedocument.spreadsheetml.';
+  add('[Content_Types].xml', `<Types xmlns="${NS}package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="${CT}sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="${CT}styles+xml"/>${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="${CT}worksheet+xml"/>`).join('')}</Types>`);
+  return zipFiles(files.reverse());
+}
+const tableName = (t) => (t.last > t.page ? `Pages ${t.page + 1}-${t.last + 1}` : `Page ${t.page + 1}`);
+function tableHtml(t, max = Infinity, copy = false) {      // copy: for Excel's Paste, which would turn 00123 into 123 and 3-4 into a date
+  const as = (c) => { const n = cellNumber(c.t); return !copy ? (n ? ' class="n"' : c.cs > 1 ? ' class="m"' : '') : !n && /^[=+@-]|\d/.test(c.t) ? ` style='mso-number-format:"\\@"'` : ''; };
+  return `<table>${t.rows.slice(0, max).map((r) => `<tr>${r.map((c) => (c ? `<td${c.cs > 1 ? ` colspan="${c.cs}"` : ''}${c.rs > 1 ? ` rowspan="${Math.min(c.rs, max)}"` : ''}${as(c)}>${c.b ? '<b>' : ''}${esc(c.t).replace(/\n/g, '<br>')}${c.b ? '</b>' : ''}</td>` : '')).join('')}</tr>`).join('')}</table>`;
+}
+async function readScans(list, say) {              // the words of scanned pages, for the tables only: the PDF stays as it is
+  if (OCR.running) return; Object.assign(OCR, { running: true, cancel: false });
+  try {
+    say('Starting the text reader…'); await ocrWorker();
+    for (const [k, i] of list.entries()) {
+      const pg = S.pages[i]; if (OCR.cancel || !pg) break; if (TB.read.has(pg.proxy) || (await pg.proxy.getTextContent()).items.reduce((n, t) => n + (t.str || '').trim().length, 0) >= OCR_MIN_CHARS) continue;
+      say(`Reading page ${i + 1}${list.length > 1 ? ` (${k + 1} of ${list.length})` : ''}…`); const r = await ocrPage(i); if (!r || OCR.cancel) break;
+      const words = [], P = (x, y) => apply6(pg.transform, ...r.vp.convertToPdfPoint(x, y));
+      for (const L of r.lines) { const fs = L.h / 1.12, b = L.y + L.h - 0.2 * fs; for (const w of L.words) { const [x, y] = P(w.x, b), [x2] = P(w.x + w.w, b), [, y2] = P(w.x, b - fs); if (x2 > x && y > y2) words.push({ t: w.t, x, w: x2 - x, base: y, size: y - y2, b: false }); } }
+      TB.read.set(pg.proxy, words);
+    }
+  } catch (e) { if (!OCR.cancel) { console.error(e); toast('The text reader stopped', e.message, 5000, true); } } finally { OCR.running = false; }
+}
+function showTables() {
+  const d = $('#dlg-tables'), l = TB.list, on = l.filter((t) => t.on), t = l[TB.cur];
+  $('#tb-body').hidden = !l.length && !TB.busy; $('#tb-body').classList.toggle('busy', TB.busy); $('#tb-msg').hidden = TB.busy || !!l.length; if (!TB.busy) $('#tb-busy').textContent = ''; $('#tb-one').hidden = on.length < 2;
+  $('#tb-list').innerHTML = l.map((t, i) => `<div class="tb-row${i === TB.cur ? ' on' : ''}" data-i="${i}"><input type="checkbox"${t.on ? ' checked' : ''} aria-label="Include this table"><button type="button"><b>${tableName(t)}</b><span>${t.cols.length} column${t.cols.length === 1 ? '' : 's'}, ${t.rows.length} row${t.rows.length === 1 ? '' : 's'}</span></button></div>`).join('');
+  $('#tb-view').innerHTML = t ? tableHtml(t, 80) + (t.rows.length > 80 ? `<p>and ${t.rows.length - 80} more rows</p>` : '') : '';
+  $('#tb-ok').disabled = $('#tb-copy').disabled = !on.length || TB.busy; $('#tb-ok').textContent = on.length > 1 ? `Save ${on.length} tables…` : 'Save as Excel…';
+  d.classList.toggle('has', !!l.length || TB.busy);
+}
+async function findTables(list) {
+  const token = ++TB.token, pdf = S.pdf, found = []; let letters = 0;
+  TB.busy = true; $('#tb-read').hidden = true; showTables();
+  for (const [k, i] of list.entries()) {
+    if (list.length > 3 && k % 3 === 0) { $('#tb-busy').textContent = `Page ${k + 1} of ${list.length}…`; await sleep(0); }
+    const pg = S.pages[i];
+    try { const t = await pageTables(pg); found.push(...t); if (!t.length && letters < OCR_MIN_CHARS) letters += (await tableWords(pg)).reduce((n, w) => n + w.t.length, 0); else letters = OCR_MIN_CHARS; } catch (e) { console.warn('tables', i, e); letters = OCR_MIN_CHARS; }
+    if (token !== TB.token || pdf !== S.pdf || !$('#dlg-tables').open) return;
+  }
+  const own = TB.drawn.filter((t) => list.includes(t.page)), hit = (a, b) => a.page === b.page && a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+  TB.list = [...joinTables(found.filter((t) => !own.some((o) => hit(o, t)))), ...own].sort((a, b) => a.page - b.page || a.y - b.y).map((t) => ({ ...t, on: true })); TB.cur = Math.max(0, TB.list.findIndex((t) => t.new)); for (const t of TB.drawn) delete t.new;
+  TB.busy = false; showTables();
+  const scan = letters < OCR_MIN_CHARS && !list.every((i) => TB.read.has(S.pages[i].proxy)); $('#tb-read').hidden = !scan || !!TB.list.length;
+  $('#tb-msg').textContent = scan ? `${list.length > 1 ? 'These pages look' : 'This page looks'} like a scan: ${list.length > 1 ? 'pictures' : 'a picture'} of words. pdFU can read ${list.length > 1 ? 'them' : 'it'} first.` : `No table found on ${list.length > 1 ? 'these pages' : 'this page'}. If you see one, draw a box round it.`;
+}
+function openTables() {
+  if (!S.pdf) return;
+  if (ORG.on || FORM.on) { status(`Finish ${ORG.on ? 'arranging pages' : 'preparing the form'} first (Done or Cancel at the top right), then get the tables.`, 6000); return; }
+  if (S.editor) commitEditor();
+  const d = $('#dlg-tables'), n = S.pages.length, cur = currentPage(), back = TB.pick; TB.pick = false; if (!back || TB.pdf !== S.pdf) { TB.drawn = []; TB.list = []; TB.cur = 0; TB.pdf = S.pdf; d.querySelector('[name="tb-pages"][value="this"]').checked = true; $('#tb-pg').value = ''; TB.page = cur; }
+  $('#tb-this').textContent = `This page (${TB.page + 1})`; $('#tb-all').textContent = `All ${n} pages`; $('#tb-pages').classList.toggle('single', n < 2);
+  const pages = () => { const w = d.querySelector('[name="tb-pages"]:checked').value; if (w === 'this') return [TB.page]; if (w === 'all') return S.pages.map((p, i) => i); const r = parsePages($('#tb-pg').value, n); return r instanceof Set ? [...r].sort((a, b) => a - b) : []; };
+  const look = () => { const l = pages(); if (l.length) findTables(l); else { TB.token++; TB.list = []; TB.busy = false; showTables(); $('#tb-msg').textContent = 'Type the pages, e.g. 1-3, 5'; } };
+  let wait = 0;
+  $('#tb-pages').onchange = (e) => { if (e.target.name === 'tb-pages') { if (e.target.value === 'list') $('#tb-pg').focus(); look(); } };
+  $('#tb-pg').oninput = () => { d.querySelector('[name="tb-pages"][value="list"]').checked = true; clearTimeout(wait); wait = setTimeout(look, 500); };
+  $('#tb-list').onclick = (e) => { const r = e.target.closest('.tb-row'); if (!r) return; const i = +r.dataset.i; if (e.target.type === 'checkbox') TB.list[i].on = e.target.checked; TB.cur = i; const box = e.target.type === 'checkbox'; showTables(); $('#tb-list').children[i].querySelector(box ? 'input' : 'button').focus(); };
+  $('#tb-draw').onclick = () => { TB.pick = true; d.close(); document.body.classList.add('tb-pick'); if (currentPage() !== TB.page && d.querySelector('[name="tb-pages"]:checked').value === 'this') goToPage(TB.page); toast('Draw a box round the table', 'Esc goes back', 5000); };
+  $('#tb-read').onclick = async () => { const l = pages(); TB.busy = true; showTables(); $('#tb-read').hidden = true; await readScans(l, (t) => { $('#tb-busy').textContent = t; }); if (d.open) findTables(l); };
+  $('#tb-cancel').onclick = () => d.close(); d.onclose = () => { if (OCR.running) { OCR.cancel = true; ocrStop(); } if (!TB.pick) { TB.token++; TB.busy = false; } };
+  $('#tb-copy').onclick = async () => {
+    const on = TB.list.filter((t) => t.on); if (!await mayCopy()) return;
+    const cell = (c) => { const t = c?.t || ''; return /[\t\n"]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; }, text = on.map((t) => t.rows.map((r) => r.map(cell).join('\t')).join('\r\n')).join('\r\n\r\n');
+    const put = (e) => { e.preventDefault(); e.stopImmediatePropagation(); e.clipboardData.setData('text/html', on.map((t) => tableHtml(t, Infinity, true)).join('<br>')); e.clipboardData.setData('text/plain', text); };
+    document.addEventListener('copy', put, true); let ok = false; try { ok = document.execCommand('copy'); } finally { document.removeEventListener('copy', put, true); }
+    if (!ok) try { await navigator.clipboard.writeText(text); } catch (e) { alert('Could not copy:\n' + e.message); return; }
+    d.close(); toast('✓ Copied', 'Click a cell in Excel and press Ctrl+V', 4000);
+  };
+  $('#tb-ok').onclick = async () => {
+    const on = TB.list.filter((t) => t.on), one = on.length > 1 && $('#tb-one input[value="one"]').checked; if (!await mayCopy()) return;
+    const names = new Map(), name = (t) => { const b = tableName(t), k = (names.get(b) || 0) + 1; names.set(b, k); return k > 1 ? `${b} (${k})` : b; };
+    const where = await saveBlob(new Blob([xlsxFile(one ? [{ name: 'Tables', tables: on }] : on.map((t) => ({ name: name(t), tables: [t] })))], { type: XLSX }), `${baseName()}${on.length === 1 ? '' : ' - tables'}.xlsx`, 'Excel', XLSX, '.xlsx');
+    if (where) { d.close(); toast('✓ Saved for Excel', where, 4500); }
+  };
+  if (!d.open) d.showModal();
+  look();
+}
+const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+function tablePickEnd() { TB.drag = null; document.body.classList.remove('tb-pick'); S.pages.forEach((g) => { if (g.preview) { g.preview = ''; renderAnnots(g.index); } }); if (S.pdf) openTables(); else TB.pick = false; }
+viewer.addEventListener('pointerdown', (e) => {
+  if (!TB.pick || e.button) return; const pg = pageAt(e.clientX, e.clientY); e.preventDefault(); e.stopImmediatePropagation(); if (!pg) return;
+  const [x, y] = toPage(pg, e); TB.drag = { pg, x, y }; viewer.setPointerCapture(e.pointerId);
+}, true);
+viewer.addEventListener('pointermove', (e) => {
+  if (!TB.pick) return; e.stopImmediatePropagation(); const d = TB.drag; if (!d) return;
+  const [x, y] = toPage(d.pg, e); d.box = { x: clamp(Math.min(x, d.x), 0, d.pg.w), y: clamp(Math.min(y, d.y), 0, d.pg.h) }; d.box.w = clamp(Math.max(x, d.x), 0, d.pg.w) - d.box.x; d.box.h = clamp(Math.max(y, d.y), 0, d.pg.h) - d.box.y;
+  d.pg.preview = `<rect class="para-pick" x="${d.box.x}" y="${d.box.y}" width="${d.box.w}" height="${d.box.h}" fill="#1e88e514" stroke="#1e88e5" stroke-width="1.5" stroke-dasharray="5 3" vector-effect="non-scaling-stroke"/>`; renderAnnots(d.pg.index);
+}, true);
+viewer.addEventListener('pointerup', async (e) => {
+  if (!TB.pick) return; e.stopImmediatePropagation(); const d = TB.drag; TB.drag = null; if (!d?.box || d.box.w < 8 || d.box.h < 5) return;
+  let t = (await pageTables(d.pg, d.box).catch(() => []))[0];
+  if (!t && await pageHasPicture(d.pg) && !TB.read.has(d.pg.proxy)) { await readScans([d.pg.index], (m) => busy(true, m)); busy(false); t = (await pageTables(d.pg, d.box).catch(() => []))[0]; }
+  if (!t) { d.pg.preview = ''; renderAnnots(d.pg.index); toast('No words in that box', 'Try again, or press Esc', 4500, true); return; }
+  Object.assign(t, d.box, { new: true }); TB.drawn = [...TB.drawn.filter((o) => o.page !== t.page || o.x > t.x + t.w || o.x + o.w < t.x || o.y > t.y + t.h || o.y + o.h < t.y), t];
+  if ($('#dlg-tables [name="tb-pages"]:checked').value === 'this') TB.page = d.pg.index; else if ($('#dlg-tables [name="tb-pages"]:checked').value === 'list' && !(parsePages($('#tb-pg').value, S.pages.length)?.has?.(d.pg.index))) $('#tb-pg').value += (/\d\s*$/.test($('#tb-pg').value) ? ', ' : '') + (d.pg.index + 1);
+  tablePickEnd();
+}, true);
+window.addEventListener('keydown', (e) => { if (TB.pick && e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); tablePickEnd(); } }, true);
+
 async function exportPictures(list, kind, { dpi, marks }, copy) {
   const jpg = kind === 'jpg', mime = jpg ? 'image/jpeg' : 'image/png', ext = jpg ? '.jpg' : '.png';
   let pdf = null, own = false;
@@ -12063,7 +12469,7 @@ function wireHeaderFooter() {
   $('#b-more').onclick = toggleMoreMenu;
   $('#toolmore-menu').onclick = (e) => { const b = e.target.closest('[data-t]'); if (!b) return; closeToolMore(); if (S.pdf) setTool(b.dataset.t); else status('Open a PDF first.', 3000); };
   $('#more-menu').addEventListener('click', (e) => { const b = e.target.closest('[data-fold]'); if (b && !b.disabled) { closeMoreMenu(); $('#' + b.dataset.fold).click(); } });
-  $('#more-menu').onclick = (e) => { const b = e.target.closest('[data-act]'); if (!b) return; closeMoreMenu(); ({ hf: openHeaderFooter, wm: openWatermark, bg: openBackground, link: addLinkTool, split: openSplit, lock: saveLocked, share: () => shareFile(), copyfile: () => shareFile('copy'), email: () => shareFile(true), compare: openCompare, export: openExport })[b.dataset.act](); };
+  $('#more-menu').onclick = (e) => { const b = e.target.closest('[data-act]'); if (!b) return; closeMoreMenu(); ({ hf: openHeaderFooter, wm: openWatermark, bg: openBackground, link: addLinkTool, split: openSplit, tables: openTables, lock: saveLocked, share: () => shareFile(), copyfile: () => shareFile('copy'), email: () => shareFile(true), compare: openCompare, export: openExport })[b.dataset.act](); };
   wireCompare();
   $('#hf-form').addEventListener('submit', (e) => e.preventDefault());
   $('#hf-form').addEventListener('input', hfRead);
@@ -13858,14 +14264,14 @@ async function pageLines(pg) {
 }
 // A scanned page has no lines to read, so they are found in its pixels: long dark runs across and down.
 // Also gives ink(box): how much of a box is dark, to tell an empty box from one with writing in it.
-async function scanLines(pg) {
+async function scanLines(pg, tone = 170) {
   const k = 2, c = document.createElement('canvas'), vp = pg.proxy.getViewport({ scale: k });
   c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
   const g = c.getContext('2d', { willReadFrequently: true });
   g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
   await pg.proxy.render({ canvasContext: g, viewport: vp, annotationMode: S.pdfjs.AnnotationMode.DISABLE }).promise;
   const W = c.width, H = c.height, px = g.getImageData(0, 0, W, H).data, dark = new Uint8Array(W * H);
-  for (let i = 0, j = 0; j < dark.length; i += 4, j++) dark[j] = px[i] * 0.3 + px[i + 1] * 0.59 + px[i + 2] * 0.11 < 170 ? 1 : 0;
+  for (let i = 0, j = 0; j < dark.length; i += 4, j++) dark[j] = px[i] * 0.3 + px[i + 1] * 0.59 + px[i + 2] * 0.11 < tone ? 1 : 0;
   const hs = [], vs = [], sh = [], sv = [];
   const runs = (len, n, at, push, min = 24 * k, max = 1e9) => {     // dark runs min to max long, allowing 2px gaps
     for (let a = 0; a < n; a++) {
@@ -16379,7 +16785,7 @@ const SHOW = {
   sign: { at: '#b-sign', where: 'Toolbar, towards the right', pdf: 1 }, hide: { at: '#b-hide', where: 'Toolbar, last of the tools', pdf: 1 },
   save: { at: '#b-save', where: 'Top left: the disk', pdf: 1 }, settings: { at: '#b-settings', where: 'Bottom right: the gear' }, password: { at: '#b-props', where: 'At the very bottom of the window', pdf: 1 },
   blank: { in: 'file', at: '#b-blank' }, saveas: { in: 'file', at: '#b-saveas', pdf: 1 },
-  compress: { in: 'file', at: '#b-shrink' }, split: { in: 'more', at: '#more-menu [data-act=split]', pdf: 1 }, noedit: { in: 'file', at: '#b-noedit', pdf: 1 }, compare: { in: 'more', at: '#more-menu [data-act=compare]', pdf: 1 },
+  compress: { in: 'file', at: '#b-shrink' }, split: { in: 'more', at: '#more-menu [data-act=split]', pdf: 1 }, tables: { in: 'more', at: '#more-menu [data-act=tables]', pdf: 1 }, noedit: { in: 'file', at: '#b-noedit', pdf: 1 }, compare: { in: 'more', at: '#more-menu [data-act=compare]', pdf: 1 },
   newsig: { in: 'sign', at: '#sig-menu [data-act=new]', name: '+ New signature…', pdf: 1 }, redacted: { in: 'hide', at: '#hide-menu [data-act=redacted]', name: 'Save redacted copy…', pdf: 1 },
   insert: { in: 'pages', at: '#org-insert', pdf: 1 }, remove: { in: 'pages', at: '#org-del', pdf: 1 }, extract: { in: 'pages', at: '#org-extract', pdf: 1 }, findfields: { in: 'form', at: '#fp-auto', name: 'Find the fields for me', pdf: 1 },
   link: { in: 'more', at: '#more-menu [data-act=link]', name: 'Link', pdf: 1 },
