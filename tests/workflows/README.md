@@ -79,6 +79,7 @@ files with independent tools (qpdf through pikepdf, pypdf, pdftotext, pdffonts) 
 | `shapelook.js` | Background (none, solid, any colour) of numbered markers, boxes and circles, and a marker's outline: style bar, screen, saved PDF, remembered |
 | `underline.js` | Underline text and Cross out text: placed on the words, saved, still editable; own shortcut keys stay |
 | `manyfiles.js` | Split, and Compress multiple PDFs: right pages and names, nothing overwritten, protected and signed files handled, originals unchanged |
+| `movelines.js` | Edit: Ctrl+click multiple lines or paragraphs and move them together by dragging or with the arrow keys: nothing changes until they move, one step of undo, no cover hides a moved line, the saved PDF agrees |
 | `paragraph.js` | Edit by paragraph: which lines belong together, lines breaking where they did, wrapping while typing, the warning when it runs into other text, saved, opened again, undone, searched, exported, on a turned page; the Line / Paragraph switch; no letters lost from fonts on the computer |
 | `listarrow.js` | A drop-down list shows a small arrow while filling in, on screen only, never in the saved PDF |
 | `tables.js` | Actions > Tables to Excel: every table of tables.pdf comes out row for row (tables.json), pages without one give none; the .xlsx holds real numbers, dates and merged cells; draw a box, copy, added and hidden words, a scan read in the window; tick boxes (ticks.pdf, ticks_scan.pdf) as ☐ and ☑ |

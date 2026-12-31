@@ -59,7 +59,7 @@ const soloPar = (id) => (soloKey(id) ? ` (${soloKey(id)})` : '');
 // where there are no words to select (a scan): the tool to use there
 const drawName = (sel) => { const t = [...HIDES, ...HLS].find((x) => x[0] === HIDE_SEL[sel]) || SHAPES.find((x) => x?.[0] === 'line'); return t[1] + soloPar(t[0]); };
 // a hover card with a line for each thing, where the one line of the status bar says too little
-const TOOL_CARDS = { edittext: "Edit: Click PDF text to change it\nLine or Paragraph: What a click takes\nDrag edited text to move it\nKeeps the original font and size when possible\nBoxes button: Show all editable text\n\nClick a picture to move, resize, rotate or replace it" };
+const TOOL_CARDS = { edittext: "Edit: Click PDF text to change it\nLine or Paragraph: What a click takes\nDrag edited text to move it\nCtrl+click multiple lines to move them together\nKeeps the original font and size when possible\nBoxes button: Show all editable text\n\nClick a picture to move, resize, rotate or replace it" };
 const TOOL_TIPS = {
   field: 'Add a form field: click on the page, or drag a box. Click a field to pick it. Esc stops',
   select: 'Select: click an item, drag to move, drag a corner to resize, Del to delete, double-click text to edit',
@@ -2055,11 +2055,14 @@ function textDecoBars(it, L) {
 function textDecoSvg(it, c, L) {
   return textDecoBars(it, L).map(([x, y, w, h]) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${c}"/>`).join('');
 }
-function itemSvg(it, z, inline = false) {
+// Several of ours, one after another. What covers the words of changed lines comes first: a line may stand now where another one was
+const isCovered = (it) => it.kind === 'text' && !!it.cover;
+const itemsSvg = (l, z, inline = false) => l.filter(isCovered).map((it) => itemSvg(it, z, inline, 1)).join('') + l.map((it) => itemSvg(it, z, inline, 2)).join('');
+function itemSvg(it, z, inline = false, part = 0) {      // part: 1 only its cover, 2 all but its cover
   if (it.kind === 'field') return fieldSvg(it, z);
   if (it.prot && PROT_KINDS.has(it.kind)) {
     const [cx, cy] = protCentre(it);
-    return `<g transform="rotate(${it.prot} ${cx} ${cy})">${itemSvg({ ...it, prot: 0 }, z, inline)}</g>`;
+    return `<g transform="rotate(${it.prot} ${cx} ${cy})">${itemSvg({ ...it, prot: 0 }, z, inline, part)}</g>`;
   }
   if (it.rot && ROT_KINDS.has(it.kind))
     return `<g transform="rotate(${it.rot} ${it.x + it.w / 2} ${it.y + it.h / 2})">${itemSvg({ ...it, rot: 0 }, z, inline)}</g>`;
@@ -2068,7 +2071,8 @@ function itemSvg(it, z, inline = false) {
     return `<g stroke-dasharray="${da}" stroke-linecap="round">${itemSvg({ ...it, dash: null }, z, inline)}</g>`;
   }
   const editing = S.editor && S.editor.item && S.editor.item.id === it.id;
-  if (editing && it.cover) return coverSvg(it);
+  if (part === 1) return coverSvg(it);
+  if (editing && it.cover) return part ? '' : coverSvg(it);
   if (editing && it.kind !== 'bubble') return '';
   const k = it.kind, c = esc(it.color);
   switch (k) {
@@ -2138,7 +2142,7 @@ function itemSvg(it, z, inline = false) {
       return `<path d="${sigPath(it.strokes, it.x, it.y, it.w, it.h)}" fill="none" stroke="${c}" stroke-width="${it.width}" stroke-linecap="round" stroke-linejoin="round"/>`;
     case 'text': {
       const f = it.font;
-      const cov = it.cover ? coverSvg(it) : '';
+      const cov = it.cover && !part ? coverSvg(it) : '';
       if (S.editor?.item === it) return cov;               // being edited: the text box shows the words
       const L = textLayout(it, screenWidth(it));
       return cov + textDecoSvg(it, c, L) + `<text font-family="${esc(f ? f.css : FONT_CSS)}" font-size="${it.size}" fill="${c}"${it.para?.ls ? ` letter-spacing="${it.para.ls * it.size}"` : ''} xml:space="preserve">` +
@@ -2220,21 +2224,21 @@ function guideOff() { const pg = GUIDE.pg; GUIDE.pg = null; if (pg) renderAnnots
 function renderAnnots(pi) {
   const pg = S.pages[pi];
   if (!pg) return;
-  let hl = '', ann = '', sel = '';
+  let hl = '', ann = '', sel = '', cov = '';
   if (FORM.on && FORM.tabView) FORM.tabNums = new Map(tabOrderOf(pi).map((f, i) => [f.id, i + 1]));
   if (FORM.on && FORM.pick) FORM.pickDeps = new Set(calcDeps(S.items.find((i) => isField(i) && i.name === FORM.pickFor)?.calc));
   for (const it of S.items) {
     if (it.page !== pi || S.editor?.eats?.has(it.id)) continue;      // (a changed line that is part of the paragraph being edited)
-    if (it.kind === 'highlight' || it.hl) hl += itemSvg(it, S.zoom); else ann += itemSvg(it, S.zoom);
+    if (it.kind === 'highlight' || it.hl) hl += itemSvg(it, S.zoom); else { if (isCovered(it)) cov += itemSvg(it, S.zoom, false, 1); ann += itemSvg(it, S.zoom, false, 2); }
     if (editMarked(it)) sel += editMark(it, S.zoom);
     if (S.selected.has(it.id)) sel += selectionSvg(it, S.zoom);
   }
   const ed = S.editor?.item;
-  if (ed?.cover && ed.page === pi && !S.items.includes(ed)) ann = itemSvg(ed, S.zoom) + ann;   // a new edit: cover the original while typing
+  if (ed?.cover && ed.page === pi && !S.items.includes(ed)) cov = itemSvg(ed, S.zoom) + cov;   // a new edit: cover the original while typing
   const bg = bgSvg(S.bg, pi, S.pages.length, pg.w, pg.h);
   if (pg.bgNow !== bg) { pg.bgNow = bg; pg.bg.innerHTML = bg; const t = pg.thumb?.el.querySelector('.th-bg'); if (t) t.innerHTML = bg; }
   pg.hl.innerHTML = wmSvg(S.wm, pi, S.pages.length, pg.w, pg.h) + hl;
-  pg.ann.innerHTML = edgeSvg(pg) + hfSvg(S.hf, pi, S.pages.length, pg.w, pg.h) + ann + (textBoxesOn() ? textBoxes(pg) : '') + sel + (pg.ghost || '') + (pg.preview || '') + (PIC.sel || PIC.over ? picSvg(pg) : '') + (GUIDE.pg === pg ? GUIDE.svg : '');
+  pg.ann.innerHTML = edgeSvg(pg) + hfSvg(S.hf, pi, S.pages.length, pg.w, pg.h) + cov + ann + (textBoxesOn() ? textBoxes(pg) : '') + sel + pickSvg(pg) + (pg.ghost || '') + (pg.preview || '') + (PIC.sel || PIC.over ? picSvg(pg) : '') + (GUIDE.pg === pg ? GUIDE.svg : '');
   if (LOUPE.on && LOUPE.pg === pg) { LOUPE.dirty = true; drawLoupe(); }
   dotsSoon(); if (PIC.sel?.pg === pg) picBar();
 }
@@ -2580,7 +2584,9 @@ viewer.addEventListener('pointerdown', (e) => {
     return;
   }
   if (S.tool === 'edittext') {
-    e.preventDefault(); if (picDown(pg, x, y)) return;
+    e.preventDefault(); if (e.ctrlKey || e.metaKey) { pickLine(pg, x, y); return; }
+    if (pickAt(pg, x, y)) { S.drag = { type: 'lines', pg, x, y, before: JSON.stringify(S.items) }; return; }
+    pickDrop(); if (picDown(pg, x, y)) return;
     const hit = hitItem(pg.index, x, y);
     if (hit && hit.kind === 'text') {               // an edited line: drag to move it, click to type
       S.selected = new Set([hit.id]);
@@ -2645,6 +2651,7 @@ viewer.addEventListener('pointermove', (e) => {
   if (!pg) return;
   const [x, y] = toPage(pg, e);
   if (d.type === 'ms') { msDrag(d, x, y, e); return; }
+  if (d.type === 'lines') { if (Math.hypot(x - d.x, y - d.y) < 3 / S.zoom) return; Object.assign(d, { type: 'move', items: pickTake(), moved: true }); }
   if (d.type === 'para') {
     if (!d.moved && Math.hypot(x - d.x, y - d.y) * S.zoom < 5) return;
     Object.assign(d, { moved: true, cx: clamp(x, 0, pg.w), cy: clamp(y, 0, pg.h) }); editHoverKey = '';
@@ -2690,6 +2697,11 @@ viewer.addEventListener('pointerup', (e) => {
   document.body.classList.remove('panning');
   if (!d) return;
   if (d.type === 'ms') { msDrop(d); return; }
+  if (d.type === 'lines') {                       // a plain click on them: they let go, and it is a click like any other
+    pickDrop(); const pg = d.pg, hit = hitItem(pg.index, d.x, d.y);
+    if (hit?.kind === 'text') openEditor(pg, hit); else pageRuns(pg).then(async (runs) => { const b = PARA.on && blockAt(runs, d.x, d.y); if (S.editor || S.drag || S.pages[pg.index] !== pg) return; if (!b || !await editPara(pg, b.lines, b.al)) editPdfText(pg, d.x, d.y); });
+    return;
+  }
   if (d.type === 'para') {
     const pg = d.pg; pg.preview = ''; editHoverKey = ''; renderAnnots(pg.index);
     pageRuns(pg).then(async (runs) => {
@@ -3359,18 +3371,22 @@ async function editPdfText(pg, x, y) {
   const run = runAt(await pageRuns(pg), x, y);
   if (!run && await picClick(pg, x, y)) return;
   if (!run) { status('No text there to edit. (Scanned pages are pictures, so they have no text.)', 5000); return; }
-  if (S.items.some((i) => i.page === pg.index && i.cover && i.src === `${run.x.toFixed(1)},${run.base.toFixed(1)}`)) return;
+  if (S.items.some((i) => i.page === pg.index && i.cover && i.src === runKeyOf(run))) return;
+  const it = await lineItem(pg, run), font = it.font;
+  pg.preview = '';
+  openEditor(pg, it);
+  status(font.exact ? `Editing in ${font.name}, the PDF's own font. Esc or click elsewhere when done.`
+    : font.ps ? `Editing in ${font.local} from this computer, the same font as the original. Esc or click elsewhere when done.`
+    : `The original font (${font.name}) isn't on this computer, so this uses a close look-alike (${STD_LABEL[font.std] || font.std}${font.bold ? ' bold' : ''}${font.italic ? ' italic' : ''}).`, 8000);
+}
+async function lineItem(pg, run) {               // a line of the PDF as a text box of ours: the same words in the same place, the original covered
   const font = await fontForRun(pg, run), pad = run.size * 0.1;
   const cover = { x: run.x - pad, y: run.top - pad * 0.5, w: run.w + 2 * pad, h: run.bottom - run.top + pad };
   const { bg, fg } = sampleColours(pg, cover);
   cover.c = bg;
   const it = { id: S.nextId++, page: pg.index, kind: 'text', x: run.x, y: run.base - run.size * BASELINE, size: +run.size.toFixed(2),
                text: run.text, orig: run.text, look: { size: +run.size.toFixed(2), color: fg, font }, color: fg, font, cover, src: `${run.x.toFixed(1)},${run.base.toFixed(1)}` };
-  pg.preview = '';
-  openEditor(pg, it);
-  status(font.exact ? `Editing in ${font.name}, the PDF's own font. Esc or click elsewhere when done.`
-    : font.ps ? `Editing in ${font.local} from this computer, the same font as the original. Esc or click elsewhere when done.`
-    : `The original font (${font.name}) isn't on this computer, so this uses a close look-alike (${STD_LABEL[font.std] || font.std}${font.bold ? ' bold' : ''}${font.italic ? ' italic' : ''}).`, 8000);
+  return it;
 }
 /* ---------- Edit, by paragraph ---------- */
 // The style bar's Line | Paragraph switch. By paragraph, a click takes the whole block of lines as one text box whose words
@@ -3466,7 +3482,7 @@ function cutRun(r, sup) {                        // a line that goes on after a 
   }
   return [{ ...r, text: r.text.slice(0, at).trimEnd(), w: Math.min(sup.x, x) - r.x, parts: r.parts.filter((p) => p.at < at) }, { ...r, text: r.text.slice(at), x, w: r.x + r.w - x, parts: r.parts.filter((p) => p.at >= at).map((p) => ({ ...p, at: p.at - at })) }];
 }
-async function editPara(pg, picked, al = 'l') {  // → true when a box opened (or one was there already)
+async function editPara(pg, picked, al = 'l', give = false) {  // → true when a box opened (or one was there already); give: → { it, eats }, nothing opens
   const runs = await pageRuns(pg), mine = S.items.filter((i) => i.page === pg.index && i.kind === 'text' && i.cover), pdf = S.pdf;
   const byKey = new Map(mine.filter((i) => !i.para).map((i) => [i.src, i])), paras = mine.filter((i) => i.para), inPara = (r) => paras.find((i) => coverRects(i).some((c) => inRect(c, ...runMid(r))));
   const eats = new Set(), lines = [];
@@ -3474,6 +3490,7 @@ async function editPara(pg, picked, al = 'l') {  // → true when a box opened (
     const own = l.runs.filter((r) => { const it = byKey.get(runKeyOf(r)); return !inPara(r) && !(it && (it.prot || Math.abs(it.x - r.x) > 0.6 || Math.abs(it.y - (r.base - r.size * BASELINE)) > 0.6)); });      // not what is in another box, or moved away
     if (own.length) lines.push({ ...l, runs: own, x: own[0].x, right: Math.max(...own.map((r) => r.x + r.w)) });
   }
+  if (!lines.length && give) return null;
   if (!lines.length) { const it = picked.length && inPara(picked[0].runs[0]); if (it) openEditor(pg, it); return !!it; }
   // a small raised 2, or the 2 of CO₂, is a piece of its own: it goes along, in its place
   const taken = new Set(lines.flatMap((l) => l.runs));
@@ -3486,7 +3503,7 @@ async function editPara(pg, picked, al = 'l') {  // → true when a box opened (
   for (const r of lines.flatMap((l) => l.runs)) if (!r.small) count.set(r.fontName, (count.get(r.fontName) || 0) + r.text.length);
   const main = [...count].sort((a, b) => b[1] - a[1])[0][0];
   for (const r of lines.flatMap((l) => l.runs)) if (!fonts.has(r.fontName)) fonts.set(r.fontName, await fontForRun(pg, r, r.fontName === main));
-  if (S.pdf !== pdf) return true;
+  if (S.pdf !== pdf) return !give;
   const font = fonts.get(main);
   // each line's words with their bold and italic, and what joins it to the next: as they were, or as they are now where a line was changed before
   const words = (now) => lines.map((l, i) => {
@@ -3529,6 +3546,7 @@ async function editPara(pg, picked, al = 'l') {  // → true when a box opened (
   }
   it.look = JSON.parse(JSON.stringify({ size, color: fg, font, x: it.x, runs: it.runs, para: it.para }));
   const now = words(true).flat(); if (eats.size) setRuns(it, now);
+  if (give) return { it: paraFlow(it), eats };
   pg.preview = '';
   openEditor(pg, it);
   if (eats.size) { Object.assign(S.editor, { eats, text0: it.text }); renderAnnots(pg.index); }
@@ -3692,6 +3710,7 @@ function textBoxes(pg) {
 $('#f-boxes').onclick = () => { textBoxesWanted = !textBoxesWanted; localStorage.setItem(TEXT_BOXES_KEY, JSON.stringify(textBoxesWanted)); updateStyleBar(); S.pages.forEach((pg) => renderAnnots(pg.index)); };
 function editHover(pg, e) {
   const clear = () => { if (editHoverKey) { const p = S.pages[+editHoverKey.split(':')[0]]; if (p) { p.preview = ''; renderAnnots(p.index); } editHoverKey = ''; } };
+  { const on = !!pg && !S.editor && !S.drag && !e.ctrlKey && !e.metaKey && pickAt(pg, ...toPage(pg, e)); document.body.classList.toggle('pick-move', on); if (on) { clear(); return; } }
   if (!pg || S.editor || S.drag || PIC.busy) { clear(); if (!pg) picHover(null, 0, 0); return; }
   if (!pg.runsP) { pageRuns(pg); return; }
   pg.runsP.then((runs) => {
@@ -3705,6 +3724,47 @@ function editHover(pg, e) {
     renderAnnots(pg.index);
   });
 }
+/* ---------- Edit: several lines picked with Ctrl+click, to move together ---------- */
+// Picking changes nothing: each is made ready as a box of ours (it), and goes on the page (on) when the first move starts.
+// Picked by paragraph where the switch says Paragraph. All on one page; they stay together until Esc or a click elsewhere
+const PICK = { pg: null, l: [], n: 0, busy: false };
+const pickLive = () => { if (PICK.l.length && (S.pages[PICK.pg.index] !== PICK.pg || PICK.l.some((o) => o.on && !S.items.includes(o.it)))) { PICK.l = []; PICK.pg = null; PICK.n++; } return PICK.l.length > 0; };      // (undone, or another PDF)
+const pickBox = (o) => { const b = o.on ? bbox(o.it.prot ? o.it : { ...o.it, cover: null }) : o.b; return { x: b.x - 3, y: b.y - 2, w: b.w + 6, h: b.h + 4 }; };
+function pickFrame() { const l = PICK.l.map(pickBox), x = Math.min(...l.map((b) => b.x)), y = Math.min(...l.map((b) => b.y)); return { x, y, w: Math.max(...l.map((b) => b.x + b.w)) - x, h: Math.max(...l.map((b) => b.y + b.h)) - y }; }
+const pickAt = (pg, x, y) => pickLive() && PICK.pg === pg && inRect(pickFrame(), x, y);
+function pickSvg(pg) {
+  if (PICK.pg !== pg || !pickLive()) return ''; const f = pickFrame(), k = 4 / S.zoom, many = PICK.l.length > 1;
+  return PICK.l.map(pickBox).map((b) => `<rect class="pick-line" x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="${2 / S.zoom}" fill="#1e88e5" fill-opacity=".16"${many ? '' : ' stroke="#1e88e5" stroke-width="1.5" vector-effect="non-scaling-stroke"'}/>`).join('') +
+    (many ? `<rect class="pick-frame" x="${f.x - k}" y="${f.y - k}" width="${f.w + 2 * k}" height="${f.h + 2 * k}" rx="${3 / S.zoom}" fill="none" stroke="#1e88e5" stroke-width="1.5" vector-effect="non-scaling-stroke"/>` : '');
+}
+function pickSay() {
+  const n = PICK.l.length; status(!n ? 'Nothing picked.' : n === 1 ? 'Ctrl+click more lines to move them together, or drag this one.' : `${n} ${PICK.l.some((o) => o.it.para) ? 'pieces of text' : 'lines'} move together: drag them, or use the arrow keys (Shift: bigger steps). Ctrl+click adds or takes one out, Esc lets go.`, 60000);
+}
+function pickDrop(quiet = false) { if (!PICK.l.length && !PICK.busy) return false; const pg = PICK.pg; PICK.l = []; PICK.pg = null; PICK.n++; document.body.classList.remove('pick-move'); if (pg && S.pages[pg.index] === pg) renderAnnots(pg.index); if (!quiet) status('', 1); return true; }
+async function pickLine(pg, x, y) {              // Ctrl+click: in, or out again
+  pickLive(); if (PICK.busy) return; if (PICK.pg && PICK.pg !== pg) { pickDrop(true); }
+  if (S.selected.size) { S.selected.clear(); renderAllAnnots(); } picDrop();
+  const at = PICK.l.findIndex((o) => inRect(pickBox(o), x, y));
+  if (at >= 0) { PICK.l.splice(at, 1); if (!PICK.l.length) PICK.pg = null; renderAnnots(pg.index); pickSay(); return; }
+  const hit = hitItem(pg.index, x, y), n = ++PICK.n; let o = null;
+  if (hit) { if (hit.kind !== 'text') { status('Only lines of text can be picked here. Use Select to move other things together (Shift+click).', 6000); return; } o = { it: hit, on: true }; }
+  else {
+    PICK.busy = true;
+    try {
+      const runs = await pageRuns(pg), bl = PARA.on && blockAt(runs, x, y), run = runAt(runs, x, y);
+      if (bl) { const r = await editPara(pg, bl.lines, bl.al, true); if (r?.it) o = { it: r.it, eats: r.eats, b: blockBox(bl) }; }
+      else if (run && !S.items.some((i) => i.page === pg.index && i.cover && i.src === runKeyOf(run))) o = { it: await lineItem(pg, run), b: { x: run.x, y: run.top, w: run.w, h: run.bottom - run.top } };
+    } finally { PICK.busy = false; }
+    if (n !== PICK.n || S.pages[pg.index] !== pg || S.tool !== 'edittext') return;
+    if (!o) { status('No text there to pick. (Scanned pages are pictures, so they have no text.)', 5000); return; }
+  }
+  pg.preview = ''; editHoverKey = ''; PICK.pg = pg; PICK.l.push(o); renderAnnots(pg.index); pickSay();
+}
+function pickTake() {                            // the first move: from here on they are boxes on the page
+  for (const o of PICK.l) if (!o.on) { if (o.eats?.size) S.items = S.items.filter((i) => !o.eats.has(i.id)); S.items.push(o.it); o.on = true; }
+  return PICK.l.map((o) => [o.it, { ...o.it }]);
+}
+function pickNudge(dx, dy) { const before = JSON.stringify(S.items); for (const [it, was] of pickTake()) moveItem(it, was, dx, dy); pushBefore(before); changed(); }
 /* ============================== Edit: the pictures already in the PDF ============================== */
 // A picture is changed where the page draws it, in the page's own drawing code: nothing is covered up, and what is taken
 // out is out of the file. Each change is made to the document underneath (as page changes are), with one step of undo.
@@ -4411,7 +4471,7 @@ function setTool(t) {
   if (MS.on && t !== 'measure') msLeave();
   if (S.editor) commitEditor();
   if (NOTE) closeNote();
-  picDrop(); S.tool = t;
+  pickDrop(); picDrop(); S.tool = t;
   document.body.className = document.body.className.replace(/\btool-\S+/g, '').trim() +
     ` tool-${t === 'select' || t === 'hand' || t === 'text' || t === 'edittext' ? t : HIDE_SEL[t] ? 'hidesel tool-' + t : 'draw'}`;
   if (!HIDE_SEL[t]) window.getSelection()?.removeAllRanges();
@@ -6039,7 +6099,7 @@ function invert([a, b, c, d, e, f]) {
   const det = a * d - b * c;
   return [d / det, -b / det, -c / det, a / det, (c * f - d * e) / det, (b * e - a * f) / det];
 }
-function itemOps(it, ctx) {
+function itemOps(it, ctx, cover = false) {      // cover: only what covers the words of a changed line
   if (it.kind === 'note' || it.kind === 'field') return [];   // comments are saved as PDF annotations (addNoteAnnots), fields as form fields
   const P = PDFLib, ops = [P.pushGraphicsState()];
   if (it.dash && LINE_STYLE_KINDS.has(it.kind)) { const w = it.width || 2; ops.push(P.setDashPattern(it.dash === 'dot' ? [0, w * 2] : [w * 3, w * 2.5], 0)); }
@@ -6206,7 +6266,7 @@ function itemOps(it, ctx) {
       ops.push(P.stroke());
       break;
     case 'text': {
-      if (it.cover) { ops.push(P.setFillingRgbColor(...hexRgb(it.cover.c))); for (const c of coverRects(it)) rect(c.x, c.y, c.w, c.h); ops.push(P.fill()); }
+      if (cover) { ops.push(P.setFillingRgbColor(...hexRgb(it.cover.c))); for (const c of coverRects(it)) rect(c.x, c.y, c.w, c.h); ops.push(P.fill(), P.popGraphicsState()); return ops; }
       if (!it.text.trim()) break;
       const more = (sg) => { const [fname, font, set, f] = ctx.fontFor(it, sg); return { t: sg.t, b: !!sg.b, i: !!sg.i, fname, font, set, color: it.color, css: it.font ? it.font.css : FONT_CSS, sans: !f || (!f.ps && (f.std || 'Helvetica') === 'Helvetica'), skew: f?.fauxItalic ? 0.2 : 0, fauxBold: !!f?.fauxBold, id: fname }; };
       const L = textLayout(it, (sg) => { const [, fnt, fset] = ctx.fontFor(it, sg), t = plainChars(sg.t); return hasAll(fset, t) ? plainWidth(fnt, t) * it.size : ctx.extra.width(more(sg), it.size); });
@@ -6575,7 +6635,7 @@ async function buildPdf({ redacted = false, editable = false, notes = true, of: 
     if (wmPages.has(pi)) ops.push(...wmOps(wm, pi, pages.length, S.pages[pi].w, S.pages[pi].h, { font: wmFont, set: wmSet, imageName: ctx.imageName, ink: ctx.inkState, extra, pg: ctx.pg,
                                                  name: () => (ctx.fnames.wm ||= page.node.newFontDictionary('QPWM', wmFont.ref)) }));
     if (hfPages.has(pi)) ops.push(...hfOps(hf, pi, pages.length, S.pages[pi].w, S.pages[pi].h, hfFont, (ctx.fnames.hf ||= page.node.newFontDictionary('QPHF', hfFont.ref)), hfSet, ctx.imageName, extra, ctx.pg));
-    for (const it of list) ops.push(...itemOps(it, ctx));
+    for (const c of [true, false]) for (const it of list) if (!c || isCovered(it)) ops.push(...itemOps(it, ctx, c));      // (the covers first, as on screen)
     if (bgPages.has(pi)) ops.push(...bgOps(bg, S.pages[pi].w, S.pages[pi].h, ctx));
     ops.push(P.popGraphicsState());
     page.pushOperators(...ops);
@@ -7182,7 +7242,7 @@ async function rasterPage(i, S = APP) {        // page + its annotations as one 
   const g = c.getContext('2d');
   await pg.proxy.render({ canvasContext: g, viewport: vp, annotationMode: AM() }).promise;
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${c.width}" height="${c.height}" viewBox="0 0 ${pg.w} ${pg.h}">` +
-              wmSvg(S.wm, i, S.pages.length, pg.w, pg.h, true) + hfSvg(S.hf, i, S.pages.length, pg.w, pg.h, true) + S.items.filter((it) => it.page === i).map((it) => it.kind === 'highlight' || it.kind === 'note' ? '' : itemSvg(it, 1, true)).join('') + '</svg>';
+              wmSvg(S.wm, i, S.pages.length, pg.w, pg.h, true) + hfSvg(S.hf, i, S.pages.length, pg.w, pg.h, true) + itemsSvg(S.items.filter((it) => it.page === i && it.kind !== 'highlight' && it.kind !== 'note'), 1, true) + '</svg>';
   const hls = S.items.filter((it) => it.page === i && it.kind === 'highlight');
   if (hls.length) {
     g.save(); g.globalCompositeOperation = 'multiply'; g.globalAlpha = 0.5;
@@ -7861,13 +7921,13 @@ async function openToc() {
   const marks = [...bmWalk()].filter(([b]) => b.page != null && S.pages[b.page] && !old.includes(b.page)).map(([b, depth]) => ({ b, depth }));
   if (!marks.length) { say('No bookmarks to make it from\n\nA contents page lists the bookmarks in this PDF. Add some first with + Add in the Bookmarks panel.'); return; }
   const deep = marks.some((m) => m.depth), top = marks.filter((m) => !m.depth); let all = !(was && was.all === false) || !top.length;
-  $('#toc-title').value = was?.title || 'Contents'; $('#toc-levels').hidden = !deep || !top.length;
+  $('#toc-title').value = was?.title || 'Table of Contents'; $('#toc-levels').hidden = !deep || !top.length;
   $('#toc-ok').textContent = old.length ? 'Update' : 'Add';
   const look = () => { for (const b of $('#toc-levels').children) { b.classList.toggle('on', (b.dataset.k === 'all') === all); b.setAttribute('aria-pressed', (b.dataset.k === 'all') === all); }
     const n = (all ? marks : top).length; $('#toc-now').textContent = (old.length ? `Makes ${pageRange(old).toLowerCase()} again from the bookmarks as they are now: ` : 'Made from the bookmarks, as the first page: ') + `${n} line${n === 1 ? '' : 's'}. Click a line to go there.`; };
   $('#toc-levels').onclick = (e) => { const b = e.target.closest('button'); if (b) { all = b.dataset.k === 'all'; look(); } };
   $('#toc-cancel').onclick = () => d.close();
-  $('#toc-form').onsubmit = (e) => { e.preventDefault(); d.close(); if (token === S.docToken) makeToc($('#toc-title').value.trim() || 'Contents', all, all ? marks : top, old); };
+  $('#toc-form').onsubmit = (e) => { e.preventDefault(); d.close(); if (token === S.docToken) makeToc($('#toc-title').value.trim() || 'Table of Contents', all, all ? marks : top, old); };
   look(); d.showModal(); $('#toc-title').focus(); $('#toc-title').select();
 }
 async function makeToc(title, all, marks, old) {
@@ -9798,6 +9858,7 @@ function mainKey(e) {
   if (e.key === 'Escape') {
     if (S.drag && S.drag.type === 'draw') { S.items.pop(); S.drag = null; renderAllAnnots(); return; }
     if (MS.on && (MS.pts.length || MS.cal)) { msEnd(); return; }
+    if (!S.drag && pickDrop()) return;
     if (S.tool !== 'select') setTool('select'); else { S.selected.clear(); renderAllAnnots(); }
     return;
   }
@@ -9814,6 +9875,7 @@ function mainKey(e) {
     }
     return;
   }
+  if (e.key.startsWith('Arrow') && !S.drag && S.tool === 'edittext' && pickLive()) { e.preventDefault(); const s = e.shiftKey ? 10 : 1; pickNudge(...{ ArrowLeft: [-s, 0], ArrowRight: [s, 0], ArrowUp: [0, -s], ArrowDown: [0, s] }[e.key]); return; }
   if (e.key.startsWith('Arrow') && S.selected.size) {
     e.preventDefault();
     const step = e.shiftKey ? 10 : 1;
@@ -10112,7 +10174,7 @@ function orgMarks(e) {
   const pg = extPage(e);
   return `<svg viewBox="0 0 ${e.w} ${e.h}" preserveAspectRatio="none"><g transform="${turnMatrix(e.rot || 0, f ? f.w : pg.w, f ? f.h : pg.h)}${f ? ` translate(${f.x} ${f.y}) scale(${f.s})` : ''}">` +
     its.filter((it) => it.kind === 'highlight' || it.hl).map((it) => itemSvg(it, 1, true)).join('') +
-    its.filter((it) => !(it.kind === 'highlight' || it.hl)).map((it) => itemSvg(it, 1, true)).join('') + '</g></svg>';
+    itemsSvg(its.filter((it) => !(it.kind === 'highlight' || it.hl)), 1, true) + '</g></svg>';
 }
 // page pictures, a few at a time, with the annotations drawn on top
 async function pumpOrg() {
@@ -13688,7 +13750,7 @@ async function hfPreview() {
   $('#hf-pv-prev').disabled = hfPrevPage <= 0; $('#hf-pv-next').disabled = hfPrevPage >= n - 1;
   $('#hf-pv-big').innerHTML = big ? '← Back to the settings' : eico('find') + 'Enlarge preview';
   box.title = big ? 'Click to go back to the settings' : 'Click to enlarge';
-  const overlay = (y0, y1) => S.items.filter((it) => it.page === hfPrevPage).map((it) => itemSvg(it, 1, true)).join('') +
+  const overlay = (y0, y1) => itemsSvg(S.items.filter((it) => it.page === hfPrevPage), 1, true) +
     `<g stroke="#1e88e5" stroke-dasharray="3 3" stroke-width="${big ? 0.5 : 0.8}" opacity=".55">` +
     [m, pg.h - m].filter((y) => y >= y0 && y <= y1).map((y) => `<line x1="0" x2="${pg.w}" y1="${y}" y2="${y}"/>`).join('') + '</g>' +
     hfSvg(hfEdit, hfPrevPage, n, pg.w, pg.h);
@@ -14050,7 +14112,7 @@ async function wmPreview() {
   const [ink, top] = box.querySelectorAll('svg');
   if (!ink) return;
   ink.innerHTML = wmSvg(wmEdit, wmPrevPage, n, pg.w, pg.h) + S.items.filter((it) => it.page === wmPrevPage && (it.kind === 'highlight' || it.hl)).map((it) => itemSvg(it, 1, true)).join('');
-  top.innerHTML = S.items.filter((it) => it.page === wmPrevPage && !(it.kind === 'highlight' || it.hl)).map((it) => itemSvg(it, 1, true)).join('');
+  top.innerHTML = itemsSvg(S.items.filter((it) => it.page === wmPrevPage && !(it.kind === 'highlight' || it.hl)), 1, true);
 }
 async function wmUsePicture(file) {
   const pic = await hfLoadPicture(file);
@@ -14187,7 +14249,7 @@ async function bgPreview() {
     box.innerHTML = svg('wm-ink') + svg('') + svg('wm-ink'); box.prepend(c);
     const mine = S.items.filter((it) => it.page === bgPrevPage), ink = (it) => it.kind === 'highlight' || it.hl, [low, top] = box.querySelectorAll('svg');
     low.innerHTML = wmSvg(S.wm, bgPrevPage, n, pg.w, pg.h) + mine.filter(ink).map((it) => itemSvg(it, 1, true)).join('');
-    top.innerHTML = hfSvg(S.hf, bgPrevPage, n, pg.w, pg.h) + mine.filter((it) => !ink(it)).map((it) => itemSvg(it, 1, true)).join('');
+    top.innerHTML = hfSvg(S.hf, bgPrevPage, n, pg.w, pg.h) + itemsSvg(mine.filter((it) => !ink(it)), 1, true);
     pg.proxy.render({ canvasContext: c.getContext('2d'), viewport: vp, annotationMode: AM() }).promise.catch(() => {});
   }
   box.lastElementChild.innerHTML = bgSvg(bgEdit.kind === 'none' ? null : bgEdit, bgPrevPage, n, pg.w, pg.h);
