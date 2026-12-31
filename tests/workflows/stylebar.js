@@ -87,8 +87,13 @@ let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' :
       const far = await row(); await p.keyboard.press('v'); await p.waitForTimeout(150); const stay = await row();
       for (let i = 0; i < 12 && (await row()).x > 0; i++) { await p.click('.tab-go[data-go="-1"]'); await slid(); }
       const near = await row();
-      check(far.end && far.off === 'false,true' && far.fade === 'more-l' && near.x === 0 && near.off === 'true,false' && near.fade === 'more-r', `${w}: the arrows go to both ends, and only the side with more fades`, JSON.stringify([far, near]));
+      check(far.end && far.off === 'false,true' && far.fade === 'more-l' && near.x === 0 && near.off === 'true,false' && near.fade === 'more-r', `${w}: the arrows go to both ends, and only the side with more works`, JSON.stringify([far, near]));
       check(stay.x === far.x, `${w}: looking along the tabs isn't undone`, `${far.x} ${stay.x}`);
+      const c = await p.evaluate(() => { const l = document.querySelector('#tablist'), r = l.getBoundingClientRect(), t = [...l.children].map((e) => e.getBoundingClientRect()), [a, b] = [...document.querySelectorAll('.tab-go')].map((g) => g.textContent); return { a, b, left: t.filter((q) => q.left < r.left - 8).length, right: t.filter((q) => q.right > r.right + 8).length }; });
+      check(c.a === '' && +c.b === c.right && c.right > 0 && !c.left, `${w}: the arrow says how many more there are, the one with nothing behind it no number`, JSON.stringify(c));
+      const n = await p.evaluate(() => S.list.length); await p.click('.tab-go[data-go="1"]', { button: 'right' }); await p.waitForTimeout(150); const m = await p.evaluate(() => { const e = document.querySelector('#ctx-menu'), r = e.getBoundingClientRect(); return { n: e.querySelectorAll('button').length, open: e.classList.contains('open'), in: r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight, cur: e.querySelectorAll('.cur').length }; });
+      check(m.open && m.n === n && m.in && m.cur === 1, `${w}: right-click on an arrow lists all open files`, JSON.stringify(m)); await p.click('#ctx-menu button >> nth=-1'); await p.waitForFunction((n) => S.listIdx === n - 1, n); await p.waitForTimeout(500);
+      check(await p.evaluate(() => { const l = document.querySelector('#tablist').getBoundingClientRect(), t = document.querySelector('.tab.cur').getBoundingClientRect(); return t.left >= l.left - 1 && t.right <= l.right + 1 && !document.querySelector('#ctx-menu').classList.contains('open'); }), `${w}: a click there opens that file, and its tab is in view`);
     } else check(w === 1920, `${w}: no arrows when every tab fits`);
     if (w === 1440) {
       await p.evaluate(() => QuickPDF.setTool('text'));

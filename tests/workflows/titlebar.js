@@ -48,13 +48,16 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
     const p = await ctx.newPage(); p.on('pageerror', (e) => errs.push(e.message)); await require('./qpmsg')(p); await p.goto(BASE + '/'); await p.waitForFunction(() => window.QuickPDF);
     const buf = require('fs').readFileSync(SP + 'five.pdf'); await p.setInputFiles('#file-input', Array.from({ length: 22 }, (_, i) => ({ name: `Purchase order ${4400 + i}.pdf`, mimeType: 'application/pdf', buffer: buf })));
     await p.waitForFunction(() => QuickPDF.S.list.length === 22 && QuickPDF.S.pages.length); await p.waitForTimeout(700);
-    // what the browser makes of it: the boxes in the page's order, each adding to or cutting from the part that drags
-    const drags = (x, y) => p.evaluate(([x, y]) => { let on = false; for (const e of document.querySelectorAll('body *')) { const v = getComputedStyle(e).webkitAppRegion; if (v !== 'drag' && v !== 'no-drag') continue; const own = e.parentElement && getComputedStyle(e.parentElement).webkitAppRegion === v; const r = e.getBoundingClientRect(); if (!own && r.width && x >= r.left && x < r.right && y >= r.top && y < r.bottom) on = v === 'drag'; } return on; }, [x, y]);
+    // what the browser makes of it: the boxes in the page's order, each adding to or cutting from the part that drags. Boxes inside
+    // take it over from the one around them, and they count where they lie even if they are scrolled out of sight
+    const drags = (x, y) => p.evaluate(([x, y]) => { let on = false; for (const e of document.querySelectorAll('body *')) { const v = getComputedStyle(e).webkitAppRegion; if (v !== 'drag' && v !== 'no-drag') continue; const r = e.getBoundingClientRect(); if (r.width && x >= r.left && x < r.right && y >= r.top && y < r.bottom) on = v === 'drag'; } return on; }, [x, y]);
     const mid = (sel) => p.evaluate((sel) => { const r = document.querySelector(sel).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }, sel);
     for (const w of [1920, 1366, 900, 600]) {
       await p.setViewportSize({ width: w, height: 700 }); await p.waitForTimeout(350);
       const free = await p.evaluate(() => innerWidth - document.querySelector('#tabs').getBoundingClientRect().right), gap = await p.evaluate(() => { const a = document.querySelector('.grp.tools').getBoundingClientRect(), c = document.querySelector('#corner').getBoundingClientRect(); return [(a.right + c.left) / 2, (c.top + c.bottom) / 2, c.left - a.right]; });
       check(free >= (w < 700 ? 60 : 70) && await drags(w - 20, 20), `${w}: 22 tabs, and the end of the strip is still free`, Math.round(free) + ' px');
+      for (const end of [0, 1e6]) { await p.evaluate((x) => { document.querySelector('#tablist').scrollLeft = x; }, end); const bad = []; for (let x = w - Math.round(free) + 4; x < w - 4; x += 12) if (!(await drags(x, 20))) bad.push(x); check(!bad.length, `${w}: all of it moves the window, tabs ${end ? 'on their last' : 'on their first'}`, bad.join()); }
+      await p.evaluate(() => document.querySelector('.tab.cur').scrollIntoView({ inline: 'center' }));
       if (gap[2] > 4) check(await drags(gap[0], gap[1]), `${w}: so is the empty part of the toolbar`, Math.round(gap[2]) + ' px');
       for (const s of ['#b-file', '#nav-find', '#b-save', '#tab-add', '.tab.cur']) if (await drags(...await mid(s))) check(false, `${w}: ${s} still clicks`);
     }

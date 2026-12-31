@@ -3089,7 +3089,7 @@ function itemMenu(it, cx, cy) {
   ctxItem = it;
 }
 let ctxItem = null;
-const closeCtx = () => { if ($('#ctx-menu').classList.contains('open')) ctxClosed = performance.now(); $('#ctx-menu').classList.remove('open', 'small'); };
+const closeCtx = () => { if ($('#ctx-menu').classList.contains('open')) ctxClosed = performance.now(); $('#ctx-menu').classList.remove('open', 'small', 'tabs-all'); };
 let ctxClosed = 0;
 /* ---- the ⋯ button beside an item: the same menu without right-clicking. It shows by the item under the mouse, else by
    the selected one, and by the blue grip while typing ---- */
@@ -3150,6 +3150,7 @@ $('#ctx-menu').onclick = (e) => {
   if (it === 'pic') { picDo(a); return; }
   if (it === 'bm') { bmDo(a); return; }
   if (it === 'tab') { tabMenu(a); return; }
+  if (it === 'tabs') { const i = +a.slice(3); if (S.list[i] && i !== S.listIdx) openEntry(i); return; }
   if (it === 'page') { pageDo(a); return; }
   if (it === 'folders') { if (a === 'edit') editFolders(); else reorderFolders(true); return; }
   if (it === 'selection') {
@@ -19834,13 +19835,13 @@ function updateFileSwitcher() {             // the file tabs
   if (!S.pdf || !n) { el.innerHTML = ''; return; }
   const held = document.activeElement?.closest?.('#tablist .tab')?.dataset.i;
   const at = $('#tablist')?.scrollLeft || 0, arrow = (d, n, pts) => `<button class="tab-go" data-go="${d}" title="${n}" aria-label="${n}"><svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${pts}"/></svg></button>`;
-  el.innerHTML = arrow(-1, 'Earlier tabs', 'M7.5 2.5L4 6l3.5 3.5') + '<div id="tablist" role="tablist" aria-label="Open files">' + S.list.map((e, i) => {
+  el.innerHTML = arrow(-1, 'Earlier tabs. Right-click: all open files', 'M7.5 2.5L4 6l3.5 3.5') + '<div id="tablist" role="tablist" aria-label="Open files">' + S.list.map((e, i) => {
     const cur = i === S.listIdx, mark = (cur ? S.dirty : !!(e.stash || e.unsaved)) ? '<span class="dot" title="Unsaved changes">●</span>' : e.saved ? '<span class="tk" title="Saved">✓</span>' : '';
     const base = e.name.replace(/\.pdf$/i, ''), cut = Math.max(0, base.length - 7);   // shorten in the middle: the end of a name tells files apart
     return `<div class="tab${cur ? ' cur' : ''}" data-i="${i}" role="tab" aria-selected="${cur}" tabindex="${cur ? 0 : -1}" title="${esc(e.name)}">${mark}` +
            `<span class="nm"><span class="h">${esc(base.slice(0, cut))}</span><span class="t">${esc(base.slice(cut))}</span></span>` +
            `<button class="x" data-close="${i}" tabindex="-1" aria-label="Close" title="Close this file (middle-click a tab also closes it)"><svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1 1l8 8M9 1L1 9"/></svg></button></div>`;
-  }).join('') + '</div>' + arrow(1, 'More tabs', 'M4.5 2.5L8 6l-3.5 3.5') + `<button class="add" id="tab-add" title="Open more PDFs here, next to these (you can select several)" aria-label="Open more PDFs"><svg viewBox="0 0 12 12" width="12" height="12"><path d="M6 1.5v9M1.5 6h9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button>` +
+  }).join('') + '</div>' + arrow(1, 'More tabs. Right-click: all open files', 'M4.5 2.5L8 6l-3.5 3.5') + `<button class="add" id="tab-add" title="Open more PDFs here, next to these (you can select several)" aria-label="Open more PDFs"><svg viewBox="0 0 12 12" width="12" height="12"><path d="M6 1.5v9M1.5 6h9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button>` +
     (unsavedTabs().length > 1 ? `<button class="saveall" id="tab-saveall" title="Save every file with unsaved changes, one after another (Ctrl+Alt+S)">Save all (${unsavedTabs().length})</button>` : '');
   const list = $('#tablist');
   if (held !== undefined) (list.children[held] || list.querySelector('.cur'))?.focus({ preventScroll: true });
@@ -19869,12 +19870,21 @@ function keepTab() {
   }
   tabArrows();
 }
-function tabArrows() {                          // which sides have more: that arrow works and that edge fades
-  const list = $('#tablist'), l = list.scrollLeft > 1, r = list.scrollLeft + list.clientWidth < list.scrollWidth - 1;
+function tabArrows() {                          // which sides have more: that arrow works and says how many (the ones cut off count, too)
+  const list = $('#tablist'), x = list.scrollLeft, w = list.clientWidth, l = x > 1, r = x + w < list.scrollWidth - 1, tabs = [...list.children], o = tabs[0]?.offsetLeft || 0;
   list.classList.toggle('more-l', l); list.classList.toggle('more-r', r);
-  const [a, b] = document.querySelectorAll('#tabs .tab-go');
+  const [a, b] = document.querySelectorAll('#tabs .tab-go'), say = (e, n, before) => { let s = e.querySelector('b'); if (!n) { s?.remove(); return; } if (!s) { s = document.createElement('b'); e[before ? 'prepend' : 'append'](s); } if (s.textContent !== '' + n) s.textContent = n; };
   a.disabled = !l; b.disabled = !r;
+  say(a, l ? Math.max(1, tabs.filter((t) => t.offsetLeft - o < x - 8).length) : 0); say(b, r ? Math.max(1, tabs.filter((t) => t.offsetLeft - o + t.offsetWidth > x + w + 8).length) : 0, true);
 }
+// right-click on an arrow: every open file with its whole name
+$('#tabs').addEventListener('contextmenu', (e) => {
+  const g = [...document.querySelectorAll('#tabs .tab-go')].find((b) => { const r = b.getBoundingClientRect(); return r.width && e.clientX >= r.left && e.clientX < r.right; }); if (!g) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  const m = $('#ctx-menu'), un = unsavedTabs(), r = g.getBoundingClientRect(); m.innerHTML = S.list.map((f, i) => `<button data-a="go-${i}"${i === S.listIdx ? ' class="cur" aria-current="true"' : ''}><span>${esc(f.name.replace(/\.pdf$/i, ''))}</span>${un.includes(i) ? '<i title="Unsaved changes"></i>' : ''}</button>`).join('');
+  m.classList.remove('small'); m.classList.add('open', 'tabs-all'); ctxItem = 'tabs'; m.scrollTop = 0;
+  m.style.left = Math.max(6, Math.min(r.left, innerWidth - m.offsetWidth - 6)) + 'px'; m.style.top = r.bottom + 4 + 'px'; m.querySelector('.cur')?.scrollIntoView({ block: 'nearest' });
+});
 // the tabs with unsaved changes (the one showing, and others kept aside)
 const unsavedTabs = () => S.list.map((e, i) => i).filter((i) => (i === S.listIdx ? S.dirty : !!(S.list[i].stash || S.list[i].unsaved)));
 // Save all: each file with unsaved changes in turn, then back to the one you were on. A file never saved before
