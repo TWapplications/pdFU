@@ -1,4 +1,4 @@
-// Pages: "Save as new PDF…" saves the selected pages as a PDF of their own, in the order shown, with markups and
+// Pages: Extract, "Save as new PDF…", saves the selected pages as a PDF of their own, in the order shown, with markups and
 // any turning, named after the file and the pages; the open file is left as it is.
 const { chromium } = require('playwright');
 const BASE = process.env.QP_URL || 'http://127.0.0.1:8125';
@@ -19,7 +19,7 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
   await p.click('#org-grid .org-card >> nth=4', { position: { x: 60, y: 60 } });
   await p.click('#org-rr');                                   // page 5 turned right
   await p.click('#org-grid .org-card >> nth=2', { position: { x: 60, y: 60 }, modifiers: ['Control'] });
-  await p.click('#org-extract'); await p.waitForTimeout(2500);
+  await p.click('#org-extract'); await p.click('#org-ins-menu [data-k=xsave]'); await p.waitForTimeout(2500);
   const r = await p.evaluate(async () => {
     const f = await (await (await navigator.storage.getDirectory()).getFileHandle('out.pdf')).getFile(), bytes = new Uint8Array(await f.arrayBuffer());
     const d = await PDFLib.PDFDocument.load(bytes);

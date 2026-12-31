@@ -9170,7 +9170,7 @@ const DRAFT = { timer: 0, bytes: null, old: null, written: false, busy: false, a
 let tabSeq = 0;
 const tabKey = (e) => (e ? (e.key ||= ++tabSeq) : 0);
 const draftKey = (e = S.list[S.listIdx]) => (e ? SESSION + '~' + tabKey(e) : SESSION);
-const anyUnsaved = () => S.dirty || !!typing() || S.list.some((e, i) => i !== S.listIdx && e.stash);
+const anyUnsaved = () => S.dirty || !!typing() || S.list.some((e, i) => i !== S.listIdx && (e.stash || e.unsaved));
 // Words still being typed (a text box or a comment that is open) are unsaved work too, though the document only gets them
 // when the box closes. typing(): the markups as they would be then, or null if closing it would change nothing
 function typing() {
@@ -10548,8 +10548,8 @@ function openOrganizer() {
   const cur = currentPage();
   renderOrg();
   const card = $('#org-grid').children[cur];
-  if (card) { ORG.sel = new Set([ORG.list[cur].id]); ORG.anchor = ORG.list[cur].id; markOrgSel(); card.scrollIntoView({ block: 'center' }); }
-  status('Drag pages to put them in order. Click to select (Ctrl or Shift for several), double-click to go to that page, Del removes, Done applies.', 8000);
+  if (card) { ORG.anchor = ORG.list[cur].id; card.scrollIntoView({ block: 'center' }); } ORG.here = ORG.anchor;      // nothing ticked yet: the page you were on is only where it starts
+  status('Drag pages to put them in order. Tick the ones to turn, remove or extract. Double-click goes to that page, Done applies.', 8000);
 }
 function orgSizeEnds() { $('#org-smaller').disabled = ORG.size <= 140; $('#org-bigger').disabled = ORG.size >= 520; }
 function closeOrganizer() {
@@ -10581,7 +10581,7 @@ const orgKey = (e) => (e.src === 'doc' ? 'd' + e.i : e.src === 'ext' ? `x${e.ext
 const turnNums = (q, W, H) => [[1, 0, 0, 1, 0, 0], [0, 1, -1, 0, H, 0], [-1, 0, 0, -1, W, H], [0, -1, 1, 0, 0, W]][q];
 const turnMatrix = (q, W, H) => `matrix(${turnNums(q, W, H).join(' ')})`;
 function orgRotate(dir) {
-  if (!ORG.sel.size) { status('Click a page first (Ctrl+A selects them all), then turn it.', 4000); return; }
+  if (!ORG.sel.size) { status('Tick a page first (Ctrl+A ticks them all), then turn it.', 4000); return; }
   orgSnap();
   for (const e of ORG.list) if (ORG.sel.has(e.id)) { e.rot = ((e.rot || 0) + dir + 4) % 4; [e.w, e.h] = [e.h, e.w]; }
   renderOrg();
@@ -10601,7 +10601,7 @@ function renderOrg() {
               : e.src === 'blank' ? '<span class="org-tag">Blank</span>' : '';
     const ins = (at, end = '') => `<button class="org-ins${end}" data-ins="${at}" style="top:${6 + h / 2 - 12}px;--h:${h}px" title="Add pages here, ${at === 0 ? 'before page 1' : at === ORG.list.length ? 'after the last page' : `between pages ${at} and ${at + 1}`}"><svg viewBox="0 0 12 12" width="12" height="12"><path d="M6 1.5v9M1.5 6h9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>`;
     return `<div class="org-card${ORG.sel.has(e.id) ? ' sel' : ''}" data-id="${e.id}" title="${esc(orgTitle(e))}">` + ins(n) + (n === ORG.list.length - 1 ? ins(n + 1, ' end') : '') +
-      `<div class="org-pv" style="width:${z}px;height:${h}px">${tag}</div>` +
+      `<div class="org-pv" style="width:${z}px;height:${h}px">${tag}</div><button type="button" class="org-ck" role="checkbox" aria-checked="${ORG.sel.has(e.id)}" aria-label="Page ${n + 1}" title="Tick this page"><svg viewBox="0 0 12 12" width="13" height="13" aria-hidden="true"><path d="M2.3 6.3l2.6 2.6 4.8-5.6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>` +
       `<div class="org-foot"><button class="org-b" data-a="rl" title="Turn left ([)">↺</button><button class="org-b" data-a="rr" title="Turn right (])">↻</button><span class="org-n">${n + 1}</span>` +
       `<button class="org-b" data-a="dup" title="Duplicate this page (Ctrl+D)">⧉</button><button class="org-b del" data-a="del" title="Remove this page (Del)">${eico('bin')}</button></div></div>`;
   }).join('');
@@ -10613,25 +10613,26 @@ function renderOrg() {
   updateOrgBar();
 }
 function markOrgSel() {
-  for (const c of $('#org-grid').children) c.classList.toggle('sel', ORG.sel.has(+c.dataset.id));
+  ORG.here = null;
+  for (const c of $('#org-grid').children) { const on = ORG.sel.has(+c.dataset.id); c.classList.toggle('sel', on); c.querySelector('.org-ck').setAttribute('aria-checked', on); }
   updateOrgBar();
 }
 function updateOrgBar() {
   const n = ORG.list.length, s = ORG.sel.size;
-  $('#org-count').textContent = `${n} page${n === 1 ? '' : 's'}` + (s ? ` · ${s} selected` : '');
+  $('#org-count').textContent = s ? `${s} of ${n} ticked` : `${n} page${n === 1 ? '' : 's'}`;
   fitOrgBar();
-  $('#org-del').disabled = $('#org-dup').disabled = $('#org-rl').disabled = $('#org-rr').disabled = $('#org-extract').disabled = !s;
+  $('#org-del').disabled = $('#org-dup').disabled = $('#org-rl').disabled = $('#org-rr').disabled = !s; $('#org-all').textContent = s ? 'Clear' : 'Select all'; $('#org-all').title = s ? 'Untick all pages' : 'Tick all pages (Ctrl+A)';
   $('#org-undo').disabled = !ORG.undo.length; $('#org-redo').disabled = !ORG.redo.length;
 }
 // the selected pages as a new PDF of their own (with markups and form answers); this file is left as it is
 const pageRanges = (nums) => nums.reduce((out, n) => { const l = out.at(-1); if (l && n === l[1] + 1) l[1] = n; else out.push([n, n]); return out; }, [])
   .map(([a, b]) => (a === b ? '' + a : `${a}-${b}`)).join(', ');
-async function orgSaveSelected() {
+async function orgSaveSelected(tab = false) {              // tab: opened beside this one, not saved yet
   const nums = [], picked = [];
   ORG.list.forEach((e, n) => { if (ORG.sel.has(e.id)) { nums.push(n + 1); picked.push(e); } });
-  if (!picked.length) { status('Select the pages first: click one, Ctrl+click or Shift+click for several.', 5000); return; }
+  if (!picked.length) { toast('Tick the pages first', 'then click Extract again', 4000); return; }
   let redacted = false;
-  if (picked.some((e) => extItems(e).some((it) => it.kind === 'redact'))) {      // asked every time: these pages are often for someone else
+  if (!tab && picked.some((e) => extItems(e).some((it) => it.kind === 'redact'))) {      // (in a tab the boxes stay as they are, and saving it asks) asked every time: these pages are often for someone else
     const how = await askShareCovered('redact', true); if (how === 'cancel') return;
     redacted = how === 'redacted';
   }
@@ -10645,10 +10646,10 @@ async function orgSaveSelected() {
     const from = [...new Set(picked.filter((e) => e.src === 'ext').map((e) => e.ext))], of = (k) => { const x = ORG.ext.get(k); return { ...S, baseBytes: x.bytes, items: x.items, pages: x.pages, pdf: x.pdf, hf: null, wm: null, bg: null, bm: [], bmTouched: false, formVals: {}, fields: new Map(), fieldById: new Map() }; };      // (its answers are in its bytes; what is typed in this one is not about it)
     const more = new Set(), into = (k) => new Set(picked.filter((e) => (k === 'doc' ? e.src === 'doc' : e.src === 'ext' && e.ext === k)).map((e) => e.i));
     if (redacted) for (const k of ['doc', ...from]) { const X = k === 'doc' ? S : of(k), on = into(k), l = await coveredWordList(X, [...new Set(X.items.filter((it) => on.has(it.page) && (it.kind === 'redact' || it.kind === 'whiteout' || it.cover)).map((it) => it.page))]); for (const w of l) more.add(w); if (l.blind) more.blind = true; }
-    const flat = new Map([['doc', {}]]), full = await P.PDFDocument.load(await buildPdf({ redacted, tell: flat.get('doc'), more, into: into('doc') }), { updateMetadata: false }), out = await P.PDFDocument.create({ updateMetadata: false }), docs = new Map([['doc', full]]);
+    const flat = new Map([['doc', {}]]), full = await P.PDFDocument.load(await buildPdf({ redacted, tell: flat.get('doc'), more, into: into('doc'), ...(tab ? { of: { ...S, items: [] } } : {}) }), { updateMetadata: false }), out = await P.PDFDocument.create({ updateMetadata: false }), docs = new Map([['doc', full]]);
     for (const k of from) {
       const x = ORG.ext.get(k), tell = {}; flat.set('x' + k, tell);
-      docs.set('x' + k, await P.PDFDocument.load(redacted || x.items.length ? await buildPdf({ redacted, tell, more, into: into(k), of: of(k) }) : x.bytes, { updateMetadata: false }));
+      docs.set('x' + k, await P.PDFDocument.load(!tab && (redacted || x.items.length) ? await buildPdf({ redacted, tell, more, into: into(k), of: of(k) }) : x.bytes, { updateMetadata: false }));
     }
     await layPages(out, docs, picked);
     try { const t = full.getTitle(); if (t) out.setTitle(t); } catch (e) { /* ignore */ }
@@ -10660,9 +10661,17 @@ async function orgSaveSelected() {
       try { bytes = (await ocrRedacted(bytes, pics, (k, pi) => busy(true, `Reading page ${pi + 1} for search…`, skipReading))).bytes; }
       catch (e) { console.error(e); ocrStop(); }          // still properly redacted, only not searchable
     }
-    bytes = await protect(bytes);                 // from a protected file: the same password and limits
+    if (!tab) bytes = await protect(bytes);                 // from a protected file: the same password and limits
   } catch (e) { console.error(e); busy(false); alert('Could not make the new PDF: ' + (e.message || e)); return; }
   busy(false);
+  if (tab) {
+    let own = name; for (let n = 2; S.list.some((e) => e.name === own); n++) own = name.replace(/\.pdf$/, ` ${n}.pdf`);
+    const stay = ORG.on && orgSig(ORG.list) !== ORG.start, entry = { file: new File([bytes], own, { type: 'application/pdf' }), name: own, unsaved: { lock: S.lock ? { ...S.lock } : null, items: carryItems(picked, S.items).map((i) => { if (i.kind === 'link') { delete i.file; delete i.fileName; } return i; }) } };      // (pages moved or turned here and not Done yet: they stay, the tab waits)
+    if (stay) { await addEntries([entry], true, true); return; }
+    if (ORG.on) closeOrganizer();
+    await addEntries([entry], true); if (S.fileName === own) toast(`${picked.length === 1 ? '1 page' : picked.length + ' pages'} in a new tab`, 'not saved yet: Ctrl+S saves it as a PDF', 5000);
+    return;
+  }
   const where = await saveBlob(new Blob([bytes], { type: 'application/pdf' }), name, 'PDF', 'application/pdf', '.pdf');
   if (!where) return;
   status(`Saved page${nums.length === 1 ? '' : 's'} ${pageRanges(nums)} as ${where}${S.lock?.user ? ', with the same password' : ''}. This file is unchanged.`, 8000);
@@ -10726,7 +10735,8 @@ async function pumpOrg() {
   } finally { ORG.busy = false; }
 }
 // where new pages go: after the last selected page, else at the end
-const orgInsertAt = () => { let at = -1; ORG.list.forEach((e, n) => { if (ORG.sel.has(e.id)) at = n; }); return at < 0 ? ORG.list.length : at + 1; };
+const orgAt = () => Math.max(0, ORG.list.findIndex((e) => (ORG.sel.size ? ORG.sel.has(e.id) : e.id === ORG.anchor)));
+const orgInsertAt = () => { let at = -1; ORG.list.forEach((e, n) => { if (ORG.sel.size ? ORG.sel.has(e.id) : e.id === ORG.here) at = n; }); return at < 0 ? ORG.list.length : at + 1; };
 function orgAddBlank(at = orgInsertAt()) {
   const near = ORG.list[at - 1] || ORG.list[at] || { w: 612, h: 792 };
   orgSnap();
@@ -10869,6 +10879,11 @@ function orgMoveSelected(at) {
   renderOrg();
   return true;
 }
+function orgTick(id, range) {                    // the tick on a page: on or off, the others stay. With Shift: all from the last one to here
+  const at = ORG.list.findIndex((e) => e.id === id), from = range ? ORG.list.findIndex((e) => e.id === ORG.anchor) : -1;
+  if (from >= 0) for (const e of ORG.list.slice(Math.min(at, from), Math.max(at, from) + 1)) ORG.sel.add(e.id); else if (!ORG.sel.delete(id)) ORG.sel.add(id);
+  ORG.anchor = id; markOrgSel();
+}
 function wireOrganizer() {
   const grid = $('#org-grid'), scroller = $('#org-scroll');
   grid.addEventListener('pointerdown', (ev) => {
@@ -10878,6 +10893,7 @@ function wireOrganizer() {
     const plus = ev.target.closest('[data-ins]');
     if (plus) { ev.preventDefault(); openOrgIns(plus); return; }
     const id = +card.dataset.id, a = ev.target.closest('[data-a]')?.dataset.a;
+    if (ev.target.closest('.org-ck')) { ev.preventDefault(); orgTick(id, ev.shiftKey); return; }
     if (a) {                                                       // the little buttons act on that page
       ev.preventDefault();
       if (!ORG.sel.has(id)) ORG.sel = new Set([id]);
@@ -10900,6 +10916,7 @@ function wireOrganizer() {
   grid.addEventListener('click', (ev) => {                      // the little buttons, pressed with the keyboard
     const a = !ev.detail && ev.target.closest('[data-a]')?.dataset.a, plus = !ev.detail && ev.target.closest('[data-ins]');
     if (plus) { openOrgIns(plus); return; }
+    if (!ev.detail && ev.target.closest('.org-ck')) { orgTick(+ev.target.closest('.org-card').dataset.id, ev.shiftKey); return; }
     if (!a) return;
     const id = +ev.target.closest('.org-card').dataset.id; if (!ORG.sel.has(id)) ORG.sel = new Set([id]);
     if (a === 'del') orgDelete(); else if (a === 'dup') orgDuplicate(); else orgRotate(a === 'rl' ? -1 : 1);
@@ -10938,13 +10955,14 @@ function wireOrganizer() {
   grid.addEventListener('pointercancel', end);
   grid.addEventListener('dblclick', (ev) => {                      // open that page
     const at = document.elementFromPoint(ev.clientX, ev.clientY), card = at?.closest('.org-card');      // (the press is caught by the grid, so the event itself doesn't say which page)
-    if (!card || !grid.contains(card) || at.closest('[data-a], [data-ins]') || CROP.on || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
+    if (!card || !grid.contains(card) || at.closest('[data-a], [data-ins], .org-ck') || CROP.on || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
     const n = [...grid.children].indexOf(card);
     if (orgSig(ORG.list) === ORG.start) { closeOrganizer(); goToPage(n); return; }
     ORG.sel = new Set([+card.dataset.id]); applyOrganizer();       // pages were changed: Done, and to that page
   });
   scroller.addEventListener('pointerdown', (ev) => { if (ev.target === scroller || ev.target === grid) { ORG.sel.clear(); markOrgSel(); } });
-  $('#org-extract').onclick = orgSaveSelected;
+  $('#org-extract').onclick = (e) => { if (ORG.sel.size) openOrgIns(e.currentTarget); else toast('Tick the pages first', 'then click Extract again', 4000); };
+  $('#org-all').onclick = () => { ORG.sel = new Set(ORG.sel.size ? [] : ORG.list.map((x) => x.id)); markOrgSel(); };
   $('#org-insert').onclick = (e) => openOrgIns(e.currentTarget);
   $('#org-dup').onclick = orgDuplicate;
   $('#org-del').onclick = orgDelete;
@@ -10966,19 +10984,20 @@ function wireOrganizer() {
 const insIcon = (d) => `<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">${d}</svg>`;
 const INS_PAGE = '<path d="M4 1.8h5.2L12.6 5v9.2H4zM9 2v3.2h3.4"/>', INS_OPEN = '<path d="M1.8 12.8V3.6h4l1.4 1.6h7v7.6zM8 11V7.6M6.4 9L8 7.4 9.6 9"/>', INS_TAB = '<path d="M1.8 3h12.4v10H1.8zM1.8 6.2h12.4M7.4 3v3.2"/>';
 function openOrgIns(btn) {
-  const m = $('#org-ins-menu'), size = btn.id === 'org-fit', at = size ? 'fit' : btn.dataset.ins ?? 'sel', r = btn.getBoundingClientRect();
+  const m = $('#org-ins-menu'), size = btn.id === 'org-fit', out = btn.id === 'org-extract', at = size ? 'fit' : out ? 'out' : btn.dataset.ins ?? 'sel', r = btn.getBoundingClientRect();
   if (m.classList.contains('open') && m.dataset.at === String(at)) { closeOrgIns(); return; }
   closeOrgIns();
   m.dataset.at = at;
   const tabs = S.list.filter((e, i) => i !== S.listIdx);
   if (size) m.innerHTML = '<button data-k="size"><span class="name">Page size…<span class="sub">Letter, A4 and more, content scaled to fit</span></span></button><button data-k="crop"><span class="name">Crop…<span class="sub">Trim the edges off pages</span></span></button>';
+  else if (out) { const n = ORG.sel.size, w = n === 1 ? '1 page' : `${n} pages`; m.innerHTML = `<button data-k="xtab">${insIcon(INS_TAB)}<span class="name">Open in new tab<span class="sub">${w}, not saved yet</span></span></button><button data-k="xsave">${insIcon(INS_PAGE)}<span class="name">Save as new PDF…<span class="sub">${w}, straight to a file</span></span></button>`; }
   else m.innerHTML = `<button data-k="pdf">${insIcon(INS_OPEN)}<span class="name">PDF or picture from this computer…</span></button><button data-k="blank">${insIcon(INS_PAGE)}<span class="name">Blank page</span></button>` +
     (tabs.length ? '<div class="sep"></div><div class="hd">From your open tabs</div><div class="tabs">' + tabs.map((e) => { const n = (e.stash?.name || e.name).replace(/\.pdf$/i, '');
       return `<button data-k="tab" data-i="${S.list.indexOf(e)}" title="${esc(n)}: adds a copy of all its pages${e.stash ? ', with your unsaved changes' : ''}. The tab stays as it is">${insIcon(INS_TAB)}<span class="name">${esc(n)}</span>${e.stash ? '<span class="ed">edited</span>' : ''}</button>`; }).join('') + '</div>' : '');
   m.classList.toggle('size', size);
   m.classList.add('open');
   const w = m.offsetWidth, hgt = m.offsetHeight;
-  m.style.left = Math.max(8, Math.min(innerWidth - w - 8, at === 'sel' ? r.left : r.left + r.width / 2 - w / 2)) + 'px';
+  m.style.left = Math.max(8, Math.min(innerWidth - w - 8, at === 'sel' || out ? r.left : r.left + r.width / 2 - w / 2)) + 'px';
   m.style.top = Math.max(8, r.bottom + 6 + hgt > innerHeight - 8 ? r.top - 6 - hgt : r.bottom + 6) + 'px';
   if (btn.dataset.ins) {                         // next to the line down the gap, not over it
     m.style.left = (r.right + 8 + w < innerWidth - 8 ? r.right + 8 : Math.max(8, r.left - 8 - w)) + 'px';
@@ -10986,15 +11005,15 @@ function openOrgIns(btn) {
   }
   btn.classList.add('open');
 }
-function closeOrgIns() { $('#org-ins-menu').classList.remove('open'); document.querySelectorAll('.org-ins.open, #org-fit.open, #org-insert.open').forEach((b) => b.classList.remove('open')); }
+function closeOrgIns() { $('#org-ins-menu').classList.remove('open'); document.querySelectorAll('.org-ins.open, #org-fit.open, #org-insert.open, #org-extract.open').forEach((b) => b.classList.remove('open')); }
 $('#org-ins-menu').onclick = (e) => {
   const b = e.target.closest('[data-k]'), to = $('#org-ins-menu').dataset.at, at = to === 'sel' ? orgInsertAt() : +to;
   if (!b) return;
   closeOrgIns();
-  if (b.dataset.k === 'size') openPageSize(); else if (b.dataset.k === 'crop') openCrop(); else if (b.dataset.k === 'blank') orgAddBlank(at);
+  if (b.dataset.k === 'xtab') whileBusy(() => orgSaveSelected(true)); else if (b.dataset.k === 'xsave') orgSaveSelected(); else if (b.dataset.k === 'size') openPageSize(); else if (b.dataset.k === 'crop') openCrop(); else if (b.dataset.k === 'blank') orgAddBlank(at);
   else if (b.dataset.k === 'tab') whileBusy(() => orgInsertFiles([{ tab: S.list[+b.dataset.i] }], at)); else orgPickFiles(at);
 };
-document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#org-ins-menu, .org-ins, #org-fit, #org-insert')) closeOrgIns(); }, true);
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#org-ins-menu, .org-ins, #org-fit, #org-insert, #org-extract')) closeOrgIns(); }, true);
 function organizerKey(e) {                     // keys while the Pages view is open
   const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
   if (CROP.on) { cropKey(e); return; }
@@ -11158,7 +11177,7 @@ $('#ps-cancel').onclick = () => $('#dlg-psize').close();
 const CROP = { on: false, i: 0, m: [0, 0, 0, 0], k: 1, drag: null, busy: null };
 function openCrop() {
   if (!ORG.list.length) return;
-  Object.assign(CROP, { on: true, i: Math.max(0, ORG.list.findIndex((e) => ORG.sel.has(e.id))), m: [0, 0, 0, 0], drag: null, busy: null });
+  Object.assign(CROP, { on: true, i: orgAt(), m: [0, 0, 0, 0], drag: null, busy: null });
   const s = ORG.sel.size, n = ORG.list.length;
   $('#cr-pages').innerHTML = (n > 1 ? `<option value="all">All ${n} pages</option>` : '') + (orgMany() ? `<option value="sel">The ${s} selected pages</option>` : '') + '<option value="this">This page only</option>';
   $('#cr-pages').value = orgMany() ? 'sel' : n > 1 ? 'all' : 'this';
@@ -11261,8 +11280,7 @@ async function applyOrganizer() {
   if (!ORG.on) return true;
   if (CROP.on) { status('Choose Crop or Cancel first.', 4000); return false; }
   if (orgSig(ORG.list) === ORG.start) { closeOrganizer(); return true; }
-  const cur = ORG.list.findIndex((e) => ORG.sel.has(e.id));
-  return rebuildPages(ORG.list, Math.max(0, cur), () => closeOrganizer());
+  return rebuildPages(ORG.list, orgAt(), () => closeOrganizer());
 }
 // Turn the page being viewed (the ↺ ↻ buttons at the bottom right)
 async function turnCurrentPage(dir) {
@@ -11280,6 +11298,26 @@ function pagesWords(list, n) {                    // "1 removed, 2 turned"
   const own = list.filter((e) => e.src === 'doc'), first = [...new Set(own.map((e) => e.i))], k = { removed: n - first.length, added: list.length - first.length, turned: own.filter((e) => e.rot).length, resized: own.filter((e) => e.fit).length, moved: first.some((i, j) => j && i < first[j - 1]) };
   const l = ['removed', 'added', 'turned', 'resized'].filter((t) => k[t]).map((t) => `${k[t]} ${t}`); if (k.moved) l.push('new order'); return l.join(', ');
 }
+// the markups of the pages in a list, moved, turned and resized with them; old: those of this file
+function carryItems(list, old, items = []) {
+  const used = new Set(), linked = new Map();
+  list.forEach((e, n) => {
+    if (e.src === 'blank') return;
+    const own = e.src === 'doc', again = !own || used.has(e.i), pg = extPage(e); if (own) used.add(e.i);
+    for (const it of own ? old : extItems(e)) if (it.page === e.i) {
+      const c = again ? { ...JSON.parse(JSON.stringify(it)), id: S.nextId++ } : JSON.parse(JSON.stringify(it));
+      c.page = n;
+      if (c.kind === 'link' && !own) { delete c.file; delete c.fileName; }      // the files inside the other PDF don't come along
+      if (c.kind === 'link' && Number.isInteger(c.to)) { const at = list.findIndex((f) => f.src === e.src && f.ext === e.ext && f.i === c.to); if (at < 0) delete c.to; else { c.to = at; const k = list[at].fit?.s || 1; if (c.toY != null) c.toY *= k; if (c.toX != null) c.toX *= k; } }      // its page moved, too
+      if (again && c.kind === 'link' && c.group) { const k = n + ' ' + c.group; if (!linked.has(k)) linked.set(k, 'lk' + S.nextId++); c.group = linked.get(k); }      // a second copy's links are its own
+      else if (!own && c.group) c.group += '-' + e.ext;       // stamps that belong together: not with ones already here
+      if (e.fit) fitItem(c, e.fit);
+      if (e.rot) turnItemWithPage(c, e.rot, e.fit?.w ?? pg.w, e.fit?.h ?? pg.h);    // annotations turn with their page
+      items.push(c);
+    }
+  });
+  return items;
+}
 async function rebuildPages(list, goTo, before = null, doneMsg = '', extra = null) {      // extra: { draw, row }: what goes on the new blank pages, and what the Edits list calls it
   const P = PDFLib, wasN = S.pages.length;
   busy(true, 'Arranging pages…');
@@ -11295,23 +11333,13 @@ async function rebuildPages(list, goTo, before = null, doneMsg = '', extra = nul
     // annotations follow their page; a duplicated page gets its own copy
     const undoEntry = { doc: src, items: JSON.stringify(S.items), ...(S.ms ? { ms: JSON.stringify(S.ms) } : {}), bm: JSON.stringify(S.bm), bmT: S.bmTouched, skip: [S.hf?.skip, S.wm?.skip, S.bg?.skip] };
     const old = JSON.parse(undoEntry.items).concat((S.ms?.list || []).map((i) => ({ ...i, away: true }))), items = [], k = {},      // (measurements put away go with their pages, too)
-      used = new Set(), linked = new Map();
+      used = new Set();
     list.forEach((e, n) => {
       if (e.src === 'blank') return;
       if (e.src === 'doc' && S.ms?.k[e.i]) k[n] = { ...S.ms.k[e.i], k: S.ms.k[e.i].k / (e.fit?.s || 1) };
-      const own = e.src === 'doc', again = !own || used.has(e.i), pg = extPage(e); if (own) used.add(e.i);
-      for (const it of own ? old : extItems(e)) if (it.page === e.i) {
-        const c = again ? { ...JSON.parse(JSON.stringify(it)), id: S.nextId++ } : JSON.parse(JSON.stringify(it));
-        c.page = n;
-        if (c.kind === 'link' && !own) { delete c.file; delete c.fileName; }      // the files inside the other PDF don't come along
-        if (c.kind === 'link' && Number.isInteger(c.to)) { const at = list.findIndex((f) => f.src === e.src && f.ext === e.ext && f.i === c.to); if (at < 0) delete c.to; else { c.to = at; const k = list[at].fit?.s || 1; if (c.toY != null) c.toY *= k; if (c.toX != null) c.toX *= k; } }      // its page moved, too
-        if (again && c.kind === 'link' && c.group) { const k = n + ' ' + c.group; if (!linked.has(k)) linked.set(k, 'lk' + S.nextId++); c.group = linked.get(k); }      // a second copy's links are its own
-        else if (!own && c.group) c.group += '-' + e.ext;       // stamps that belong together: not with ones already here
-        if (e.fit) fitItem(c, e.fit);
-        if (e.rot) turnItemWithPage(c, e.rot, e.fit?.w ?? pg.w, e.fit?.h ?? pg.h);    // annotations turn with their page
-        items.push(c);
-      }
+      if (e.src === 'doc') used.add(e.i);
     });
+    carryItems(list, old, items);
     const n = list.length, gone = old.length - old.filter((it) => used.has(it.page)).length;
     before?.();
     for (const v of [S.hf, S.wm, S.bg]) if (v?.skip) v.skip = list.flatMap((e, n) => (e.src === 'doc' && v.skip.includes(e.i) ? [n] : []));
@@ -19289,7 +19317,7 @@ if (appWindow()) {
 // Arrows go by where things are on screen, so menus with columns or a row of sizes work too.
 const MENU_KEYS = [['#file-menu', '#b-file', () => closeFileMenu()], ['#more-menu', '#b-more', () => closeMoreMenu()], ['#shapes-menu', '#b-shapes', () => closeShapesMenu()], ['#hl-menu', '#b-hl', () => closeHlMenu()],
   ['#hide-menu', '#b-hide', () => closeHideMenu()], ['#sig-menu', '#b-sign', () => closeSigMenu()], ['#stamp-menu', '#b-stamp', () => closeStampMenu()],
-  ['#toolmore-menu', '#b-toolmore', () => closeToolMore()], ['#zoom-menu', '#zoom-label', () => closeZoomMenu()], ['#view-menu', '#b-view', () => closeViewMenu()], ['#ctx-menu', '#recent [data-rcgear]', () => closeCtx()], ['#org-ins-menu', '.org-ins.open, #org-insert.open, #org-fit.open', () => closeOrgIns()]];
+  ['#toolmore-menu', '#b-toolmore', () => closeToolMore()], ['#zoom-menu', '#zoom-label', () => closeZoomMenu()], ['#view-menu', '#b-view', () => closeViewMenu()], ['#ctx-menu', '#recent [data-rcgear]', () => closeCtx()], ['#org-ins-menu', '.org-ins.open, #org-insert.open, #org-fit.open, #org-extract.open', () => closeOrgIns()]];
 const openMenu = () => MENU_KEYS.find(([m]) => $(m).classList.contains('open'));
 const menuItems = (m) => [...$(m).querySelectorAll('button, input')].filter((b) => !b.disabled && b.offsetParent !== null);
 function menuStep(list, cur, key) {              // the item the arrow leads to
@@ -19742,6 +19770,7 @@ async function openEntryAt(i) {
   const ok = await openFile(file, st ? st.handle : e.handle || null);
   if (!ok) return back();
   if (!st && e.kept) S.disk = e.kept.disk;
+  if (!st && e.unsaved) { S.lock = e.unsaved.lock; for (const it of e.unsaved.items) S.items.push({ ...it, id: S.nextId++ }); delete e.unsaved; S.clean = null; showLock(); changed(); updateButtons(); scheduleDraft(); }      // pages taken out of another PDF: only here until they are saved
   if (st) {
     e.stash = null;
     Object.assign(S, { ms: st.ms || null, fileName: st.name, fileHandle: st.handle, lock: st.lock, items: st.items, hf: st.hf, wm: st.wm, bg: st.bg, undo: st.undo, redo: st.redo, made: st.made || [], disk: st.disk,
@@ -19806,7 +19835,7 @@ function updateFileSwitcher() {             // the file tabs
   const held = document.activeElement?.closest?.('#tablist .tab')?.dataset.i;
   const at = $('#tablist')?.scrollLeft || 0, arrow = (d, n, pts) => `<button class="tab-go" data-go="${d}" title="${n}" aria-label="${n}"><svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${pts}"/></svg></button>`;
   el.innerHTML = arrow(-1, 'Earlier tabs', 'M7.5 2.5L4 6l3.5 3.5') + '<div id="tablist" role="tablist" aria-label="Open files">' + S.list.map((e, i) => {
-    const cur = i === S.listIdx, mark = (cur ? S.dirty : !!e.stash) ? '<span class="dot" title="Unsaved changes">●</span>' : e.saved ? '<span class="tk" title="Saved">✓</span>' : '';
+    const cur = i === S.listIdx, mark = (cur ? S.dirty : !!(e.stash || e.unsaved)) ? '<span class="dot" title="Unsaved changes">●</span>' : e.saved ? '<span class="tk" title="Saved">✓</span>' : '';
     const base = e.name.replace(/\.pdf$/i, ''), cut = Math.max(0, base.length - 7);   // shorten in the middle: the end of a name tells files apart
     return `<div class="tab${cur ? ' cur' : ''}" data-i="${i}" role="tab" aria-selected="${cur}" tabindex="${cur ? 0 : -1}" title="${esc(e.name)}">${mark}` +
            `<span class="nm"><span class="h">${esc(base.slice(0, cut))}</span><span class="t">${esc(base.slice(cut))}</span></span>` +
@@ -19847,7 +19876,7 @@ function tabArrows() {                          // which sides have more: that a
   a.disabled = !l; b.disabled = !r;
 }
 // the tabs with unsaved changes (the one showing, and others kept aside)
-const unsavedTabs = () => S.list.map((e, i) => i).filter((i) => (i === S.listIdx ? S.dirty : !!S.list[i].stash));
+const unsavedTabs = () => S.list.map((e, i) => i).filter((i) => (i === S.listIdx ? S.dirty : !!(S.list[i].stash || S.list[i].unsaved)));
 // Save all: each file with unsaved changes in turn, then back to the one you were on. A file never saved before
 // asks where (Save as); stops if one isn't saved (cancelled or not allowed)
 const saveAll = () => whileBusy(saveAllTabs);
@@ -19883,7 +19912,7 @@ async function closeTabAt(i) {
     if (S.dirty) { clearTimeout(DRAFT.timer); await dropDraft(); }
     await tabGone(e, true);
   } else {
-    if (e.stash) {
+    if (e.stash || e.unsaved) {
       const go = await askUnsaved([e.name]), here = S.list[S.listIdx];
       if (!go) return;
       if (go === 'save') {                         // it is shown while it is saved, then back to the tab you were on
