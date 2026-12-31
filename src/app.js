@@ -92,7 +92,7 @@ const TOOL_TIPS = {
 };
 const DEFAULT_COLORS = {
   text: '#000000', highlight: '#ffeb3b', rect: '#e53935', rrect: '#e53935', cloud: '#e53935', hlpen: '#ffeb3b', ellipse: '#e53935', line: '#e53935', arrow: '#e53935',
-  underline: '#e53935', strike: '#e53935', bubble: '#000000', pen: '#1e88e5', check: '#43a047', cross: '#e53935', marker: '#e53935', stamp: '#d32f2f',
+  underline: '#e53935', strike: '#e53935', bubble: '#000000', pen: '#1e88e5', check: '#43a047', cross: '#e53935', marker: '#ffffff', stamp: '#d32f2f',
   signature: '#0d2a8a', whiteout: '#ffffff', redact: '#000000', note: '#ffd200', link: '#1a56c4', measure: '#1d4ed8',
 };
 const MS_UNITS = new Set(['in', 'ftin', 'mm', 'm']);
@@ -579,11 +579,12 @@ let markerBold = null;
 // have no olColor: number and ring in their colour on a background of any other
 function markerLook(it) {
   const bg = bgOf(it), ol = Math.min(it.ol > 0 ? it.ol : 0, it.w * 0.15), R = it.w / 2;
+  const pale = !bg && hexRgb(it.color).every((v) => v > 0.94);      // (white and not filled: the number would not show)
   if (!ol || !it.olColor) {
-    const own = !bg || !tooClose(it.color, bg, 1.25), ink = own ? it.color : contrastOn(bg), r = R - ol * (own ? 0.5 : 1.5); return { bg, ink, ol, r, line: ink, fill: R, room: ol ? 2 * r - ol : it.w };
+    const own = !bg || !tooClose(it.color, bg, 1.25), ink = pale ? '#000000' : own ? it.color : contrastOn(bg), r = R - ol * (own ? 0.5 : 1.5); return { bg, ink, ol, r, line: ink, fill: R, room: ol ? 2 * r - ol : it.w };
   }
   const line = it.olColor === 'same' ? it.color : it.olColor, gap = !!bg && !!it.olGap, fill = gap ? R - 2 * ol : R - ol / 2, on = bg && contrastOn(bg);
-  return { bg, ink: !bg ? it.color : on === '#000000' && !tooClose(line, bg, 3) ? line : on, ol, r: R - ol / 2, line, fill, gap, room: 2 * (gap ? fill : R - ol) };      // (on a light filling the number takes the outline's colour, where that reads well)
+  return { bg, ink: !bg ? (pale ? line : it.color) : on === '#000000' && !tooClose(line, bg, 3) ? line : on, ol, r: R - ol / 2, line, fill, gap, room: 2 * (gap ? fill : R - ol) };      // (on a light filling the number takes the outline's colour, where that reads well)
 }
 // one from before, in the terms of now: looks the same (called when its style is changed)
 function markerForm(it) {
@@ -1158,7 +1159,32 @@ function applyStamp(it, label, pages, takeSnapshot, newH = null, typed = [], ans
   changed();
   if (pages.size > 1) status(`${it.pic ? 'The picture' : `Stamp "${label}"`} is on ${pages.size} pages. Double-click any of them to change the ${it.pic ? 'size' : 'wording'} or pages.`, 6000);
 }
-const nextMarkerNumber = () => S.items.reduce((m, i) => (i.kind === 'marker' ? Math.max(m, i.n) : m), 0) + 1;
+// One more than the highest, or on from a number typed in the style bar (S.count: { n, asked }): that one first, also when it is
+// there already, then the next ones that are still free. Made from what is on the pages, so Undo takes the count back too.
+// One count for the whole PDF, or one for each page (S.countBy, chosen when a number comes again or in a marker's menu;
+// not chosen: by page when the pages with markers all start with the same number)
+const markersOn = (pi = null) => S.items.filter((i) => i.kind === 'marker' && (pi === null || i.page === pi));
+function countsByPage(but = null) {               // but: as it was without that one
+  if (S.countBy?.doc === S.docToken) return S.countBy.page;
+  const low = new Map(); for (const i of markersOn()) if (i !== but) low.set(i.page, Math.min(i.n, low.get(i.page) ?? Infinity)); return low.size > 1 && new Set(low.values()).size === 1;
+}
+const markPage = () => (S.mouse && pageAt(S.mouse.x, S.mouse.y))?.index ?? currentPage();
+function nextMarkerNumber(pi = markPage()) {
+  const by = countsByPage(), l = markersOn(by ? pi : null).map((i) => i.n), c = S.count?.doc === S.docToken && (!by || S.count.pi === pi) ? S.count : null; if (!c) return Math.max(0, ...l) + 1;
+  if (c.asked) return c.n; const has = new Set(l); let n = c.n; while (has.has(n)) n++; return n;
+}
+// a number that is there already: a small card by the style bar. It is placed all the same, the next click carries on
+let sameTimer = 0;
+const sameOff = () => { clearTimeout(sameTimer); const el = $('#mk-same'); if (el.hidden) return false; el.hidden = true; return true; };
+function sameNumber(it) {
+  const by = countsByPage(it), twin = markersOn().filter((i) => i !== it && i.n === it.n && (!by || i.page === it.page)), here = twin.some((i) => i.page === it.page); if (!twin.length) return;
+  const fresh = !here && markersOn(it.page).length === 1 && S.countBy?.doc !== S.docToken, el = $('#mk-same');
+  el.innerHTML = `<b>Number ${it.n} is already on ${here ? 'this page' : 'page ' + (twin[0].page + 1)}</b>` + (fresh ? '<span>Count each page on its own?</span><div><button type="button" class="go" data-k="page">Each page on its own</button><button type="button" data-k="doc">One count</button></div>' : '<div><button type="button" class="go" data-k="keep">Keep both</button><button type="button" data-k="undo">Undo</button></div>');
+  el.onclick = (e) => { const k = e.target.closest('button')?.dataset.k; if (!k) return; sameOff(); if (k === 'undo') undo(); if (k === 'page' || k === 'doc') countBy(k === 'page'); };
+  el.hidden = false; const g = $('#g-style').getBoundingClientRect(), r = ($('#i-num').offsetWidth ? $('#i-num') : $('#g-style')).getBoundingClientRect(), w = el.offsetWidth, h = el.offsetHeight, at = besideStyle($('#i-num'), w, h);      // by the number in the style bar: beside the marker it would lie where the next one goes
+  el.style.left = (at ? at.left : clamp(r.left + r.width / 2 - w / 2, 8, innerWidth - w - 8)) + 'px'; el.style.top = (at ? at.top : g.bottom + 8 + h < innerHeight ? g.bottom + 8 : g.top - h - 8) + 'px'; sameTimer = setTimeout(sameOff, 15000);
+}
+function countBy(page) { S.countBy = { doc: S.docToken, page }; if (page) S.count = null; showLook(); if (S.tool === 'marker' && S.mouse) updateGhost(pageAt(S.mouse.x, S.mouse.y), { clientX: S.mouse.x, clientY: S.mouse.y }); }
 // Thin out freehand points (Douglas-Peucker), so drawings stay light.
 function simplify(pts, eps) {
   if (pts.length < 3) return pts;
@@ -2280,7 +2306,7 @@ function snapshot() {
   if (S.undo.length > 200) S.undo.shift();
   S.redo = [];
 }
-function changed() { S.dirty = true; renderAllAnnots(); updateTitle(); if (S.ms) msStoreSoon(); if (msHidden()) cleanAgain(); }
+function changed() { S.dirty = true; renderAllAnnots(); if (S.tool === 'marker' && document.activeElement !== $('#i-num')) $('#i-num').value = nextMarkerNumber(); updateTitle(); if (S.ms) msStoreSoon(); if (msHidden()) cleanAgain(); }
 let notesListTimer = 0;
 function notesChanged() { cancelAnimationFrame(notesListTimer); notesListTimer = requestAnimationFrame(() => { renderNotesList(); renderEdits(); renderFields(); renderMeasures(); }); }
 // The whole of it as it was when opened or last saved. Undone back to exactly that, there is nothing left to save. Anything that
@@ -2785,7 +2811,7 @@ viewer.addEventListener('pointerup', (e) => {
     else { x = d.cx < d.x ? d.x - s * a : d.x; y = d.cy < d.y ? d.y - s : d.y; }
     snapshot();
     const it = { id: S.nextId++, page: pg.index, kind: d.kind, x, y, w: s * a, h: s, color: S.colors[d.kind], width: 2 };
-    if (d.kind === 'marker') Object.assign(it, { n: nextMarkerNumber() }, newLook('marker'));
+    if (d.kind === 'marker') { Object.assign(it, { n: nextMarkerNumber(pg.index) }, newLook('marker')); if (S.count) S.count.asked = false; setTimeout(() => { if (S.items.includes(it)) sameNumber(it); }, 0); }
     if (d.kind === 'stamp') { Object.assign(it, stampFromDesign(curStamp(), true, pg.index)); stampPrint = Math.random() * 2 - 1; }
     S.items.push(it);
     if (d.kind === 'stamp' && it.num !== undefined) takeNumbers(it.design, 1, [it.id], it.num);
@@ -2933,7 +2959,7 @@ function itemMenu(it, cx, cy) {
     (it.kind === 'signature' && !it.pic && qsOn() && qsSigOf(it) ? `<button data-a="learn">Remember this form…</button>` : '') +
     (rot ? '<div class="sep"></div><button data-a="rl">↺ Turn 5° left</button><button data-a="rr">↻ Turn 5° right</button>' +
            (it.rot ? '<button data-a="r0">Straighten</button>' : '') : '') +
-    spacingRow() +
+    spacingRow() + (it.kind === 'marker' && S.pages.length > 1 ? `<div class="sep"></div><div class="ls-row"><span id="mk-l">Count</span><div class="seg" role="group" aria-labelledby="mk-l">${[['Whole PDF', false], ['Each page', true]].map(([w, v]) => `<button type="button" data-mk="${v ? 1 : 0}" class="${v === countsByPage() ? 'on' : ''}" aria-pressed="${v === countsByPage()}">${w}</button>`).join('')}</div></div>` : '') +
     (S.items.some((i) => S.selected.has(i.id) && centers(i)) ? '<div class="sep"></div><button data-a="cx">Center on page</button><button data-a="cy">Center top to bottom</button>' : '') +
     '<div class="sep"></div><button data-a="dup">Duplicate<span class="k">Ctrl+D</span></button><button data-a="front">Bring to front</button><button data-a="back">Send to back</button>' +
     `<div class="sep"></div><button data-a="del" class="danger">${one && it.cover && !isBack(it) ? 'Put the original text back' : 'Delete'}<span class="k">Del</span></button>`;
@@ -2998,7 +3024,7 @@ document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#ctx-me
 window.addEventListener('blur', closeCtx);
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeCtx(); }, true);
 $('#ctx-menu').onclick = (e) => {
-  const ls = e.target.closest('[data-ls]'); if (ls) { setSpacing(+ls.dataset.ls); for (const b of ls.parentNode.children) { b.classList.toggle('on', b === ls); b.setAttribute('aria-pressed', b === ls); } return; }      // (stays open, to try another)
+  const ls = e.target.closest('[data-ls], [data-mk]'); if (ls) { if (ls.dataset.mk) countBy(ls.dataset.mk === '1'); else setSpacing(+ls.dataset.ls); for (const b of ls.parentNode.children) { b.classList.toggle('on', b === ls); b.setAttribute('aria-pressed', b === ls); } return; }      // (stays open, to try another)
   const a = e.target.closest('[data-a]')?.dataset.a, it = ctxItem;
   if (!a || !it) return;
   closeCtx();
@@ -3068,7 +3094,7 @@ function updateGhost(pg, e) {
   lastGhostPage = pg;
   if (pg && STAMP_KINDS.has(S.tool)) {
     const [x, y] = toPage(pg, e), s = stampSizeFor(S.tool), w = s * stampKindAspect(S.tool);
-    const tmp = { kind: S.tool, x: x - w / 2, y: y - s / 2, w, h: s, color: S.colors[S.tool], n: nextMarkerNumber(), ...newLook(S.tool) };
+    const tmp = { kind: S.tool, x: x - w / 2, y: y - s / 2, w, h: s, color: S.colors[S.tool], n: nextMarkerNumber(pg.index), ...newLook(S.tool) }; if (S.tool === 'marker' && document.activeElement !== $('#i-num') && +$('#i-num').value !== tmp.n) $('#i-num').value = tmp.n;
     if (S.tool === 'stamp') Object.assign(tmp, stampFromDesign(curStamp(), true, pg.index));
     pg.ghost = `<g opacity="0.45">${itemSvg(tmp, S.zoom)}</g>`;
     printGuide(pg, [tmp]);
@@ -4535,10 +4561,11 @@ $('#i-radius').onchange = (e) => {
 };
 // Background of a numbered marker, a box or a circle, and a marker's outline. With the tool in hand it is also how the next ones
 // look, remembered on this computer; with Select only the picked ones change
-const LOOK_KEY = 'quickpdf.shapeLook.v1', looksSaved = () => { const hex = (c) => /^#[0-9a-f]{6}$/i.test(c || ''), o = loadJson(LOOK_KEY, null) || {}, n = +o.olw; return { bg: Object.fromEntries(['marker', 'rect', 'ellipse'].map((k) => [k, /^(none|same|#[0-9a-f]{6})$/i.test(o.bg?.[k]) ? o.bg[k] : bgPlain(k)])), ol: o.ol === true, olw: n >= 0.25 && n <= 10 ? n : 1.5, olc: hex(o.olc) ? o.olc : 'same', gap: o.gap !== false, mark: hex(o.mark) ? o.mark : null }; };
-function lookNow() {                              // (also with what was remembered from before: a background of any colour, and a ring in the marker's)
-  S.look = looksSaved(); const l = S.look; if (l.mark) S.colors.marker = l.mark;
-  if (/^#/.test(l.bg.marker)) { const m = markerForm({ kind: 'marker', color: S.colors.marker, bgColor: l.bg.marker, ol: l.olw, w: 20 }); S.colors.marker = l.mark = m.color; l.bg.marker = 'same'; l.olc = m.olColor; l.gap = !!m.olGap; saveJson(LOOK_KEY, l); }
+const LOOK_KEY = 'quickpdf.shapeLook.v1', looksSaved = () => { const hex = (c) => /^#[0-9a-f]{6}$/i.test(c || ''), o = loadJson(LOOK_KEY, null) || {}, n = +o.olw; return { bg: Object.fromEntries(['marker', 'rect', 'ellipse'].map((k) => [k, /^(none|same|#[0-9a-f]{6})$/i.test(o.bg?.[k]) ? o.bg[k] : bgPlain(k)])), ol: o.ol === true, olw: n >= 0.25 && n <= 10 ? n : 1.5, olc: hex(o.olc) ? o.olc : 'same', gap: o.gap !== false, mark: hex(o.mark) ? o.mark : null, v: o.v }; };
+function lookNow() {
+  S.look = looksSaved(); const l = S.look;       // new markers start white with a red number and outline (also where an older look was remembered: once)
+  if (l.v !== 2) { Object.assign(l, { v: 2, mark: null, ol: true, olw: 1.5, olc: '#e53935', gap: false }); l.bg.marker = 'same'; }
+  S.colors.marker = l.mark || DEFAULT_COLORS.marker;
 }
 lookNow();
 const newLook = (kind) => { const it = { kind }; if (BG_KINDS.has(kind)) setBg(it, S.look.bg[kind]); if (kind === 'marker' && S.look.ol) { it.ol = S.look.olw; it.olColor = S.look.olc; if (S.look.gap) it.olGap = true; } delete it.kind; return it; };
@@ -4568,6 +4595,8 @@ function setMarker(o) {
 }
 function showLook() {                              // what the style bar shows of it
   const t = S.tool, sel = bgTargets(), on = BG_KINDS.has(t) || sel.length > 0, was = markTargets()[0], m = was && markerForm({ ...was }), mark = t === 'marker' || !!m;
+  const one = t !== 'marker' && markTargets().length === 1 ? was : null; $('#sty-num').style.display = t === 'marker' || one ? '' : 'none';
+  if (t === 'marker' || one) { $('#num-l').textContent = one ? 'Number' : 'Next'; if (document.activeElement !== $('#i-num')) $('#i-num').value = one ? one.n : nextMarkerNumber(); $('#i-num').title = one ? "This marker's number" : 'The number the next marker gets. Type another one to go on from there'; }
   $('#sty-bg').style.display = sel.length || (on && !mark) ? '' : 'none'; $('#sty-ol').style.display = $('#sty-fill').style.display = mark ? '' : 'none';
   if (mark) {
     const l = S.look, ol = m ? m.ol > 0 : l.ol, fill = m ? !!bgOf(m) : l.bg.marker !== 'none', main = m ? m.color : S.colors.marker, c = m?.olColor || l.olc;
@@ -4593,8 +4622,15 @@ $('#bg-cur').onclick = () => {
 };
 $('#bg-pop').onclick = (e) => { const b = e.target.closest('button'); if (b) { setBackground(b.id === 'bg-none' ? 'none' : b.id === 'bg-same' ? 'same' : b.dataset.c); closeBg(); } };
 $('#bg-any').oninput = (e) => setBackground(e.target.value, true); $('#bg-any').onchange = (e) => setBackground(e.target.value);
-document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#bg-pop, #bg-cur')) closeBg(); }, true); window.addEventListener('resize', closeBg);
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#bg-pop, #bg-cur')) closeBg(); if (!e.target.closest('#mk-same')) sameOff(); }, true); viewer.addEventListener('scroll', sameOff, { passive: true });
+window.addEventListener('keydown', (e) => { if (!/^(Control|Shift|Alt|Meta)$/.test(e.key) && (e.key === 'Escape' || !e.target.closest?.('#mk-same')) && sameOff() && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); } }, true); window.addEventListener('resize', closeBg);
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#bg-pop').classList.contains('open')) { e.preventDefault(); e.stopPropagation(); closeBg(); $('#bg-cur').focus(); } }, true);
+$('#i-num').onchange = (e) => {
+  const n = clamp(parseInt(e.target.value, 10), 0, 99999), it = S.tool !== 'marker' && markTargets().length === 1 ? markTargets()[0] : null;
+  if (n >= 0) { if (!it) S.count = { doc: S.docToken, pi: markPage(), n, asked: true }; else if (n !== it.n) { snapshot(); it.n = n; changed(); } }
+  e.target.value = it ? it.n : nextMarkerNumber(); showLook();
+};
+$('#i-num').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } };
 $('#i-olon').onchange = (e) => { setMarker({ ol: e.target.checked }); $('#sty-ol').classList.toggle('slide', e.target.checked); }; $('#sty-ol').addEventListener('animationend', () => $('#sty-ol').classList.remove('slide')); $('#i-ol').onchange = (e) => setMarker({ ol: true, olw: +e.target.value || 1.5 }); $('#i-fill').onchange = (e) => setMarker({ fill: e.target.checked }); $('#i-gap').onchange = (e) => setMarker({ gap: e.target.checked });
 $('#ol-cur').onclick = (e) => { const b = e.currentTarget, was = MS.pop?.pick; msPopOff(); if (!was) msPop(b, { now: b.dataset.c, colors: SWATCHES, pick: (c) => setMarker({ ol: true, olc: c }) }); };
 // size of ticks, crosses and markers: the selected ones (kept centred) and the next ones placed
@@ -4614,8 +4650,6 @@ function setMarkSize(h) {
   if (MARK_KINDS.has(S.tool) && S.mouse) updateGhost(pageAt(S.mouse.x, S.mouse.y), { clientX: S.mouse.x, clientY: S.mouse.y });
 }
 $('#i-mark').onchange = (e) => setMarkSize(+e.target.value || 16);
-$('#mark-minus').onclick = () => setMarkSize((+$('#i-mark').value || 16) - 2);
-$('#mark-plus').onclick = () => setMarkSize((+$('#i-mark').value || 16) + 2);
 $('#i-dash').onchange = (e) => {
   S.dash = e.target.value || '';
   const sel = styleTargets().filter((i) => LINE_STYLE_KINDS.has(i.kind));
