@@ -2873,6 +2873,16 @@ viewer.addEventListener('contextmenu', (e) => {
   e.preventDefault();
   itemMenu(it, e.clientX, e.clientY);
 });
+// Line spacing, as people know it: 1 is single, 2 double. Text of more than one line; the first line stays where it is
+const SPACINGS = [1, 1.15, 1.5, 2], spaced = () => S.items.filter((i) => S.selected.has(i.id) && i.kind === 'text' && i.text.trim() && textLayout(i, screenWidth(i)).length > 1);
+function spacingRow() {
+  const l = spaced(); if (!l.length) return ''; const now = l.map((i) => (i.para ? i.para.lh : LINE_H) / LINE_H), same = (v) => now.every((n) => Math.abs(n - v) < 0.02);
+  return `<div class="sep"></div><div class="ls-row"><span id="ls-l">Line spacing</span><div class="seg" role="group" aria-labelledby="ls-l">${SPACINGS.map((v) => `<button type="button" data-ls="${v}" class="${same(v) ? 'on' : ''}" aria-pressed="${same(v)}">${v}</button>`).join('')}</div></div>`;
+}
+function setSpacing(v) {
+  const l = spaced(), lh = +(v * LINE_H).toFixed(4); if (!l.length || l.every((i) => Math.abs((i.para ? i.para.lh : LINE_H) - lh) < 0.001)) return;
+  snapshot(); for (const i of l) { i.para = i.para ? { ...i.para, lh } : { w: +(textSize(i).w + 0.5 * i.size).toFixed(2), lh, al: 'l' }; paraFlow(i); } changed();
+}
 function itemMenu(it, cx, cy) {
   if (S.editor) commitEditor();
   if (S.tool !== 'select') setTool('select');         // so the resize / turn handles show
@@ -2887,6 +2897,7 @@ function itemMenu(it, cx, cy) {
     (it.kind === 'signature' && !it.pic && qsOn() && qsSigOf(it) ? `<button data-a="learn">Remember this form…</button>` : '') +
     (rot ? '<div class="sep"></div><button data-a="rl">↺ Turn 5° left</button><button data-a="rr">↻ Turn 5° right</button>' +
            (it.rot ? '<button data-a="r0">Straighten</button>' : '') : '') +
+    spacingRow() +
     (S.items.some((i) => S.selected.has(i.id) && centers(i)) ? '<div class="sep"></div><button data-a="cx">Center on page</button><button data-a="cy">Center top to bottom</button>' : '') +
     '<div class="sep"></div><button data-a="dup">Duplicate<span class="k">Ctrl+D</span></button><button data-a="front">Bring to front</button><button data-a="back">Send to back</button>' +
     `<div class="sep"></div><button data-a="del" class="danger">${one && it.cover && !isBack(it) ? 'Put the original text back' : 'Delete'}<span class="k">Del</span></button>`;
@@ -2951,6 +2962,7 @@ document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#ctx-me
 window.addEventListener('blur', closeCtx);
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeCtx(); }, true);
 $('#ctx-menu').onclick = (e) => {
+  const ls = e.target.closest('[data-ls]'); if (ls) { setSpacing(+ls.dataset.ls); for (const b of ls.parentNode.children) { b.classList.toggle('on', b === ls); b.setAttribute('aria-pressed', b === ls); } return; }      // (stays open, to try another)
   const a = e.target.closest('[data-a]')?.dataset.a, it = ctxItem;
   if (!a || !it) return;
   closeCtx();

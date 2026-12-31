@@ -39,5 +39,11 @@ p.insert_textbox((150,300,400,420),'A paragraph that goes on for a few lines, so
   const saved = execFileSync('python3', ['-c', `
 import pymupdf
 print('|'.join(t.strip() for t in pymupdf.open(r'${gg}')[0].get_text(clip=(0,400,612,792)).splitlines() if t.strip()))`]).toString().trim(); check(saved === 'A note that I add and|make narrower', 'saved with the same lines', saved);
+  // line spacing, in the menu of text with more than one line
+  await p.evaluate(async () => { S.items = []; S.undo = []; const pg = S.pages[0], runs = await pageRuns(pg), bl = blockAt(runs, 200, 322), r = await editPara(pg, bl.lines, bl.al, true); S.items.push(r.it); setTool('select'); changed(); itemMenu(r.it, 700, 200); });
+  const l0 = await it(); check(await p.locator('#ctx-menu [data-ls]').count() === 4, 'line spacing in the menu'); await shot('ls0'); await p.click('#ctx-menu [data-ls="2"]'); await p.waitForTimeout(80); const l1 = await it(); await shot('ls1');
+  check(Math.abs(await p.evaluate(() => S.items[0].para.lh) - 2.4) < 0.001 && l1.y === l0.y && l1.br === l0.br && l1.size === l0.size && l1.b > l0.b + 20 && l1.undo === 1 && await p.isVisible('#ctx-menu'), 'double: further apart, the same lines, the first stays; the menu stays to try another', JSON.stringify([l0, l1]));
+  await p.click('#ctx-menu [data-ls="1"]'); check(await p.evaluate(() => S.items[0].para.lh === 1.2), 'single'); await p.keyboard.press('Escape');
+  check(await p.evaluate(() => { const i = { id: S.nextId++, page: 0, kind: 'text', x: 100, y: 450, size: 12, text: 'Two lines\nadded by hand', color: '#000000', ...newTextStyle() }, j = { ...i, id: S.nextId++, y: 500, text: 'One line' }; S.items.push(i, j); S.selected = new Set([i.id]); changed(); itemMenu(i, 700, 200); setSpacing(1.5); const ok = i.para.lh === 1.8 && !i.para.br.length && textLayout(i, screenWidth(i)).length === 2; S.selected = new Set([j.id]); itemMenu(j, 700, 200); const none = !document.querySelector('#ctx-menu [data-ls]'); closeCtx(); return ok && none; }), 'text added by hand, too; not on a single line');
   check(!errs.length, 'no page errors', errs.join(' | ')); await b.close(); console.log(fails ? fails + ' FAILED' : 'ALL PASSED'); process.exit(fails ? 1 : 0);
 })().catch((e) => { console.log('  FAIL stopped: ' + e.message); process.exit(1); });
