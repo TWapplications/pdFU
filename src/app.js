@@ -3166,7 +3166,7 @@ function openEditor(pg, item, x, y, noSnapshot = false) {
     });
   }
   pg.el.appendChild(ta);
-  if (it.para) { ta.classList.add('para'); paraTools(S.editor); }
+  if (it.kind === 'text' && !it.prot) sideTool(S.editor); if (it.para) paraTools(S.editor);
   styleEditor();
   ta.focus({ preventScroll: true });
   renderAnnots(pg.index);
@@ -3229,12 +3229,12 @@ function styleEditor() {
                             minWidth: Math.max(30, item.size * z) + 'px', minHeight: item.size * LINE_H * z + 'px', paddingRight: item.size * z + 'px' });
   if (item.para) {
     Object.assign(ta.style, { background: '', minWidth: 0, minHeight: item.para.lh * item.size * z + 'px', paddingRight: 0, top: (item.y + (0.6 - item.para.lh / 2) * item.size) * z - 1 + 'px' }, paraStyle(item, z));
-    Object.assign(S.editor.wide.style, { left: (item.x + item.para.w) * z + 1 + 'px', top: ta.offsetTop + (ta.offsetHeight - 24) / 2 + 'px' });
     paraWarn(S.editor);
   }
   const h = ta.offsetHeight;
   dotsSoon();
-  if (S.editor.corner) { const p = item.para ? 5 : 0; Object.assign(S.editor.corner.style, { left: ta.offsetLeft + ta.offsetWidth + p - 5 + 'px', top: ta.offsetTop + h + p - 5 + 'px' }); }
+  if (S.editor.wide) { const tall = clamp(h - 8, 9, 24); Object.assign(S.editor.wide.style, { left: item.para ? (item.x + item.para.w) * z + 1 + 'px' : ta.offsetLeft + ta.offsetWidth - 5 + 'px', top: ta.offsetTop + (h - tall) / 2 - (tall < 24 ? 1 : 0) + 'px', height: tall + 'px' }); }
+  if (S.editor.corner) { const p = item.para ? 5 : 2; Object.assign(S.editor.corner.style, { left: ta.offsetLeft + ta.offsetWidth + p - 5 + 'px', top: ta.offsetTop + h + p - 5 + 'px' }); }
   if (S.editor.grip) Object.assign(S.editor.grip.style, { left: (item.x + Math.min(0, item.para?.ind || 0)) * z - 22 + 'px', top: ta.offsetTop + Math.max(0, (h - 20) / 2) + 'px' });
 }
 function commitEditor() {
@@ -3334,8 +3334,29 @@ function pageRuns(pg) {
       Object.assign(r, { text: r.text.trim(), fontName: main.fontName, family: main.family, size: main.size,
                          top: r.base - r.size * main.asc, bottom: r.base + r.size * main.desc });
     }
+    const seen = await unseenFonts(pg);
+    for (const r of runs) if (seen.has(r.fontName)) {
+      measureCtx.font = `100px ${FONT_CSS}`; const w = measureCtx.measureText(r.text).width / 100;
+      r.scan = true; if (w > 0 && r.text.length > 2) r.size = +clamp(r.w / w, 0.85 * r.size, 1.4 * r.size).toFixed(1);
+    }
     return runs;
   })());
+}
+// The fonts of invisible words (what OCR lays over a scan). How big those are is only a guess from the height of the line on
+// the picture, often too small; how wide they are is exact: the size that makes them as wide is the size they look
+async function unseenFonts(pg) {
+  const out = new Set();
+  try {
+    const O = S.pdfjs.OPS, ol = await pg.proxy.getOperatorList({ annotationMode: S.pdfjs.AnnotationMode.DISABLE }), stack = []; let tr = 0, font = '';
+    if (!ol.argsArray.some((a, i) => ol.fnArray[i] === O.setTextRenderingMode && a[0] === 3)) return out;
+    ol.fnArray.forEach((f, i) => {
+      const a = ol.argsArray[i];
+      if (f === O.save) stack.push([tr, font]); else if (f === O.restore) [tr, font] = stack.pop() || [0, ''];
+      else if (f === O.setTextRenderingMode) tr = a[0]; else if (f === O.setFont) font = a[0]; else if (f === O.showText && tr === 3) out.add(font);
+    });
+    let t = 0, name = ''; for (let i = 0; i < ol.fnArray.length; i++) { const f = ol.fnArray[i], a = ol.argsArray[i]; if (f === O.setTextRenderingMode) t = a[0]; else if (f === O.restore) t = 0; else if (f === O.setFont) name = a[0]; else if (f === O.showText && t !== 3) out.delete(name); }      // (also used for words that show: left as it is)
+  } catch (e) { /* the sizes as they are */ }
+  return out;
 }
 const runAt = (runs, x, y) => runs.find((r) => x >= r.x - 1 && x <= r.x + r.w + 1 && y >= r.top - 1 && y <= r.bottom + 1);
 let localFontList = null;
@@ -3416,7 +3437,7 @@ async function editPdfText(pg, x, y) {
   const it = await lineItem(pg, run), font = it.font;
   pg.preview = '';
   openEditor(pg, it);
-  status(font.exact ? `Editing in ${font.name}, the PDF's own font. Esc or click elsewhere when done.`
+  status(run.scan ? 'These words are a picture (a scan), so they are typed in ' + STD_LABEL[font.std] + ' at the same size. Pick another font in the bar if one looks more like it.' : font.exact ? `Editing in ${font.name}, the PDF's own font. Esc or click elsewhere when done.`
     : font.ps ? `Editing in ${font.local} from this computer, the same font as the original. Esc or click elsewhere when done.`
     : `The original font (${font.name}) isn't on this computer, so this uses a close look-alike (${STD_LABEL[font.std] || font.std}${font.bold ? ' bold' : ''}${font.italic ? ' italic' : ''}).`, 8000);
 }
@@ -3621,19 +3642,24 @@ function paraFlow(it) {
   return it;
 }
 // While typing: the handle that changes the width, and the warning when the words run into something
-function paraTools(ed) {
-  const { pg, item: it, ta } = ed, h = document.createElement('div'), tip = document.createElement('div');
-  h.className = 'editor-w'; h.title = 'Drag to make the paragraph wider or narrower'; tip.className = 'para-tip'; tip.setAttribute('role', 'status');
-  Object.assign(ed, { wide: h, tip }); pg.el.append(h, tip);
+// The handle at the right side: how wide the box is. A line, or text added by hand, wraps from the first pull on: a paragraph then
+function sideTool(ed) {
+  const { pg, item: it, ta } = ed, h = document.createElement('div'); h.className = 'editor-w'; h.title = 'Drag to make the box wider or narrower: the words wrap to fit'; ed.wide = h; pg.el.append(h);
   h.addEventListener('pointerdown', (e) => {
     e.preventDefault(); e.stopPropagation(); h.setPointerCapture(e.pointerId);
-    const x0 = e.clientX, w0 = it.para.w, moved = (ev) => {
+    const r = document.createRange(); r.selectNodeContents(ta); const x0 = e.clientX, w0 = it.para ? it.para.w : Math.max(ta.textContent ? r.getBoundingClientRect().width / S.zoom + 0.1 * it.size : 0, 3 * it.size), moved = (ev) => {
+      if (!it.para && Math.abs(ev.clientX - x0) < 3) return;
       if (S.items.includes(it) && !ed.moveSnap) { snapshot(); ed.moveSnap = true; }
+      if (!it.para) { it.para = { w: w0, lh: LINE_H, al: 'l' }; paraTools(ed); }
       it.para.w = +clamp(w0 + (ev.clientX - x0) / S.zoom, Math.min(w0, 3 * it.size), Math.max(w0, pg.w - it.x)).toFixed(2); ed.styled = true; styleEditor();
     };
     const up = () => { h.removeEventListener('pointermove', moved); h.removeEventListener('pointerup', up); h.removeEventListener('pointercancel', up); ta.focus({ preventScroll: true }); };
     h.addEventListener('pointermove', moved); h.addEventListener('pointerup', up); h.addEventListener('pointercancel', up);
   });
+}
+function paraTools(ed) {                         // the words wrap: its look, and the warning when they run into others
+  const { pg, item: it, ta } = ed, tip = document.createElement('div'); ta.classList.add('para');
+  if (!ed.wide) sideTool(ed); tip.className = 'para-tip'; tip.setAttribute('role', 'status'); ed.tip = tip; pg.el.append(tip);
   pageRuns(pg).then((runs) => { if (S.editor !== ed) return; ed.near = runs.filter((r) => !coverRects(it).some((c) => inRect(c, ...runMid(r)))); ed.before = new Set(S.items.includes(it) ? [] : paraHits(ed)); paraWarn(ed); });
 }
 function paraHits(ed) {                          // the page's other words that the text being typed lies over
