@@ -2523,6 +2523,8 @@ viewer.addEventListener('pointerdown', (e) => {
     return;
   }
   if (e.button !== 0) return;
+  let open = null;                           // Ctrl+click while a line is open: that one is picked too
+  if (S.editor && S.tool === 'edittext' && (e.ctrlKey || e.metaKey) && S.editor.item.kind === 'text') { const i = S.editor.item; open = [S.editor.pg, i.x + Math.min(6, textSize(i).w / 2), i.y + 0.6 * i.size]; }
   if (S.editor) { commitEditor(); if (S.tool === 'text' || S.tool === 'bubble') return; }
   const pg = pageAt(e.clientX, e.clientY);
   if (!pg) { if (S.tool === 'select') { S.selected.clear(); renderAllAnnots(); } return; }
@@ -2594,7 +2596,10 @@ viewer.addEventListener('pointerdown', (e) => {
     return;
   }
   if (S.tool === 'edittext') {
-    e.preventDefault(); if (e.ctrlKey || e.metaKey) { pickLine(pg, x, y); return; }
+    e.preventDefault(); if (e.ctrlKey || e.metaKey) {
+      if (open && open[0] === pg) pickLine(...open).then(() => { if (!pickAt(pg, x, y)) pickLine(pg, x, y); }); else pickLine(pg, x, y);
+      return;
+    }
     { const o = pickAt(pg, x, y); if (o) { S.drag = { type: 'lines', pg, x, y, grip: onGrip(o, x, y), before: JSON.stringify(S.items) }; return; } }
     pickDrop(); if (picDown(pg, x, y)) return;
     { const h = hitHandle(pg.index, x, y); if (h) { S.drag = { type: 'resize', it: h.it, i: h.i, orig: { ...h.it }, before: JSON.stringify(S.items) }; return; } }
@@ -3148,7 +3153,7 @@ function openEditor(pg, item, x, y, noSnapshot = false) {
   S.editor = { ta, item: it, isNew: !item, pg, noSnapshot, rich };
   if (it.kind === 'text') {                         // grip to drag the box while typing (even when it's still empty)
     const g = document.createElement('div');
-    g.className = 'editor-grip'; g.title = 'Drag to move this text';
+    g.className = 'editor-grip'; g.title = 'Move this text: Drag to move' + (S.tool === 'edittext' ? `\nCtrl+click multiple ${PARA.on ? 'paragraphs' : 'lines'} to move them together` : '');
     g.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14"><path d="' + GRIP + '" fill="currentColor"/></svg>';
     S.editor.grip = g; pg.el.appendChild(g);
     g.addEventListener('pointerdown', (e) => {
