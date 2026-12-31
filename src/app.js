@@ -2157,12 +2157,13 @@ const thDots = (i) => { const pv = S.pages[i]?.thumb?.pv; if (pv && TH.dots.pare
 thumbsEl.addEventListener('pointerover', (e) => { const th = e.target.closest('.thumb'); if (th) thDots(+th.dataset.index); });
 thumbsEl.addEventListener('pointerleave', () => { if (!$('#ctx-menu').classList.contains('open')) thDots(navCur); });
 thumbsEl.addEventListener('contextmenu', (e) => { const th = e.target.closest('.thumb'); if (!th) return; e.preventDefault(); pageMenu(+th.dataset.index, e.clientX, e.clientY); });
+const canCopyFile = () => SHELL?.version >= 4;      // a browser can't put a file on the clipboard, only a picture
 function pageMenu(i, x, y) {
   if (!S.pdf || ORG.on) return;
   if (FORM.on) { status('Finish the form first, then change the pages.', 4000); return; }
   if (S.editor) commitEditor();
   const m = $('#ctx-menu'); TH.i = i; thDots(i);
-  m.innerHTML = `<div class="hd">Page ${i + 1}</div><button data-a="rl">↺ Turn left</button><button data-a="rr">↻ Turn right</button><div class="sep"></div><button data-a="dup">Duplicate</button><button data-a="blank">Add a blank page after</button><button data-a="add">Add other pages after…</button>` +
+  m.innerHTML = `<div class="hd">Page ${i + 1}</div><button data-a="cimg">Copy as image</button>${canCopyFile() ? '<button data-a="cpdf">Copy as PDF</button>' : ''}<div class="sep"></div><button data-a="rl">↺ Turn left</button><button data-a="rr">↻ Turn right</button><div class="sep"></div><button data-a="dup">Duplicate</button><button data-a="blank">Add a blank page after</button><button data-a="add">Add other pages after…</button>` +
     `<div class="sep"></div><button data-a="own">Save as its own PDF…</button>${S.pages.length > 1 ? '<div class="sep"></div><button data-a="del" class="danger">Delete page</button>' : ''}`;
   m.classList.add('open'); ctxItem = 'page';
   m.style.left = Math.max(6, Math.min(x, innerWidth - m.offsetWidth - 6)) + 'px'; m.style.top = Math.max(6, Math.min(y, innerHeight - m.offsetHeight - 6)) + 'px';
@@ -2172,7 +2173,8 @@ async function pageDo(a) {
   if (a === 'rl' || a === 'rr') return turnPage(i, a === 'rl' ? -1 : 1);
   if (a === 'add') { openOrganizer(); if (!ORG.on) return; ORG.sel = new Set([ORG.list[i].id]); ORG.anchor = ORG.list[i].id; markOrgSel(); $('#org-grid').children[i]?.scrollIntoView({ block: 'center' }); openOrgIns($('#org-insert')); return; }
   const list = S.pages.map((p) => ({ id: orgUid++, src: 'doc', i: p.index, w: p.w, h: p.h }));
-  if (a === 'own') { ORG.list = list; ORG.sel = new Set([list[i].id]); return orgSaveSelected(); }
+  if (a === 'cimg') { if (await fieldsReady() && await lockAllows('save')) await exportPictures([i], 'png', { dpi: 200, marks: true }, true); return; }
+  if (a === 'own' || a === 'cpdf') { ORG.list = list; ORG.sel = new Set([list[i].id]); return orgSaveSelected(false, a === 'cpdf'); }
   if (a === 'del') { list.splice(i, 1); return rebuildPages(list, Math.min(i, list.length - 1), null, `Page ${i + 1} deleted. Ctrl+Z puts it back.`); }
   list.splice(i + 1, 0, a === 'dup' ? { ...list[i], id: orgUid++ } : { id: orgUid++, src: 'blank', w: pg.w, h: pg.h });
   return rebuildPages(list, i + 1, null, a === 'dup' ? `Page ${i + 1} duplicated. Ctrl+Z takes the copy out.` : `Blank page added after page ${i + 1}. Ctrl+Z takes it out.`);
@@ -3050,7 +3052,7 @@ viewer.addEventListener('contextmenu', (e) => {
     return;
   }
   if (!it && S.tool === 'edittext' && !PIC.busy) { const g = PIC.sel?.pg === pg && inPic(PIC.sel.f, x, y) ? PIC.sel.g : picAt(pg, x, y); if (g && !g.locked) { e.preventDefault(); if (PIC.sel?.g !== g) picSelect(pg, g); picMenu(e.clientX, e.clientY); return; } }
-  if (!it) return;                                   // the page itself: the browser's menu (copy text etc.)
+  if (!it) { if (!FORM.on && !ORG.on && !MS.on && !e.target.closest('input, textarea, select, [contenteditable]')) { e.preventDefault(); pageMenu(pg.index, e.clientX, e.clientY); } return; }      // the page itself (in a box you type in: the usual menu, to paste)
   e.preventDefault();
   itemMenu(it, e.clientX, e.clientY);
 });
@@ -9564,7 +9566,7 @@ function askShareCovered(what, pages = false) {   // 'redacted', 'plain' or 'can
 const flatPages = () => [...new Set(S.items.filter((i) => i.kind === 'whiteout' || i.kind === 'redact' || i.cover).map((i) => i.page))].sort((a, b) => a - b);
 // The PDF as it would leave pdFU, changes and all → { bytes, name, redacted, notes }, or null: cancelled, or it could not be made
 // signed: ask whether the signature should be fixed in place. (A digitally signed file is left alone: any change would break that)
-const hasSignature = () => !S.signed && S.items.some((i) => i.kind === 'signature' || (i.kind === 'stamp' && (i.sigStrokes || (i.sigLine && i.img))));
+const hasSignature = (page = null) => !S.signed && S.items.some((i) => (page === null || i.page === page) && (i.kind === 'signature' || (i.kind === 'stamp' && (i.sigStrokes || (i.sigLine && i.img)))));
 async function askShareSigned() {                // 'lock', 'lock+notes', 'plain' or 'cancel'
   const r = await msgBox({ kind: 'ask', ok: 'Share non-editable copy', other: 'Share as it is', cancel: 'Cancel',
     text: 'This file is signed\n\nAs it is, whoever gets it can open it in pdFU and move or remove your signature.\n\nA non-editable copy makes the signature, markups and form answers part of the page. Your own file stays editable.',
@@ -9605,6 +9607,12 @@ async function bytesToSend(share = false) {
   }
   return { bytes, name, redacted, locked, notes: redacted ? linkNotes([[tell, null]]) : [], asked: !!covered };
 }
+async function copyFile(bytes, name) {          // onto the clipboard as a file (the Windows app)
+  let ok = false;
+  try { const h = (await SHELL.call('mailfile', { name })).handles[0]; await writeFile(h, bytes); ok = (await SHELL.call('copy', {}, [h])).copied; } catch (e) { console.error(e); }
+  if (!ok) alert('The PDF could not be copied\n\nAnother program may be using the clipboard. Try once more.');
+  return ok;
+}
 async function shareFile(mail = false) {       // mail: a new message in your email program (the Windows app only)
   const out = await bytesToSend(true);
   if (!out) return;
@@ -9612,9 +9620,7 @@ async function shareFile(mail = false) {       // mail: a new message in your em
   if (notes.length && !(await msgBox({ kind: 'info', ok: mail === 'copy' ? 'Copy' : mail ? 'Open the email' : 'Share', cancel: 'Cancel', text: `Before you send it\n\n${notes.map((t) => '• ' + t).join('\n')}` })).ok) return;
   const data = { files: [new File([bytes], name, { type: 'application/pdf' })], title: name };
   if (mail === 'copy') {
-    let ok = false;
-    try { const h = (await SHELL.call('mailfile', { name })).handles[0]; await writeFile(h, bytes); ok = (await SHELL.call('copy', {}, [h])).copied; } catch (e) { console.error(e); }
-    if (!ok) { alert('The PDF could not be copied\n\nAnother program may be using the clipboard. Try once more.'); return; }
+    if (!(await copyFile(bytes, name))) return;
     toast('✓ Copied', `${redacted ? 'A redacted copy: ' : locked ? 'A non-editable copy: ' : ''}press Ctrl+V in an email, a chat or a folder`);
     return;
   }
@@ -10628,7 +10634,7 @@ function updateOrgBar() {
 // the selected pages as a new PDF of their own (with markups and form answers); this file is left as it is
 const pageRanges = (nums) => nums.reduce((out, n) => { const l = out.at(-1); if (l && n === l[1] + 1) l[1] = n; else out.push([n, n]); return out; }, [])
   .map(([a, b]) => (a === b ? '' + a : `${a}-${b}`)).join(', ');
-async function orgSaveSelected(tab = false) {              // tab: opened beside this one, not saved yet
+async function orgSaveSelected(tab = false, copy = false) {              // tab: opened beside this one, not saved yet; copy: ready to paste (the Windows app)
   const nums = [], picked = [];
   ORG.list.forEach((e, n) => { if (ORG.sel.has(e.id)) { nums.push(n + 1); picked.push(e); } });
   if (!picked.length) { toast('Tick the pages first', 'then click Extract again', 4000); return; }
@@ -10637,6 +10643,7 @@ async function orgSaveSelected(tab = false) {              // tab: opened beside
     const how = await askShareCovered('redact', true); if (how === 'cancel') return;
     redacted = how === 'redacted';
   }
+  let lock = 'plain'; if (copy && !redacted && hasSignature(picked[0].i)) { lock = await askShareSigned(); if (lock === 'cancel') return; }
   if (!(await lockAllows('save'))) return;
   const P = PDFLib, base = (S.fileName || 'document.pdf').replace(/\.pdf$/i, '');
   const name = `${base} (page${nums.length === 1 ? '' : 's'} ${pageRanges(nums).replace(/, /g, ',')}${redacted ? ', redacted' : ''}).pdf`;
@@ -10662,6 +10669,7 @@ async function orgSaveSelected(tab = false) {              // tab: opened beside
       try { bytes = (await ocrRedacted(bytes, pics, (k, pi) => busy(true, `Reading page ${pi + 1} for search…`, skipReading))).bytes; }
       catch (e) { console.error(e); ocrStop(); }          // still properly redacted, only not searchable
     }
+    if (lock !== 'plain') bytes = await lockPdf(bytes, lock === 'lock+notes');
     if (!tab) bytes = await protect(bytes);                 // from a protected file: the same password and limits
   } catch (e) { console.error(e); busy(false); alert('Could not make the new PDF: ' + (e.message || e)); return; }
   busy(false);
@@ -10671,6 +10679,11 @@ async function orgSaveSelected(tab = false) {              // tab: opened beside
     if (stay) { await addEntries([entry], true, true); return; }
     if (ORG.on) closeOrganizer();
     await addEntries([entry], true); if (S.fileName === own) toast(`${picked.length === 1 ? '1 page' : picked.length + ' pages'} in a new tab`, 'not saved yet: Ctrl+S saves it as a PDF', 5000);
+    return;
+  }
+  if (copy) {
+    if (notes.length && !(await msgBox({ kind: 'info', ok: 'Copy', cancel: 'Cancel', text: `Before you send it\n\n${notes.map((t) => '• ' + t).join('\n')}` })).ok) return;
+    if (await copyFile(bytes, name)) toast(`✓ Page ${nums[0]} copied`, `${redacted ? 'A redacted copy: ' : lock !== 'plain' ? 'A non-editable copy: ' : ''}press Ctrl+V in an email, a chat or a folder`);
     return;
   }
   const where = await saveBlob(new Blob([bytes], { type: 'application/pdf' }), name, 'PDF', 'application/pdf', '.pdf');
@@ -18056,6 +18069,7 @@ const MADE_ICO = (k) => `<svg viewBox="0 0 24 24" width="20" height="20" fill="n
 function renderEdits() {
   if (!S.dirty) asSaved();
   const dot = (it) => (notSaved(it) ? '<span class="ed-new" title="Not saved yet" aria-label="Not saved yet"></span>' : '');
+  const end = (it, say = 'Delete') => `<span class="ed-end">${dot(it)}<span class="bl-x" title="${say}">${ROW_X}</span></span>`;      // (keys: Enter on the row, then Del. Not for the header, watermark and background: Ctrl+Z doesn't bring those back, their own window has Remove)
   const list = S.pdf ? S.items.filter(isEdit) : [], n = list.length + (S.hf ? 1 : 0) + (S.wm ? 1 : 0) + (S.bg ? 1 : 0), mine = S.pdf ? madeNew() : [], b = $('#b-edits');
   const all = n + mine.length; b.hidden = !all && !editsOpen(); b.classList.toggle('on', editsOpen());
   b.querySelector('.n').textContent = all; b.querySelector('.w').textContent = all === 1 ? ' edit' : ' edits';
@@ -18070,7 +18084,7 @@ function renderEdits() {
     if (it.page !== last) { html += `<div class="nl-page">Page ${it.page + 1}</div>`; last = it.page; }
     const p = Math.max(1.5, (it.width || 0)), pw = it.kind === 'text' ? Math.min(b.w, (it.size || 12) * 4) : b.w, ph = it.kind === 'text' ? Math.min(b.h, (it.size || 12) * 2.6) : b.h, words = editWords(it), was = it.cover && it.orig && it.orig.trim() !== it.text.trim() ? it.orig : '';
     const more = onPage(it.page); html += `<button class="nl-item ed-item${more ? ' row-can' : ''}" data-id="${it.id}" draggable="${more}">${more ? ROW_GRIP : ''}<span class="ed-pic${it.kind === 'whiteout' || it.color === '#ffffff' ? ' g' : ''}">${i++ < 400 ? `<svg viewBox="${b.x - p} ${b.y - p} ${pw + 2 * p} ${ph + 2 * p}" aria-hidden="true">${itemSvg(it, 1)}</svg>` : ''}</span>` +
-      `<span class="ed-t"><b>${editName(it)}</b>${words.trim() ? `<span class="ed-w">${esc(words.slice(0, 160))}</span>` : ''}${was ? `<span class="ed-was">was: ${esc(was.slice(0, 160))}</span>` : ''}</span>${dot(it)}</button>`;
+      `<span class="ed-t"><b>${editName(it)}</b>${words.trim() ? `<span class="ed-w">${esc(words.slice(0, 160))}</span>` : ''}${was ? `<span class="ed-was">was: ${esc(was.slice(0, 160))}</span>` : ''}</span>${end(it, it.cover && !isBack(it) ? 'Put the original text back' : 'Delete')}</button>`;
   }
   if (!html && S.dirty && S.pdf) {                 // "unsaved changes", and nothing to list: say what it is
     const l = [Object.keys(S.formVals).length ? 'answers in the form' : '', S.bmTouched ? 'bookmarks' : ''].filter(Boolean);
@@ -18086,6 +18100,7 @@ function renderEdits() {
 $('#ed-list').addEventListener('click', (e) => {
   const r = e.target.closest('.ed-item');
   if (!r) return;
+  if (e.target.closest('.bl-x')) { editDelete(r); return; }
   if (r.dataset.made !== undefined) { if (r.dataset.made) goToPage(+r.dataset.made); return; }
   if (r.dataset.doc) { ({ hf: openHeaderFooter, wm: openWatermark, bg: openBackground })[r.dataset.doc](); return; }
   const it = S.items.find((i) => i.id === +r.dataset.id);
@@ -18102,7 +18117,13 @@ $('#ed-list').addEventListener('click', (e) => {
   renderAllAnnots();
   if (e.detail) viewer.focus({ preventScroll: true });          // (a mouse click: Del and the arrow keys now work on it)
 });
-$('#ed-list').addEventListener('dblclick', (e) => { const it = S.items.find((i) => i.id === +e.target.closest('[data-id]')?.dataset.id); if (it) editItem(it); });
+async function editDelete(r) {                   // the × of a row; what else is selected stays so
+  if (S.editor) commitEditor();
+  const id = +r.dataset.id, keep = [...S.selected].filter((i) => i !== id); if (!S.items.some((i) => i.id === id)) return;
+  S.selected = new Set([id]); await deleteSelected();
+  if (keep.length) { S.selected = new Set(keep.filter((k) => S.items.some((i) => i.id === k))); renderAllAnnots(); }
+}
+$('#ed-list').addEventListener('dblclick', (e) => { if (e.target.closest('.bl-x')) return; const it = S.items.find((i) => i.id === +e.target.closest('[data-id]')?.dataset.id); if (it) editItem(it); });
 const samePage = (a, b) => itemById(+a.dataset.id)?.page === itemById(+b.dataset.id)?.page;
 dragRows($('#ed-list'), '.ed-item[data-id]', samePage, setListOrder); dragRows($('#bl-list'), '.bl-row[data-id]', (a, b) => a.dataset.set === b.dataset.set, balloonMoved); dragRows($('#notes-list'), '.nl-item[data-id]', samePage, setListOrder);
 $('#ed-bar').onchange = (e) => { EDITS.mark = e.target.value; saveJson(EDIT_MARK_KEY, EDITS.mark); renderAllAnnots(); };
