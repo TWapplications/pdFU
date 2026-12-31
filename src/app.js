@@ -1259,7 +1259,7 @@ function cleanMarks(list, pages) {                                       // the 
     if (!Number.isInteger(it.page) || it.page < 0 || it.page >= pages) return null;
     if ((o.strokes && !goodDots(it.strokes)) || (o.sigStrokes && !goodDots(it.sigStrokes))) return null;
     it.color ??= '#000000';
-    if (it.kind === 'link') { if (!GOOD_LINK.test(it.url || '')) delete it.url; if (!Number.isInteger(it.to) || it.to < 0 || it.to >= pages) delete it.to; }
+    if (it.kind === 'link') { if (!GOOD_LINK.test(it.url || '')) delete it.url; if (typeof it.file !== 'string' || typeof it.fileName !== 'string') { delete it.file; delete it.fileName; } if (!Number.isInteger(it.to) || it.to < 0 || it.to >= pages) delete it.to; }
     if (it.cover) { const c = it.cover; if (![c.x, c.y, c.w, c.h].every(Number.isFinite)) return null; c.c ??= '#ffffff'; if (c.r && !(Array.isArray(c.r) && c.r.length && c.r.every((q) => Array.isArray(q) && q.length === 4 && q.every(Number.isFinite)))) delete c.r; }
     for (const at of [it, it.look]) if (at?.para) {
       const p = at.para, ok = Number.isFinite(p.w) && Number.isFinite(p.lh); if (!ok) { delete at.para; continue; }
@@ -6579,8 +6579,8 @@ async function buildPdf({ redacted = false, editable = false, notes = true, of: 
     page.pushOperators(...ops);
     layer[pi] = contentRefs(page.node).map(refKey).filter((k) => !before.includes(k));
   }
-  const goodLink = (it) => it.kind !== 'link' || !it.url || !bad(it.url);
-  if (redacted) for (const it of S.items) if (!redactPages.has(it.page) && !goodLink(it)) tell.gone.push(it);
+  const goodLink = (it) => it.kind !== 'link' || (it.file ? !redacted : !it.url || !bad(it.url));       // (a redacted copy has no attached files)
+  if (redacted) for (const it of S.items) if (!redactPages.has(it.page) && !it.file && !goodLink(it)) tell.gone.push(it);
   addLinkAnnots(doc, pages, { ...S, items: S.items.filter(goodLink) });
   const putList = (doc, layer, items, hf, wm, bg) => {             // our own list of markups, read back on reopening
     const info = doc.getInfoDict();
@@ -7609,21 +7609,31 @@ $('#lock-badge').onclick = openProtect;
 
 /* ============================== links ============================== */
 // A link of pdFU's own is a markup, a box that goes to a web page, an email address (url) or a page of this file (to). Each
-// line of linked text has a box; those of one link share a group. In the PDF they are ordinary links (lk: which are ours).
+// line of linked text has a box; those of one link share a group. Or it opens an attached file (file: its name in the list). In the PDF they are ordinary links (lk: which are ours).
 // A link to a bookmark keeps the bookmark's name and spot (toName, toX, toY: as in S.bm). The links that came with the file work too: a click follows them
-const GOOD_LINK = /^(https?:\/\/|mailto:)[^\s<>"'`]+$/i, linkOf = (it) => (it.url ? { url: it.url } : Number.isInteger(it.to) ? { page: it.to, x: it.toX ?? null, y: it.toY ?? null, name: it.toName } : null);
+const GOOD_LINK = /^(https?:\/\/|mailto:)[^\s<>"'`]+$/i, linkOf = (it) => (it.file ? { file: it.file, name: it.fileName } : it.url ? { url: it.url } : Number.isInteger(it.to) ? { page: it.to, x: it.toX ?? null, y: it.toY ?? null, name: it.toName } : null);
 const linkParts = (it) => (it.group ? S.items.filter((i) => i.kind === 'link' && i.group === it.group) : [it]);
-const linkWords = (l) => (!l ? 'goes nowhere: its page was removed' : l.url ? l.url.replace(/^mailto:/i, '') : l.act ? 'another page' : l.name ? `${l.name} (page ${l.page + 1})` : l.y != null && !l.box ? `a spot on page ${l.page + 1}` : `page ${l.page + 1}`);
+const linkFile = (l) => ATT.list.find((a) => a.key === l.file);
+const linkWords = (l) => (!l ? 'goes nowhere: its page was removed' : l.file ? (linkFile(l) ? `${linkFile(l).name} (attached)` : `goes nowhere: ${l.name || 'the file'} isn't attached`) : l.url ? l.url.replace(/^mailto:/i, '') : l.act ? 'another page' : l.name ? `${l.name} (page ${l.page + 1})` : l.y != null && !l.box ? `a spot on page ${l.page + 1}` : `page ${l.page + 1}`);
 function linkLine(it) {                            // under the words, also when the page was turned: x1, y1, x2, y2, thickness
   const q = it.turn || 0, t = clamp((q % 2 ? it.w : it.h) * 0.06, 0.6, 2), { x, y, w, h } = it, e = t / 2;
   return [...(q === 1 ? [x + e, y, x + e, y + h] : q === 2 ? [x, y + e, x + w, y + e] : q === 3 ? [x + w - e, y, x + w - e, y + h] : [x, y + h - e, x + w, y + h - e]), t];
 }
+// A PDF inside opens through an ordinary 'go to the file inside' link. Other programs have none for a spreadsheet or a
+// picture without a script (which email filters stop), so those get an unseen paperclip over the words
 function addLinkAnnots(doc, pages, S) {
-  const P = PDFLib;
+  const P = PDFLib, files = S.items.some((it) => it.kind === 'link' && it.file) ? new Map(attachedList(doc).map(([k, v, own]) => [k, [v, own]])) : null;
   for (const it of S.items) {
     const l = it.kind === 'link' && linkOf(it), pg = S.pages[it.page], page = pages[it.page]; if (!l || !pg || !page) continue;
     if (l.page !== undefined && !pages[l.page]) continue;
-    const b = boxAt(invert(pg.transform), [it.x, it.y, it.x + it.w, it.y + it.h]);
+    const b = boxAt(invert(pg.transform), [it.x, it.y, it.x + it.w, it.y + it.h]), c = doc.context;
+    if (l.file) {
+      const f = files.get(l.file); if (!f) continue;
+      const name = P.PDFHexString.fromText(l.name || l.file), all = { Type: 'Annot', Rect: b, F: 4, QPLink: P.PDFHexString.fromText(it.lk || '') };
+      page.node.addAnnot(c.register(c.obj(isPdfName(l.name || l.file) ? { ...all, Subtype: 'Link', Border: [0, 0, 0], Contents: name, A: { Type: 'Action', S: 'GoToE', NewWindow: true, D: [0, 'Fit'], T: { R: 'C', N: f[1] } } }
+        : { ...all, Subtype: 'FileAttachment', FS: f[0], Name: 'Paperclip', Contents: name, AP: { N: c.register(c.stream('', { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, b[2] - b[0], b[3] - b[1]] })) } })));
+      continue;
+    }
     page.node.addAnnot(doc.context.register(doc.context.obj({ Type: 'Annot', Subtype: 'Link', Rect: b, Border: [0, 0, 0], F: 4, QPLink: P.PDFHexString.fromText(it.lk || ''),
       ...(l.url ? { A: { Type: 'Action', S: 'URI', URI: P.PDFString.of(l.url.replace(/[^\x21-\x7e]+/g, encodeURIComponent).replace(/[()\\]/g, '\\$&')) } } : { Dest: [pages[l.page].ref, 'XYZ', l.x, l.y, null] }) })));
   }
@@ -7666,18 +7676,30 @@ function pickSpot(then) {
 function linkDialog(parts, fresh = false, over = null) {      // over: what was chosen before a spot was picked
   const d = $('#dlg-link'), n = S.pages.length; if (!parts.length || (!fresh && !S.items.includes(parts[0])) || document.querySelector('dialog[open]')) return;
   const it = { ...parts[0], ...over };
-  let kind = over ? 'page' : it.url ? (/^mailto:/i.test(it.url) ? 'mail' : 'web') : it.to !== undefined ? 'page' : 'web';
-  const web = $('#lk-web'), mail = $('#lk-mail'), page = $('#lk-page'), field = () => ({ web, mail, page })[kind];
+  let kind = over ? 'page' : it.file ? 'file' : it.url ? (/^mailto:/i.test(it.url) ? 'mail' : 'web') : it.to !== undefined ? 'page' : 'web';
+  const web = $('#lk-web'), mail = $('#lk-mail'), page = $('#lk-page'), field = () => ({ web, mail, page, file: $('#lk-files .on') || $('#lk-attach') })[kind];
+  let chosen = it.file && linkFile({ file: it.file }) ? it.file : '';
+  const files = () => { $('#lk-files').innerHTML = ATT.list.map((a, i) => `<button type="button" data-i="${i}" class="${a.key === chosen ? 'on' : ''}" aria-pressed="${a.key === chosen}">${attTag(a.name)}<span>${esc(a.name)}</span></button>`).join(''); $('#lk-nofile').hidden = ATT.list.length > 0; };
+  files();
   web.value = kind === 'web' ? it.url || '' : ''; mail.value = kind === 'mail' ? it.url.slice(7) : ''; page.value = it.to !== undefined ? it.to + 1 : ''; page.max = n; $('#lk-of').textContent = `of ${n}`; $('#lk-line').checked = !!it.line;
   const marks = [...bmWalk()].filter(([b]) => b.page != null).slice(0, 2000), pick = $('#lk-bm');
   const spot = !it.toName && it.toY != null ? { to: it.to, toX: it.toX, toY: it.toY } : null;
   pick.innerHTML = '<option value="">Top of the page</option>' + (spot ? '<option value="spot">The spot you picked</option>' : '') + marks.map(([b, depth], i) => `<option value="${i}">${'\u2003'.repeat(Math.min(depth, 6))}${esc(b.title.length > 60 ? b.title.slice(0, 58) + '…' : b.title)}</option>`).join('');
   const now = it.toName ? marks.findIndex(([b]) => b.title === it.toName && b.page === it.to) : -1; pick.value = spot ? 'spot' : now < 0 ? '' : now; $('#lk-bmrow').hidden = !marks.length && !spot;
   pick.onchange = () => { if (pick.value !== '') page.value = (pick.value === 'spot' ? spot.to : marks[pick.value][0].page) + 1; }; page.oninput = () => { pick.value = ''; };
-  const look = () => { for (const b of d.querySelectorAll('.lk-kind button')) { b.classList.toggle('on', b.dataset.k === kind); b.setAttribute('aria-pressed', b.dataset.k === kind); } for (const r of d.querySelectorAll('[data-for]')) r.hidden = r.dataset.for !== kind; $('#lk-err').textContent = ''; };
-  d.querySelector('.lk-kind').onclick = (e) => { const b = e.target.closest('button'); if (b) { kind = b.dataset.k; look(); field().focus(); } };
+  const look = () => { for (const b of d.querySelectorAll('.lk-kind button')) { b.classList.toggle('on', b.dataset.k === kind); b.setAttribute('aria-pressed', b.dataset.k === kind); } for (const r of d.querySelectorAll('[data-for]')) r.hidden = r.dataset.for !== kind; $('#lk-all').hidden = !fresh || !['web', 'mail'].includes(kind); $('#lk-err').textContent = ''; };
+  d.querySelector('.lk-kind').onclick = (e) => { const b = e.target.closest('button'); if (b) { kind = b.dataset.k; look(); if (kind !== 'file') field().focus(); } };
   d.oninput = () => ($('#lk-err').textContent = '');
+  $('#lk-files').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; chosen = ATT.list[+b.dataset.i].key; files(); $('#lk-err').textContent = ''; $('#lk-files .on').focus(); };
+  $('#lk-attach').onclick = () => $('#lk-newfile').click();
+  $('#lk-newfile').onchange = async (e) => {
+    const had = new Set(ATT.list.map((a) => a.key)), l = [...e.target.files]; e.target.value = ''; if (!l.length) return;
+    await attachFiles(l); await loadAttached();
+    if (!fresh) parts = parts.map((p) => S.items.find((i) => i.id === p.id)).filter(Boolean);      // (the PDF was read again)
+    { const now = ATT.list.filter((a) => !had.has(a.key)); chosen = (now.find((a) => a.name === l[0].name) || now[0])?.key || chosen; } files(); $('#lk-err').textContent = ''; $('#lk-files .on')?.scrollIntoView({ block: 'nearest' });
+  };
   const read = () => {
+    if (kind === 'file') { const a = ATT.list.find((a) => a.key === chosen); if (a) return { file: a.key, fileName: a.name }; $('#lk-err').textContent = ATT.list.length ? 'Choose the file it opens.' : 'Attach the file it should open.'; return null; }
     const v = field().value.trim(), bad = (m) => { $('#lk-err').textContent = m; field().focus(); return null; };
     if (kind === 'page') { const k = Number(v); if (pick.value === 'spot') return spot; const b = pick.value !== '' && marks[pick.value][0]; return b ? { to: b.page, toName: b.title, ...(b.x != null ? { toX: b.x } : {}), ...(b.y != null ? { toY: b.y } : {}) } : Number.isInteger(k) && k >= 1 && k <= n ? { to: k - 1 } : bad(`Type a page number from 1 to ${n}.`); }
     if (kind === 'mail') { const m = v.replace(/^mailto:/i, ''); return /^[^\s@<>"'`]+@[^\s@<>"'`]+\.[^\s@<>"'`]+$/.test(m) ? { url: 'mailto:' + m } : bad('Type an email address, like name@example.com.'); }
@@ -7689,14 +7711,15 @@ function linkDialog(parts, fresh = false, over = null) {      // over: what was 
     d.close(); snapshot();
     const line = $('#lk-line').checked;
     if (fresh) { const group = parts.length > 1 ? 'lk' + S.nextId : ''; parts = parts.map((p) => ({ ...p, id: S.nextId++, ...(group ? { group } : {}) })); S.items.push(...parts); }
-    for (const p of parts) { for (const k of ['url', 'to', 'toName', 'toX', 'toY']) delete p[k]; Object.assign(p, to, { line, lk: p.lk || Math.random().toString(36).slice(2, 12) }); }
+    for (const p of parts) { for (const k of ['url', 'to', 'toName', 'toX', 'toY', 'file', 'fileName']) delete p[k]; Object.assign(p, to, { line, lk: p.lk || Math.random().toString(36).slice(2, 12) }); }
     if (fresh) { window.getSelection()?.removeAllRanges(); setTool('select'); S.selected = new Set(parts.map((p) => p.id)); }
     changed(); status(`Link to ${linkWords(linkOf(parts[0]))}. Ctrl+click tries it, double-click changes it.`, 7000);
   };
   $('#lk-spot').onclick = () => {
-    const back = { to: undefined, toName: undefined, toX: undefined, toY: undefined, ...(page.value ? read() || {} : {}), line: $('#lk-line').checked }; d.close();
+    const back = { to: undefined, toName: undefined, toX: undefined, toY: undefined, file: undefined, url: undefined, ...(page.value ? read() || {} : {}), line: $('#lk-line').checked }; d.close();
     pickSpot((s) => linkDialog(parts, fresh, s ? { ...back, toName: undefined, ...s } : back));
   };
+  $('#lk-all').onclick = () => { d.close(); setTool('select'); findAddresses(); };
   $('#lk-cancel').onclick = () => d.close();
   look(); d.showModal(); field().focus(); field().select?.();
 }
@@ -7707,11 +7730,11 @@ function fileLinks(pg) {                          // the links the file came wit
     pg.proxy.getAnnotations().then(async (l) => {
       const out = [];
       for (const a of l) if (a.subtype === 'Link' && !(a.annotationFlags & 2)) {
-        const to = a.url || a.unsafeUrl ? { url: a.url || a.unsafeUrl } : a.dest ? await find(a.dest).catch(() => null) : /^(Next|Prev|First|Last)Page$/.test(a.action || '') ? { act: a.action } : null; if (!to) continue;
+        const to = a.attachmentId ? { file: a.attachmentId, name: a.attachment?.filename } : a.url || a.unsafeUrl ? { url: a.url || a.unsafeUrl } : a.dest ? await find(a.dest).catch(() => null) : /^(Next|Prev|First|Last)Page$/.test(a.action || '') ? { act: a.action } : null; if (!to) continue;
         const b = boxAt(pg.transform, a.rect); out.push({ ...to, box: b });
       }
       pg.links = out;
-    }).catch(() => {});
+    }).catch(() => {}).then(() => { pg.linksRead = true; });
   }
   return pg.links;
 }
@@ -7730,6 +7753,8 @@ function linkHover(pg, e) {                       // says where it goes; true wh
 const linkTrust = new Set();                      // web sites said yes to, until pdFU is closed
 async function followLink(l) {
   if (!l) { status('This link goes nowhere: its page was removed.', 4000); return; }
+  if (l.file) { const a = linkFile(l); if (a) await openAttached(a, true); else status(`This link ${linkWords(l)}.`, 5000); return; }
+  if (!l.url) navPush();
   if (l.act) { const c = currentPage(); goToPage({ NextPage: c + 1, PrevPage: c - 1, FirstPage: 0, LastPage: S.pages.length - 1 }[l.act]); return; }
   if (!l.url) { bmGo({ id: null, x: null, y: null, ...l }); return; }
   let u = null; try { u = new URL(l.url); } catch (e) { /* not one */ }
@@ -7740,10 +7765,129 @@ async function followLink(l) {
   }
   window.open(u.href, '_blank', 'noopener');
 }
+// ---- Back: where a link was followed from ----
+// NAV: [{ tab, page, vy, left, to }], the last one last; to: the tab the link led to (Back shows only there)
+const NAV = [];
+function navPush() { const e = { tab: openTab(), ...viewSpot(), left: viewer.scrollLeft, to: openTab() }; NAV.push(e); if (NAV.length > 50) NAV.shift(); setTimeout(navShow); return e; }
+function navLast() { for (let i = NAV.length - 1; i >= 0; i--) if (NAV[i].tab && !S.list.includes(NAV[i].tab)) NAV.splice(i, 1); const e = NAV.at(-1); return e && S.pdf && e.to === openTab() ? e : null; }
+function navShow() {
+  const e = navLast(), b = $('#nav-back'); b.hidden = !e; if (!e) return;
+  b.title = `Back to ${e.tab === openTab() ? '' : (e.tab?.stash?.name || e.tab?.name || 'the PDF') + ', '}page ${e.page + 1}, where you clicked the link (Alt+←)`;
+}
+async function navBack() {
+  const e = navLast(); if (!e || isBusy() || FORM.on || ORG.on) return;
+  NAV.pop(); if (S.editor) commitEditor();
+  if (e.tab !== openTab() && (await openEntry(S.list.indexOf(e.tab)), e.tab !== openTab())) { NAV.push(e); return; }
+  const pg = S.pages[Math.min(e.page, S.pages.length - 1)], r = pg.el.getBoundingClientRect();
+  viewer.scrollTop += r.top + e.vy * (r.width / pg.w) - viewer.getBoundingClientRect().top; viewer.scrollLeft = e.left; navShow();
+}
+$('#nav-back').onclick = navBack;
+window.addEventListener('keydown', (e) => {
+  if (e.key !== 'ArrowLeft' || !e.altKey || e.ctrlKey || e.shiftKey || !navLast() || document.querySelector('dialog[open]') || e.target.closest?.('input, textarea, select, [contenteditable], #bm-tree')) return;
+  e.preventDefault(); e.stopPropagation(); navBack();
+}, true);
 { let down = null;
   viewer.addEventListener('pointerdown', (e) => { down = null; if (e.button !== 0 || !S.pdf || !['select', 'hand'].includes(S.tool) || e.shiftKey) return; const [l, own] = linkAt(pageAt(e.clientX, e.clientY), e); if (l && (!own || S.tool === 'hand' || e.ctrlKey)) down = { l, x: e.clientX, y: e.clientY }; }, true);
   viewer.addEventListener('pointerup', (e) => { const d = down; down = null; if (d && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 4 && window.getSelection()?.isCollapsed !== false) setTimeout(() => followLink(d.l), 0); });
 }
+
+// ---- web and email addresses typed on the pages, made into links in one go ----
+const ADDRESS = /(?:https?:\/\/|www\.)[^\s<>"'`|]+|[a-z0-9][a-z0-9._%+-]*@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}|(?<![\w@.\/-])(?:[a-z0-9-]+\.)+(?:com|org|net|ca|gov|edu|info|co\.uk)(?![\w@-])(?:\/[^\s<>"'`|]*)?/gi;
+function addressesIn(s) {                         // [from, to, url]
+  return [...s.matchAll(ADDRESS)].flatMap((m) => {
+    let w = m[0].replace(/[.,;:!?…]+$/, ''); while (/[)\]}]$/.test(w) && !/[([{]/.test(w)) w = w.slice(0, -1).replace(/[.,;:!?]+$/, '');
+    const url = /^[^/]+@/.test(w) && !/^https?:/i.test(w) ? 'mailto:' + w : /^https?:/i.test(w) ? w : 'https://' + w;
+    try { if (!/\.[^.]/.test(new URL(url).hostname) && !url.startsWith('mailto:')) return []; } catch (e) { return []; }
+    return GOOD_LINK.test(url) ? [[m.index, m.index + w.length, url]] : [];
+  });
+}
+async function findAddresses() {
+  if (!S.pdf) { status('Open a PDF first.', 3000); return; }
+  if (S.editor) commitEditor();
+  const token = S.docToken, by = new Map(); let had = 0, letters = 0; busy(true, 'Looking for addresses…');
+  try {
+    for (const pg of S.pages) {
+      const t = await pageFindText(pg.index); if (token !== S.docToken) return; letters += t.s.length;
+      const text = [...t.s].length === t.s.length ? t.s.split('').map((c, i) => t.items[t.ik[i]].str[t.io[i]]?.toLowerCase() === c ? t.items[t.ik[i]].str[t.io[i]] : c).join('') : t.s, found = addressesIn(text); if (!found.length) continue;      // (as typed: capitals can matter)
+      fileLinks(pg); for (let i = 0; i < 40 && !pg.linksRead; i++) await sleep(25);
+      const there = [...pg.links.map((l) => l.box), ...S.items.filter((i) => i.kind === 'link' && i.page === pg.index).map((i) => [i.x, i.y, i.x + i.w, i.y + i.h])];
+      for (const [a, b, url] of found) {
+        const boxes = findPolys({ page: pg.index, a, b }).map((p) => { const x = p.map((q) => q[0]), y = p.map((q) => q[1]); return { x: Math.min(...x), y: Math.min(...y), w: Math.max(...x) - Math.min(...x), h: Math.max(...y) - Math.min(...y) }; });
+        if (!boxes.length) continue;
+        const m = boxes[0], mx = m.x + m.w / 2, my = m.y + m.h / 2; if (there.some((l) => mx >= l[0] && mx <= l[2] && my >= l[1] && my <= l[3])) { had++; continue; }
+        const k = url.toLowerCase(); if (!by.has(k)) by.set(k, { url, at: [] }); by.get(k).at.push({ pg, boxes: joinBoxes(boxes) });
+      }
+      if (pg.index % 15 === 14) await sleep(0);
+    }
+  } finally { busy(false); }
+  const l = [...by.values()], d = $('#dlg-addr');
+  if (!l.length) { say(had ? 'All addresses are links already\n\nEvery web and email address found in this PDF can be clicked.' : letters < 20 ? 'No words to look through\n\nThis PDF looks like a scan. OCR (top bar) reads its words, then try again.' : 'No addresses found\n\nThere are no web or email addresses typed in this PDF.'); return; }
+  $('#ad-list').innerHTML = l.map((o, i) => `<label class="lk-u"><input type="checkbox" checked data-i="${i}"><span><b>${esc(linkWords(o))}</b><small>${o.url.startsWith('mailto:') ? 'Email address' : 'Web page'} · ${pageRange([...new Set(o.at.map((x) => x.pg.index))])}</small></span></label>`).join('');
+  $('#ad-had').textContent = had ? `${had} more ${had === 1 ? 'is a link' : 'are links'} already.` : ''; const boxes = [...d.querySelectorAll('#ad-list input')], all = $('#ad-all');
+  $('#ad-allrow').hidden = l.length < 3;
+  const look = () => { const n = boxes.filter((b) => b.checked).length; all.checked = n === l.length; all.indeterminate = n > 0 && n < l.length; $('#ad-ok').disabled = !n; };
+  $('#ad-list').onchange = look; all.onchange = () => { for (const b of boxes) b.checked = all.checked; look(); };
+  $('#ad-cancel').onclick = () => d.close();
+  $('#ad-ok').onclick = () => {
+    const on = l.filter((_, i) => boxes[i].checked), line = $('#ad-line').checked; d.close(); if (token !== S.docToken) return; snapshot(); let n = 0;
+    for (const { url, at } of on) for (const { pg, boxes } of at) { const group = boxes.length > 1 ? 'lk' + S.nextId : ''; n++; for (const b of boxes) S.items.push({ ...newLink(pg, b), id: S.nextId++, url, line, lk: Math.random().toString(36).slice(2, 12), ...(group ? { group } : {}) }); }
+    changed(); renderAllAnnots(); toast(`${n} link${n === 1 ? '' : 's'} made`, 'Ctrl+click tries one', 4000);
+  };
+  look(); d.showModal(); $('#ad-ok').focus();
+}
+function joinBoxes(l) {                            // pieces of one line: one box
+  const out = []; for (const b of l) { const p = out.at(-1); if (p && Math.abs(p.y - b.y) < p.h / 2 && b.x - p.x - p.w < p.h) { const x = Math.min(p.x, b.x), y = Math.min(p.y, b.y); Object.assign(p, { w: Math.max(p.x + p.w, b.x + b.w) - x, h: Math.max(p.y + p.h, b.y + b.h) - y, x, y }); } else out.push({ ...b }); } return out;
+}
+
+// ---- a contents page, made from the bookmarks ----
+// Ordinary words and links on new pages, marked QPToc (title, levels), so that it can be made again when the pages have changed
+async function openToc() {
+  if (!S.pdf || FORM.on || ORG.on || isBusy()) return;
+  if (S.editor) commitEditor();
+  const token = S.docToken, d = $('#dlg-toc'), N = (n) => PDFLib.PDFName.of(n); let old = [], was = null;
+  busy(true, 'Looking at the pages…');
+  try { const doc = await PDFLib.PDFDocument.load(await currentBytes(), { updateMetadata: false, ignoreEncryption: true }); for (const [i, p] of doc.getPages().entries()) { const v = p.node.get(N('QPToc')); if (v && (!old.length || old.at(-1) === i - 1)) { old.push(i); was ||= doc.context.lookup(v)?.decodeText?.(); } } }
+  catch (e) { console.warn('contents page', e); } finally { busy(false); }
+  if (token !== S.docToken) return;
+  try { was = JSON.parse(was || 'null'); } catch (e) { was = null; }
+  const marks = [...bmWalk()].filter(([b]) => b.page != null && S.pages[b.page] && !old.includes(b.page)).map(([b, depth]) => ({ b, depth }));
+  if (!marks.length) { say('No bookmarks to make it from\n\nA contents page lists the bookmarks in this PDF. Add some first with + Add in the Bookmarks panel.'); return; }
+  const deep = marks.some((m) => m.depth), top = marks.filter((m) => !m.depth); let all = !(was && was.all === false) || !top.length;
+  $('#toc-title').value = was?.title || 'Contents'; $('#toc-levels').hidden = !deep || !top.length;
+  $('#toc-ok').textContent = old.length ? 'Update' : 'Add';
+  const look = () => { for (const b of $('#toc-levels').children) { b.classList.toggle('on', (b.dataset.k === 'all') === all); b.setAttribute('aria-pressed', (b.dataset.k === 'all') === all); }
+    const n = (all ? marks : top).length; $('#toc-now').textContent = (old.length ? `Makes ${pageRange(old).toLowerCase()} again from the bookmarks as they are now: ` : 'Made from the bookmarks, as the first page: ') + `${n} line${n === 1 ? '' : 's'}. Click a line to go there.`; };
+  $('#toc-levels').onclick = (e) => { const b = e.target.closest('button'); if (b) { all = b.dataset.k === 'all'; look(); } };
+  $('#toc-cancel').onclick = () => d.close();
+  $('#toc-form').onsubmit = (e) => { e.preventDefault(); d.close(); if (token === S.docToken) makeToc($('#toc-title').value.trim() || 'Contents', all, all ? marks : top, old); };
+  look(); d.showModal(); $('#toc-title').focus(); $('#toc-title').select();
+}
+async function makeToc(title, all, marks, old) {
+  const P = PDFLib, like = S.pages[old[0] ?? 0], W = like.w, H = like.h, k = clamp(Math.min(W, H) / 612, 0.5, 2.5), side = 64 * k, size = 11.5 * k, line = 23 * k, head = 118 * k, foot = 60 * k;
+  const first = Math.max(1, Math.floor((H - head - foot) / line)), rest = Math.max(1, Math.floor((H - side - foot) / line)), count = 1 + Math.max(0, Math.ceil((marks.length - first) / rest));
+  const at = old[0] ?? 0, list = S.pages.map((pg) => ({ src: 'doc', i: pg.index, w: pg.w, h: pg.h, rot: 0 })).filter((e) => !old.includes(e.i));
+  list.splice(at, 0, ...Array.from({ length: count }, () => ({ src: 'blank', w: W, h: H })));
+  const where = new Map(list.map((e, n) => [e.i, n]).filter(([i]) => i !== undefined));
+  const draw = async (doc) => {
+    await loadFontkit(); doc.registerFontkit(window.fontkit); const c = doc.context, pages = doc.getPages();
+    const [font, bold] = await Promise.all(['Regular', 'Bold'].map(async (f) => doc.embedFont(await resource(`fonts/LiberationSans-${f}.ttf`), { subset: true, features: { liga: false, clig: false } }))), set = new Set(font.getCharacterSet());
+    const clean = (t) => [...t].map((ch) => (set.has(ch.codePointAt(0)) ? ch : /\s/.test(ch) ? ' ' : '?')).join(''), wide = (f, t, s) => f.widthOfTextAtSize(t, s), ink = P.rgb(0.1, 0.12, 0.16), soft = P.rgb(0.55, 0.58, 0.63);
+    const fit = (f, t, s, room) => { if (wide(f, t, s) <= room) return t; const l = [...t]; while (l.length > 1 && wide(f, l.join('') + '…', s) > room) l.pop(); return l.join('').trimEnd() + '…'; };
+    for (let n = 0; n < count; n++) pages[at + n].node.set(P.PDFName.of('QPToc'), P.PDFHexString.fromText(JSON.stringify({ title, all })));
+    pages[at].drawText(fit(bold, clean(title), 24 * k, W - 2 * side), { x: side, y: H - 82 * k, size: 24 * k, font: bold, color: ink });
+    marks.forEach(({ b, depth }, i) => {
+      const n = i < first ? 0 : 1 + Math.floor((i - first) / rest), row = n ? (i - first) % rest : i, page = pages[at + n], y = H - (n ? side : head) - row * line, x = side + Math.min(all ? depth : 0, 6) * 18 * k, f = depth || !marks.some((m) => m.depth) ? font : bold, to = where.get(b.page);
+      const no = String(to + 1), nw = wide(f, no, size), t = fit(f, clean(b.title), size, W - side - x - nw - 40 * k), tw = wide(f, t, size), dot = wide(font, ' .', size), from = x + tw + 6 * k, room = W - side - nw - 6 * k - from, dots = Math.floor(room / dot);
+      page.drawText(t, { x, y, size, font: f, color: ink });
+      if (dots > 2) page.drawText(' .'.repeat(dots), { x: W - side - nw - 6 * k - dots * dot, y, size, font, color: soft });      // (from the right, so that the dots line up)
+      page.drawText(no, { x: W - side - nw, y, size, font: f, color: ink });
+      page.node.addAnnot(c.register(c.obj({ Type: 'Annot', Subtype: 'Link', Rect: [x - 4 * k, y - 6 * k, W - side + 4 * k, y + line - 7 * k], Border: [0, 0, 0], F: 4, Dest: [pages[to].ref, 'XYZ', b.x ?? null, b.y ?? null, null] })));
+    });
+  };
+  const lines = `${marks.length} line${marks.length === 1 ? '' : 's'}`, ok = await rebuildPages(list, at, null, old.length ? 'Contents page updated. Ctrl+Z undoes it.' : 'Contents page added. Click a line to go there. Ctrl+Z takes it out.', { draw, row: madeRow('pages', old.length ? 'Contents page updated' : 'Contents page', lines, Array.from({ length: count }, (_, n) => at + n)) });
+  if (ok) toast(old.length ? 'Contents page updated' : 'Contents page added', `${lines}, from the bookmarks`, 3500);
+}
+$('#bm-toc').onclick = openToc;
 
 /* ============================== Properties and attached files ============================== */
 // Both live in the PDF itself. A change is made to the document underneath (as page changes are), with one step of undo
@@ -7841,14 +7985,24 @@ async function loadAttached() {
   renderAttached();
 }
 const attBytes = (a) => S.pdf.getAttachmentContent(a.key);
+const ATT_TINT = { xls: '#1d7044', xlsx: '#1d7044', csv: '#1d7044', doc: '#2b579a', docx: '#2b579a', ppt: '#b7472a', pptx: '#b7472a', pdf: '#c62828', zip: '#8a6d1f', png: '#6a4bb0', jpg: '#6a4bb0', jpeg: '#6a4bb0' };
+const attExt = (name) => (/\.([a-z0-9]{1,5})$/i.exec(name)?.[1] || 'file').toLowerCase(), attTag = (name) => `<span class="att-x" style="background:${ATT_TINT[attExt(name)] || '#5b6573'}">${esc(attExt(name))}</span>`;
+// a PDF opens in its own tab (the one it has, when it is open already); anything else is saved, to be opened from there
+async function openAttached(a, linked = false) {
+  if (!isPdfName(a.name)) return saveAttached(a);
+  const from = openTab(), there = S.list.find((e) => e.inside?.from === from && from && e.inside.key === a.key), bytes = there ? null : await attBytes(a).catch(() => null);
+  if (!there && !bytes) return saveAttached(a);
+  const e = linked ? navPush() : null, name = a.name;
+  if (there) await openEntry(S.list.indexOf(there)); else await addEntries([{ file: new File([bytes], name, { type: 'application/pdf' }), name, inside: { from, key: a.key } }]);
+  if (e) { if (openTab() === from) NAV.splice(NAV.indexOf(e), 1); else e.to = openTab(); navShow(); }
+}
 function renderAttached() {
   const n = S.pdf ? ATT.list.length : 0;
   $('#att-count').textContent = n || '';
   if (sideTab() !== 'att') return;
-  const tint = { xls: '#1d7044', xlsx: '#1d7044', csv: '#1d7044', doc: '#2b579a', docx: '#2b579a', ppt: '#b7472a', pptx: '#b7472a', pdf: '#c62828', zip: '#8a6d1f', png: '#6a4bb0', jpg: '#6a4bb0', jpeg: '#6a4bb0' };
   if (rowDrag) return;
-  $('#att-list').innerHTML = n ? ATT.list.map((a, i) => { const x = (/\.([a-z0-9]{1,5})$/i.exec(a.name)?.[1] || 'file').toLowerCase(), pdf = x === 'pdf';
-    return `<div class="nl-item att${n > 1 ? ' row-can' : ''}" data-i="${i}" data-id="${esc(a.key)}" draggable="${n > 1}">${n > 1 ? ROW_GRIP : ''}<button type="button" class="att-go" title="${pdf ? 'Open it in a new tab' : 'Save a copy of it, to open it'}"><span class="att-x" style="background:${tint[x] || '#5b6573'}">${esc(x)}</span><span class="att-t"><b>${esc(a.name)}</b><span class="att-s">${a.size ? fmtSize(a.size) : '&nbsp;'}</span></span></button>` +
+  $('#att-list').innerHTML = n ? ATT.list.map((a, i) => { const pdf = isPdfName(a.name);
+    return `<div class="nl-item att${n > 1 ? ' row-can' : ''}" data-i="${i}" data-id="${esc(a.key)}" draggable="${n > 1}">${n > 1 ? ROW_GRIP : ''}<button type="button" class="att-go" title="${pdf ? 'Open it in a new tab' : 'Save a copy of it, to open it'}">${attTag(a.name)}<span class="att-t"><b>${esc(a.name)}</b><span class="att-s">${a.size ? fmtSize(a.size) : '&nbsp;'}</span></span></button>` +
       `<button type="button" class="att-b" data-do="save" title="Save a copy"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2v8M5 7.5l3 3 3-3M3 13.5h10"/></svg></button>` +
       `<button type="button" class="att-b" data-do="del" title="Take it out of this PDF">×</button></div>`; }).join('') + '<p class="att-hint">Attached files travel inside the PDF. Redacted copies leave them out.</p>'
     : '<div class="nl-empty">No files attached.<br><br>Any file can travel inside a PDF: a spreadsheet, a drawing, a letter. Some email systems and simple PDF viewers hide or block attached files.</div>';
@@ -7858,14 +8012,17 @@ function renderAttached() {
     renderAttached();
   })();
 }
-// The list inside the PDF, written again as one plain sorted list (it can be a tree of lists)
-function attachedNames(doc, change) {
+// The list inside the PDF ([name, file, the name as written]; it can be a tree of lists), and written again as one plain sorted list
+function attachedList(doc) {
   const P = PDFLib, N = (n) => P.PDFName.of(n), c = doc.context, dict = (v) => { const d = c.lookup(v); return d instanceof P.PDFDict ? d : null; }, list = [];
   const walk = (node, depth) => { if (!node || depth > 20) return; const a = c.lookup(node.get(N('Names'))), k = c.lookup(node.get(N('Kids')));
-    if (a instanceof P.PDFArray) for (let i = 0; i + 1 < a.size(); i += 2) { const s = c.lookup(a.get(i)); if (s?.decodeText) list.push([s.decodeText(), a.get(i + 1)]); }
+    if (a instanceof P.PDFArray) for (let i = 0; i + 1 < a.size(); i += 2) { const s = c.lookup(a.get(i)); if (s?.decodeText) list.push([s.decodeText(), a.get(i + 1), s]); }
     if (k instanceof P.PDFArray) for (const x of k.asArray()) walk(dict(x), depth + 1); };
-  let names = dict(doc.catalog.get(N('Names'))); if (!names) { names = c.obj({}); doc.catalog.set(N('Names'), names); }
-  walk(dict(names.get(N('EmbeddedFiles'))), 0);
+  walk(dict(dict(doc.catalog.get(N('Names')))?.get(N('EmbeddedFiles'))), 0); return list;
+}
+function attachedNames(doc, change) {
+  const P = PDFLib, N = (n) => P.PDFName.of(n), c = doc.context, list = attachedList(doc);
+  let names = c.lookup(doc.catalog.get(N('Names'))); if (!(names instanceof P.PDFDict)) { names = c.obj({}); doc.catalog.set(N('Names'), names); }
   const out = change(list, c, N).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
   if (out.length) names.set(N('EmbeddedFiles'), c.obj({ Names: out.flatMap(([k, v]) => [P.PDFHexString.fromText(k), v]) })); else names.delete(N('EmbeddedFiles'));
 }
@@ -7915,17 +8072,20 @@ async function attachFiles(files, tab = openTab()) {
   if (ok) status(`Attached ${files.length === 1 ? files[0].name : files.length + ' files'}. Save to keep ${files.length === 1 ? 'it' : 'them'}, Ctrl+Z to undo.`, 6000);
 }
 async function dropAttached(a) {
-  let clips = [];
+  let clips = []; const links = S.items.filter((i) => i.kind === 'link' && i.file === a.key), on = [...new Set(links.map((i) => i.page))];
+  if (links.length && !(await ask(`${a.name} is what a link opens\n\nThe link on ${pageRange(on).toLowerCase()} opens this file. Taking the file out takes the link off too.`, { ok: 'Take it out' }))) return;
   const ok = await editBase('Taking it out…', (doc) => { let out = [], stay = []; attachedNames(doc, (list) => { out = list.filter(([k]) => k === a.key); return (stay = list.filter(([k]) => k !== a.key)); }); clips = unlinkFiles(doc, out.map((o) => o[1]), stay.map((o) => o[1])); pruneUnreferenced(doc); }, `${a.name} taken out`);
+  if (ok && links.length) { S.items = S.items.filter((i) => !(i.kind === 'link' && i.file === a.key)); renderAllAnnots(); updateButtons(); }
   if (ok) status(`${a.name} was taken out${clips.length ? `, and its paperclip on page ${clips.map((i) => i + 1).join(', ')}` : ''}. Ctrl+Z puts it back.`, 6000);
 }
 // Their order in the PDF is that of their names in its list (not the file names people see): numbered in the order wanted
 async function orderAttached(el, rows) {
   const l = rows.map((b) => ATT.list[+b.dataset.i]?.key), was = ATT.list; ATT.list = rows.map((b) => was[+b.dataset.i]); renderAttached();
-  const ok = await editBase('Changing the order…', (doc) => attachedNames(doc, (list) => {
+  const now = new Map(), ok = await editBase('Changing the order…', (doc) => attachedNames(doc, (list) => {
     const at = (k) => { const i = l.indexOf(k); return i < 0 ? l.length : i; }, sorted = list.map((q, i) => [q, i]).sort((a, b) => at(a[0][0]) - at(b[0][0]) || a[1] - b[1]).map((q) => q[0]);
-    return sorted.map(([k, v], i) => [`${String(i + 1).padStart(4, '0')} ${k.replace(/^\d{4} /, '')}`, v]);
+    return sorted.map(([k, v], i) => { const n = `${String(i + 1).padStart(4, '0')} ${k.replace(/^\d{4} /, '')}`; now.set(k, n); return [n, v]; });
   }), 'Order of the attached files');
+  if (ok) for (const it of S.items) if (it.kind === 'link' && now.has(it.file)) it.file = now.get(it.file);
   if (ok) status('Order changed. Save to keep it, Ctrl+Z to undo.', 5000); else { ATT.list = was; renderAttached(); }
 }
 async function saveAttached(a) {
@@ -7956,7 +8116,7 @@ $('#att-file').onchange = (e) => { const f = [...e.target.files]; e.target.value
 $('#att-list').onclick = async (e) => {
   const a = ATT.list[+e.target.closest('.att')?.dataset.i], b = e.target.closest('button'); if (!a || !b) return;
   if (b.dataset.do === 'del') dropAttached(a);
-  else if (!b.dataset.do && /\.pdf$/i.test(a.name)) { const bytes = await attBytes(a).catch(() => null); if (bytes) addEntries([{ file: new File([bytes], a.name, { type: 'application/pdf' }), name: a.name }]); else saveAttached(a); }
+  else if (!b.dataset.do) openAttached(a);
   else saveAttached(a);
 };
 $('#lock-badge').onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openProtect(); } };
@@ -10527,7 +10687,7 @@ function pagesWords(list, n) {                    // "1 removed, 2 turned"
   const own = list.filter((e) => e.src === 'doc'), first = [...new Set(own.map((e) => e.i))], k = { removed: n - first.length, added: list.length - first.length, turned: own.filter((e) => e.rot).length, resized: own.filter((e) => e.fit).length, moved: first.some((i, j) => j && i < first[j - 1]) };
   const l = ['removed', 'added', 'turned', 'resized'].filter((t) => k[t]).map((t) => `${k[t]} ${t}`); if (k.moved) l.push('new order'); return l.join(', ');
 }
-async function rebuildPages(list, goTo, before = null, doneMsg = '') {
+async function rebuildPages(list, goTo, before = null, doneMsg = '', extra = null) {      // extra: { draw, row }: what goes on the new blank pages, and what the Edits list calls it
   const P = PDFLib, wasN = S.pages.length;
   busy(true, 'Arranging pages…');
   try {
@@ -10537,7 +10697,7 @@ async function rebuildPages(list, goTo, before = null, doneMsg = '') {
     catch (e) { throw new Error(/encrypt/i.test(e.message) ? 'This PDF is protected (encrypted), so its pages can\'t be rearranged.' : e.message); }
     const docs = new Map([['doc', base]]);
     for (const e of list) if (e.src === 'ext' && !docs.has('x' + e.ext)) docs.set('x' + e.ext, await P.PDFDocument.load(ORG.ext.get(e.ext).bytes, { updateMetadata: false, ignoreEncryption: false }));
-    await layPages(base, docs, list);
+    await layPages(base, docs, list); await extra?.draw(base);
     const bytes = await base.save({ useObjectStreams: false, updateFieldAppearances: false });
     // annotations follow their page; a duplicated page gets its own copy
     const undoEntry = { doc: src, items: JSON.stringify(S.items), ...(S.ms ? { ms: JSON.stringify(S.ms) } : {}), bm: JSON.stringify(S.bm), bmT: S.bmTouched, skip: [S.hf?.skip, S.wm?.skip, S.bg?.skip] };
@@ -10550,6 +10710,7 @@ async function rebuildPages(list, goTo, before = null, doneMsg = '') {
       for (const it of own ? old : extItems(e)) if (it.page === e.i) {
         const c = again ? { ...JSON.parse(JSON.stringify(it)), id: S.nextId++ } : JSON.parse(JSON.stringify(it));
         c.page = n;
+        if (c.kind === 'link' && !own) { delete c.file; delete c.fileName; }      // the files inside the other PDF don't come along
         if (c.kind === 'link' && Number.isInteger(c.to)) { const at = list.findIndex((f) => f.src === e.src && f.ext === e.ext && f.i === c.to); if (at < 0) delete c.to; else { c.to = at; const k = list[at].fit?.s || 1; if (c.toY != null) c.toY *= k; if (c.toX != null) c.toX *= k; } }      // its page moved, too
         if (again && c.kind === 'link' && c.group) { const k = n + ' ' + c.group; if (!linked.has(k)) linked.set(k, 'lk' + S.nextId++); c.group = linked.get(k); }      // a second copy's links are its own
         else if (!own && c.group) c.group += '-' + e.ext;       // stamps that belong together: not with ones already here
@@ -10566,7 +10727,7 @@ async function rebuildPages(list, goTo, before = null, doneMsg = '') {
     await loadBaseBytes(bytes, items.filter((i) => !i.away));
     renderBookmarks(); if (S.ms) msStoreSoon();
     const at = (i) => list.flatMap((e, n) => (e.src === 'doc' && e.i === i ? [n] : []));
-    S.undo.push(undoEntry); S.redo = []; madeAdd(undoEntry, madeRow('pages', 'Pages changed', pagesWords(list, wasN)), (r) => (r.pages ? { ...r, pages: r.pages.flatMap(at) } : r)); updateButtons();
+    S.undo.push(undoEntry); S.redo = []; madeAdd(undoEntry, extra?.row || madeRow('pages', 'Pages changed', pagesWords(list, wasN)), (r) => (r.pages ? { ...r, pages: r.pages.flatMap(at) } : r)); updateButtons();
     goToPage(goTo);
     if (doneMsg) { status(doneMsg, 5000); return true; }
     status(`Pages arranged: ${n} page${n === 1 ? '' : 's'}` + (gone ? ` (${gone} markup${gone === 1 ? '' : 's'} on removed pages went with them)` : '') +
@@ -17420,7 +17581,7 @@ function renderBookmarks() {
   }).join('');
   const has = !!S.bm.length, sel = !!(bmSel && bmFind(bmSel));
   $('#bm-rename').disabled = $('#bm-del').disabled = !sel;
-  $('#bm-fold').disabled = !has;
+  $('#bm-fold').disabled = !has; $('#bm-toc').hidden = !has;
   $('#bm-panel').classList.toggle('empty', !has);
   tree.innerHTML = has ? rows(S.bm, 0)
     : `<div class="nl-empty">No bookmarks in this PDF.<br><br>Bookmarks are a clickable table of contents that Adobe, Edge and phones show too.<br><br>` +
@@ -18901,6 +19062,7 @@ function nextFile(dir = 1) {
   if (i >= 0 && i < S.list.length) openEntry(i);
 }
 function updateFileSwitcher() {             // the file tabs
+  setTimeout(navShow);
   const n = S.list.length, el = $('#tabs');
   if (!S.pdf || !n) { el.innerHTML = ''; return; }
   const held = document.activeElement?.closest?.('#tablist .tab')?.dataset.i;
