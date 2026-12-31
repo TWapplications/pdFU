@@ -17827,7 +17827,9 @@ function showTip(el) {
   ttip.style.left = left + 'px';
   ttip.style.top = (below ? r.bottom + 9 : r.top - 9 - h) + 'px';
   ttip.style.setProperty('--ax', clamp(r.left + r.width / 2 - left, 14, w - 14) + 'px');
-  const m = (el.hasAttribute('data-setlink') ? el.closest('#sig-menu') : el.closest('#more-menu, #file-menu'))?.getBoundingClientRect();       // (it stays, so it must not lie over the menu's other lines)
+  const m0 = (el.hasAttribute('data-setlink') ? el.closest('#sig-menu') : el.closest('#more-menu, #file-menu'))?.getBoundingClientRect();       // (it stays, so it must not lie over the menu's other lines)
+  // Actions has two columns: right beside the line itself, also in the left one (over the other column; the mouse goes through it), not a whole column away
+  const m = m0 && el.closest('#more-menu') && r.right < m0.right - 40 ? { left: m0.left, right: r.right, bottom: m0.bottom } : m0;
   const at = m ? { left: m.right + 6 + w < innerWidth ? m.right + 6 : m.left - w - 6 > 0 ? m.left - w - 6 : left, top: m.right + 6 + w < innerWidth || m.left - w - 6 > 0 ? clamp(r.top - 8, 6, innerHeight - h - 6) : m.bottom + 6 } : el.closest('#rail') ? { left: r.left - w - 12, top: clamp(r.top + r.height / 2 - h / 2, 6, innerHeight - h - 6) } : besideStyle(el, w, h); ttip.classList.toggle('beside', !!at);
   if (at) { ttip.style.left = at.left + 'px'; ttip.style.top = at.top + 'px'; }      // the standing style bar and the strip at the right: next to it, not over its other buttons
 }
