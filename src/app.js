@@ -8644,7 +8644,7 @@ async function openSettings() {
   $('#set-keep-leave').checked = !!loadJson(KEEP_ON_LEAVE_KEY, false);
   const n = (await loadFolders().catch(() => [])).length;
   $('#set-folders-info').textContent = n ? `${n} folder${n === 1 ? '' : 's'} save without asking` : `No folders yet: ${br} asks before each save`;
-  $('#set-unit').value = msUnit(); $('#set-edge').value = edgeWords(); $('#set-edge-bad').hidden = true; renderRecentSetting(); renderBackupSetting(); renderQuickSetting(); await renderSplashSetting();
+  $('#set-unit').value = msUnit(); $('#set-edge').value = edgeWords(); $('#set-edge-bad').hidden = true; renderRecentSetting(); renderBackupSetting(); $('#set-qs-more').open = false; renderQuickSetting(); await renderSplashSetting();
   $('#dlg-settings').showModal();
 }
 $('#b-settings').onclick = openSettings;
@@ -11873,7 +11873,7 @@ function qsClean(l) {                            // what was stored, or came fro
 }
 const qsOn = () => loadJson(QS_ON_KEY, false) === true;       // off until it is turned on in Settings, beside the words that say to review what it does
 const QS_OFF_TIP = 'This is turned off. It remembers a form you did, then does the next one like it with one key. You can turn it on in Settings, beside a note to read first';
-async function openQuickSetting() { closeSigMenu(); await openSettings(); $('#dlg-settings .set-tab[data-pane=forms]').click(); $('#set-qs-on').focus(); }
+async function openQuickSetting() { closeSigMenu(); await openSettings(); $('#dlg-settings .set-tab[data-pane=forms]').click(); $('#set-qs-more').open = true; $('#set-qs-on').focus(); }
 const qsSave = () => { try { localStorage.setItem(QS_KEY, JSON.stringify(QS.list)); return true; } catch (e) { alert('Could not keep this form: the storage is full.'); return false; } };
 // dates as people type them; the ones that are today's are written with the new day next time
 const QS_DATES = ['MMMM D, YYYY', 'MMM D, YYYY', 'MMM DD, YYYY', 'MMM D/YY', 'MMM DD YYYY', 'MMM D YYYY', 'D MMMM YYYY', 'D MMM YYYY', 'DD MMM YYYY', 'D-MMM-YYYY', 'DD-MMM-YYYY', 'D-MMM-YY', 'DD-MMM-YY', 'YYYY-MM-DD', 'YYYY/MM/DD', 'YYYY.MM.DD',
@@ -12162,7 +12162,7 @@ function qsShowOn() {                            // off: Quick fill is grey, and
   b.dataset.ktitle = on ? QS_FILL_TIP : QS_OFF_TIP; b.title = on ? QS_FILL_TIP.replace('{quicksign}', soloPar('quicksign')) : QS_OFF_TIP;
 }
 function renderQuickSetting() {
-  const on = qsOn(); $('#set-qs-on').checked = on; $('#set-qs-tell').closest('label').hidden = !on; $('#set-qs-forms').hidden = !on && !QS.list.length; qsShowOn();
+  const on = qsOn(); $('#set-qs-on').checked = on; $('#set-qs-state').textContent = on ? 'On' : 'Off'; $('#set-qs-state').classList.toggle('on', on); $('#set-qs-tell').closest('label').hidden = !on; $('#set-qs-forms').hidden = !on && !QS.list.length; qsShowOn();
   const k = soloKey('quicksign'), ul = $('#set-qs'); $('#set-qs-tell').checked = loadJson(QS_TELL_KEY, true) !== false;
   $('#set-qs-info').innerHTML = `<ol><li>Fill in and sign a form the usual way.</li><li>${k ? `Press <kbd>${esc(k)}</kbd>` : 'Click Sign ▾ → Remember this form'}, look over the list and click <b>Remember</b>.</li><li>Open the next one like it and ${k ? `press <kbd>${esc(k)}</kbd>` : 'click Sign ▾ → Quick sign'}.</li></ol>`;
   ul.innerHTML = QS.list.length ? [...QS.list].sort((a, b) => a.name.localeCompare(b.name)).map((q) => {
