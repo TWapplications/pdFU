@@ -58,6 +58,7 @@ const fails = [], check = (ok, what, d = '') => { console.log((ok ? '  ok   ' : 
   await p.evaluate(() => { const was = msgBox; window.__box = was; msgBox = async (o) => (o.other === 'Only the first' ? { ok: true } : was(o)); }); await press(); await p.evaluate(() => { msgBox = window.__box; }); r = (await placed()).filter((i) => i.kind === 'signature'); check(r.map((i) => i.page).join() === '0,1,2' && r.every((i) => Math.abs(i.dx - first[0].dx) < 1 && Math.abs(i.dy - first[0].dy) < 1), 'or all of them', JSON.stringify([said, r])); await clear();
   // scans
   await open('qs_scan_b.pdf'); await press(); r = await placed(); check(r[0]?.dx !== undefined && Math.abs(r[0].dx - first[0].dx) < 6 && Math.abs(r[0].dy - first[0].dy) < 5, 'a scan of it: read, and signed', JSON.stringify([said, r, await toasts()])); await shot('scan'); await clear();
+  await p.evaluate(() => { TB.read.get(S.pages[0].proxy).poor = true; }); answer = 'no'; said = []; await press(); check(said.some((t) => /hard to read/.test(t)) && !(await placed()).length, 'a scan that read poorly: asks first, however well it matches', JSON.stringify([said, await toasts()])); answer = 'ok';
 
   // a contract: two signers with the same words, and the page to sign further on in a longer one
   await open('qs_contract.pdf'); await p.evaluate(() => goToPage(1)); at = await p.evaluate(() => { const r = S.pages[1].el.getBoundingClientRect(); viewer.scrollTop += r.top - 80; const q = S.pages[1].el.getBoundingClientRect(); return [q.left + 470 * S.zoom, q.top + 200 * S.zoom]; });

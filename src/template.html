@@ -304,8 +304,8 @@ html.dark .cmp-t s { color: #ffb4ab; background: #5a2527; text-decoration-color:
 #dlg-msg .row button { border-radius: 8px; padding: 7px 16px; font-weight: 500; }
 #dlg-msg .row button:focus-visible { outline: 3px solid #436cc055; outline-offset: 1px; }
 #dlg-msg:not(.has-cancel) #msg-cancel, #dlg-msg:not(.has-other) #msg-other { display: none; }
-#dlg-msg.has-other { width: min(460px, 92vw); } #dlg-msg #msg-other { background: none; border-color: transparent; color: #c62f2f; padding: 7px 10px; margin-left: -10px; } #dlg-msg #msg-other:hover { background: #fde7e7; }
-html:not(.light) #dlg-msg #msg-other { color: #ff8f88; } html:not(.light) #dlg-msg #msg-other:hover { background: #ff8f8822; } html #dlg-msg.other-plain #msg-other { color: inherit; } html #dlg-msg.other-plain #msg-other:hover { background: #8882; }
+#dlg-msg.has-other { width: min(460px, 92vw); } #dlg-msg #msg-other { color: #c62f2f; } #dlg-msg #msg-other:hover { background: #fde7e7; border-color: #f0b4b4; }
+html:not(.light) #dlg-msg #msg-other { color: #ff8f88; } html:not(.light) #dlg-msg #msg-other:hover { background: #ff8f8822; border-color: #ff8f8866; } html #dlg-msg.other-plain #msg-other { color: inherit; } html #dlg-msg.other-plain #msg-other:hover { background: #8882; border-color: #8886; }
 #dlg-msg .m-text b { font-weight: 600; color: #1d2128; }
 #dlg-msg.k-danger #msg-ok { background: #d33a3a; border-color: #d33a3a; }
 :is(#dlg-redact, #dlg-sharecov) { width: min(540px, 94vw); border-top: 5px solid #d32f2f; }
@@ -615,7 +615,7 @@ body.form-mode #b-form { background: var(--accent-fill) !important; color: var(-
 .page svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; }
 .page svg.hl { mix-blend-mode: multiply; pointer-events: none; }
 .th-bg { position: absolute; inset: 0; width: 100%; height: 100%; mix-blend-mode: multiply; pointer-events: none; } .page svg.bg, #loupe svg.bg { mix-blend-mode: multiply; pointer-events: none; }
-#dlg-bg:not(.is-pic) .bg-p, #dlg-bg.is-pic .bg-c { display: none !important; } #dlg-bg .wm-grid { margin-top: 4px; } #dlg-bg #bg-pic img { display: block; height: 44px; max-width: 120px; object-fit: contain; border-radius: 5px; border: 1px solid #d5dae2; } #bg-pic:empty { display: none; } #bg-dark { margin: 10px 0 0; } .ed-bg { display: block; width: 26px; height: 32px; border-radius: 3px; border: 1px solid #0003; }
+#dlg-bg:not(.is-none) #bg-off, #dlg-bg.is-none :is(.bg-c, .bg-p, .bg-any) { display: none !important; } #dlg-bg:not(.is-pic) .bg-p, #dlg-bg.is-pic .bg-c { display: none !important; } #dlg-bg .wm-grid { margin-top: 4px; } #dlg-bg #bg-pic img { display: block; height: 44px; max-width: 120px; object-fit: contain; border-radius: 5px; border: 1px solid #d5dae2; } #bg-pic:empty { display: none; } #bg-dark { margin: 10px 0 0; } .ed-bg { display: block; width: 26px; height: 32px; border-radius: 3px; border: 1px solid #0003; }
 .page svg.ann { pointer-events: none; }
 /* no kerning for our own text: text written into a PDF isn't kerned, so the screen matches the saved file */
 .page svg text, .editor { font-kerning: none; font-variant-ligatures: no-common-ligatures; }
@@ -1360,7 +1360,7 @@ html.dark :is(#dlg-settings, #help) .set-tab-about { background: #323945; } html
 :is(#dlg-wm, #dlg-bg) .wm-pvnav { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 8px; font-size: 12.5px; }
 :is(#wm-pv-label, #bg-pv-label) { min-width: 150px; text-align: center; line-height: 1.3; }
 :is(#wm-pv-label, #bg-pv-label) small { display: block; color: #6a717c; font-size: 11.5px; min-height: 15px; }
-:is(#dlg-wm, #dlg-bg) .danger-btn { color: #c62828; }
+#dlg-wm .danger-btn { color: #c62828; } dialog .danger-btn.danger-btn:hover { background: #fde7e7; border-color: #f0b4b4; } html:not(.light) dialog .danger-btn.danger-btn { color: #ff8f88; } html:not(.light) dialog .danger-btn.danger-btn:hover { background: #ff8f8822; border-color: #ff8f8866; }
 #dlg-settings .set-sec { padding: 14px 16px 16px; margin-bottom: 12px; border: 1px solid #e3e7ee; border-radius: 10px; background: #fff; }
 #dlg-settings .set-h { font-weight: 650; font-size: 14px; }
 #dlg-settings .set-h + .set-row { margin-top: 9px; }
@@ -1918,21 +1918,22 @@ html:not(.light) #g-style.side #i-dash { background-image: url("data:image/svg+x
   <h2>Background</h2>
   <form id="bg-form"><div class="wm-body"><div class="wm-opts">
     <div class="wm-grid">
-      <span>Use</span><div class="seg"><label><input type="radio" name="bg-kind" id="bg-k-col"><span>Colour</span></label><label><input type="radio" name="bg-kind" id="bg-k-pic"><span>Picture</span></label></div>
+      <span>Use</span><div class="seg"><label><input type="radio" name="bg-kind" id="bg-k-none"><span>None</span></label><label><input type="radio" name="bg-kind" id="bg-k-col"><span>Colour</span></label><label><input type="radio" name="bg-kind" id="bg-k-pic"><span>Picture</span></label></div>
       <span class="bg-c">Colour</span><div class="bg-c" id="bg-colors"></div>
       <span class="bg-p">Picture</span><div class="bg-p wm-inline"><div id="bg-pic"></div><button type="button" id="bg-pic-add"></button><input type="file" id="bg-pic-file" accept="image/png,image/jpeg,image/gif,image/webp,image/bmp,image/svg+xml" hidden></div>
       <span class="bg-p">Size</span><div class="bg-p seg"><label><input type="radio" name="bg-fit" id="bg-f-fill"><span>Fill the page</span></label><label><input type="radio" name="bg-fit" id="bg-f-fit"><span>Whole picture</span></label></div>
       <span class="bg-p">Strength</span><div class="bg-p wm-inline"><input type="range" id="bg-opacity" aria-label="Strength" min="5" max="100" step="1"><span id="bg-opacity-val" class="hint"></span></div>
-      <span>Pages</span><div class="wm-inline"><select id="bg-apply"><option value="all">All pages</option><option value="list">Choose pages…</option><option value="skip">All but the first page</option><option value="even">Even pages</option><option value="odd">Odd pages</option></select><input id="bg-range" placeholder="e.g. 2-5, 8"></div>
+      <span class="bg-any">Pages</span><div class="wm-inline bg-any"><select id="bg-apply"><option value="all">All pages</option><option value="list">Choose pages…</option><option value="skip">All but the first page</option><option value="even">Even pages</option><option value="odd">Odd pages</option></select><input id="bg-range" placeholder="e.g. 2-5, 8"></div>
     </div>
     <p class="hint" id="bg-dark" hidden>Black words are hard to read on a colour this dark.</p>
     <div id="bg-err"></div>
-    <p class="hint">It looks as if the pages were printed on it: white takes the background, and words stay dark. It works on scans too.</p>
+    <p class="hint" id="bg-off">No background: the pages look the way they came.</p>
+    <p class="hint bg-any">It looks as if the pages were printed on it: white takes the background, and words stay dark. It works on scans too.</p>
   </div><div class="wm-side">
     <div id="bg-preview"></div>
     <div class="wm-pvnav"><button type="button" id="bg-pv-prev" title="Previous page">◀</button><span id="bg-pv-label"></span><button type="button" id="bg-pv-next" title="Next page">▶</button></div>
   </div></div></form>
-  <div class="row"><button id="bg-remove" class="danger-btn">Remove background</button><span class="grow"></span><button id="bg-cancel">Cancel</button><button class="primary" id="bg-ok">Apply</button></div>
+  <div class="row"><span class="grow"></span><button id="bg-cancel">Cancel</button><button class="primary" id="bg-ok">Apply</button></div>
 </dialog>
 <dialog id="dlg-wm">
   <h2>Watermark</h2>

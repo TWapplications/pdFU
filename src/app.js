@@ -10728,8 +10728,54 @@ async function pageLetters(pi) { return (await pageFindText(pi)).s.replace(/\s/g
 // (never out of the page itself): anything dark running 0.45" or more across, and thin lines that long up and down.
 // The sides of a table's cells are often shorter than that, and are read as [ | or, worse, as a 1 ("148.00" → "1148.00").
 // They go too, when they run from one line across to another; a letter, a real [ or a | between words doesn't.
+// Light words on a dark panel, and words on a shaded one, become dark words on white first: to the clean-up below a panel
+// is one solid bar, and it would go with the words in it. The ground of a small square is the commonest tone round it.
+function ocrGround(px, w, h, dpi) {
+  const B = Math.max(4, Math.round(dpi * 0.03)), W = Math.ceil(w / B), H = Math.ceil(h / B), R = Math.max(2, Math.round(dpi * 0.15 / B)), K = 32;      // (R: 0.15" to each side, and twice that)
+  const lum = (i) => px[i] * 0.3 + px[i + 1] * 0.59 + px[i + 2] * 0.11, sum = new Uint32Array((W + 1) * (H + 1) * K), row = new Uint32Array(K), tone = new Uint16Array(W * K);
+  let shaded = false;
+  for (let by = 0; by < H; by++) {
+    tone.fill(0); row.fill(0);
+    for (let y = by * B, y1 = Math.min(h, y + B); y < y1; y += 2) for (let x = 0; x < w; x += 2) tone[((x / B) | 0) * K + (lum((y * w + x) * 4) >> 3)]++;
+    for (let bx = 0; bx < W; bx++) for (let k = 0; k < K; k++) { row[k] += tone[bx * K + k]; sum[((by + 1) * (W + 1) + bx + 1) * K + k] = sum[(by * (W + 1) + bx + 1) * K + k] + row[k]; }
+  }
+  const ground = new Uint8Array(W * H), look = (bx, by, R) => {      // the commonest tone there, and how much of it there is
+    const x0 = Math.max(0, bx - R), x1 = Math.min(W, bx + R + 1), a = Math.max(0, by - R) * (W + 1), b = Math.min(H, by + R + 1) * (W + 1);
+    let best = -1, at = 0, all = 0;
+    for (let k = 0; k < K; k++) { const v = sum[(b + x1) * K + k] - sum[(a + x1) * K + k] - sum[(b + x0) * K + k] + sum[(a + x0) * K + k]; all += v; if (v >= best) { best = v; at = k; } }
+    return [at, best / all];
+  };
+  for (let by = 0, j = 0; by < H; by++) for (let bx = 0; bx < W; bx++, j++) {
+    let [at, part] = look(bx, by, R);
+    if (at >= 18 && part < 0.65) { const [far] = look(bx, by, 2 * R); if (far < 18) at = far; }      // thick white letters on dark, not a light box
+    ground[j] = at; if (at < 29) shaded = true;                   // (29: 232 and lighter counts as paper)
+  }
+  if (!shaded) return false;
+  // up to the corners: a square goes with its neighbour's ground when it is nearly all that tone itself
+  const own = new Uint8Array(W * H), kind = (k) => (k > 28 ? 2 : k < 18 ? 0 : 1), next = (j) => [j % W ? j - 1 : -1, (j + 1) % W ? j + 1 : -1, j - W, j + W];
+  for (let j = 0; j < W * H; j++) { const [k, part] = look(j % W, (j / W) | 0, 0); own[j] = part >= 0.85 ? k : 99; }
+  for (const paper of [true, false]) {
+    const todo = []; for (let j = 0; j < W * H; j++) if (ground[j] > 28 === paper) todo.push(j);
+    while (todo.length) { const j = todo.pop(); for (const q of next(j)) if (q >= 0 && q < W * H && own[q] !== 99 && kind(ground[q]) !== kind(ground[j]) && kind(own[q]) === kind(ground[j]) && (paper || ground[q] > 28)) { ground[q] = ground[j]; todo.push(q); } }
+  }
+  // a panel is wide or tall; anything smaller is the inside of a big letter, and stays
+  const seen = new Uint8Array(W * H), least = 0.9 * dpi / B;
+  for (let s = 0; s < W * H; s++) {
+    if (seen[s] || ground[s] > 28) continue;
+    const all = [s]; let x0 = W, x1 = 0, y0 = H, y1 = 0; seen[s] = 1;
+    for (let n = 0; n < all.length; n++) { const j = all[n], x = j % W, y = (j / W) | 0; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); for (const q of next(j)) if (q >= 0 && q < W * H && !seen[q] && ground[q] < 29) { seen[q] = 1; all.push(q); } }
+    if (Math.max(x1 - x0, y1 - y0) < least) for (const j of all) ground[j] = 31;
+  }
+  for (let y = 0, i = 0; y < h; y++) { const r = ((y / B) | 0) * W; for (let x = 0; x < w; x++, i += 4) {
+    const k = ground[r + ((x / B) | 0)]; if (k > 28) continue;
+    const v = lum(i), lo = k * 8 - 4, hi = k * 8 + 12;
+    // on a dark ground what is lighter is the ink, on a light one what is darker
+    px[i] = px[i + 1] = px[i + 2] = k < 18 ? (v <= hi ? 255 : 255 - 255 * (v - hi) / (255 - hi)) : (v >= lo ? 255 : 255 * v / lo);
+  } }
+  return true;
+}
 function ocrUnline(g, w, h, dpi) {
-  const d = g.getImageData(0, 0, w, h), px = d.data, n = w * h;
+  const d = g.getImageData(0, 0, w, h), px = d.data, n = w * h, turned = ocrGround(px, w, h, dpi);
   const L = Math.round(dpi * 0.45), T = Math.max(4, Math.round(dpi * 0.025));   // a line: 0.45" or longer, 0.025" or thinner
   const dark = new Uint8Array(n);
   for (let j = 0, i = 0; j < n; j++, i += 4) dark[j] = px[i] * 0.3 + px[i + 1] * 0.59 + px[i + 2] * 0.11 < 235 ? 1 : 0;   // the faint edges of lines too
@@ -10797,7 +10843,7 @@ function ocrUnline(g, w, h, dpi) {
   let paper = 255; for (let v = 200; v < 256; v++) if (tone[v] > tone[paper]) paper = v;
   let hit = 0;
   for (let j = 0, i = 0; j < n; j++, i += 4) if (kill[j]) { px[i] = px[i + 1] = px[i + 2] = paper; hit++; }
-  if (hit) g.putImageData(d, 0, 0);
+  if (hit || turned) g.putImageData(d, 0, 0);
 }
 async function ocrPicture(pi, rot, dpi = 300) {       // pi: a page number here, or a page of another PDF
   const page = typeof pi === 'number' ? S.pages[pi].proxy : pi;
@@ -11718,7 +11764,7 @@ async function readScans(list, say) {              // the words of scanned pages
       say(`Reading page ${i + 1}${list.length > 1 ? ` (${k + 1} of ${list.length})` : ''}…`); const r = await ocrPage(i); if (!r || OCR.cancel) break;
       const words = [], P = (x, y) => apply6(pg.transform, ...r.vp.convertToPdfPoint(x, y));
       for (const L of r.lines) { const fs = L.h / 1.12, b = L.y + L.h - 0.2 * fs; for (const w of L.words) { const [x, y] = P(w.x, b), [x2] = P(w.x + w.w, b), [, y2] = P(w.x, b - fs); if (x2 > x && y > y2) words.push({ t: w.t, x, w: x2 - x, base: y, size: y - y2, b: false }); } }
-      TB.read.set(pg.proxy, words);
+      words.poor = !!words.length && (r?.score.mean ?? 0) < 75; TB.read.set(pg.proxy, words);      // (poor: Quick sign asks first)
     }
   } catch (e) { if (!OCR.cancel) { console.error(e); toast('The text reader stopped', e.message, 5000, true); } } finally { OCR.running = false; }
 }
@@ -12062,13 +12108,13 @@ async function qsRun(fill) {
   }
   if (hit.copies) { const r = await msgBox({ text: `${hit.copies.length} pages to do\n\nThis PDF has ${hit.copies.length} pages that look like ${bold(q.name)}.`, kind: 'ask', ok: `Do all ${hit.copies.length}`, other: 'Only the first', cancel: 'Cancel' }); if (r.ok) at = hit.copies.flat(); else if (r.other) at = hit.copies[0]; else return; }
   if (S.pdf !== pdf) return;
-  const sure = hit.level === 2, make = at.map((a) => ({ a, it: qsItem(a) })).filter((m) => m.it), free = make.filter(({ it }) => { const b = bbox(it); return !S.items.some((o) => o.page === it.page && o.kind === it.kind && !o.cover && qsTaken(bbox(o), b)); });
+  const poor = at.some((a) => TB.read.get(a.pg.proxy)?.poor), sure = hit.level === 2 && !poor, make = at.map((a) => ({ a, it: qsItem(a) })).filter((m) => m.it), free = make.filter(({ it }) => { const b = bbox(it); return !S.items.some((o) => o.page === it.page && o.kind === it.kind && !o.cover && qsTaken(bbox(o), b)); });
   const main = (l) => l.find((m) => m.a.s.what === 'sig') || l[0], signs = make.some((m) => m.a.s.what === 'sig');
   if (!fills.length && (!free.length || (signs && !free.some((m) => m.a.s.what === 'sig')))) { if (fill && qsFields().length) return qsRemember(true); if (make.length) goToPage(main(make).it.page); toast(signs ? 'Already signed' : 'Already filled in', q.name, 3000); return; }
   // one question at most: is it this form, and is something written there already
   const full = free.find(({ a, it }) => a.s.what === 'sig' && a.p.look.ink(a.p.y + (a.s.line ?? 0), it.h * sigAt(sigById(a.s.ref))) > (a.s.v ? a.s.ink : 0) + 0.4);
   if (!sure || full) {
-    const text = (sure ? `Already signed?` : `Is this ${bold(q.name)}?`) + '\n\n' + [sure ? '' : 'It looks like it, but parts of it are different.', full ? `There ${sure ? 'seems to be' : 'also seems to be'} something written on the line${S.pages.length > 1 ? ` on page ${full.it.page + 1}` : ''}.` : ''].filter(Boolean).join(' ');
+    const text = (sure ? `Already signed?` : `Is this ${bold(q.name)}?`) + '\n\n' + [sure ? '' : poor ? 'The scan is hard to read, so check that this is the right form.' : 'It looks like it, but parts of it are different.', full ? `There ${sure ? 'seems to be' : 'also seems to be'} something written on the line${S.pages.length > 1 ? ` on page ${full.it.page + 1}` : ''}.` : ''].filter(Boolean).join(' ');
     if (!(await ask(text, { ok: full ? 'Sign anyway' : signs ? 'Sign it' : 'Fill it in', cancel: sure ? 'Cancel' : 'No' }))) { if (full) goToPage(full.it.page); return; } if (S.pdf !== pdf) return;
   }
   if (fills.length) qsFillIn(fills, free.length > 0);
@@ -13714,30 +13760,29 @@ function openBackground() {
   $('#bg-preview').dataset.key = '';
   $(bgEdit.kind === 'image' ? '#bg-k-pic' : '#bg-k-col').checked = true; $(bgEdit.fit === 'fit' ? '#bg-f-fit' : '#bg-f-fill').checked = true;
   $('#bg-opacity').value = Math.round(bgEdit.opacity * 100); $('#bg-apply').value = bgEdit.apply; $('#bg-range').value = bgEdit.range || '';
-  $('#bg-remove').style.display = S.bg ? '' : 'none';
   $('#dlg-bg').showModal();
   bgRead();
 }
 function bgRead() {
-  Object.assign(bgEdit, { kind: $('#bg-k-pic').checked ? 'image' : 'color', fit: $('#bg-f-fit').checked ? 'fit' : 'fill', opacity: +$('#bg-opacity').value / 100, apply: $('#bg-apply').value, range: $('#bg-range').value.trim() });
-  const pic = bgEdit.kind === 'image', has = pic && S.images[bgEdit.img];
-  $('#dlg-bg').classList.toggle('is-pic', pic);
+  Object.assign(bgEdit, { kind: $('#bg-k-none').checked ? 'none' : $('#bg-k-pic').checked ? 'image' : 'color', fit: $('#bg-f-fit').checked ? 'fit' : 'fill', opacity: +$('#bg-opacity').value / 100, apply: $('#bg-apply').value, range: $('#bg-range').value.trim() });
+  const pic = bgEdit.kind === 'image', none = bgEdit.kind === 'none', has = pic && S.images[bgEdit.img];
+  $('#dlg-bg').classList.toggle('is-pic', pic); $('#dlg-bg').classList.toggle('is-none', none);
   $('#bg-pic').innerHTML = has ? `<img src="${imgHref(bgEdit.img)}" alt="">` : '';
   $('#bg-pic-add').textContent = has ? 'Change…' : 'Choose a picture…';
   $('#bg-colors').querySelectorAll('[data-c]').forEach((b) => b.classList.toggle('on', b.dataset.c === bgEdit.color));
   const own = !BG_COLORS.includes(bgEdit.color), any = $('#bg-colors .custom');
   any.classList.toggle('on', own); any.style.background = own ? bgEdit.color : ''; $('#bg-color-any').value = bgEdit.color;
   $('#bg-opacity-val').textContent = bgEdit.opacity <= 0.2 ? 'Faint' : bgEdit.opacity <= 0.45 ? 'Light' : bgEdit.opacity <= 0.75 ? 'Medium' : 'Full';
-  const err = pagesProblem(bgEdit, 'bg');
-  $('#bg-err').textContent = err; $('#bg-ok').disabled = !!err || (pic && !has);
-  $('#bg-dark').hidden = pic || lightness(bgEdit.color) > 0.55;
+  const err = none ? '' : pagesProblem(bgEdit, 'bg');
+  $('#bg-err').textContent = err; $('#bg-ok').disabled = !!err || (pic && !has) || (none && !S.bg);
+  $('#bg-dark').hidden = pic || none || lightness(bgEdit.color) > 0.55;
   bgPreview();
 }
 async function bgPreview() {
   const pg = S.pages[bgPrevPage], box = $('#bg-preview');
   if (!pg) return;
   const n = S.pages.length, dpr = window.devicePixelRatio || 1;
-  $('#bg-pv-label').innerHTML = `Page ${bgPrevPage + 1} of ${n}<small>${bgOn(bgEdit, bgPrevPage, n) ? '' : 'No background on this page'}</small>`;
+  $('#bg-pv-label').innerHTML = `Page ${bgPrevPage + 1} of ${n}<small>${bgEdit.kind === 'none' || bgOn(bgEdit, bgPrevPage, n) ? '' : 'No background on this page'}</small>`;
   $('#bg-pv-prev').disabled = bgPrevPage <= 0; $('#bg-pv-next').disabled = bgPrevPage >= n - 1;
   const k = Math.min(300 / pg.w, 400 / pg.h), w = Math.round(pg.w * k), h = Math.round(pg.h * k), key = `${bgPrevPage}`;
   if (box.dataset.key !== key) {
@@ -13752,7 +13797,7 @@ async function bgPreview() {
     top.innerHTML = hfSvg(S.hf, bgPrevPage, n, pg.w, pg.h) + mine.filter((it) => !ink(it)).map((it) => itemSvg(it, 1, true)).join('');
     pg.proxy.render({ canvasContext: c.getContext('2d'), viewport: vp, annotationMode: AM() }).promise.catch(() => {});
   }
-  box.lastElementChild.innerHTML = bgSvg(bgEdit, bgPrevPage, n, pg.w, pg.h);
+  box.lastElementChild.innerHTML = bgSvg(bgEdit.kind === 'none' ? null : bgEdit, bgPrevPage, n, pg.w, pg.h);
 }
 // the picture, big enough for a printed page; a photo is kept as a photo, or it would make the file huge
 async function bgUsePicture(file) {
@@ -13789,8 +13834,7 @@ function wireBackground() {
   $('#bg-pv-prev').onclick = () => { bgPrevPage = Math.max(0, bgPrevPage - 1); bgPreview(); };
   $('#bg-pv-next').onclick = () => { bgPrevPage = Math.min(S.pages.length - 1, bgPrevPage + 1); bgPreview(); };
   $('#bg-cancel').onclick = () => d.close();
-  $('#bg-remove').onclick = () => { d.close(); bgApply(null); };
-  $('#bg-ok').onclick = () => { bgRead(); if ($('#bg-ok').disabled) return; d.close(); bgApply({ ...bgEdit }); };
+  $('#bg-ok').onclick = () => { bgRead(); if ($('#bg-ok').disabled) return; d.close(); bgApply(bgEdit.kind === 'none' ? null : { ...bgEdit }); };
 }
 
 /* ============================== Find (Ctrl+F) ============================== */
