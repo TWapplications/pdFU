@@ -9846,6 +9846,7 @@ function markOrgSel() {
 function updateOrgBar() {
   const n = ORG.list.length, s = ORG.sel.size;
   $('#org-count').textContent = `${n} page${n === 1 ? '' : 's'}` + (s ? ` · ${s} selected` : '');
+  fitOrgBar();
   $('#org-del').disabled = $('#org-dup').disabled = $('#org-rl').disabled = $('#org-rr').disabled = $('#org-extract').disabled = !s;
   $('#org-undo').disabled = !ORG.undo.length; $('#org-redo').disabled = !ORG.redo.length;
 }
@@ -17319,6 +17320,10 @@ if (['notes', 'bm'].includes(loadJson(SIDE_KEY, 'pages'))) setSideTab(loadJson(S
 
 /* ============================== toolbar wiring ============================== */
 // Full labels when the toolbar fits on one row on this computer (its fonts, zoom and window), otherwise icons only.
+function fitOrgBar() {                           // the bar of the Pages view: on one row, with less on it if need be
+  const bar = $('#org-bar'), F = ['f1', 'f2', 'f3', 'f4', 'f5']; if (!ORG.on) return; bar.classList.remove(...F);
+  for (const f of F) { if (bar.lastElementChild.getBoundingClientRect().top < bar.firstElementChild.getBoundingClientRect().bottom) return; bar.classList.add(f); }
+}
 function fitToolbar() {
   const bar = $('.bar1');
   if (!bar || !$('#nav-find')) return;
@@ -17443,7 +17448,7 @@ document.addEventListener('pointerdown', hideTip, true);         // clicking: th
 window.addEventListener('blur', hideTip);
 document.addEventListener('keydown', hideTip, true);
 let fitQueued = false;
-window.addEventListener('resize', () => { if (!fitQueued) { fitQueued = true; requestAnimationFrame(() => { fitQueued = false; fitToolbar(); fitStyle(); }); } });
+window.addEventListener('resize', () => { if (!fitQueued) { fitQueued = true; requestAnimationFrame(() => { fitQueued = false; fitToolbar(); fitStyle(); fitOrgBar(); }); } });
 document.fonts?.ready.then(fitToolbar);
 // the tools folded away in a narrow window (Hand, Pen, Edit): the ⋯ at the end of Tools lists them
 function toggleToolMore() {

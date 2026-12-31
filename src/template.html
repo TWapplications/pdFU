@@ -857,8 +857,8 @@ body.organizing #pagenav { visibility: hidden; }   /* the Pages view has its own
 #org-count { color: var(--bar-dim); margin-right: 6px; white-space: nowrap; }
 #org-bar .sep { width: 1px; align-self: stretch; background: var(--line); margin: 2px 6px; }
 #org-bar .grow { flex: 1; }
-@media (max-width: 1360px) { #org-bar .org-zoom input { display: none; } } @media (max-width: 1070px) { #org-bar .org-zoom { display: none; } }        /* narrow windows: one row still */
-@media (max-width: 1240px) { #org-bar .nw { display: none; } } @media (max-width: 970px) { #org-bar { gap: 2px; } #org-bar .sep { display: none; } }
+/* no room for one row: a step at a time (fitOrgBar) */
+#org-bar.f1 .org-zoom input { display: none; } #org-bar.f2 .nw { display: none; } #org-bar.f3 .org-zoom { display: none; } #org-bar.f4 { gap: 2px; } #org-bar.f4 .sep { display: none; } #org-bar.f5 #org-count { display: none; } #org-bar.f5 .btn { padding-left: 4px; padding-right: 4px; } #org-bar.f5 > b { margin-right: 2px; }
 #org-bar .primary-btn { background: var(--accent-fill); color: #fff; padding: 5px 16px; font-weight: 600; }
 #org-bar .primary-btn:hover { filter: brightness(1.1); background: var(--accent-fill); }
 .org-zoom { display: inline-flex; align-items: center; gap: 4px; color: var(--bar-dim); margin-right: 10px; font-size: 14px; }
@@ -1411,7 +1411,7 @@ html.light .egg .mo, html.dark .egg .mo { fill: #5b3440; } html.light .egg .to, 
 .bar1.snug .btn, .bar1.snug #tools .btn { padding: 0 5px; } .bar1.snug { gap: 5px 6px; } .bar1.snug #tools .btn .ico { margin-right: 4px; } .bar1.snug .btn .caret { margin-left: 5px; }   /* names don't fit: tighter first */
 .bar1.words #tools .ico { display: none; }   /* then the names without their icons */
 .bar1.compact #tools .lbl, .bar1.compact .shapes-btn .caret { display: none; } .bar1.compact #tools .btn { padding: 0 8px; } .bar1.compact #tools .btn .ico { margin-right: 0; }   /* labels don't fit on one row: icons only (set by fitToolbar) */
-.bar1.tiny .btn, .bar1.tiny #tools .btn { padding: 0 5px; } .bar1.tiny { gap: 5px; padding: 6px; }   /* still too wide: tighter */
+.bar1.tiny .btn, .bar1.tiny #tools .btn { padding: 0 5px; } .bar1.tiny { gap: 5px; padding: 6px; } .bar1.tiny #tools .caret { display: none; }   /* still too wide: tighter */
 #ttip { position: fixed; z-index: 200; display: none; flex-direction: column; gap: 4px; min-width: 120px; max-width: 280px; padding: 9px 12px 10px; pointer-events: none;
         background: #262b33; color: #dfe4eb; border: 1px solid #4a525f; border-radius: 12px; box-shadow: 0 8px 24px #0009; font-size: 12.5px; line-height: 1.45; text-align: left; }
 #ttip.on { display: flex; animation: tip-in .12s ease-out; }
