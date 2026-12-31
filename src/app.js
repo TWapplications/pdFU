@@ -4760,9 +4760,15 @@ const LEAD_ICON = (end) => `<svg viewBox="0 0 26 12" width="26" height="12" fill
 const segRow = (id, name, key, list) => `<div class="mk-row"><span id="${id}">${name}</span><div class="seg" role="group" aria-labelledby="${id}">${list.map(([v, w, tip]) => `<button type="button" data-${key}="${v}"${tip ? ` title="${tip}"` : ''}>${w}</button>`).join('')}</div></div>`;
 function numberingRows() {
   const word = (id, w, ph) => `<label for="${id}">${w}</label><input class="num" id="${id}" type="text" maxlength="8" placeholder="${ph}" autocomplete="off" spellcheck="false">`;
-  return `<span id="mk-see" title="How the next ones look"></span><div class="mk-row mk-words">${word('i-pre', 'Before', 'A-')}${word('i-suf', 'After', 'B')}</div>` + segRow('mk-fl', 'Style', 'fmt', [['', '1'], ['2', '01'], ['3', '001'], ['A', 'A', 'A, B, C … Z, AA']]) +
+  const p = S.tool !== 'marker' ? markTargets().length : 0;
+  return `<span id="mk-see" title="${p ? 'How they look' : 'How the next ones look'}"></span><p id="mk-for">${p > 1 ? `For the ${p} selected markers` : p ? 'For the selected marker' : 'For the next markers'}</p><div class="mk-row mk-words">${word('i-pre', 'Before', 'A-')}${word('i-suf', 'After', 'B')}</div>` + segRow('mk-fl', 'Style', 'fmt', [['', '1'], ['2', '01'], ['3', '001'], ['A', 'A', 'A, B, C … Z, AA']]) +
     (S.pages.length > 1 ? segRow('mk-cl', 'Count', 'count', [['doc', 'Whole PDF'], ['page', 'Each page']]) : '') +
     '<div class="mk-row"><label for="i-step">Count by</label><input class="num" id="i-step" type="number" min="1" max="100" step="1" title="1, 2, 3 … or 10, 20, 30 …"></div>';
+}
+// On its button: how the numbers look, 1, 2, 3 or A-1, A-2
+function numberingAs() {
+  const p = S.tool !== 'marker' ? markTargets()[0] : null, of = p || lookSeries(), s = S.look.step, l = [1, 2, 3].map((k) => markerText({ ...of, n: k * s })), el = $('#mk-as');
+  const v = [3, 2].map((k) => l.slice(0, k).join(', ')).find((v) => v.length < 11) || l[0]; if (el.textContent !== v) el.textContent = v;
 }
 function numberingSee(more) {                      // the next three, or the picked ones as they are
   const el = $('#mk-see'); if (!el) return; const p = S.tool !== 'marker' ? markTargets() : [], txt = (i) => markerText({ ...i, ...more });
@@ -4772,7 +4778,7 @@ function numberingSee(more) {                      // the next three, or the pic
 }
 function mkOpen(of) {
   const el = $('#mk-pop'), btn = $('#mk-' + of), was = MK.of; mkOff(); if (was === of) return; MK.of = of;
-  const no = { fill: ['none', 'No fill'], line: ['none', 'No outline'], num: ['auto', 'Automatic'] }[of], name = { shape: 'Shape', fill: 'Fill', line: 'Outline', num: 'Number', next: 'Numbering' }[of];
+  const no = { fill: ['none', 'No fill'], line: ['none', 'No outline'], num: ['auto', 'Automatic'] }[of], name = { shape: 'Shape', fill: 'Fill', line: 'Outline', num: 'Number', next: 'Number format' }[of];
   el.setAttribute('aria-label', name);
   el.innerHTML = `<b>${name}</b>` + (of === 'next' ? numberingRows() : of === 'shape' ? `<div class="mk-shapes">${Object.entries(MARK_SHAPES).map(([k, w]) => `<button type="button" data-s="${k}">${markPic({ ...MK.now, mshape: k === 'circle' ? undefined : k }, k === 'oval' ? 128 : 1, 26)}<span>${w}</span></button>`).join('')}</div>${segRow('mk-el', 'Leader line', 'end', [['arrow', LEAD_ICON('arrow'), 'Ends in an arrow'], ['dot', LEAD_ICON('dot'), 'Ends in a dot'], ['none', LEAD_ICON('none'), 'Just a line']])}<p id="mk-tip">${S.tool === 'marker' ? 'Press on the spot and drag to where the marker goes.' : 'Drag the yellow dot to add it or point it elsewhere.'}</p>` :
     `<div class="mk-sw">${SWATCHES.map((c) => `<button type="button" class="swatch" data-c="${c}" style="background:${c}" aria-label="${c}"></button>`).join('')}<label class="swatch custom" title="Any other colour"><span>+</span><input type="color" aria-label="Any other colour"></label></div><button type="button" class="bgb mk-no" data-c="${no[0]}"${of === 'num' ? ' title="Goes with the outline, and is always readable on the filling"' : ''}><i class="${no[0]}"></i>${no[1]}</button>` +
@@ -4879,7 +4885,7 @@ function showLook() {                              // what the style bar shows o
     $('#i-num').title = 'The number the next marker gets. Type another one to go on from there';
     MK.is = { fill: k.bg || 'none', line: k.ol ? k.line : 'none', num: k.ink };
     for (const p of ['fill', 'line', 'num']) { const c = MK.is[p], b = $('#mk-' + p), i = b.firstElementChild; i.className = c === 'none' ? 'none' : ''; i.style.background = c === 'none' ? '' : c; b.dataset.c = c; }
-    showNext(n, true); mkShow();
+    showNext(n, true); numberingAs(); mkShow();
     if (t === 'marker' && S.mouse) updateGhost(pageAt(S.mouse.x, S.mouse.y), { clientX: S.mouse.x, clientY: S.mouse.y });
   } else mkOff();
   renderBalloons();
@@ -5053,14 +5059,14 @@ function fitFind() {
 function fitStyle(dragging = false) {
   const g = $('#g-style'), shown = () => g.offsetWidth > 0;
   if (!dragging) fitFind();
-  g.classList.remove('swfold', 'side', 'tight'); closeSwatches();
+  g.classList.remove('swfold', 'side', 'tight', 'num1', 'num2'); closeSwatches();
   const put = STYBAR.at;                         // where it was dragged to: from the middle, and from the top
   if (!dragging) styleRoom(shown() && (!put || (!put.side && put.y < STYLE_ROOM)));
   if (!shown()) return;
   if (put?.side && sideStyle(g, put)) return;
   const room = viewer.clientWidth - 16;
   g.style.setProperty('--room', room + 'px');
-  if (g.scrollWidth > g.clientWidth + 1) g.classList.add('swfold');
+  for (const c of ['num1', 'num2', 'swfold']) if (g.scrollWidth > g.clientWidth + 1) g.classList.add(c);      // too long: Numbering without its word, then only its arrow, then the colours in one box
   if (g.classList.contains('swfold') && g.offsetHeight > 50) g.classList.add('tight');      // two lines: shorter words first
   const v = viewer.getBoundingClientRect(), w = g.offsetWidth;
   if (put?.side) {                               // too low a window to stand up: it lies down at that side for now
