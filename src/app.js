@@ -200,7 +200,7 @@ const META_KEY = 'QuickPDF';             // kept from the app's first name: olde
 /* ============================== state ============================== */
 const S = {
   pdfjs: null, pdf: null, pages: [], zoom: 1, tool: 'select',
-  items: [], selected: new Set(), undo: [], redo: [], dirty: false, bm: [], bmTouched: false,
+  items: [], selected: new Set(), undo: [], redo: [], made: [], dirty: false, bm: [], bmTouched: false,
   fileName: null, fileHandle: null, baseBytes: null,
   colors: { ...DEFAULT_COLORS }, width: 2, fontSize: 12,
   sigs: { fav: null, items: [] }, activeSig: null,
@@ -1191,7 +1191,7 @@ async function openFile(file, handle = null) {
     if (S.pdf) closeDoc(S.pdf);
     if (NOTE) closeNote(true);
     rememberRecent(handle);
-    Object.assign(S, { pdf, baseBytes: bytes, fileName: file.name, fileHandle: handle, items, hf, wm, bg, others, undo: [], redo: [], ms: null,
+    Object.assign(S, { pdf, baseBytes: bytes, fileName: file.name, fileHandle: handle, items, hf, wm, bg, others, undo: [], redo: [], made: [], ms: null,
                        dirty: false, selected: new Set(), lock: lock && { ...lock, plain: bytes }, bm, bmTouched: false, disk });
     S.clean = wholeNow({}); FORM.one = false;
     bmSel = bmCur = null;
@@ -2313,7 +2313,16 @@ function updateButtons() {
 }
 // The edits as they were when the file was opened or last saved: what differs has a dot in the Edits list
 const looksOf = (it) => JSON.stringify({ ...it, o: undefined });
-const asSaved = () => { S.savedAs = { items: new Map(S.items.map((i) => [i.id, looksOf(i)])), hf: JSON.stringify(S.hf || null), wm: JSON.stringify(S.wm || null), bg: JSON.stringify(S.bg || null) }; };
+// Changes to the file itself (OCR, pages, pictures, compressing, a form…) don't lie on top of it as the other edits do. S.made: what they were, for the
+// Edits list and the recovery copy; a step of Undo has what it was before. Saved: they are simply part of the PDF, and leave the list
+const madeRow = (k, t, w = '', pages = null) => ({ u: Date.now().toString(36) + Math.random().toString(36).slice(2, 8), k, t, w, pages });
+function made(entry, row, keep = (r) => r) {
+  entry.made = S.made; const l = S.made.map(keep), last = l.at(-1), same = last && row.k !== 'ocr' && last.k === row.k && last.t === row.t && last.w === row.w && !S.savedAs?.made?.includes(last.u);      // (moved the same picture again: one line)
+  S.made = same ? [...l.slice(0, -1), row] : [...l, row]; renderEdits();
+}
+const madeNew = () => (S.dirty ? S.made.filter((r) => !S.savedAs?.made?.includes(r.u)) : []);
+const pageRange = (l) => { const o = []; for (const i of [...l].sort((a, b) => a - b)) { const q = o.at(-1); if (q && q[1] === i - 1) q[1] = i; else o.push([i, i]); } return `Page${l.length === 1 ? '' : 's'} ${o.map(([a, b]) => (a === b ? a + 1 : `${a + 1}–${b + 1}`)).join(', ')}`; };
+const asSaved = () => { S.savedAs = { made: S.made.map((r) => r.u), items: new Map(S.items.map((i) => [i.id, looksOf(i)])), hf: JSON.stringify(S.hf || null), wm: JSON.stringify(S.wm || null), bg: JSON.stringify(S.bg || null) }; };
 const notSaved = (it) => !!S.dirty && !!S.savedAs && (typeof it === 'string' ? S.savedAs[it] !== JSON.stringify(S[it] || null) : S.savedAs.items.get(it.id) !== looksOf(it));
 function updateTitle() {
   if (!S.dirty) asSaved();
@@ -3984,7 +3993,7 @@ async function picChange(what) {
     if (after.length !== want || !made.every((m) => after.some((p) => same(p.m, m)))) throw new PicNo('This picture is drawn in an unusual way, so changing it could damage the page.');
     const bytes = await doc.save({ useObjectStreams: false, updateFieldAppearances: false });
     const entry = { doc: src, items: JSON.stringify(S.items), bm: JSON.stringify(S.bm), bmT: S.bmTouched, skip: [S.hf?.skip, S.wm?.skip, S.bg?.skip], pic: pg.index };
-    await swapBase(bytes, pg.index, () => { S.undo.push(entry); S.redo = []; picTrim(); if (own) { PIC.doc = doc; PIC.bytes = bytes; } });
+    await swapBase(bytes, pg.index, () => { S.undo.push(entry); S.redo = []; made(entry, madeRow('pic', what.file ? 'Picture replaced' : what.gone ? 'Picture removed' : what.copy ? 'Picture copied' : 'Picture changed', '', [pg.index])); picTrim(); if (own) { PIC.doc = doc; PIC.bytes = bytes; } });
     const near = (f) => Math.abs(f.x - to.x) + Math.abs(f.y - to.y) + Math.abs(f.w - to.w) + Math.abs(f.h - to.h), l = to ? (await picsOf(pg)).filter((q) => !q.sheet && near(q.f) < 2) : [];
     picSelect(pg, l.sort((p, q) => near(p.f) - near(q.f))[0] || null); updateButtons();
     return true;
@@ -7738,7 +7747,7 @@ async function followLink(l) {
 
 /* ============================== Properties and attached files ============================== */
 // Both live in the PDF itself. A change is made to the document underneath (as page changes are), with one step of undo
-async function editBase(what, fn) {
+async function editBase(what, fn, row = 'Details changed') {
   if (S.editor) commitEditor();
   busy(true, what);
   try {
@@ -7748,7 +7757,7 @@ async function editBase(what, fn) {
     const entry = { doc: src, items: JSON.stringify(S.items), bm: JSON.stringify(S.bm), bmT: S.bmTouched, skip: [S.hf?.skip, S.wm?.skip, S.bg?.skip] }, top = viewer.scrollTop, left = viewer.scrollLeft;
     await loadBaseBytes(bytes, JSON.parse(entry.items));
     viewer.scrollTop = top; viewer.scrollLeft = left;
-    S.undo.push(entry); S.redo = []; updateButtons();
+    S.undo.push(entry); S.redo = []; made(entry, madeRow('file', row)); updateButtons();
     return true;
   } catch (e) { console.error(e); alert('Could not change this PDF:\n' + e.message); return false; } finally { busy(false); }
 }
@@ -7773,10 +7782,10 @@ function sizeWords() {                             // "4 · Letter, portrait"
 function editWordsAll() {                          // "7 edits: 3 text, 2 stamps"
   const by = new Map(), add = (n) => by.set(n, (by.get(n) || 0) + 1);
   for (const it of S.items.filter(isEdit)) add(editName(it).toLowerCase());
-  if (S.hf) add('header & footer'); if (S.wm) add('watermark'); if (S.bg) add('background');
-  const n = [...by.values()].reduce((a, b) => a + b, 0), many = (k, c) => (c === 1 || /(s|text)$/.test(k) ? k : /(x|sh|ch)$/.test(k) ? k + 'es' : k + 's');
+  if (S.hf) add('header & footer'); if (S.wm) add('watermark'); if (S.bg) add('background'); for (const m of madeNew()) add(m.t.toLowerCase());
+  const n = [...by.values()].reduce((a, b) => a + b, 0), many = (k, c) => (c === 1 || /(s|text|ed|ocr|out|pdf)$/.test(k) ? k : /(x|sh|ch)$/.test(k) ? k + 'es' : k + 's');
   if (!n) return 'None yet.';
-  const l = [...by].sort((a, b) => b[1] - a[1]), left = S.items.filter((i) => isEdit(i) && notSaved(i)).length;
+  const l = [...by].sort((a, b) => b[1] - a[1]), left = S.items.filter((i) => isEdit(i) && notSaved(i)).length + madeNew().length;
   return `${n} edit${n === 1 ? '' : 's'}: ${l.slice(0, 5).map(([k, c]) => `${c} ${many(k, c)}`).join(', ')}${l.length > 5 ? ' and more' : ''}` + (S.dirty && left ? ` <span class="pp-soft">· ${left} not saved yet</span>` : '');
 }
 async function openProperties() {
@@ -7902,12 +7911,12 @@ async function attachFiles(files, tab = openTab()) {
       list.push([k, c.register(c.obj({ Type: 'Filespec', F: t, UF: t, EF: { F: at, UF: at }, AFRelationship: 'Unspecified' }))]);
     }
     return list;
-  }));
+  }), files.length === 1 ? `Attached ${files[0].name}` : `${files.length} files attached`);
   if (ok) status(`Attached ${files.length === 1 ? files[0].name : files.length + ' files'}. Save to keep ${files.length === 1 ? 'it' : 'them'}, Ctrl+Z to undo.`, 6000);
 }
 async function dropAttached(a) {
   let clips = [];
-  const ok = await editBase('Taking it out…', (doc) => { let out = [], stay = []; attachedNames(doc, (list) => { out = list.filter(([k]) => k === a.key); return (stay = list.filter(([k]) => k !== a.key)); }); clips = unlinkFiles(doc, out.map((o) => o[1]), stay.map((o) => o[1])); pruneUnreferenced(doc); });
+  const ok = await editBase('Taking it out…', (doc) => { let out = [], stay = []; attachedNames(doc, (list) => { out = list.filter(([k]) => k === a.key); return (stay = list.filter(([k]) => k !== a.key)); }); clips = unlinkFiles(doc, out.map((o) => o[1]), stay.map((o) => o[1])); pruneUnreferenced(doc); }, `${a.name} taken out`);
   if (ok) status(`${a.name} was taken out${clips.length ? `, and its paperclip on page ${clips.map((i) => i + 1).join(', ')}` : ''}. Ctrl+Z puts it back.`, 6000);
 }
 // Their order in the PDF is that of their names in its list (not the file names people see): numbered in the order wanted
@@ -7916,7 +7925,7 @@ async function orderAttached(el, rows) {
   const ok = await editBase('Changing the order…', (doc) => attachedNames(doc, (list) => {
     const at = (k) => { const i = l.indexOf(k); return i < 0 ? l.length : i; }, sorted = list.map((q, i) => [q, i]).sort((a, b) => at(a[0][0]) - at(b[0][0]) || a[1] - b[1]).map((q) => q[0]);
     return sorted.map(([k, v], i) => [`${String(i + 1).padStart(4, '0')} ${k.replace(/^\d{4} /, '')}`, v]);
-  }));
+  }), 'Order of the attached files');
   if (ok) status('Order changed. Save to keep it, Ctrl+Z to undo.', 5000); else { ATT.list = was; renderAttached(); }
 }
 async function saveAttached(a) {
@@ -8405,7 +8414,7 @@ $('#recent')?.addEventListener('click', async (e) => {
 const DRAFT_STORE = 'drafts', DRAFT_BYTES = 'draftbytes', DRAFT_DAYS = 30;
 const SESSION = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 try { navigator.locks?.request('quickpdf-' + SESSION, () => new Promise(() => {})); } catch (e) { /* older browser */ }
-const DRAFT = { timer: 0, bytes: null, written: false, busy: false, again: false, warned: false };
+const DRAFT = { timer: 0, bytes: null, old: null, written: false, busy: false, again: false, warned: false };
 // Each tab with unsaved work has its own recovery copy: the window's id plus the tab's own key.
 let tabSeq = 0;
 const tabKey = (e) => (e ? (e.key ||= ++tabSeq) : 0);
@@ -8469,17 +8478,18 @@ window.addEventListener('pagehide', () => {
 });
 // the undo/redo history kept with a recovery copy: the newest steps, back to the last page change (those hold the
 // whole file, too heavy to keep rewriting), at most 100 steps and about 8 MB
-function historyTail(stack) {
-  const out = []; let size = 0;
+function historyTail(stack, big = false) {       // big: the last change to the file itself too, with the file from before it (kept beside the copy)
+  const out = []; let size = 0, doc = null;
   for (let i = stack.length - 1; i >= 0 && out.length < 100; i--) {
-    const e = stack[i];
+    let e = stack[i];
     const light = typeof e === 'string' || (e && !e.doc && (e.wm !== undefined || e.bg !== undefined || e.hf !== undefined || e.bm !== undefined || e.ans));
-    if (!light) break;
+    if (!light && big && !doc && e?.doc?.length && e.doc.length <= 4e7) { doc = e.doc; e = { ...e, doc: 1 }; }
+    else if (!light) break;
     size += typeof e === 'string' ? e.length : JSON.stringify(e).length;
     if (size > 8e6) break;
     out.unshift(e);
   }
-  return { list: out, dropped: stack.length - out.length };
+  return { list: out, dropped: stack.length - out.length, doc };
 }
 async function writeDraft() {
   if (DRAFT.busy) { DRAFT.again = true; return; }
@@ -8496,9 +8506,10 @@ async function writeDraft() {
                  images: { ...S.images }, hf: S.hf ? JSON.stringify(S.hf) : null, wm: S.wm ? JSON.stringify(S.wm) : null, bg: S.bg ? JSON.stringify(S.bg) : null, form: { ...S.formVals },
                  handle: S.fileHandle || null, disk, page: currentPage(), pages: S.pages.length, formMode: FORM.on ? { orig: FORM.orig, tabSig: FORM.tabSig } : null,
                  bm: S.bmTouched ? JSON.stringify(S.bm) : null, lock };
-    const u = historyTail(msHidden() ? S.undo.slice(0, MS.from) : S.undo), r = historyTail(S.redo);   // so Undo and Redo carry on after a crash
-    Object.assign(meta, { undo: words ? [...u.list, was] : u.list, redo: words ? [] : r.list, formUndoLen: FORM.on ? Math.max(0, FORM.undoLen - u.dropped) : null });
-    const plain = S.baseBytes;
+    const u = historyTail(msHidden() ? S.undo.slice(0, MS.from) : S.undo, !L?.user), r = historyTail(S.redo);   // so Undo and Redo carry on after a crash
+    Object.assign(meta, { undo: words ? [...u.list, was] : u.list, redo: words ? [] : r.list, formUndoLen: FORM.on ? Math.max(0, FORM.undoLen - u.dropped) : null, made: S.made.filter((m) => !S.savedAs?.made?.includes(m.u)) });
+    const c = S.clean, at = c && (c.base === S.baseBytes ? 'base' : c.base === u.doc ? 'undo' : ''); if (at) meta.clean = { at, rest: c.rest, vals: c.vals };       // undoing all of it there is saved again
+    const plain = S.baseBytes, old = u.doc !== DRAFT.old || DRAFT.bytes !== plain;
     let bytes = DRAFT.bytes !== plain ? plain : null;
     if (L?.user) {                         // password-protected: the file and the changes are kept encrypted
       const { session, win, name, time, handle, disk, page, pages, ...rest } = meta;
@@ -8508,10 +8519,14 @@ async function writeDraft() {
     const put = (m) => idbTx([DRAFT_STORE, DRAFT_BYTES], 'readwrite', (tx) => {
       tx.objectStore(DRAFT_STORE).put(m, key);
       if (bytes) tx.objectStore(DRAFT_BYTES).put(bytes, key);
+      if (old) { if (u.doc) tx.objectStore(DRAFT_BYTES).put(u.doc, key + '|undo'); else tx.objectStore(DRAFT_BYTES).delete(key + '|undo'); }
     });
-    try { await put(meta); } catch (e) { if (!meta.handle) throw e; meta.handle = null; await put(meta); }   // a file link that can't be kept
+    const lean = () => { if (!u.doc) return false; meta.undo = meta.undo.slice(meta.undo.findIndex((e) => e?.doc === 1) + 1); if (FORM.on) meta.formUndoLen = Math.max(0, FORM.undoLen - (S.undo.length - meta.undo.length)); if (meta.clean?.at === 'undo') delete meta.clean; u.doc = null; return true; };
+    try { await put(meta); } catch (e) {                 // a file link that can't be kept, or no room for the file from before
+      if (meta.handle) { meta.handle = null; try { await put(meta); } catch (e2) { if (!lean()) throw e2; await put(meta); } } else if (lean()) await put(meta); else throw e;
+    }
     if (L !== S.lock) DRAFT.again = true;              // changed while this one was being written: the file has to be written again too
-    else if (bytes) DRAFT.bytes = plain;
+    else { if (bytes) DRAFT.bytes = plain; DRAFT.old = u.doc; }
     DRAFT.written = true;
     if (!S.dirty && !typing() && key === draftKey()) await dropDraft(key);   // saved while this copy was being written
   } catch (e) {
@@ -8536,7 +8551,7 @@ async function lockKept() {
 }
 async function dropDraft(session = draftKey()) {
   try {
-    await idbTx([DRAFT_STORE, DRAFT_BYTES], 'readwrite', (tx) => { tx.objectStore(DRAFT_STORE).delete(session); tx.objectStore(DRAFT_BYTES).delete(session); });
+    await idbTx([DRAFT_STORE, DRAFT_BYTES], 'readwrite', (tx) => { tx.objectStore(DRAFT_STORE).delete(session); tx.objectStore(DRAFT_BYTES).delete(session); tx.objectStore(DRAFT_BYTES).delete(session + '|undo'); });
   } catch (e) { console.warn(e); }
   if (session === draftKey()) { DRAFT.written = false; DRAFT.bytes = null; }
 }
@@ -8570,20 +8585,21 @@ async function offerRecovery() {
     const its = (() => { try { return JSON.parse(m.items || '[]'); } catch (e) { return []; } })(), f = Object.keys(m.form || {}).length;
     const c = its.filter((i) => i.kind === 'note').length, n = its.length - c;
     const what = [n ? `${n} markup${n === 1 ? '' : 's'}` : '', c ? `${c} comment${c === 1 ? '' : 's'}` : '', f ? 'form answers' : '',
-                  m.hf ? 'header & footer' : '', m.wm ? 'watermark' : '', m.bg ? 'background' : ''].filter(Boolean).join(', ') || (m.sealed ? 'changes (needs its password)' : 'page changes');
+                  m.hf ? 'header & footer' : '', m.wm ? 'watermark' : '', m.bg ? 'background' : '', ...(m.made || []).map((r) => r.t.replace(/^[A-Z](?=[a-z ])/, (c) => c.toLowerCase()))].filter(Boolean).join(', ') || (m.sealed ? 'changes (needs its password)' : 'page changes');
     return `<div class="rec-item"><div class="rec-txt"><b>${esc(m.name)}</b><span>Changed ${esc(whenText(m.time))} · ${esc(what)}</span></div>` +
            `<button class="primary" data-rec="${esc(m.session)}">Recover</button><button data-drop="${esc(m.session)}">Discard</button></div>`;
   }).join('');
   if (!dlg.open) dlg.showModal();
 }
 async function recoverDraft(session) {
-  let meta, bytes;
+  let meta, bytes, old;
   try {
     const r = await idbTx([DRAFT_STORE, DRAFT_BYTES], 'readonly', (tx, out) => {
-      const a = tx.objectStore(DRAFT_STORE).get(session), b = tx.objectStore(DRAFT_BYTES).get(session);
+      const a = tx.objectStore(DRAFT_STORE).get(session), b = tx.objectStore(DRAFT_BYTES).get(session), o = tx.objectStore(DRAFT_BYTES).get(session + '|undo');
+      o.onsuccess = () => (out.old = o.result);
       a.onsuccess = () => (out.meta = a.result); b.onsuccess = () => (out.bytes = b.result);
     });
-    meta = r.meta; bytes = r.bytes;
+    meta = r.meta; bytes = r.bytes; old = r.old;
   } catch (e) { alert('Could not read the recovered work:\n' + e.message); return; }
   if (!meta || !bytes) { alert('That recovered work is no longer there.'); await dropDraft(session); offerRecovery(); return; }
   $('#dlg-recover').close();
@@ -8612,12 +8628,14 @@ async function recoverDraft(session) {
   if (meta.handle) { S.fileHandle = meta.handle; S.disk = meta.disk || null; }
   await loadFormFields(meta.form || null);
   const hist = Array.isArray(meta.undo) ? meta.undo : [];
-  S.undo = hist.slice();
+  const at = hist.findIndex((e) => e?.doc === 1), back = at >= 0 && old ? { ...hist[at], doc: old } : null;       // (the file from before the last change to it)
+  S.undo = at < 0 ? hist.slice() : back ? hist.map((e, i) => (i === at ? back : e)) : hist.slice(at + 1);
+  S.made = Array.isArray(meta.made) ? meta.made : [];
   if (meta.formMode) await enterFormMode(meta.formMode);       // was preparing a form: carry on
   if (meta.formMode && FORM.on && meta.formUndoLen != null) FORM.undoLen = Math.min(meta.formUndoLen, S.undo.length);
   S.redo = Array.isArray(meta.redo) ? meta.redo.slice() : [];  // Undo and Redo carry on where they were
   updateButtons();
-  S.dirty = true; S.clean = null;
+  S.dirty = true; S.clean = meta.clean?.at === 'base' ? { ...meta.clean, base: S.baseBytes } : meta.clean?.at === 'undo' && back ? { ...meta.clean, base: old } : null;
   renderAllAnnots(); updateTitle();
   goToPage(Math.min(meta.page || 0, S.pages.length - 1));
   await dropDraft(session);
@@ -10505,8 +10523,12 @@ async function turnPage(cur, dir) {
   await rebuildPages(list, cur, null, `Page ${cur + 1} turned ${dir > 0 ? 'right' : 'left'}. Ctrl+Z turns it back.`);
 }
 // Build the clean copy of the PDF from a page list (order, added, turned pages); annotations follow their pages
+function pagesWords(list, n) {                    // "1 removed, 2 turned"
+  const own = list.filter((e) => e.src === 'doc'), first = [...new Set(own.map((e) => e.i))], k = { removed: n - first.length, added: list.length - first.length, turned: own.filter((e) => e.rot).length, resized: own.filter((e) => e.fit).length, moved: first.some((i, j) => j && i < first[j - 1]) };
+  const l = ['removed', 'added', 'turned', 'resized'].filter((t) => k[t]).map((t) => `${k[t]} ${t}`); if (k.moved) l.push('new order'); return l.join(', ');
+}
 async function rebuildPages(list, goTo, before = null, doneMsg = '') {
-  const P = PDFLib;
+  const P = PDFLib, wasN = S.pages.length;
   busy(true, 'Arranging pages…');
   try {
     let base;
@@ -10543,7 +10565,8 @@ async function rebuildPages(list, goTo, before = null, doneMsg = '') {
     if (S.ms) S.ms = { k, mine: S.ms.mine, list: items.filter((i) => i.away).map(({ away, ...i }) => i) };
     await loadBaseBytes(bytes, items.filter((i) => !i.away));
     renderBookmarks(); if (S.ms) msStoreSoon();
-    S.undo.push(undoEntry); S.redo = []; updateButtons();
+    const at = (i) => list.flatMap((e, n) => (e.src === 'doc' && e.i === i ? [n] : []));
+    S.undo.push(undoEntry); S.redo = []; made(undoEntry, madeRow('pages', 'Pages changed', pagesWords(list, wasN)), (r) => (r.pages ? { ...r, pages: r.pages.flatMap(at) } : r)); updateButtons();
     goToPage(goTo);
     if (doneMsg) { status(doneMsg, 5000); return true; }
     status(`Pages arranged: ${n} page${n === 1 ? '' : 's'}` + (gone ? ` (${gone} markup${gone === 1 ? '' : 's'} on removed pages went with them)` : '') +
@@ -10671,7 +10694,8 @@ async function loadBaseBytes(bytes, items) {
 }
 async function restoreDocState(entry, pushTo) {
   if (MS.on) setTool('select');
-  pushTo.push({ doc: await currentBytes(), items: JSON.stringify(S.items), ...(S.ms ? { ms: JSON.stringify(S.ms) } : {}), bm: JSON.stringify(S.bm), bmT: S.bmTouched, skip: [S.hf?.skip, S.wm?.skip, S.bg?.skip] });
+  pushTo.push({ made: S.made, doc: await currentBytes(), items: JSON.stringify(S.items), ...(S.ms ? { ms: JSON.stringify(S.ms) } : {}), bm: JSON.stringify(S.bm), bmT: S.bmTouched, skip: [S.hf?.skip, S.wm?.skip, S.bg?.skip] });
+  S.made = entry.made || [];
   if (entry.ms !== undefined) S.ms = JSON.parse(entry.ms);
   if (entry.skip) [S.hf, S.wm, S.bg].forEach((v, k) => { if (v) v.skip = entry.skip[k] || undefined; });
   if (entry.pic !== undefined && entry.doc && S.pages[entry.pic]) {             // a changed picture: only its page is drawn again
@@ -11101,7 +11125,7 @@ async function runOcr(list, d) {
     const undoEntry = { doc: src, items: JSON.stringify(S.items), bm: JSON.stringify(S.bm), bmT: S.bmTouched };
     const page = currentPage(), items = S.items;
     await loadBaseBytes(out.bytes, items);
-    S.undo.push(undoEntry); S.redo = []; updateButtons();
+    S.undo.push(undoEntry); S.redo = []; made(undoEntry, madeRow('ocr', 'Text read by OCR', `${out.words} word${out.words === 1 ? '' : 's'}`, [...results.keys()])); updateButtons();
     goToPage(page);
     const n = results.size;
     toast(`🔎 Text recognized on ${n} page${n === 1 ? '' : 's'}`, `${out.words} words · Find, select and copy now work${OCR.cancel ? ' (stopped early: the pages read so far)' : ''}`, 5000);
@@ -11257,7 +11281,7 @@ async function runShrink(d, lvl) {
     const undoEntry = { doc: src, items: JSON.stringify(S.items), bm: JSON.stringify(S.bm), bmT: S.bmTouched };
     const page = currentPage();
     await loadBaseBytes(r.bytes, S.items);
-    S.undo.push(undoEntry); S.redo = []; updateButtons();
+    S.undo.push(undoEntry); S.redo = []; made(undoEntry, madeRow('file', 'Compressed', `${fmtSize(before)} → ${fmtSize(r.bytes.length)}`)); updateButtons();
     goToPage(page);
     toast(`${fmtSize(before)} → ${fmtSize(r.bytes.length)}`, `${Math.round(100 - 100 * r.bytes.length / before)}% smaller · ${r.changed} picture${r.changed === 1 ? '' : 's'} compressed`, 6000);
     status('Look over the pages: Ctrl+Z puts the full quality back. Save as keeps the original file as it was.', 10000);
@@ -16216,7 +16240,7 @@ async function applyFormMode() {
     await loadBaseBytes(bytes, others);
     const sums = runCalcs();
     if (sums.size) refreshFieldPages(sums);
-    S.undo.push(entry); S.redo = []; updateButtons();
+    S.undo.push(entry); S.redo = []; made(entry, madeRow('form', 'Form fields', `${n} field${n === 1 ? '' : 's'}`)); updateButtons();
     goToPage(cur);
     status(`Form ready: ${n} field${n === 1 ? '' : 's'}. Click a field to try it. Save to keep it. Ctrl+Z undoes the form changes.`, 9000);
     return true;
@@ -17161,23 +17185,31 @@ function editName(it) {
   return EDIT_NAMES[it.kind] || SHAPES.find((s) => s?.[0] === it.kind)?.[1] || 'Markup';
 }
 const editWords = (it) => (it.kind === 'measure' ? `${msText(it)} · ${it.name}` : it.kind === 'marker' ? `No. ${it.n}` : it.kind === 'stamp' ? it.main || '' : it.kind === 'link' ? linkWords(linkOf(it)) : it.text || '') || '';
+const MADE_ICO = (k) => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${{
+  ocr: '<path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M8 9h8M8 12.500h8M8 16h5"/>', pages: '<rect x="4" y="3.500" width="11" height="14" rx="1.500"/><path d="M8 20.500h10.500a1.500 1.500 0 0 0 1.500-1.500V7"/>',
+  pic: '<rect x="3.500" y="5" width="17" height="14" rx="2"/><circle cx="8.500" cy="10" r="1.500"/><path d="M4 17l5-4 3 2.500 4-4.500 4.500 5"/>', form: '<rect x="3" y="7" width="18" height="10" rx="2"/><path d="M7 10.200v3.600"/>' }[k] || '<path d="M6 3h8l4 4v14H6zM14 3v4h4"/>'}</svg>`;
 function renderEdits() {
   if (!S.dirty) asSaved();
   const dot = (it) => (notSaved(it) ? '<span class="ed-new" title="Not saved yet" aria-label="Not saved yet"></span>' : '');
-  const list = S.pdf ? S.items.filter(isEdit) : [], n = list.length + (S.hf ? 1 : 0) + (S.wm ? 1 : 0) + (S.bg ? 1 : 0), b = $('#b-edits');
-  b.hidden = !n && !editsOpen(); b.classList.toggle('on', editsOpen());
-  b.querySelector('.n').textContent = n; b.querySelector('.w').textContent = n === 1 ? ' edit' : ' edits';
+  const list = S.pdf ? S.items.filter(isEdit) : [], n = list.length + (S.hf ? 1 : 0) + (S.wm ? 1 : 0) + (S.bg ? 1 : 0), mine = S.pdf ? madeNew() : [], b = $('#b-edits');
+  const all = n + mine.length; b.hidden = !all && !editsOpen(); b.classList.toggle('on', editsOpen());
+  b.querySelector('.n').textContent = all; b.querySelector('.w').textContent = all === 1 ? ' edit' : ' edits';
   if (sideTab() !== 'edits') { EDITS.html = ''; return; }
   $(`#ed-bar [value=${EDITS.mark}]`).checked = true;
   if (rowDrag) return;
   const sorted = list.map((it) => [it, listSpot(it)]).sort(byOrder), onPage = (n) => list.filter((i) => i.page === n).length > 1;
   let html = '', last = -1, i = 0;
+  if (mine.length) html += '<div class="nl-page">In the PDF itself</div>' + mine.map((r) => `<button class="nl-item ed-item" data-made="${r.pages?.length ? r.pages[0] : ''}"><span class="ed-pic">${MADE_ICO(r.k)}</span><span class="ed-t"><b>${esc(r.t)}</b>${r.pages?.length || r.w ? `<span class="ed-w">${esc([r.pages?.length ? pageRange(r.pages) : '', r.w].filter(Boolean).join(' · '))}</span>` : ''}</span><span class="ed-new" title="Not saved yet" aria-label="Not saved yet"></span></button>`).join('');
   if (S.hf || S.wm || S.bg) html += '<div class="nl-page">Every page</div>' + (S.hf ? '<button class="nl-item ed-item" data-doc="hf"><span class="ed-pic">☰</span><b>Header &amp; footer</b>' + dot('hf') + '</button>' : '') + (S.wm ? '<button class="nl-item ed-item" data-doc="wm"><span class="ed-pic">W</span><b>Watermark</b>' + dot('wm') + '</button>' : '') + (S.bg ? `<button class="nl-item ed-item" data-doc="bg"><span class="ed-pic"><span class="ed-bg" style="background:${S.bg.kind === 'image' ? `center / cover url(${imgHref(S.bg.img)})` : esc(S.bg.color)}"></span></span><b>Background</b>${dot('bg')}</button>` : '');
   for (const [it, b] of sorted) {
     if (it.page !== last) { html += `<div class="nl-page">Page ${it.page + 1}</div>`; last = it.page; }
     const p = Math.max(1.5, (it.width || 0)), pw = it.kind === 'text' ? Math.min(b.w, (it.size || 12) * 4) : b.w, ph = it.kind === 'text' ? Math.min(b.h, (it.size || 12) * 2.6) : b.h, words = editWords(it), was = it.cover && it.orig && it.orig.trim() !== it.text.trim() ? it.orig : '';
     const more = onPage(it.page); html += `<button class="nl-item ed-item${more ? ' row-can' : ''}" data-id="${it.id}" draggable="${more}">${more ? ROW_GRIP : ''}<span class="ed-pic${it.kind === 'whiteout' || it.color === '#ffffff' ? ' g' : ''}">${i++ < 400 ? `<svg viewBox="${b.x - p} ${b.y - p} ${pw + 2 * p} ${ph + 2 * p}" aria-hidden="true">${itemSvg(it, 1)}</svg>` : ''}</span>` +
       `<span class="ed-t"><b>${editName(it)}</b>${words.trim() ? `<span class="ed-w">${esc(words.slice(0, 160))}</span>` : ''}${was ? `<span class="ed-was">was: ${esc(was.slice(0, 160))}</span>` : ''}</span>${dot(it)}</button>`;
+  }
+  if (!html && S.dirty && S.pdf) {                 // "unsaved changes", and nothing to list: say what it is
+    const l = [Object.keys(S.formVals).length ? 'answers in the form' : '', S.bmTouched ? 'bookmarks' : ''].filter(Boolean);
+    html = `<div class="nl-empty">Nothing added to the pages.<br><br>Not saved yet: ${l.length ? l.join(' and ') : 'something you changed or took out'}.</div>`;
   }
   html ||= '<div class="nl-empty">Nothing added yet.<br><br>Text, highlights, signatures, stamps and edits you make show here, page by page.</div>';
   if (html !== EDITS.html) { EDITS.html = html; $('#ed-list').innerHTML = html; }
@@ -17189,6 +17221,7 @@ function renderEdits() {
 $('#ed-list').addEventListener('click', (e) => {
   const r = e.target.closest('.ed-item');
   if (!r) return;
+  if (r.dataset.made !== undefined) { if (r.dataset.made) goToPage(+r.dataset.made); return; }
   if (r.dataset.doc) { ({ hf: openHeaderFooter, wm: openWatermark, bg: openBackground })[r.dataset.doc](); return; }
   const it = S.items.find((i) => i.id === +r.dataset.id);
   if (!it) return;
@@ -18121,7 +18154,7 @@ async function combineFiles(handles) {
   await orgInsertFiles(await Promise.all(rest.map((h) => h.getFile().catch(() => new File([], h.name, { type: 'application/pdf' })))), ORG.list.length);
   const n = ORG.ext.size + 1;
   if (!(await applyOrganizer()) || !here()) return;
-  S.undo = []; S.redo = []; S.dirty = true; S.clean = null; S.fromPictures = 0;            // one new, unsaved PDF: there is nothing before it to go back to
+  S.undo = []; S.redo = []; S.made = []; S.dirty = true; S.clean = null; S.fromPictures = 0;            // one new, unsaved PDF: there is nothing before it to go back to
   updateButtons(); updateTitle(); scheduleDraft(); goToPage(0);
   toast(`✓ ${n} files combined: ${S.pages.length} pages`, 'by file name · Pages changes the order · Ctrl+S saves it', 9000);
 }
@@ -18776,7 +18809,7 @@ async function stashCurrent() {
   clearTimeout(DRAFT.timer);
   await writeDraft();                              // its recovery copy is up to date before it is put aside
   e.stash = { ms: S.ms, bytes: S.baseBytes, name: S.fileName, handle: S.fileHandle, lock: S.lock, items: S.items, hf: S.hf, wm: S.wm, bg: S.bg,
-              form: { ...S.formVals }, fill: Object.fromEntries(Object.keys(S.formVals).map((id) => [id, S.pdf.annotationStorage.getRawValue(id) || { value: S.formVals[id] }])), bm: S.bm, bmTouched: S.bmTouched, undo: S.undo, redo: S.redo, nextId: S.nextId,
+              form: { ...S.formVals }, fill: Object.fromEntries(Object.keys(S.formVals).map((id) => [id, S.pdf.annotationStorage.getRawValue(id) || { value: S.formVals[id] }])), bm: S.bm, bmTouched: S.bmTouched, undo: S.undo, redo: S.redo, made: S.made, nextId: S.nextId,
               page: currentPage(), zoom: S.zoom, signedOk: S.signedOk, redactOk: S.redactOk, disk: S.disk, savedAs: S.savedAs, clean: S.clean, pictures: S.fromPictures, drafted: DRAFT.written };
   S.dirty = false;
   DRAFT.written = false; DRAFT.bytes = null;       // the next tab's copy starts fresh
@@ -18812,7 +18845,7 @@ async function openEntryAt(i) {
   if (!st && e.kept) S.disk = e.kept.disk;
   if (st) {
     e.stash = null;
-    Object.assign(S, { ms: st.ms || null, fileName: st.name, fileHandle: st.handle, lock: st.lock, items: st.items, hf: st.hf, wm: st.wm, bg: st.bg, undo: st.undo, redo: st.redo, disk: st.disk,
+    Object.assign(S, { ms: st.ms || null, fileName: st.name, fileHandle: st.handle, lock: st.lock, items: st.items, hf: st.hf, wm: st.wm, bg: st.bg, undo: st.undo, redo: st.redo, made: st.made || [], disk: st.disk,
                        nextId: st.nextId, selected: new Set(), fromPictures: st.pictures });
     if (st.bmTouched) { S.bm = st.bm; S.bmTouched = true; bmUid = Math.max(bmUid, ...[...bmWalk()].map(([b]) => b.id)); }
     renderBookmarks();
@@ -18987,7 +19020,7 @@ function closeDocument() {                    // the last tab was closed: back t
   closeFind();
   if (FORM.on) { FORM.on = false; document.body.classList.remove('form-mode'); }
   bmSel = bmCur = null;
-  Object.assign(S, { bm: [], bmTouched: false, lock: null, signed: null, fields: new Map(), fieldById: new Map(), formVals: {}, pdf: null, pages: [], baseBytes: null, fileName: null, fileHandle: null, disk: null, items: [], others: [], undo: [], redo: [], ms: null,
+  Object.assign(S, { bm: [], bmTouched: false, lock: null, signed: null, fields: new Map(), fieldById: new Map(), formVals: {}, pdf: null, pages: [], baseBytes: null, fileName: null, fileHandle: null, disk: null, items: [], others: [], undo: [], redo: [], made: [], ms: null,
                      dirty: false, selected: new Set(), list: [], listIdx: -1 });
   pagesEl.innerHTML = '';
   document.body.classList.remove('thumbs-on'); railState();

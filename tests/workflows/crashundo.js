@@ -1,5 +1,5 @@
 // After a crash, the recovered work keeps its Undo and Redo history: Undo steps back through the edits made
-// before the crash, Redo steps forward again; the history stops at the last page change (Pages view).
+// before the crash, Redo steps forward again; it goes back through the last change to the file itself (pages, OCR), not further.
 const { chromium } = require('playwright');
 const SP = process.env.QP_FIXTURES || __dirname + '/fixtures/';
 const BASE = process.env.QP_URL || 'http://127.0.0.1:8125';
@@ -40,7 +40,9 @@ const box = (id, page) => ({ id, page, kind: 'rect', x: 60 + id, y: 80, w: 60, h
   await p.goto(BASE + '/'); await p.waitForFunction(() => window.QuickPDF); await p.waitForTimeout(2000);
   await p.click('#dlg-recover [data-rec]'); await p.waitForTimeout(2500);
   const s2 = await st();
-  check(s2[0] === '704,705' && s2[1] === 1 && (await p.evaluate(() => QuickPDF.S.pages.length)) === 6, 'after a page change: history back to that change (one step here), pages kept', JSON.stringify(s2));
+  check(s2[0] === '704,705' && s2[1] === 3 && (await p.evaluate(() => QuickPDF.S.pages.length)) === 6, 'after a page change: pages kept, and the history goes through it', JSON.stringify(s2));
+  await p.click('#b-undo'); await p.click('#b-undo'); await p.waitForTimeout(1200); check((await st())[0] === '704' && (await p.evaluate(() => QuickPDF.S.pages.length)) === 5, 'Undo takes the page change back', JSON.stringify(await st()));
+  await p.click('#b-redo'); await p.waitForTimeout(1200); check((await p.evaluate(() => QuickPDF.S.pages.length)) === 6, 'and Redo does it again');
   check(!errs.length, 'no page errors', errs.join(' | '));
   await b.close();
   console.log(fails.length ? 'FAILED: ' + fails.join('; ') : 'ALL PASSED');
