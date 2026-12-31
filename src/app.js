@@ -1620,16 +1620,19 @@ function setZoom(z, anchor = null, rolling = false) {
   if (S.selected.size) renderAllAnnots();      // resize handles depend on zoom
   scheduleRender(120);
 }
-// The wheel (Ctrl + wheel on the page, or over the %): no fixed sizes. A slow notch is 5%, spun fast up to 12%, and the page glides there.
+// The wheel (Ctrl + wheel on the page, or over the %): any size. A slow notch is 2 percent up or down, spun fast
+// it takes more, and the page glides there. Unless it is spun fast it stops at the round sizes and at Fit width / Fit page on the way, not past them.
 // A touchpad sends many small bits, which are followed as they come
-const ROLL = { to: 0, at: null, ref: null, last: 0, raf: 0 };
+const ROLL_STOPS = [25, 50, 75, 100, 125, 150, 200, 300, 400], ROLL = { to: 0, at: null, ref: null, last: 0, raf: 0 };
 function rollStop() { cancelAnimationFrame(ROLL.raf); ROLL.raf = 0; ROLL.ref = null; }
 function rollZoom(e, anchor = null) {
   const d = -e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 100 : 1), n = Math.abs(d); if (!d || !S.pages.length) return;
   const gap = e.timeStamp - ROLL.last; ROLL.last = e.timeStamp;
   if (n < 40) { rollStop(); setZoom(S.zoom * Math.exp(d * 0.0022), anchor); return; }
-  const step = (gap > 160 ? 0.05 : gap > 70 ? 0.08 : 0.12) * Math.max(1, Math.round(n / 120));
-  ROLL.to = clamp((ROLL.raf ? ROLL.to : S.zoom) * Math.exp(Math.sign(d) * step), ZOOM_MIN, ZOOM_MAX); if (gap > 300 || anchor?.x !== ROLL.at?.x || anchor?.y !== ROLL.at?.y) ROLL.ref = null; ROLL.at = anchor;
+  const cur = ROLL.raf ? ROLL.to : S.zoom, pct = cur / TRUE_SIZE * 100, up = d > 0, times = Math.max(1, Math.round(n / 120)), by = gap > 160 ? Math.max(2, pct * 0.02) : gap > 70 ? Math.max(3, pct * 0.05) : Math.max(4, pct * 0.12);
+  let to = Math.round(pct + (up ? by : -by) * times) / 100 * TRUE_SIZE;
+  if (gap > 70) { const on = [...ROLL_STOPS.map((v) => v / 100 * TRUE_SIZE), ...fitSizes()].filter((v) => (up ? v > cur * 1.002 && v < to : v < cur / 1.002 && v > to)); if (on.length) to = up ? Math.min(...on) : Math.max(...on); }
+  ROLL.to = clamp(to, ZOOM_MIN, ZOOM_MAX); if (gap > 300 || anchor?.x !== ROLL.at?.x || anchor?.y !== ROLL.at?.y) ROLL.ref = null; ROLL.at = anchor;
   if (!ROLL.raf) ROLL.raf = requestAnimationFrame(rollOn);
 }
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
@@ -1704,20 +1707,23 @@ function closeZoomMenu() {
 }
 // the widest page there is, leaving out ones far wider than the page showing (one big drawing would make the others tiny)
 const usualWidth = (cur) => Math.max(...S.pages.map((p) => p.w).filter((w) => w <= S.pages[cur].w * 1.6));
+// the zoom at which the page is as wide as the window, and at which all of it shows
+function fitSizes() {
+  const cur = currentPage(), pg = S.pages[cur], W = viewer.clientWidth - 64, H = viewer.clientHeight - 40;
+  if (!twoUp()) return [W / usualWidth(cur), Math.min(W / pg.w, H / pg.h)];
+  const two = S.pages.slice(pageRow(cur), pageRow(cur) + 2);
+  return [(W - TWO_GAP) / (2 * usualWidth(cur)), Math.min((W - TWO_GAP) / (two.length > 1 ? two[0].w + two[1].w : 2 * pg.w), H / Math.max(...two.map((p) => p.h)))];
+}
 function fitWidth(keep = true) {
   if (!S.pages.length) return;
   const cur = currentPage();
-  setZoom(twoUp() ? (viewer.clientWidth - 64 - TWO_GAP) / (2 * usualWidth(cur)) : (viewer.clientWidth - 64) / usualWidth(cur));
+  setZoom(fitSizes()[0]);
   rememberZoom('width');
   if (keep) goToPage(cur);
 }
 function fitPage() {
   if (!S.pages.length) return;
-  const cur = currentPage(), pg = S.pages[cur];
-  if (twoUp()) {
-    const two = S.pages.slice(pageRow(cur), pageRow(cur) + 2);
-    setZoom(Math.min((viewer.clientWidth - 64 - TWO_GAP) / (two.length > 1 ? two[0].w + two[1].w : 2 * pg.w), (viewer.clientHeight - 40) / Math.max(...two.map((p) => p.h))));
-  } else setZoom(Math.min((viewer.clientWidth - 64) / pg.w, (viewer.clientHeight - 40) / pg.h));
+  const cur = currentPage(); setZoom(fitSizes()[1]);
   rememberZoom('page');
   goToPage(cur);
 }
