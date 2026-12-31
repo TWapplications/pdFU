@@ -4609,6 +4609,7 @@ async function deleteSelected() {
 /* ============================== signatures ============================== */
 function loadSigs() {
   try { S.sigs = JSON.parse(localStorage.getItem(SIG_KEY)) || { fav: null, items: [] }; } catch (e) { S.sigs = { fav: null, items: [] }; }
+  if (!Array.isArray(S.sigs.items)) S.sigs = { fav: null, items: [] }; S.sigs.items = S.sigs.items.filter((x) => x && typeof x === 'object');
   for (const s of S.sigs.items) if (s.img && s.imgKey) S.images[s.imgKey] = s.img;
   S.activeSig = S.sigs.fav;
   refreshSigSelect();
@@ -12182,7 +12183,7 @@ $('#set-qs').onchange = (e) => {                 // another signature: for every
 };
 $('#set-qs-tell').onchange = (e) => saveJson(QS_TELL_KEY, e.target.checked);
 $('#set-qs-on').onchange = (e) => { saveJson(QS_ON_KEY, e.target.checked); renderQuickSetting(); };
-QS.list = qsClean(loadJson(QS_KEY, [])); setTimeout(qsShowOn);
+setTimeout(qsShowOn);        // (the remembered forms are read at the end of starting up, once all they need is there)
 
 /* ============================== Measure ============================== */
 // Distances, paths and areas on a drawing. A page has a scale (S.ms.k: real inches for one point of paper); each measurement
@@ -18959,6 +18960,7 @@ function hideSplash() { $('#empty').classList.remove('show'); }
   updateButtons();
   S.stamps = loadStamps();
   loadSigs();
+  try { QS.list = qsClean(loadJson(QS_KEY, [])); } catch (e) { console.error('remembered forms', e); }      // (never a reason not to start)
   updateStampButton();
   status('Loading…');
   libsReady = Promise.all([loadLibraries(), loadStampFonts()]);
