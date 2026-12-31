@@ -15,6 +15,13 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
     await p.setViewportSize({ width: w, height: h }); await p.waitForTimeout(150);
     const o = await look(); check(o.peek === peek && o.clear && o.low && (h < 500 || !o.scroll), `${w} x ${h}: page ${peek ? 'in the corner' : 'hidden'}`, JSON.stringify(o));
   }
+  // the bar at the bottom: he says what to do, beside him and clear of the card; where he is hidden nothing pops up
+  for (const [w, h, there] of [[1440, 860, true], [900, 700, true], [1366, 560, true], [700, 800, true], [700, 420, false]]) {
+    await p.setViewportSize({ width: w, height: h }); await p.mouse.move(w / 2, 200); await p.waitForTimeout(400); await p.mouse.move(w / 2, h - 10); await p.waitForTimeout(500);
+    const o = await p.evaluate(() => { const r = ttip.getBoundingClientRect(), c = document.querySelector('#empty .card').getBoundingClientRect(), k = document.querySelector('#empty .peek .rh').getBoundingClientRect(); return { on: ttip.classList.contains('said'), any: ttip.classList.contains('on'), clear: r.right <= c.left || r.top >= c.bottom || r.bottom <= c.top, by: Math.abs(r.left - k.left) < 20 && r.bottom <= k.top && r.right < innerWidth }; });
+    check(there ? o.on && o.clear && o.by : !o.any, `${w} x ${h}: ${there ? 'he says how to open a PDF' : 'no card over the bottom bar'}`, JSON.stringify(o));
+  }
+  await p.mouse.move(400, 200); await p.waitForTimeout(400); check(await p.evaluate(() => !ttip.classList.contains('on') && !document.querySelector('#empty').classList.contains('say')), 'and is quiet again');
   await p.setViewportSize({ width: 1440, height: 860 }); await p.waitForTimeout(150);
   // light paper in the light theme, dark in the dark one (themes.py turns greys around unless the rule names its theme)
   for (const t of ['light', 'dark']) { const l = await p.evaluate((t) => { const h = document.documentElement; const was = h.className; h.classList.remove('light', 'dark'); h.classList.add(t); const v = getComputedStyle(document.querySelector('#empty .peek .f')).fill.match(/\d+/g).map(Number); h.className = was; return v[0]; }, t); check(t === 'light' ? l > 200 : l < 110, `the page in the ${t} theme`, String(l)); }

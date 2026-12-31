@@ -2191,6 +2191,7 @@ $('#nav-next').onclick = () => turnTo(topPage(), 1);
 // a look at the edits, attached files or form fields doesn't make every file open with a panel
 function railClick(t) {
   if (!S.pdf || FORM.on || ORG.on) return;
+  if (t === 'ms' && !MS.on) { setTool('measure'); return; }      // (its icon stays once something is measured: on with it)
   const on = !(thumbsShown() && sideTab() === t);
   if (t === 'mk') { saveJson(MK_AUTO_KEY, on); BL.back = null; } else if (!on || !SIDE_LOOKS.includes(t)) saveJson(THUMB_KEY, on);
   if (on) setSideTab(t);
@@ -13341,6 +13342,7 @@ function msLeave() {
   }
   msStore(); MS.on = MS.ready = false; cleanAgain(); renderAllAnnots();
   const [t, on] = MS.side || ['pages', true]; if (sideTab() === 'ms') { setSideTab(t); if (thumbsShown() !== on) setThumbsShown(on); }
+  renderMeasures();
 }
 // the unit, the scale and the tick apply to what is already measured, too
 function msEach(change) { const l = S.items.filter((i) => i.kind === 'measure'); if (!l.length) { renderMeasures(); msHint(); return; } snapshot(); l.forEach(change); changed(); msHint(); }
@@ -13444,7 +13446,7 @@ $('#ms-pages').oninput = () => msToSay();
 $('#ms-cancel').onclick = () => $('#dlg-ms').close();
 /* ---- the panel ---- */
 function renderMeasures() {
-  $('#side-tabs [data-side=ms]').hidden = !MS.on; if (!MS.on || sideTab() !== 'ms') return; const pi = currentPage(), k = msScale(pi), unit = msUnit();
+  $('#side-tabs [data-side=ms]').hidden = !S.pdf || !(MS.on || S.ms?.list.length || S.items.some((i) => i.kind === 'measure')); if (!MS.on || sideTab() !== 'ms') return; const pi = currentPage(), k = msScale(pi), unit = msUnit();
   for (const b of $('#ms-kind').children) { const on = b.dataset.m === MS.m; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
   $('#ms-scale b').textContent = k ? k.by : MS.cal ? 'Click both ends…' : 'Not set'; $('#ms-scale').classList.toggle('none', !k); $('#ms-unit').value = unit; $('#ms-col i').style.background = S.colors.measure; $('#ms-keep').checked = MS.keep;
   $('#ms-note').textContent = MS.keep ? 'Saved in the PDF and printed, like your other markups.' : 'Done takes them off the page. They are back the next time you measure on this PDF.';
@@ -18501,11 +18503,19 @@ function keyCaps(k) {                         // "Ctrl+Shift+S" → three little
 function hideTip() {
   clearTimeout(tipTimer);
   if (tipBtn && tipBtn.dataset.tipTitle != null) { tipBtn.title = tipBtn.dataset.tipTitle; delete tipBtn.dataset.tipTitle; }
-  tipBtn = tipItem = tipWait = null; ttip.classList.remove('on', 'item', 'link');
+  tipBtn = tipItem = tipWait = null; ttip.classList.remove('on', 'item', 'link', 'said'); $('#empty').classList.remove('say');
+}
+// The bar at the bottom already shows its words. With no file open the little page at the start says what to do; else only words that are cut off get a card
+function palTip(el) {
+  const e = $('#empty'), eyes = e.querySelector('.peek .eyes').getBoundingClientRect(), hand = e.querySelector('.peek .rh').getBoundingClientRect(); if (!eyes.width || e.classList.contains('hi')) return;
+  tipBtn = el; el.dataset.tipTitle = el.title; el.title = ''; ttip.innerHTML = `<b><span>Open a PDF</span></b><span class="d">or drag one onto this window</span><span class="k"><em>Shortcut</em>${keyCaps('Ctrl+O')}</span>`;
+  if (ttip.parentNode !== document.body) document.body.appendChild(ttip); ttip.classList.remove('up', 'beside', 'link'); ttip.classList.add('on', 'said'); e.classList.add('say');
+  Object.assign(ttip.style, { left: hand.left + 6 + 'px', top: hand.top - 12 - ttip.offsetHeight + 'px' });
 }
 function showTip(el) {
   const t = tipText(el);
   if (!t) return;
+  if (el.id === 'status') { if (!S.pdf) { palTip(el); return; } if (el.scrollWidth <= el.clientWidth) return; }
   tipBtn = el;
   el.dataset.tipTitle = el.title; el.title = '';            // no browser tooltip on top of ours
   const ico = el.querySelector?.(':scope > .ico svg, :scope > svg');
@@ -18517,11 +18527,11 @@ function showTip(el) {
   ttip.classList.add('on');
   const r = el.getBoundingClientRect(), w = ttip.offsetWidth, h = ttip.offsetHeight;
   const below = r.bottom + 10 + h < innerHeight || r.top - 10 - h < 0;
-  const left = clamp(r.left + r.width / 2 - w / 2, 6, innerWidth - w - 6);
+  const left = el.id === 'status' ? r.left + 6 : clamp(r.left + r.width / 2 - w / 2, 6, innerWidth - w - 6);
   ttip.classList.toggle('up', !below);
   ttip.style.left = left + 'px';
   ttip.style.top = (below ? r.bottom + 9 : r.top - 9 - h) + 'px';
-  ttip.style.setProperty('--ax', clamp(r.left + r.width / 2 - left, 14, w - 14) + 'px');
+  ttip.style.setProperty('--ax', el.id === 'status' ? '24px' : clamp(r.left + r.width / 2 - left, 14, w - 14) + 'px');
   const m0 = (el.hasAttribute('data-setlink') ? el.closest('#sig-menu') : el.closest('#more-menu, #file-menu, #view-menu'))?.getBoundingClientRect();       // (it stays, so it must not lie over the menu's other lines)
   // Actions has two columns: right beside the line itself, also in the left one (over the other column; the mouse goes through it), not a whole column away
   const m = m0 && el.closest('#more-menu') && r.right < m0.right - 40 ? { left: m0.left, right: r.right, bottom: m0.bottom } : m0;

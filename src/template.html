@@ -1279,6 +1279,7 @@ html.light #empty .peek { color: #a9b1bf; } html.light #empty .peek .f { fill: #
 #empty.hi .brow { animation: wv-brow var(--t) ease-in-out both; } @keyframes wv-brow { 0%, 6% { transform: none; } 18%, 74% { transform: translateY(-5px); } 88%, 100% { transform: none; } }
 #empty .peek .mouth { transform-box: view-box; transform-origin: 0 33px; } #empty.hi .mouth { animation: wv-mouth var(--t) ease-in-out both; } @keyframes wv-mouth { 0%, 10% { transform: none; } 20% { transform: scale(1.2,1.75); } 26%, 74% { transform: scale(1.15,1.55); } 88%, 100% { transform: none; } }
 @media (prefers-reduced-motion: reduce) { #empty.hi .peek * { animation: none; } #empty.hi .pal { transform: translateY(-46px); } #empty.hi .rh { visibility: hidden; } }
+#empty .peek .pal, #empty .peek .brow { transition: transform .22s ease-out; } #empty.say:not(.hi) .pal { transform: translateY(-9px); } #empty.say:not(.hi) .brow { transform: translateY(-4px); }
 /* About: click the mug and it falls over, spills, and he is not amused */
 .ab-art .tip { pointer-events: auto; transform-box: view-box; transform-origin: 26px 0; transition: rotate .4s ease-out; } .ab-art .pud { opacity: 0; transform-box: view-box; transform-origin: 66px 0; transform: scaleX(.1); } .ab-art .stm { transition: opacity .3s; } .ab-art .fm { visibility: hidden; }
 .ab-art.spill .tip { rotate: 90deg; animation: cof-tip .62s; } .ab-art.spill .stm { opacity: 0; } .ab-art.spill .pud { opacity: 1; transform: scaleX(.75); transition: opacity .1s .3s, transform .7s ease-out .3s; } .ab-art.cross .fn { visibility: hidden; } .ab-art.cross .fm { visibility: visible; }
@@ -1584,7 +1585,7 @@ html:not(.light) #g-style.side #i-dash { background-image: url("data:image/svg+x
   html:not(.light) select.sel-own::picker(select) { background: #262b33; color: #e6e9ee; border-color: #454c58; box-shadow: 0 8px 26px #0008; } html:not(.light) select.sel-own option:is(:hover, :focus):not(:checked) { background: #3a404a; }
   select.sel-own::picker-icon { display: none; }
 }
-#ttip.beside::before { display: none; } #ttip.item { max-width: none; } #ttip.item .d { white-space: nowrap; }
+#ttip.beside::before { display: none; } #ttip.said::before { left: -6px; top: auto; bottom: 16px; transform: rotate(-45deg); } #ttip.item { max-width: none; } #ttip.item .d { white-space: nowrap; }
 </style>
 </head>
 <body class="tool-select">
