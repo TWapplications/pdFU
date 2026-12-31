@@ -26,6 +26,7 @@ const LOGO = 'data:image/png;base64,' + fs.readFileSync(path.join(__dirname, 'lo
   const ctx = await browser.newContext({ viewport: { width: 1500, height: 1750 }, deviceScaleFactor: DPR, acceptDownloads: true });
   await ctx.addInitScript((sig) => {
     if (!localStorage.getItem('quickpdf.signatures.v1')) localStorage.setItem('quickpdf.signatures.v1', sig);
+    localStorage.setItem('quickpdf.balloonAuto.v1', 'false');      // (the markers' panel would move the page while it is measured)
     localStorage.setItem('quickpdf.stampScope.v1', JSON.stringify({ scope: 'this', list: '' }));
     localStorage.setItem('quickpdf.author.v1', JSON.stringify('Test Author'));
     localStorage.setItem('quickpdf.authorAsked.v1', 'true');
