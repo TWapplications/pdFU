@@ -146,7 +146,7 @@ document.querySelectorAll('.bname').forEach((e) => (e.textContent = e.classList.
 function loadJson(key, dflt) { try { const v = JSON.parse(localStorage.getItem(key)); return v ?? dflt; } catch (e) { return dflt; } }
 function saveJson(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch (e) { /* ignore */ } }
 // Settings → Privacy → Clear my data: which of the stored names belong to what; every other one is a setting
-const CLEAR_KEYS = { sigs: ['quickpdf.signatures.v1', 'quickpdf.lastSig.v1', 'quickpdf.quicksign.v1'], folders: ['quickpdf-folders-never', 'quickpdf.splashFolders.v1'],
+const CLEAR_KEYS = { sigs: ['quickpdf.signatures.v1', 'quickpdf.lastSig.v1', 'quickpdf.quicksign.v1', 'quickpdf.details.v1'], folders: ['quickpdf-folders-never', 'quickpdf.splashFolders.v1'],
   stamps: ['stamps.v1', 'stampCur.v1', 'stampWord.v1', 'stampHere.v1', 'stampState.v1', 'stampScope.v1', 'stampSize.v1', 'hf.v1', 'hfPresets.v1', 'wm.v1', 'bg.v1'].map((k) => 'quickpdf.' + k) };
 function clearKeys(what) {
   const of = (k) => (k.startsWith('quickpdf.left.') ? 'drafts' : Object.keys(CLEAR_KEYS).find((g) => CLEAR_KEYS[g].includes(k)) || 'settings');
@@ -8645,7 +8645,7 @@ async function openSettings() {
   $('#set-keep-leave').checked = !!loadJson(KEEP_ON_LEAVE_KEY, false);
   const n = (await loadFolders().catch(() => [])).length;
   $('#set-folders-info').textContent = n ? `${n} folder${n === 1 ? '' : 's'} save without asking` : `No folders yet: ${br} asks before each save`;
-  $('#set-unit').value = msUnit(); $('#set-edge').value = edgeWords(); $('#set-edge-bad').hidden = true; renderRecentSetting(); renderBackupSetting(); $('#set-qs-more').open = false; renderQuickSetting(); await renderSplashSetting();
+  $('#set-unit').value = msUnit(); $('#set-edge').value = edgeWords(); $('#set-edge-bad').hidden = true; renderRecentSetting(); renderBackupSetting(); $('#set-qs-more').open = $('#set-dt-more').open = false; renderQuickSetting(); renderDetails(); await renderSplashSetting();
   $('#dlg-settings').showModal();
 }
 $('#b-settings').onclick = openSettings;
@@ -11852,6 +11852,7 @@ window.addEventListener('keydown', (e) => { if (TB.pick && e.key === 'Escape') {
 // found when the line is lower or on another page. When it is not sure, it asks; when the place can't be found, nothing is placed.
 // { id, name, pages, used, last, groups: [{ pi, heads, keys, spots: [{ what, sig, dx…, anchors: [{ t, dx, dy, d }], n, k, line, ink }] }] }
 const QS_KEY = 'quickpdf.quicksign.v1', QS_ON_KEY = 'quickpdf.quicksignOn.v1', QS_TELL_KEY = 'quickpdf.quicksignTell.v1', QS_HINT_KEY = 'quickpdf.quicksignHint.v1';
+const FIELD_TYPES = new Set(['text', 'checkbox', 'radiobutton', 'combobox', 'listbox']);       // (up here: remembered forms are read as soon as pdFU opens)
 const QS = { list: [], busy: false, known: null, cache: new WeakMap() };
 const QS_MARKS = ['check', 'cross'];
 const qNorm = (t) => t.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}]+/gu, ' ').trim();
@@ -11859,7 +11860,7 @@ const qHash = (t) => { let n = 0x811c9dc5; for (let i = 0; i < t.length; i++) n 
 function qsClean(l) {                            // what was stored, or came from a backup: only what can be used
   const num = (v) => Number.isFinite(v), str = (v) => typeof v === 'string', list = (v, ok) => (Array.isArray(v) ? v.filter(ok) : []);
   return list(l, (q) => q && str(q.id) && /^[\w-]{1,40}$/.test(q.id) && str(q.name)).map((q) => ({
-    id: q.id, name: q.name.slice(0, 80), pages: num(q.pages) ? q.pages : 1, used: num(q.used) ? q.used : 0, last: num(q.last) ? q.last : 0,
+    id: q.id, name: q.name.slice(0, 80), pages: num(q.pages) ? q.pages : 1, used: num(q.used) ? q.used : 0, last: num(q.last) ? q.last : 0, ...(str(q.set) && /^[\w-]{1,40}$/.test(q.set) ? { set: q.set } : {}),
     groups: list(q.groups, (g) => g && Number.isInteger(g.pi) && g.pi >= 0).map((g) => ({
       pi: g.pi, heads: list(g.heads, str), keys: list(g.keys, str), spots: list(g.spots, (s) => s && ['sig', 'text', 'stamp', 'mark'].includes(s.what) && num(s.w) && num(s.h) && s.w > 0 && s.h > 0).map((s) => {
         const o = { what: s.what, w: s.w, h: s.h, anchors: list(s.anchors, (a) => a && str(a.t) && num(a.dx) && num(a.dy) && num(a.d)).map((a) => ({ t: a.t, dx: a.dx, dy: a.dy, d: a.d })), n: num(s.n) ? s.n : 1, k: num(s.k) ? s.k : 0, line: num(s.line) ? s.line : null, ink: num(s.ink) ? s.ink : 0 }; if (s.v === 2) o.v = 2;
@@ -11869,7 +11870,7 @@ function qsClean(l) {                            // what was stored, or came fro
         o.item = it; if (str(s.date) && QS_DATES.includes(s.date)) { o.date = s.date; o.pre = str(s.pre) ? s.pre : ''; o.post = str(s.post) ? s.post : ''; if (s.caps === true) o.caps = true; } return o;
       }).filter((s) => s && s.anchors.length),
     })).filter((g) => g.keys.length),
-    fields: list(q.fields, (f) => f && str(f.name) && f.name.length < 400 && FIELD_TYPES.has(f.type) && (str(f.val) || (Array.isArray(f.val) && f.val.every(str)))).map((f) => ({ name: f.name, type: f.type, val: str(f.val) ? f.val.slice(0, 5000) : f.val.slice(0, 200), ...(str(f.date) && QS_DATES.includes(f.date) ? { date: f.date, pre: str(f.pre) ? f.pre : '', post: str(f.post) ? f.post : '', ...(f.caps === true ? { caps: true } : {}) } : {}) })),
+    fields: list(q.fields, (f) => f && str(f.name) && f.name.length < 400 && FIELD_TYPES.has(f.type) && (str(f.val) || (Array.isArray(f.val) && f.val.every(str)))).map((f) => ({ name: f.name, type: f.type, val: str(f.val) ? f.val.slice(0, 5000) : f.val.slice(0, 200), ...(str(f.date) && QS_DATES.includes(f.date) ? { date: f.date, pre: str(f.pre) ? f.pre : '', post: str(f.post) ? f.post : '', ...(f.caps === true ? { caps: true } : {}) } : {}), ...(/^[a-z]{2,10}$/.test(f.dt || '') ? { dt: f.dt } : {}) })),
   })).map((q) => ({ ...q, groups: q.groups.filter((g) => g.spots.length || q.fields.length) })).filter((q) => q.groups.length && (q.fields.length || q.groups.some((g) => g.spots.length)));
 }
 const qsOn = () => loadJson(QS_ON_KEY, false) === true;       // off until it is turned on in Settings, beside the words that say to review what it does
@@ -12019,7 +12020,7 @@ function qsToFill(q) {                           // [{ w, v }]: the ones that ar
   const out = [], miss = []; for (const f of q.fields) {
     const l = [...S.fieldById.values()].filter((w) => w.name === f.name && w.type === f.type && w.editable !== false); if (!l.length) { miss.push(f); continue; }
     if (f.type === 'checkbox' || f.type === 'radiobutton') { const w = l.find((o) => String(o.exportValues) === f.val); if (w && !l.some((o) => fieldValue(o) === true)) out.push({ w, v: true }); continue; }
-    const w = l[0], now = qsAnswer(w); let v = f.val; if (f.date) { const t = qsDate(f.date); v = f.pre + (f.caps ? t.toUpperCase() : t) + f.post; }
+    const w = l[0], now = qsAnswer(w); let v = f.val; if (f.date) { const t = qsDate(f.date); v = f.pre + (f.caps ? t.toUpperCase() : t) + f.post; } if (f.dt && DT.on) v = dtFor(QS.known?.pdf === S.pdf ? dtSet() : dtSet(q.set), w, f.dt) || v;        // (as My details has it now, from the set picked for this form)
     if (w.items?.length) { const has = (x) => w.items.some((o) => String(o.exportValue) === x); if ([v].flat().every(has) && (!now.length || String(now) === String(w.items[0].exportValue)) && String(now) !== String(v)) out.push({ w, v }); } else if (!String(now).trim()) out.push({ w, v });
   }
   return { fills: out, miss: miss.length };
@@ -12042,7 +12043,7 @@ async function qsRemember(fill = false) {                    // the window that 
   const pages = [...new Set([...list.map((i) => i.page), ...ans.slice(0, 1).map((w) => w.page)])], blank = []; for (const i of pages) if (!(await qsPage(S.pages[i])).ph.length && await pageHasPicture(S.pages[i])) blank.push(i);
   if (blank.length) { try { await readScans(blank, (t) => busy(true, t)); } finally { busy(false); } }
   const rows = []; for (const it of list) { const pg = S.pages[it.page], o = await qsPage(pg), s = o.ph.length < 3 ? null : await qsSpot(it, pg, o); rows.push({ it, s, on: !!s && (it.kind !== 'text' || !!s.date) }); }
-  const own = ans.some(qsOwn); for (const w of ans) { const val = qsAnswer(w), d = w.type === 'text' && qsDateIn(val); rows.push({ w, on: (fill && (!own || qsOwn(w))) || !!d, s: { what: 'field', name: w.name, type: w.type, val, ...(d || {}) } }); }
+  const own = ans.some(qsOwn); for (const w of ans) { const val = qsAnswer(w), d = w.type === 'text' && qsDateIn(val); rows.push({ w, on: (fill && (!own || qsOwn(w))) || !!d, s: { what: 'field', name: w.name, type: w.type, val, ...(d || {}), ...(DT.on && DT.kinds.has(w.id) && val && val === dtFor(dtSet(), w, DT.kinds.get(w.id)) ? { dt: DT.kinds.get(w.id) } : {}) } }); }
   if (rows.length && !rows.some((r) => r.on)) for (const r of rows) r.on = !!r.s;
   if (!rows.some((r) => r.s) || (await Promise.all(pages.map((i) => qsPage(S.pages[i])))).every((o) => o.ph.length < 3)) { toast('This form has too few printed words', 'to know it by, so it can\'t be remembered', 5000, true); return; }
   const was = (await qsFind()).find((h) => h.level === 2)?.q, first = await qsPage(S.pages[Math.min(...pages)]), d = $('#dlg-qs');
@@ -12062,7 +12063,7 @@ async function qsRemember(fill = false) {                    // the window that 
       const spots = rows.filter((r) => r.it?.page === pi && on.has(r.s)).map(({ s }) => { const { by, ...q } = s; return { ...q, anchors: q.anchors.map(({ s: _, val, ...a }) => a) }; }); if (!spots.length && !(fields.length && pi === ans[0].page)) continue;
       const o = await qsPage(S.pages[pi]); groups.push({ pi, heads: o.heads.map((c) => qHash(c.t)), keys: ((l) => (l.length > 4 ? l : [...o.have]))([...new Set(o.ph.filter((c) => !c.val).map((c) => qHash(c.t)))]).slice(0, 400), spots });
     }
-    const q = qsClean([{ id: was?.id || 'q' + Date.now().toString(36), name: $('#qs-name').value.trim(), pages: S.pages.length, used: was?.used || 0, last: Date.now(), groups, fields }])[0]; if (!q) return;
+    const q = qsClean([{ id: was?.id || 'q' + Date.now().toString(36), name: $('#qs-name').value.trim(), pages: S.pages.length, used: was?.used || 0, last: Date.now(), groups, fields, ...(fields.some((f) => f.dt) ? { set: DT.cur } : {}) }])[0]; if (!q) return;
     const before = QS.list; QS.list = [q, ...QS.list.filter((x) => x.id !== q.id)]; if (!qsSave()) { QS.list = before; return; }
     QS.known = { pdf: S.pdf, q }; d.close(); toast(`✓ ${q.name} is remembered`, soloKey('quicksign') ? `Next time, press ${soloKey('quicksign')}` : 'Next time: Sign ▾ → Quick sign', 4500);
   };
@@ -12144,7 +12145,7 @@ function qsLearn(q, at, on, asked) {
 async function qsOpened(token) {                 // a form that is known: say so
   if (!qsOn() || !QS.list.length || loadJson(QS_TELL_KEY, true) === false || S.signed) return;
   const h = (await qsFind().catch(() => []))[0]; if (token !== S.docToken || h?.level !== 2) return;
-  QS.known = { pdf: S.pdf, q: h.q }; const first = h.at.find((a) => a.s.what === 'sig') || h.at[0], it = first?.p && qsItem(first), open = h.q.fields.length && qsToFill(h.q).fills.length; if (!it && !open) return;
+  QS.known = { pdf: S.pdf, q: h.q }; if (h.q.set && DT.sets.some((x) => x.id === h.q.set)) { DT.cur = h.q.set; dtPanel(); } const first = h.at.find((a) => a.s.what === 'sig') || h.at[0], it = first?.p && qsItem(first), open = h.q.fields.length && qsToFill(h.q).fills.length; if (!it && !open) return;
   const b = it && bbox(it); if (it && !open && S.items.some((o) => o.page === it.page && o.kind === it.kind && qsTaken(bbox(o), b))) return;
   toast(h.q.name, soloKey('quicksign') ? `Press ${soloKey('quicksign')} to ${first?.s.what === 'sig' ? 'sign it' : 'fill it in'} like last time` : 'Sign ▾ → Quick sign does it like last time', 5000);
 }
@@ -12184,6 +12185,162 @@ $('#set-qs').onchange = (e) => {                 // another signature: for every
 $('#set-qs-tell').onchange = (e) => saveJson(QS_TELL_KEY, e.target.checked);
 $('#set-qs-on').onchange = (e) => { saveJson(QS_ON_KEY, e.target.checked); renderQuickSetting(); };
 setTimeout(qsShowOn);        // (the remembered forms are read at the end of starting up, once all they need is there)
+
+/* ============================== My details ============================== */
+// Name, address, phone and so on, in sets (Work, Personal), offered in a form's fields. Off until it is turned on in Settings.
+// A field gets a suggestion only when its own words say what it asks for: the words printed beside it, the ones the form
+// gives it for people, and its code name must not contradict each other. Nothing goes in without a click.
+const DT_KEY = 'quickpdf.details.v1';
+const DT_KINDS = [['first', 'First name'], ['last', 'Last name'], ['job', 'Job title'], ['company', 'Company'], ['address', 'Street address'], ['city', 'City'], ['prov', 'Province or state'], ['postal', 'Postal or ZIP code'], ['country', 'Country'], ['phone', 'Phone'], ['email', 'Email']];
+const DT = { on: false, cur: '', sets: [], kinds: new Map(), token: 0, at: null, idx: -1, used: null };
+function dtLoad() {                              // only what can be used, also from a backup
+  const d = loadJson(DT_KEY, {}) || {}, str = (v) => typeof v === 'string';
+  const sets = (Array.isArray(d.sets) ? d.sets : []).filter((x) => x && str(x.id) && /^[\w-]{1,40}$/.test(x.id) && str(x.name) && x.name.trim()).slice(0, 20)
+    .map((x) => ({ id: x.id, name: x.name.slice(0, 40), v: Object.fromEntries(DT_KINDS.filter(([k]) => str(x.v?.[k])).map(([k]) => [k, x.v[k].slice(0, 200)])) }));
+  DT.on = d.on === true; DT.sets = sets.length ? sets : [{ id: 'work', name: 'Work', v: {} }, { id: 'personal', name: 'Personal', v: {} }];
+  DT.cur = DT.sets.some((x) => x.id === (DT.cur || d.cur)) ? DT.cur || d.cur : DT.sets[0].id;
+}
+const dtSave = () => saveJson(DT_KEY, { on: DT.on, cur: DT.cur, sets: DT.sets }), dtSet = (id = DT.cur) => DT.sets.find((x) => x.id === id) || DT.sets[0];
+// what a set says for a kind of field; whole: the form has one box for all of the address
+function dtValue(set, kind, whole = false) {
+  const v = (k) => (set.v[k] || '').trim(), line = [[v('city'), v('prov')].filter(Boolean).join(', '), v('postal')].filter(Boolean).join(' ');
+  if (kind === 'name') return [v('first'), v('last')].filter(Boolean).join(' ');
+  if (kind === 'cityline') return v('city') ? line : '';
+  if (kind === 'address' && whole && v('address')) return [v('address'), line].filter(Boolean).join(', ');
+  return v(kind);
+}
+// another person's, another place's, or not a person's at all: no suggestion
+const DT_NOT = /\b(emergency|spouse|husband|wife|partner|parents?|mother|father|guardian|child|children|student|patient|dependa?ents?|beneficiary|employers?|supervisors?|managers?|managed|references?|referred|witness(es)?|doctor|physician|landlord|bank|branch|accounts?|cards?|users?|login|password|files?|projects?|products?|items?|parts?|previous|former|other|maiden|middle|preferred|nick|bill|billing|ship|shipping|shipped|deliver|delivery|suppliers?|clients?|customers?|recipients?|buyers?|sellers?|contractors?|owners?|insurance|insurer|policy|agents?|lawyer|school|vessel|event|document|purchase|po|orders?|invoice|birth|passport|licen[cs]e|sin|ssn|social|tax|gst|hst|fax|ext|extension|web|website|ip|second|secondary|alternate|co|joint|received|approved|checked|prepared|signature|signed|date|carrier|driver|manufacturer|mill|heat|inspector|purchaser)\b/;
+const DT_HEAD = /\b(emergency|spouse|partner|parents?|guardian|child|children|beneficiary|employers?|supervisors?|references|witness(es)?|doctor|physician|landlord|bank|bill to|billing|ship to|shipping|deliver|delivery|suppliers?|recipients?|previous|approval|approved|office use)\b/;       // a heading over someone else's part
+const DT_WORDS = [['email', /^((contact|business|work|home|personal|company|daytime)? ?e ?mail( address)?|courriel)$/], ['first', /^(first( name)?|given names?|forenames?|fname|prenom)$/], ['last', /^(last( name)?|surname|family name|lname|nom de famille)$/],
+  ['company', /^(company( legal)?( name)?|organi[sz]ation( name)?|(legal )?business name|(name of )?(company|business|organi[sz]ation)|firm( name)?|entreprise|societe|nom de (l )?entreprise)$/], ['job', /^((job|position) ?title|title|position|role|occupation|titre)$/],
+  ['name', /^((full|contact|printed|legal|applicant|employee|vendor contact)? ?name|name (printed|in full|please print)|print(ed)? name|fullname|contact( person)?|applicant|nom|nom complet)$/],
+  ['address', /^((street|mailing|home|business|company|work)? ?address( line)?( 1)?|street( (number and name|name and number))?|address street|adresse)$/], ['cityline', /^city (province|prov|state)( and| or)? (postal|zip)( code)?$/],
+  ['city', /^(city|town|city (or )?town|town (or )?city|municipality|ville)$/], ['prov', /^(province|prov|state|(province|state) (or )?(state|province|territory))$/], ['postal', /^((postal|zip)( code)?|postcode|zipcode|(postal|zip) (or )?(zip|postal)( code)?|code postal)$/],
+  ['country', /^(country|pays)$/], ['phone', /^((contact|business|work|home|office|cell|mobile|daytime|day)? ?((tele)?phone|tel|cell|mobile)( ?(no|number|num))?|telephone)$/]];
+function dtNorm(t) {
+  return t.replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/e-mail/g, 'email').replace(/[^a-z0-9/]+/g, ' ').replace(/\b(your|the|please|enter|type|here|required|optional|current|primary|main|text ?field|text ?box|txt|fld|field|undefined)\b/g, ' ').replace(/\s+/g, ' ').trim();
+}
+function dtKind(t) {                             // the kind, null: words, but not ones that are known, false: another's, '': no words at all
+  const n = dtNorm(t); if (!/[a-z]{2}/.test(n)) return ''; if (DT_NOT.test(n.replace(/\//g, ' '))) return false;
+  if (n.length > 60) return null; const one = (x) => { x = x.trim().replace(/^(confirm|verify|repeat|re ?enter) (?=e ?mail)/, ''); const k = (y) => DT_WORDS.find(([, re]) => re.test(y))?.[0] || null; return k(x) || (/\D0*1$/.test(x) ? k(x.replace(/ ?0*1$/, '')) : null); };
+  if (!n.includes('/')) return one(n); const l = n.split('/').map(one); return one(n.replace(/\//g, ' ').replace(/\s+/g, ' ')) || (l.every((k) => k && k === l[0]) ? l[0] : null);
+}
+async function dtPrinted(w, boxes) {             // the words printed for it: left on its line with no other field in between, or just above; and the heading over it
+  const b = fieldBox(w), runs = await pageRuns(S.pages[w.page]), cy = b.y + b.h / 2, part = (t, last) => { const l = t.replace(/_{2,}|\.{3,}|…+/g, '\t').split(/\t|\s{3,}|:\s*/).map((x) => x.trim()).filter((x) => /\p{L}/u.test(x)); return (last ? l.at(-1) : l[0]) || ''; };
+  const others = boxes.filter((o) => o.w !== w && o.b.y < cy && o.b.y + o.b.h > cy), first = (l) => l.filter((x) => /\p{L}/u.test(x.text));
+  const left = first(runs).filter((q) => q.top - 3 <= cy && q.bottom + 3 >= cy && q.x + q.w <= b.x + 4 && b.x - q.x - q.w < 220 && !others.some((o) => o.b.x + o.b.w > q.x + q.w - 2 && o.b.x < b.x)).sort((a, c) => c.x + c.w - a.x - a.w)[0];
+  const above = first(runs).filter((q) => q.bottom <= b.y + 3 && b.y - q.bottom < 16 && q.x < b.x + b.w && q.x + q.w > b.x && !boxes.some((o) => o.w !== w && o.b.y + o.b.h > q.bottom && o.b.y + o.b.h <= b.y + 2 && o.b.x < b.x + b.w && o.b.x + o.b.w > b.x)).sort((a, c) => c.bottom - a.bottom || a.x - c.x)[0];
+  const inside = first(runs).filter((q) => q.x >= b.x - 1 && q.x < b.x + b.w * 0.6 && q.top >= b.y - 1 && q.bottom <= cy + 2).sort((a, c) => a.top - c.top)[0];      // a small label in the corner of its own box
+  const mid = median(runs.map((q) => q.size)) || 10, head = runs.filter((q) => q.bottom < b.y && q !== above && q.text.split(/\s+/).length <= 8 && (q.size > mid * 1.12 || /bold|black|heavy|semibd/i.test(dtFont(w.page, q)) || q.text === q.text.toUpperCase() && /\p{L}{4}/u.test(q.text)) && !boxes.some((o) => o.b.y < q.base && o.b.y + o.b.h > q.top)).sort((a, c) => c.bottom - a.bottom)[0];
+  return { label: inside ? part(inside.text) : left ? part(left.text, true) : above ? part(above.text) : '', head: head?.text || '' };
+}
+const dtFont = (i, q) => { try { return S.pages[i].proxy.commonObjs.get(q.fontName)?.name || ''; } catch (e) { return ''; } };
+async function dtFind() {                        // what each field of this PDF asks for
+  const pdf = S.pdf, mine = ++DT.token; DT.kinds = new Map(); dtPanel(); if (!DT.on || !pdf || FORM.on || !S.fieldById.size) return;
+  const out = new Map(), by = new Map(); for (const w of S.fieldById.values()) { if (!by.has(w.page)) by.set(w.page, []); by.get(w.page).push({ w, b: fieldBox(w) }); }
+  for (const boxes of by.values()) for (const { w } of boxes) {
+    if (!['text', 'combobox'].includes(w.type) || w.password || w.calc || w.num || w.dateFmt || w.editable === false) continue;
+    const { label, head } = await dtPrinted(w, boxes).catch(() => ({ label: '', head: '' })); if (pdf !== S.pdf || mine !== DT.token) return;
+    const own = FF.names.get(w.id), named = dtKind(own || ''), code = dtKind(w.name.split('.').pop()), printed = dtKind(label), all = [named, printed, code];
+    if (all.includes(false) || DT_HEAD.test(dtNorm(head).replace(/\//g, ' '))) continue;
+    const known = [...new Set(all.filter(Boolean))], near = known.length === 2 && known.includes('name') && known.some((k) => k === 'first' || k === 'last');      // "Name", in a form that also calls it the last name
+    const k = named || printed; if (!k && !(code && printed === '' && named !== null)) continue;          // the code name alone counts only when nothing is printed
+    if (known.length > 1 && !near) continue; if (named && printed === null && !own) continue;
+    out.set(w.id, near ? known.find((x) => x !== 'name') : k || code);
+  }
+  DT.kinds = out; const known = S.pdf && QS.known?.pdf === S.pdf && QS.known.q.set; if (known && DT.sets.some((x) => x.id === known)) DT.cur = known; dtPanel();
+}
+const dtAll = () => [...DT.kinds].map(([id, k]) => ({ w: S.fieldById.get(id), k })).filter((x) => x.w), dtWhole = () => ![...DT.kinds.values()].some((k) => k === 'city' || k === 'postal' || k === 'cityline');
+const DT_SHORT = { 'alberta': 'ab', 'british columbia': 'bc', 'manitoba': 'mb', 'new brunswick': 'nb', 'newfoundland and labrador': 'nl', 'nova scotia': 'ns', 'northwest territories': 'nt', 'nunavut': 'nu', 'ontario': 'on', 'prince edward island': 'pe', 'quebec': 'qc', 'saskatchewan': 'sk', 'yukon': 'yt', 'canada': 'ca', 'united states': 'us' };
+function dtFor(set, w, k) {                      // the set's words as this field can take them; '' when it can't
+  const v = dtValue(set, k, dtWhole()); if (!v) return '';
+  if (w.type === 'combobox') { const f = (x) => { const n = dtNorm(String(x)); return DT_SHORT[n] || n; }; return w.items?.find((o) => String(o.exportValue).trim() && (f(o.exportValue) === f(v) || f(o.displayValue) === f(v)))?.exportValue ?? ''; }
+  if (w.charLimit > 0 && v.length > w.charLimit) { const t = v.replace(k === 'phone' ? /\D/g : k === 'postal' ? /\s/g : /^$/, ''); return t.length <= w.charLimit ? t : ''; }
+  return v;
+}
+const DT_NONE = /^([^\p{L}\d]*$|(please )?(choose|select|pick)\b)/iu;       // "Choose…" in a list is no answer; a real choice is
+function dtEmpty(w) {
+  const v = String(fieldValue(w) ?? '').trim(); if (!v) return true;
+  return w.type === 'combobox' && !qsOwn(w) && DT_NONE.test(String(w.items?.find((o) => String(o.exportValue).trim() === v)?.displayValue ?? v).trim());
+}
+function dtFills(set) {                          // the empty ones it can fill in: each kind once, the first place that asks for it (a second "Name" may be someone else's)
+  const seen = new Map(), out = [];
+  for (const { w, k } of dtAll()) { if (seen.has(k) ? seen.get(k) !== w.name && !(k === 'email' && /confirm|verify|repeat|re.?enter/i.test(w.name + (FF.names.get(w.id) || ''))) : false) continue; const again = seen.has(k); seen.set(k, seen.get(k) ?? w.name); if (again && out.some((f) => f.w.name === w.name)) continue; const v = dtEmpty(w) && dtFor(set, w, k); if (v) out.push({ w, v }); }
+  return out;
+}
+function dtPut(fills) {                         // what just went in is tinted, to look over
+  dtHide(); pagesEl.querySelectorAll('.qp-field.dt-new').forEach((e) => e.classList.remove('dt-new')); qsFillIn(fills);
+  for (const { w } of fills) for (const o of sameName(w)) o.el?.classList.add('dt-new');
+}
+function dtFillAll(set) {
+  const fills = dtFills(set); if (!fills.length) return; dtPut(fills); dtUse(set);
+  toast(`✓ Filled in ${fills.length} field${fills.length > 1 ? 's' : ''} from ${set.name}`, 'Check every entry before you save. Ctrl+Z takes it off', 6000);
+}
+function dtUse(set) { DT.cur = set.id; dtSave(); if (QS.known?.pdf === S.pdf && QS.known.q.set !== set.id && QS.list.includes(QS.known.q)) { QS.known.q.set = set.id; qsSave(); } dtPanel(); }
+/* ---- under the field ---- */
+const dtPop = document.createElement('div'); dtPop.id = 'dt-pop'; dtPop.setAttribute('role', 'listbox'); dtPop.setAttribute('aria-label', 'My details'); document.body.append(dtPop);
+function dtHide() { DT.at = null; DT.idx = -1; dtPop.classList.remove('on'); }
+function dtShow(w) {
+  dtHide(); const k = DT.on && !FORM.on && S.tool === 'select' && w?.type === 'text' && w.el && !w.el.readOnly && dtEmpty(w) && DT.kinds.get(w.id); if (!k) return;
+  const by = new Map(); for (const x of DT.sets) { const v = dtFor(x, w, k); if (v) by.set(v, [...(by.get(v) || []), x]); } if (!by.size) return;
+  const all = DT.sets.map((x) => [x, dtFills(x).length]).filter(([, n]) => n > 1);
+  dtPop.innerHTML = [...by].map(([v, l]) => `<button type="button" role="option" data-one="${esc(l.includes(dtSet()) ? DT.cur : l[0].id)}"><span>${esc(v)}</span><small>${esc(l.map((x) => x.name).join(', '))}</small></button>`).join('') + (all.length ? '<hr>' : '') + all.map(([x, n]) => `<button type="button" role="option" class="all" data-all="${esc(x.id)}">Fill in all ${n} from ${esc(x.name)}</button>`).join('');
+  DT.at = w; dtPop.classList.add('on'); dtPlace();
+}
+function dtPlace() {
+  if (!DT.at?.el?.isConnected) { dtHide(); return; } const q = DT.at.el.getBoundingClientRect(), v = viewer.getBoundingClientRect(); if (q.bottom < v.top || q.top > v.bottom) { dtPop.classList.remove('on'); return; } dtPop.classList.add('on');
+  const h = dtPop.offsetHeight, under = q.bottom + 5 + h < innerHeight - 4 || q.top - 5 - h < 0; dtPop.style.left = clamp(q.left, 6, innerWidth - dtPop.offsetWidth - 6) + 'px'; dtPop.style.top = (under ? q.bottom + 5 : q.top - 5 - h) + 'px';
+}
+function dtPick(b) {
+  const w = DT.at, set = DT.sets.find((x) => x.id === (b.dataset.one || b.dataset.all)); if (!w || !set) return;
+  if (b.dataset.all) { dtFillAll(set); return; } const v = dtFor(set, w, DT.kinds.get(w.id)); dtHide(); if (v && dtEmpty(w)) { dtPut([{ w, v }]); dtUse(set); }
+}
+dtPop.addEventListener('mousedown', (e) => e.preventDefault());        // (the field keeps the typing)
+dtPop.onclick = (e) => { const b = e.target.closest('button'); if (b) dtPick(b); };
+const dtOf = (e) => S.fieldById.get(e.target.closest?.('.qp-field')?.dataset.fid);
+pagesEl.addEventListener('focusin', (e) => { const w = dtOf(e); if (w) dtShow(w); }); pagesEl.addEventListener('focusout', dtHide);
+pagesEl.addEventListener('click', (e) => { const w = dtOf(e); if (w && w !== DT.at) dtShow(w); });
+pagesEl.addEventListener('input', (e) => { const w = dtOf(e); if (w) { w.el?.classList.remove('dt-new'); if (dtEmpty(w)) dtShow(w); else dtHide(); } });
+pagesEl.addEventListener('keydown', (e) => {
+  if (!DT.at || !dtPop.classList.contains('on')) return; const l = [...dtPop.querySelectorAll('button')];
+  if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); dtHide(); }
+  else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !e.altKey && !e.ctrlKey) { e.preventDefault(); e.stopImmediatePropagation(); DT.idx = e.key === 'ArrowDown' ? (DT.idx + 1) % l.length : (DT.idx <= 0 ? l.length : DT.idx) - 1; l.forEach((b, i) => { b.classList.toggle('on', i === DT.idx); b.setAttribute('aria-selected', i === DT.idx); }); }
+  else if (e.key === 'Enter' && DT.idx >= 0) { e.preventDefault(); e.stopImmediatePropagation(); dtPick(l[DT.idx]); }
+}, true);
+viewer.addEventListener('scroll', () => { if (DT.at) dtPlace(); }, { passive: true }); window.addEventListener('resize', () => { if (DT.at) dtPlace(); });
+/* ---- in the Form fields panel ---- */
+function dtTyped() {                             // answers typed here that the set has nothing for yet
+  const set = dtSet(), out = {}; for (const { w, k } of dtAll()) { if (!qsOwn(w) || dtEmpty(w) || w.type !== 'text') continue; const v = String(fieldValue(w)).trim(); if (v.length > 200) continue;
+    if (k === 'name') { if (!set.v.first && !set.v.last && !out.last) { const i = v.lastIndexOf(' '); out.first = i < 0 ? v : v.slice(0, i); if (i > 0) out.last = v.slice(i + 1); } } else if (k !== 'cityline' && !(k === 'address' && dtWhole()) && !set.v[k] && !(k in out)) out[k] = v; }
+  return out;
+}
+function dtPanel() {
+  for (const e of pagesEl.querySelectorAll('.qp-field.dt-new')) { const w = S.fieldById.get(e.dataset.fid); if (!w || dtEmpty(w)) e.classList.remove('dt-new'); }      // (undone)
+  const box = $('#dt-box'), any = DT.on && !FORM.on && DT.kinds.size; box.hidden = !any; if (!any) return;
+  const set = dtSet(), n = dtFills(set).length, keep = Object.keys(dtTyped()).length, html = (DT.sets.length > 1 ? `<div class="seg" role="group" aria-label="Which details to use">${DT.sets.map((x) => `<label><input type="radio" name="dt-set" value="${esc(x.id)}"${x === set ? ' checked' : ''}><span>${esc(x.name)}</span></label>`).join('')}</div>` : '') +
+    (n ? `<button type="button" data-a="fill">Fill in ${n} from ${esc(set.name)}</button>` : '') + (keep ? `<button type="button" data-a="keep" title="Next time, a form that asks for the same things can have them from here">Save ${keep} answer${keep > 1 ? 's' : ''} to ${esc(set.name)}</button>` : '') + (!n && !keep ? `<p>${Object.values(set.v).some((v) => v.trim()) ? `Nothing left to fill in from ${esc(set.name)}.` : `${esc(set.name)} is empty.`} <button type="button" class="lnk" data-a="edit">My details…</button></p>` : '');
+  if (box.dataset.h !== html) { box.dataset.h = html; const had = document.activeElement?.name === 'dt-set' && box.contains(document.activeElement); box.innerHTML = html; if (had) box.querySelector('input:checked')?.focus(); }
+}
+$('#dt-box').onchange = (e) => { if (e.target.name === 'dt-set') { DT.cur = e.target.value; dtSave(); dtPanel(); } };
+$('#dt-box').onclick = async (e) => {
+  const a = e.target.closest('[data-a]')?.dataset.a, set = dtSet(); if (a === 'fill') dtFillAll(set); else if (a === 'edit') openDetails();
+  else if (a === 'keep') { const l = dtTyped(); if (await ask(`Save these to ${set.name}?\n\n${DT_KINDS.filter(([k]) => k in l).map(([k, t]) => `${t}: ${l[k]}`).join('\n')}`, { ok: 'Save' })) { Object.assign(set.v, l); dtSave(); dtPanel(); toast(`✓ Saved to ${set.name}`, 'Change it in Settings → Forms & signing → My details', 4500); } }
+};
+async function openDetails() { await openSettings(); $('#dlg-settings .set-tab[data-pane=forms]').click(); $('#set-dt-more').open = true; $('#set-dt-more').scrollIntoView({ block: 'start' }); $('#set-dt-on').focus({ preventScroll: true }); }
+/* ---- in Settings ---- */
+function renderDetails() {
+  $('#set-dt-on').checked = DT.on; $('#set-dt-state').textContent = DT.on ? 'On' : 'Off'; $('#set-dt-state').classList.toggle('on', DT.on); $('#set-dt-edit').hidden = !DT.on; const set = dtSet();
+  $('#set-dt-sets').innerHTML = DT.sets.map((x) => `<label><input type="radio" name="set-dt" value="${esc(x.id)}"${x === set ? ' checked' : ''}><span>${esc(x.name)}</span></label>`).join('');
+  $('#set-dt-list').innerHTML = DT_KINDS.map(([k, t]) => `<label for="dt-${k}">${t}</label><input id="dt-${k}" data-k="${k}" maxlength="200" autocomplete="off" spellcheck="false" value="${esc(set.v[k] || '')}">`).join(''); $('#set-dt-del').hidden = DT.sets.length < 2;
+}
+$('#set-dt-on').onchange = (e) => { DT.on = e.target.checked; dtSave(); renderDetails(); dtFind(); };
+$('#set-dt-sets').onchange = (e) => { DT.cur = e.target.value; dtSave(); renderDetails(); $('#set-dt-sets input:checked').focus(); dtPanel(); };
+$('#set-dt-list').oninput = (e) => { const k = e.target.dataset.k; if (k) { dtSet().v[k] = e.target.value; dtSave(); dtPanel(); } };
+$('#set-dt-add').onclick = async () => { const n = (await askText('Name for the new set', '', 'Add'))?.trim().slice(0, 40); if (!n) return; const x = { id: 's' + Date.now().toString(36), name: n, v: {} }; DT.sets.push(x); DT.cur = x.id; dtSave(); renderDetails(); dtPanel(); };
+$('#set-dt-ren').onclick = async () => { const x = dtSet(), n = (await askText('New name for this set', x.name, 'Rename'))?.trim().slice(0, 40); if (n) { x.name = n; dtSave(); renderDetails(); dtPanel(); } };
+$('#set-dt-del').onclick = async () => { const x = dtSet(); if (DT.sets.length < 2 || !(await ask(`Delete "${x.name}"?\n\nForms you filled in with it are not affected.`, { ok: 'Delete' }))) return; DT.sets = DT.sets.filter((y) => y !== x); DT.cur = DT.sets[0].id; dtSave(); renderDetails(); dtPanel(); };
+dtLoad();
 
 /* ============================== Measure ============================== */
 // Distances, paths and areas on a drawing. A page has a scale (S.ms.k: real inches for one point of paper); each measurement
@@ -13432,7 +13589,7 @@ const FF = { names: new Map(), html: '', only: false, timer: 0 };
 const fieldBox = (f) => { const t = S.pages[f.page].transform, a = apply6(t, f.rect[0], f.rect[1]), b = apply6(t, f.rect[2], f.rect[3]); return { x: Math.min(a[0], b[0]), y: Math.min(a[1], b[1]), w: Math.abs(b[0] - a[0]), h: Math.abs(b[1] - a[1]) }; };
 // The places to sign, and the words a form gives its fields for people ("Your family name"), rather than its own code name (topmostSubform[0].f1_01[0])
 async function fieldNames(sigPages) {
-  const pdf = S.pdf, mine = formToken, names = new Map(), sigs = [];
+  const pdf = S.pdf, mine = formToken, names = new Map(S.fieldTabs?.tips || []), sigs = [];
   for (const i of [...new Set([...S.fields.keys(), ...sigPages])]) {
     let list = []; try { list = await S.pages[i].proxy.getAnnotations(); } catch (e) { /* the code names will do */ }
     if (pdf !== S.pdf || mine !== formToken) return;
@@ -13441,7 +13598,7 @@ async function fieldNames(sigPages) {
       if (an.fieldType === 'Sig' && !an.hidden && !(an.annotationFlags & 2) && an.rect && Math.abs(an.rect[2] - an.rect[0]) > 2 && Math.abs(an.rect[3] - an.rect[1]) > 2) sigs.push({ id: an.id, page: i, rect: an.rect, name: an.fieldName || 'Signature', value: an.fieldValue });      // (an invisible signature has no place on the page)
     }
   }
-  FF.names = names; S.sigFields = sigs; if (names.size || sigs.length) fieldsSoon();
+  FF.names = names; S.sigFields = sigs; if (names.size || sigs.length) fieldsSoon(); dtFind();
 }
 const fieldLabel = (f) => (FF.names.get(f.id) || f.name.split('.').pop().replace(/\[\d+\]/g, '').replace(/_+/g, ' ')).replace(/\s+/g, ' ').trim() || 'Field';
 function fieldRows() {
@@ -13477,7 +13634,7 @@ function fieldRows() {
   return rows;
 }
 const fieldSigned = (f) => !!S.signed && !!f.value;
-function fieldsSoon() { clearTimeout(FF.timer); FF.timer = setTimeout(renderFields, 60); }
+function fieldsSoon() { clearTimeout(FF.timer); FF.timer = setTimeout(() => { renderFields(); dtPanel(); }, 60); }
 const FF_ICONS = { text: '<rect x="3" y="7" width="18" height="10" rx="2"/><path d="M7 10.2v3.6"/>', sig: '<path d="M3 17c3-7 5-9 6-7s-2 7 0 7 3-5 5-5 0 4 2 4 2-1 3-1M3 21h18"/>', date: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8 3v4M16 3v4"/>',
   tick: '<rect x="4.5" y="4.5" width="15" height="15" rx="2.5"/><path d="M8 12.2l2.8 2.8 5-6"/>', radio: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.8" fill="currentColor"/>', list: '<rect x="3" y="7" width="18" height="10" rx="2"/><path d="M13.5 11l2 2 2-2"/>' };
 function renderFields() {
@@ -14673,7 +14830,6 @@ function calcSoon() {                            // typing: the totals follow a 
   clearTimeout(calcTimer);
   calcTimer = setTimeout(() => { const p = runCalcs(); if (p.size) refreshFieldPages(p); }, 120);
 }
-const FIELD_TYPES = new Set(['text', 'checkbox', 'radiobutton', 'combobox', 'listbox']);
 S.fields = new Map(); S.fieldById = new Map(); S.formVals = {};
 let formToken = 0;
 async function loadFormFields(vals = null) {
@@ -14782,11 +14938,13 @@ function refreshFieldPages(pages) {           // draw those pages again, with th
 // how Tab goes through each page's fields, as Adobe and Edge do it: the page's Rows or Columns setting, else the
 // order the page lists its fields in (Map: field id → place in the list)
 async function fieldTabOrder(bytes) {
-  const out = new Map();
+  const out = new Map(); out.tips = new Map();           // tips: the words for people some forms keep one level above the box
   if (!bytes || bytes.length > 40e6) return out;                    // a huge file: reading order will do
   try {
     const P = PDFLib, doc = await P.PDFDocument.load(bytes, { updateMetadata: false });
     doc.getPages().forEach((page, i) => {
+      const list = page.node.Annots(), N = (n) => P.PDFName.of(n);
+      if (list) for (let k = 0; k < list.size(); k++) { const r = list.get(k); let d = r instanceof P.PDFRef && list.lookup(k), tu = null; for (let up = 0; up < 8 && d instanceof P.PDFDict && !(tu = d.lookup(N('TU'))); up++) d = d.lookup(N('Parent')); if (tu?.decodeText) out.tips.set(`${r.objectNumber}R${r.generationNumber || ''}`, tu.decodeText()); }
       const t = page.node.get(P.PDFName.of('Tabs'))?.decodeText?.();
       if (t === 'R' || t === 'C') { out.set(i, t); return; }
       const a = page.node.Annots(), m = new Map();
@@ -18158,6 +18316,7 @@ window.addEventListener('storage', (e) => {
   else if (e.key === SIG_LAST_KEY) { if (e.newValue) sigLast = loadJson(SIG_LAST_KEY, sigLast); }
   else if (e.key === QS_KEY) QS.list = qsClean(loadJson(QS_KEY, []));
   else if (e.key === QS_ON_KEY) renderQuickSetting();
+  else if (e.key === DT_KEY) { const was = DT.on; dtLoad(); if (!$('#dlg-settings').contains(document.activeElement)) renderDetails(); if (DT.on !== was) dtFind(); else dtPanel(); }
   else if (e.key === THEME_KEY) applyTheme();
   else if (e.key === RECENT_PREF_KEY && !S.pdf) renderRecent();
 });
@@ -18334,7 +18493,7 @@ if (justCleared) setTimeout(() => toast('✓ Cleared', 'pdFU no longer has it on
 // user keeps; with a password its contents are AES-256 encrypted. Not in it: what belongs to this browser alone
 // (recent files, quick saving folders, drafts, window layout).
 const BACKUP_KEY = 'quickpdf.backup.v1', BACKUP_REMIND_KEY = 'quickpdf.backupRemind.v1', BACKUP_APP = 'pdFU backup', BACKUP_ROUNDS = 600000;
-const BACKUP_KEYS = [PAPER_KEY, QS_KEY, QS_ON_KEY, QS_TELL_KEY, SIG_KEY, STAMPS_KEY, STAMP_CUR_KEY, STAMP_SIZE_KEY, STAMP_SCOPE_KEY, HF_KEY, HF_PRESETS_KEY, WM_KEY, TEXT_STYLE_KEY, RADIUS_KEY, MARK_SIZE_KEY, HLW_KEY, FINDCOL_KEY,
+const BACKUP_KEYS = [PAPER_KEY, QS_KEY, QS_ON_KEY, DT_KEY, QS_TELL_KEY, SIG_KEY, STAMPS_KEY, STAMP_CUR_KEY, STAMP_SIZE_KEY, STAMP_SCOPE_KEY, HF_KEY, HF_PRESETS_KEY, WM_KEY, TEXT_STYLE_KEY, RADIUS_KEY, MARK_SIZE_KEY, HLW_KEY, FINDCOL_KEY,
   THEME_KEY, SOLO_KEY, RECENT_PREF_KEY, KEEP_ON_LEAVE_KEY, FOLDERS_NEVER_KEY, REDACT_OCR_KEY, SCRIPTS_KEY, DATE_FMT_KEY, AUTHOR_KEY, AUTHOR_ASKED_KEY, PRINT_NOTES_KEY, BACKUP_REMIND_KEY, STAMP_STATE_KEY];
 const BACKUP_PLAIN = new Set([STAMP_CUR_KEY, STAMP_SIZE_KEY, THEME_KEY]);       // kept as plain text, the rest as JSON
 const b64 = (u) => { let s = ''; for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode(...u.subarray(i, i + 8192)); return btoa(s); };
@@ -18397,7 +18556,7 @@ function backupApply(got) {
     for (const [k, v] of before) if (v !== null) localStorage.setItem(k, v);
     throw e;
   }
-  S.stamps = loadStamps(); loadSigs(); QS.list = qsClean(loadJson(QS_KEY, [])); qsShowOn(); updateStampButton();
+  S.stamps = loadStamps(); loadSigs(); QS.list = qsClean(loadJson(QS_KEY, [])); qsShowOn(); DT.cur = ''; dtLoad(); dtFind(); updateStampButton();
   S.textStyle = loadTextStyle(); S.radius = loadJson(RADIUS_KEY, 0); S.hlWidth = loadJson(HLW_KEY, 12); findColour(loadJson(FINDCOL_KEY, null)); S.markSize = { ...STAMP_SIZE, ...loadJson(MARK_SIZE_KEY, {}) }; S.look = looksSaved();
   applyTheme(); updateStyleBar(); renderRecent();
 }
