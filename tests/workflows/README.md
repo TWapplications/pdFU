@@ -76,7 +76,7 @@ files with independent tools (qpdf through pikepdf, pypdf, pdftotext, pdffonts) 
 | `pagemenu.js` | The Pages side panel: Edit pages opens the Pages view, ⋯ on a page turns, duplicates, adds after, saves or deletes just that page |
 | `undoclean.js` | Everything undone or deleted again: no "Unsaved changes" left; anything still different (or not certain) stays unsaved |
 | `findscope.js` | Find the fields for me: This page or All pages, in Make form and in the Form fields panel |
-| `shapelook.js` | Background (none, solid, any colour) of numbered markers, boxes and circles, and a marker's outline: style bar, screen, saved PDF, remembered |
+| `shapelook.js` | Background (none, solid, any colour) of numbered markers, boxes and circles, and a marker's outline, shape, number colour and words around the number: style bar, screen, saved PDF, remembered |
 | `underline.js` | Underline text and Cross out text: placed on the words, saved, still editable; own shortcut keys stay |
 | `manyfiles.js` | Split, and Compress multiple PDFs: right pages and names, nothing overwritten, protected and signed files handled, originals unchanged |
 | `center.js` | Center on page and top to bottom, in the ⋯ menu: one thing, two as one, a moved line of the PDF, not for highlights |
