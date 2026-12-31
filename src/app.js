@@ -12889,14 +12889,27 @@ function msLeave() {
 // the unit, the scale and the tick apply to what is already measured, too
 function msEach(change) { const l = S.items.filter((i) => i.kind === 'measure'); if (!l.length) { renderMeasures(); msHint(); return; } snapshot(); l.forEach(change); changed(); msHint(); }
 function setMsUnit(u) { saveJson(MS_UNIT_KEY, u); if (MS.on) msEach((i) => { i.unit = u; }); }
-function msSetScale(pi, k, by, all) {
-  const to = all ? S.pages.map((_, i) => i).filter((i) => i === pi || !msScale(i)) : [pi]; for (const i of to) S.ms.k[i] = { k, by };
-  if (msOn(pi).length) msEach((i) => { if (i.page === pi) Object.assign(i, { k, by }); }); renderMeasures(); msHint(); msStore();
+function msSetScale(pages, k, by) {              // what is measured on those pages already follows
+  const to = new Set(pages); for (const i of to) S.ms.k[i] = { k, by };
+  if (S.items.some((i) => i.kind === 'measure' && to.has(i.page))) msEach((i) => { if (to.has(i.page)) Object.assign(i, { k, by }); }); renderMeasures(); msHint(); msStore();
+  if (to.size > 1) status(`Scale set for ${to.size === S.pages.length ? `all ${to.size} pages` : pageRange([...to].sort((x, y) => x - y)).toLowerCase()}.`, 6000);
+}
+// which pages the scale is for: this one, all, or some of them. Says so first where another page has a scale of its own
+function msTo(v) { MS.to = v; $('#ms-to [data-v=this]').textContent = `This page (${MS.at + 1})`; for (const b of $('#ms-to').querySelectorAll('[data-v]')) { b.classList.toggle('on', b.dataset.v === v); b.setAttribute('aria-pressed', b.dataset.v === v); } $('#ms-pages').hidden = v !== 'list'; msToSay(); }
+function msPages(sent = false) {                 // → the pages, or null while what is typed is no page
+  const n = S.pages.length; if (n < 2 || MS.to === 'this') return [MS.at]; if (MS.to === 'all') return S.pages.map((_, i) => i);
+  const r = parsePages($('#ms-pages').value, n); if (r instanceof Set && r.size) return [...r].sort((x, y) => x - y);
+  if (sent) { msToSay(true); $('#ms-pages').focus(); } return null;
+}
+function msToSay(sent = false) {
+  const el = $('#ms-to-say'), l = msPages(), own = (l || []).filter((i) => i !== MS.at && msScale(i)), ks = new Set(own.map((i) => msScale(i).by)), here = l && !l.includes(MS.at);
+  el.textContent = !l ? (sent || $('#ms-pages').value.trim() ? `Type page numbers from 1 to ${S.pages.length}, such as 2-5, 8.` : '') : own.length ? `${pageRange(own)} already ${own.length > 1 ? 'have' : 'has'} a scale${ks.size === 1 ? ` (${[...ks][0]})` : ''}. This one takes its place.` : here ? `Page ${MS.at + 1}, the one you're on, is not one of them.` : '';
+  el.classList.toggle('bad', !l && sent); el.hidden = !el.textContent;
 }
 /* ---- the scale window ---- */
 async function msAskScale(pi) {
   const d = $('#dlg-ms'), now = msScale(pi), pane = (k) => { for (const el of d.querySelectorAll('[data-ms]')) el.hidden = el.dataset.ms !== k; }; MS.at = pi; MS.len = 0;
-  $('#ms-title').textContent = S.pages.length > 1 ? `Set the scale of page ${pi + 1}` : 'Set the scale'; $('#ms-found').hidden = true; pane('how'); $('#ms-all-l').hidden = S.pages.length < 2; $('#ms-all').checked = false; $('#ms-ok').hidden = $('#ms-say').hidden = true; if (!d.open) d.showModal();
+  $('#ms-title').textContent = 'Set the scale'; $('#ms-found').hidden = true; pane('how'); $('#ms-to').hidden = S.pages.length < 2; $('#ms-pages').value = ''; msTo('this'); $('#ms-ok').hidden = $('#ms-say').hidden = true; if (!d.open) d.showModal();
   const found = await msPrinted(pi); if (!found || !d.open || MS.at !== pi) return; $('#ms-found').hidden = false; $('#ms-found b').textContent = `Use the scale printed on the page: ${found}`; $('#ms-found').dataset.v = found;
 }
 // the scale in two boxes, so it can't be read two ways: what it measures on paper, and what that is in real life
@@ -12933,7 +12946,7 @@ function msAskValue(pi, len) {                   // len: the points between the 
   const d = $('#dlg-ms'), now = msScale(pi); MS.at = pi; MS.len = len; for (const el of d.querySelectorAll('[data-ms]')) el.hidden = el.dataset.ms !== (len ? 'type' : 'scale');
   $('#ms-title').textContent = len ? 'How long is it really?' : 'Type the scale'; $('#ms-val').value = ''; $('#ms-say').hidden = false;
   if (len) msSay(); else if (now && msParseScale(now.by) > 0) msFill(now.by); else msSys(['mm', 'm'].includes(msUnit()) ? 'met' : 'imp');
-  $('#ms-ok').hidden = false; $('#ms-all-l').hidden = S.pages.length < 2; if (!d.open) d.showModal(); const box = $(len ? '#ms-val' : '#ms-a'); box.focus(); box.select();
+  $('#ms-ok').hidden = false; $('#ms-to').hidden = S.pages.length < 2; msTo(MS.to || 'this'); if (!d.open) d.showModal(); const box = $(len ? '#ms-val' : '#ms-a'); box.focus(); box.select();
 }
 const msAskLength = (pi, len) => msAskValue(pi, len);
 $('#ms-sys').onclick = (e) => { const b = e.target.closest('[data-v]'); if (!b || b.dataset.v === MS.sys) return; msSys(b.dataset.v, b.dataset.v === 'rat' ? ['1', ''] : ['', '']); $(b.dataset.v === 'rat' ? '#ms-b' : '#ms-a').focus(); };
@@ -12942,11 +12955,13 @@ for (const k of ['#ms-au', '#ms-bu']) $(k).onchange = () => msSay();
 $('#ms-form').onsubmit = (e) => {
   e.preventDefault(); if ($('#ms-ok').hidden) return; const v = $('#ms-val').value.trim().slice(0, 40), q = MS.len ? { k: msParse(v, msUnit()) / MS.len, by: `from ${v}` } : msTwo();
   if (!q || !msGood(q.k)) { msSay(true); const ok = (x) => msParse(x) > 0 || msParse(x + '"') > 0; $(MS.len ? '#ms-val' : ok($('#ms-a').value) ? '#ms-b' : '#ms-a').focus(); return; }
-  $('#dlg-ms').close(); msSetScale(MS.at, q.k, q.by.slice(0, 48), $('#ms-all').checked);
+  const to = msPages(true); if (!to) return; $('#dlg-ms').close(); msSetScale(to, q.k, q.by.slice(0, 48));
 };
-$('#ms-know').onclick = () => { $('#dlg-ms').close(); if (currentPage() !== MS.at) goToPage(MS.at); MS.pts = []; MS.pg = null; MS.cal = true; renderMeasures(); msHint(); viewer.focus({ preventScroll: true }); };
+$('#ms-know').onclick = () => { if (!msPages(true)) return; $('#dlg-ms').close(); if (currentPage() !== MS.at) goToPage(MS.at); MS.pts = []; MS.pg = null; MS.cal = true; renderMeasures(); msHint(); viewer.focus({ preventScroll: true }); };
 $('#ms-type').onclick = () => msAskValue(MS.at, 0);
-$('#ms-found').onclick = (e) => { const v = e.currentTarget.dataset.v; $('#dlg-ms').close(); msSetScale(MS.at, msParseScale(v), v, $('#ms-all').checked); };
+$('#ms-found').onclick = (e) => { const v = e.currentTarget.dataset.v, to = msPages(true); if (!to) return; $('#dlg-ms').close(); msSetScale(to, msParseScale(v), v); };
+$('#ms-to').onclick = (e) => { const b = e.target.closest('[data-v]'); if (!b) return; msTo(b.dataset.v); if (b.dataset.v === 'list') $('#ms-pages').focus(); };
+$('#ms-pages').oninput = () => msToSay();
 $('#ms-cancel').onclick = () => $('#dlg-ms').close();
 /* ---- the panel ---- */
 function renderMeasures() {
