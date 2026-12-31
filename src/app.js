@@ -1593,18 +1593,21 @@ window.addEventListener('resize', () => {        // moved to another screen, or 
 // 96/72, as in Adobe Reader. People only ever see and type the percentage
 const TRUE_SIZE = 96 / 72;
 const zoomPct = () => Math.round(S.zoom / TRUE_SIZE * 100), setPct = (n) => setZoom(n / 100 * TRUE_SIZE);
-function setZoom(z, anchor = null) {
+const ZOOM_MIN = 0.1 * TRUE_SIZE, ZOOM_MAX = 12;
+function setZoom(z, anchor = null, rolling = false) {
+  if (!rolling) rollStop();
   if (!S.pages.length) return;
-  z = clamp(z, 0.1 * TRUE_SIZE, 12);
+  z = clamp(z, ZOOM_MIN, ZOOM_MAX);
   rememberZoom(z);
   const vr = viewer.getBoundingClientRect();
   const ax = anchor ? anchor.x : vr.left + vr.width / 2, ay = anchor ? anchor.y : vr.top + vr.height / 2;
   // remember which page point is under the anchor
-  let ref = null;
-  for (const pg of S.pages) {
+  let ref = rolling ? ROLL.ref : null;            // (the same spot for as long as it glides)
+  if (!ref) for (const pg of S.pages) {
     const r = pg.el.getBoundingClientRect();
     if (ay >= r.top - 7 && ay <= r.bottom + 7) { ref = { pg, px: (ax - r.left) / S.zoom, py: (ay - r.top) / S.zoom }; break; }
   }
+  if (rolling) ROLL.ref = ref;
   if (S.editor) commitEditor();
   S.zoom = z;
   layoutPages();
@@ -1617,11 +1620,30 @@ function setZoom(z, anchor = null) {
   if (S.selected.size) renderAllAnnots();      // resize handles depend on zoom
   scheduleRender(120);
 }
-// + / − buttons and Ctrl +/− step through these; the zoom menu lists them (Ctrl + wheel stays smooth)
-const ZOOM_STEPS = [25, 50, 75, 90, 100, 110, 120, 130, 140, 150, 175, 200, 250, 300, 400];
+// The wheel (Ctrl + wheel on the page, or over the %): no fixed sizes. A slow notch is 5%, spun fast up to 12%, and the page glides there.
+// A touchpad sends many small bits, which are followed as they come
+const ROLL = { to: 0, at: null, ref: null, last: 0, raf: 0 };
+function rollStop() { cancelAnimationFrame(ROLL.raf); ROLL.raf = 0; ROLL.ref = null; }
+function rollZoom(e, anchor = null) {
+  const d = -e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 100 : 1), n = Math.abs(d); if (!d || !S.pages.length) return;
+  const gap = e.timeStamp - ROLL.last; ROLL.last = e.timeStamp;
+  if (n < 40) { rollStop(); setZoom(S.zoom * Math.exp(d * 0.0022), anchor); return; }
+  const step = (gap > 160 ? 0.05 : gap > 70 ? 0.08 : 0.12) * Math.max(1, Math.round(n / 120));
+  ROLL.to = clamp((ROLL.raf ? ROLL.to : S.zoom) * Math.exp(Math.sign(d) * step), ZOOM_MIN, ZOOM_MAX); if (gap > 300 || anchor?.x !== ROLL.at?.x || anchor?.y !== ROLL.at?.y) ROLL.ref = null; ROLL.at = anchor;
+  if (!ROLL.raf) ROLL.raf = requestAnimationFrame(rollOn);
+}
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+function rollOn() {
+  const t0 = performance.now(), left = Math.log(ROLL.to / S.zoom), end = Math.abs(left) < 0.004 || calm.matches || ROLL.slow, z = end ? ROLL.to : S.zoom * Math.exp(left * 0.4);
+  setZoom(z, ROLL.at, true); ROLL.slow = performance.now() - t0 > 24;      // (a very long PDF: straight there)
+  if (end) rollStop(); else ROLL.raf = requestAnimationFrame(rollOn);
+}
+// + / − buttons and Ctrl +/− step through these
+const ZOOM_BY = [10, 15, 20, 25, 30, 35, 40, 45, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 175, 200, 250, 300, 400, 500, 600, 750, 900];
+const ZOOM_STEPS = [25, 33, 50, 75, 90, 100, 110, 120, 130, 140, 150, 175, 200, 250, 300, 400];
 function zoomStep(dir) {
   const cur = zoomPct();
-  const next = dir > 0 ? ZOOM_STEPS.find((z) => z > cur) : [...ZOOM_STEPS].reverse().find((z) => z < cur);
+  const next = dir > 0 ? ZOOM_BY.find((z) => z > cur) : [...ZOOM_BY].reverse().find((z) => z < cur);
   if (next) setPct(next);
 }
 const FIT_ICONS = [`<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="1.5"/><polyline points="9,9.5 6.5,12 9,14.5"/><polyline points="15,9.5 17.5,12 15,14.5"/><line x1="7" y1="12" x2="17" y2="12"/></svg>`, `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="3" width="12" height="18" rx="1.5"/><path d="M3 7V3h4M21 7V3h-4M3 17v4h4M21 17v4h-4"/></svg>`];      // fit width, fit page (in the zoom menu)
@@ -3208,7 +3230,7 @@ viewer.addEventListener('pointerleave', () => { if (!S.drag) clearGhost(); });
 viewer.addEventListener('wheel', (e) => {
   if (!(e.ctrlKey || e.metaKey) || !S.pdf) return;
   e.preventDefault();
-  setZoom(S.zoom * Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0022)), { x: e.clientX, y: e.clientY });
+  rollZoom(e, { x: e.clientX, y: e.clientY });
 }, { passive: false });
 viewer.addEventListener('scroll', () => { scheduleRender(40); updatePageLabel(); }, { passive: true });
 window.addEventListener('resize', () => scheduleRender(80));
@@ -18602,12 +18624,8 @@ function buildToolbar() {
   };
   $('#b-undo').onclick = undo; $('#b-redo').onclick = redo;
   $('#b-zin').onclick = () => zoomStep(1); $('#b-zout').onclick = () => zoomStep(-1);
-  let roll = 0, rolled = 0;                      // the wheel over the %, or over − and +: a step for each notch (a touchpad sends many small bits)
   for (const id of ['#b-zout', '#zoom-label', '#b-zin']) $(id).addEventListener('wheel', (e) => {
-    e.preventDefault(); if (!S.pdf || !e.deltaY) return; closeZoomMenu();
-    if (e.timeStamp - rolled > 300 || Math.sign(roll) !== Math.sign(e.deltaY)) roll = 0; rolled = e.timeStamp;
-    roll += e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 100 : 1); if (Math.abs(roll) < 50) return;
-    zoomStep(roll < 0 ? 1 : -1); roll = 0;
+    e.preventDefault(); if (!S.pdf || !e.deltaY) return; closeZoomMenu(); rollZoom(e);
   }, { passive: false });
   buildZoomMenu(); buildViewMenu();
   $('#b-loupe').onclick = () => setLoupe(!LOUPE.on);
