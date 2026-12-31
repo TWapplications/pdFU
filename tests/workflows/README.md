@@ -85,6 +85,7 @@ files with independent tools (qpdf through pikepdf, pypdf, pdftotext, pdffonts) 
 | `measurecolour.js` | Measure: the dot of a row changes that measurement's colour, Colour at the top all of them and new ones (remembered); undo, Esc, any other colour, the saved PDF |
 | `ocrsize.js` | Editing a line that OCR read keeps the size its words have on the picture; words that show keep theirs |
 | `tocline.js` | A line of a contents page, edited or moved: grey dots stay grey, page numbers stay lined up |
+| `leader.js` | A marker's line to what it is about: pressed and dragged, every shape, moved, turned, the page turned, its end, taken off, the saved PDF |
 | `balloons.js` | The Balloons panel: names, dragging a row to another number, only sorting, counts apart, copy for Excel, kept in the PDF |
 | `markcount.js` | Numbered markers: a card for a number that is there already, one count for the PDF or one per page |
 | `movelines.js` | Edit: Ctrl+click multiple lines or paragraphs and move them together by dragging or with the arrow keys: nothing changes until they move, one step of undo, no cover hides a moved line, the saved PDF agrees |

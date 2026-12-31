@@ -79,7 +79,7 @@ const TOOL_TIPS = {
   hlpen: 'Highlight – Draw: draw a wide see-through stroke freehand, to mark or circle anything',
   cloud: 'Revision cloud: drag a cloud outline around a change (hold Shift for a square)',
   check: 'Check mark: click to place one, or drag to set the size', cross: 'Cross: click to place one, or drag to set the size',
-  marker: 'Numbered marker: click to place 1, 2, 3… Double-click a marker to change its number',
+  marker: 'Numbered marker: click to place 1, 2, 3… Or press on the spot and drag away for a line to it',
   stamp: 'Stamp: click to place, or drag to size it. Stamp ▾ picks a stamp, makes your own (date, signature line) and sets the size. Double-click a stamp to change it',
   signature: 'Signature: click to place, or drag to set the size. Esc to cancel',
   note: 'Comment: click to add a sticky note and type. Click a note to open it. Saved as real PDF comments: Adobe, Bluebeam and Edge show them too',
@@ -168,7 +168,7 @@ function turnItemWithPage(it, q, W, H) {
   if (LINE_KINDS.has(it.kind)) { [it.x1, it.y1] = T(it.x1, it.y1); [it.x2, it.y2] = T(it.x2, it.y2); }
   else if (it.kind === 'pen' || it.kind === 'measure') it.points = it.points.map(([x, y]) => T(x, y));
   else if (ROT_KINDS.has(it.kind)) {                  // keeps its size, turns with the page
-    const [cx, cy] = T(it.x + it.w / 2, it.y + it.h / 2);
+    const [cx, cy] = T(it.x + it.w / 2, it.y + it.h / 2); if (it.tx !== undefined) [it.tx, it.ty] = T(it.tx, it.ty);
     it.x = cx - it.w / 2; it.y = cy - it.h / 2;
     it.rot = (((it.rot || 0) + 90 * q + 540) % 360) - 180;
   } else if (PROT_KINDS.has(it.kind)) {               // text and bubbles: the whole thing turns about its pivot
@@ -598,6 +598,21 @@ const markLetters = (n) => { let s = ''; for (; n > 0; n = Math.floor((n - 1) / 
 const MARK_FMTS = new Set(['2', '3', 'A']), markNum = (n, fmt) => (fmt === 'A' ? markLetters(n) : fmt ? String(n).padStart(+fmt, '0') : String(n));
 const markRead = (v, fmt) => { const s = String(v ?? '').trim(); return /^\d+$/.test(s) ? Math.min(+s, 99999) : fmt === 'A' && /^[a-z]{1,3}$/i.test(s) ? [...s.toUpperCase()].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0) : NaN; };
 const markerText = (it) => (it.markPre || '') + markNum(it.n, it.markFmt) + (it.markSuf || ''), markWord = (v) => String(v ?? '').replace(/[^\x20-\x7e\xa0-\xff]|[<>"'&`]/g, '').slice(0, 8);
+// A line from the marker to what it is about (tx, ty: the spot; it stays there when the marker is moved), ending in an arrow, a dot ('dot') or
+// nothing ('none'). In the marker's own frame, before it is turned. null: none, or the spot is under the marker
+const leadSpot = (it) => rotPt(it, it.tx, it.ty, -1);
+function markerLead(it) {
+  if (it.kind !== 'marker' || it.tx === undefined) return null;
+  const [x, y] = leadSpot(it), cx = it.x + it.w / 2, cy = markerMid(it), d = Math.hypot(x - cx, y - cy); if (d < 0.01) return null;
+  const ux = (x - cx) / d, uy = (y - cy) / d, R = markerH(it) / 2, g = MARK_POLY[it.mshape]; let e;      // e: how far it is to the marker's side that way
+  if (g) e = Math.min(...g.p.map((p, i) => { const q = g.p[(i + 1) % g.p.length], dx = q[0] - p[0], dy = q[1] - p[1], l = Math.hypot(dx, dy), c = (ux * dy - uy * dx) / l; return c > 1e-6 ? g.a * R / c : Infinity; }));
+  else { const s = it.mshape === 'oval' ? Math.max(0, (it.w - it.h) / 2) : 0; e = Math.abs(uy) > 1e-6 && Math.abs(ux) * R / Math.abs(uy) <= s ? R / Math.abs(uy) : s * Math.abs(ux) + Math.sqrt(Math.max(0, R * R - s * s * uy * uy)); }
+  if (d - e < 2) return null;
+  const m = markerLook(it), w = clamp(m.ol || 1.25, 0.75, 4), L = Math.min(clamp(it.h * 0.3, 5, 14) + w, (d - e) * 0.7), B = L * 0.36, r = Math.min(clamp(it.h * 0.09, 1.6, 5) + w / 2, (d - e) / 2), k = 0.5522847498 * r, end = it.leadEnd || 'arrow';
+  const stop = end === 'arrow' ? L * 0.8 : 0, head = end === 'arrow' ? [['M', x, y], ['L', x - ux * L - uy * B, y - uy * L + ux * B], ['L', x - ux * L + uy * B, y - uy * L - ux * B], ['Z']]
+    : end === 'dot' ? [['M', x + r, y], ['C', x + r, y + k, x + k, y + r, x, y + r], ['C', x - k, y + r, x - r, y + k, x - r, y], ['C', x - r, y - k, x - k, y - r, x, y - r], ['C', x + k, y - r, x + r, y - k, x + r, y], ['Z']] : null;
+  return { line: [cx + ux * (e - m.ol / 2), cy + uy * (e - m.ol / 2), x - ux * stop, y - uy * stop], w, color: m.ol ? m.line : m.bg || m.ink, head };
+}
 const digitsWide = (n) => { try { return (markerBold ||= PDFLib.StandardFontEmbedder.for('Helvetica-Bold')).widthOfTextAtSize(String(n), 1); } catch (e) { return String(n).length * 0.6; } };
 const markerAspect = (shape, n) => (shape === 'oval' ? Math.max(1.35, digitsWide(n) * 0.56 + 0.62) : 1);      // an oval is as long as its number needs
 function markerFit(it) { const w = it.h * markerAspect(it.mshape, markerText(it)); it.x += (it.w - w) / 2; it.w = w; }
@@ -1347,7 +1362,7 @@ async function openFile(file, handle = null) {
 // (a colour, a font, a kind…) must be free of the signs that could make it part of the app's own page
 const WORDS = new Set(['text', 't', 'main', 'label', 'lines', 'sub', 'arcT', 'arcB', 'author', 'name', 'title', 'p', 'q', 'l', 'n', 'extra', 'css', 'hl', 'hc', 'hr', 'fl', 'fc', 'fr', 'range', 'url', 'toName', 'by', 'markName']);
 const COLOUR = /^(#[0-9a-f]{3,8}|rgba?\([\d., %]{3,40}\)|[a-z]{3,20})$/i, PICTURE = /^data:image\/(png|jpeg|webp|gif);base64,[a-z0-9+/=]*$/i;
-const MARK_NUMS = new Set(['id', 'page', 'x', 'y', 'w', 'h', 'x1', 'y1', 'x2', 'y2', 'width', 'size', 'rot', 'prot', 'ink', 'tex', 'picA', 'logoA', 'opacity', 'ar', 'margin', 'start', 'o', 'ol']);
+const MARK_NUMS = new Set(['id', 'page', 'x', 'y', 'w', 'h', 'x1', 'y1', 'x2', 'y2', 'width', 'size', 'rot', 'prot', 'ink', 'tex', 'picA', 'logoA', 'opacity', 'ar', 'margin', 'start', 'o', 'ol', 'lo', 'tx', 'ty']);
 const MARK_DOTS = new Set(['points', 'strokes', 'sigStrokes']);         // lists of numbers, however deep
 function cleanData(v, k = '', mark = false, depth = 0) {                 // undefined: left out
   if (mark && v === null && MARK_NUMS.has(k)) return undefined;
@@ -1380,7 +1395,7 @@ function cleanMarks(list, pages) {                                       // the 
       at.para = { w: clamp(p.w, 1, 1e5), lh: clamp(p.lh, 0.3, 10), al: ['l', 'c', 'r', 'j'].includes(p.al) ? p.al : 'l', ...(Number.isFinite(p.ind) ? { ind: clamp(p.ind, -2000, 2000) } : {}), ...(Number.isFinite(p.ls) ? { ls: clamp(p.ls, -0.5, 5) } : {}), br: Array.isArray(p.br) ? p.br.filter(Number.isInteger) : [] };
     }
     if (it.toc) { const c = it.toc; if (it.kind !== 'text' || ![c.w, c.gap].every(Number.isFinite)) delete it.toc; else it.toc = { w: clamp(c.w, 1, 1e5), gap: clamp(c.gap, 0, 1000), color: c.color || it.color, b: !!c.b }; }
-    if (it.olColor && !/^(same|#[0-9a-f]{6})$/i.test(it.olColor)) delete it.olColor; if ('olGap' in it) it.olGap = it.olGap === true; if (it.inkColor && !/^#[0-9a-f]{6}$/i.test(it.inkColor)) delete it.inkColor; if (it.mshape && (it.mshape === 'circle' || !Object.hasOwn(MARK_SHAPES, it.mshape))) delete it.mshape; if (it.markName) it.markName = String(it.markName).slice(0, 120); if (it.markFmt && !MARK_FMTS.has(it.markFmt)) delete it.markFmt; for (const k of ['markPre', 'markSuf']) if (k in it && !(typeof it[k] === 'string' && (it[k] = markWord(it[k])))) delete it[k];
+    if (it.olColor && !/^(same|#[0-9a-f]{6})$/i.test(it.olColor)) delete it.olColor; if ('olGap' in it) it.olGap = it.olGap === true; if (it.inkColor && !/^#[0-9a-f]{6}$/i.test(it.inkColor)) delete it.inkColor; if (it.mshape && (it.mshape === 'circle' || !Object.hasOwn(MARK_SHAPES, it.mshape))) delete it.mshape; if (it.leadEnd && !['dot', 'none'].includes(it.leadEnd)) delete it.leadEnd; if (it.kind === 'marker' && !(Number.isFinite(it.tx) && Number.isFinite(it.ty))) { delete it.tx; delete it.ty; } if (it.markName) it.markName = String(it.markName).slice(0, 120); if (it.markFmt && !MARK_FMTS.has(it.markFmt)) delete it.markFmt; for (const k of ['markPre', 'markSuf']) if (k in it && !(typeof it[k] === 'string' && (it[k] = markWord(it[k])))) delete it[k];
     if ('width' in o) it.width = it.width === undefined ? 2 : clamp(it.width, 0.1, 200);
     if ('size' in o) it.size = it.size === undefined ? 12 : clamp(it.size, 1, 2000);
     if (it.kind === 'measure' && !goodMeasure(it)) return null;
@@ -2181,7 +2196,7 @@ function itemSvg(it, z, inline = false, part = 0) {      // part: 1 only its cov
     return `<g transform="rotate(${it.prot} ${cx} ${cy})">${itemSvg({ ...it, prot: 0 }, z, inline, part)}</g>`;
   }
   if (it.rot && ROT_KINDS.has(it.kind))
-    return `<g transform="rotate(${it.rot} ${it.x + it.w / 2} ${it.y + it.h / 2})">${itemSvg({ ...it, rot: 0 }, z, inline)}</g>`;
+    return `<g transform="rotate(${it.rot} ${it.x + it.w / 2} ${it.y + it.h / 2})">${itemSvg({ ...it, rot: 0, ...(it.kind === 'marker' && it.tx !== undefined ? { tx: leadSpot(it)[0], ty: leadSpot(it)[1] } : {}) }, z, inline)}</g>`;
   if (it.dash && LINE_STYLE_KINDS.has(it.kind)) {
     const w = it.width || 2, da = it.dash === 'dot' ? `0.01 ${w * 2}` : `${w * 3} ${w * 2.5}`;
     return `<g stroke-dasharray="${da}" stroke-linecap="round">${itemSvg({ ...it, dash: null }, z, inline)}</g>`;
@@ -2233,7 +2248,8 @@ function itemSvg(it, z, inline = false, part = 0) {      // part: 1 only its cov
       return `<path d="${(k === 'check' ? CHECK_PTS : CROSS_PTS).map((s) => 'M' + s.map(([px, py]) => `${it.x + px * it.w} ${it.y + py * it.h}`).join('L')).join('')}" fill="none" stroke="${c}" stroke-width="${stampWidth(it)}" stroke-linecap="round" stroke-linejoin="round"/>`;
     case 'marker': {
       const fs = markerFont(it), m = markerLook(it), cy = markerMid(it), el = (r, more) => (it.mshape ? `<path d="${svgSteps(markerSteps(it, r))}" ${more}/>` : `<circle cx="${it.x + it.w / 2}" cy="${cy}" r="${r}" ${more}/>`);
-      return (m.gap ? el(m.r, 'fill="#ffffff"') : '') + el(m.fill, `fill="${esc(m.bg || 'none')}"`) + (m.ol ? el(m.r, `fill="none" stroke="${esc(m.line)}" stroke-width="${m.ol}"`) : '') +
+      const l = markerLead(it), lead = l ? `<path d="M${l.line[0]} ${l.line[1]}L${l.line[2]} ${l.line[3]}" fill="none" stroke="${esc(l.color)}" stroke-width="${l.w}"/>${l.head ? `<path d="${svgSteps(l.head)}" fill="${esc(l.color)}"/>` : ''}` : '';
+      return lead + (m.gap ? el(m.r, 'fill="#ffffff"') : '') + el(m.fill, `fill="${esc(m.bg || 'none')}"`) + (m.ol ? el(m.r, `fill="none" stroke="${esc(m.line)}" stroke-width="${m.ol}"`) : '') +
              `<text x="${it.x + it.w / 2}" y="${cy + fs * 0.36}" font-family="${FONT_CSS}" font-weight="bold" font-size="${fs}" text-anchor="middle" fill="${esc(m.ink)}">${esc(markerText(it))}</text>`;
     }
     case 'stamp': {
@@ -2289,6 +2305,7 @@ function selectionSvg(it, z, one = S.selected.size === 1 && (S.tool === 'select'
       const s = 4.5 / z;
       for (const [hx, hy, k] of handlesOf(it)) {
         if (k === 'rot') out += `<circle cx="${hx}" cy="${hy}" r="${s * 1.25}" fill="#fff" stroke="#1e88e5" stroke-width="1.5" vector-effect="non-scaling-stroke"><title>Drag to turn (Shift: 15° steps)</title></circle>`;
+        else if (k === 'lead') out += `<circle cx="${hx}" cy="${hy}" r="${s * 1.1}" fill="#ffca28" stroke="#1e88e5" stroke-width="1.5" vector-effect="non-scaling-stroke"><title>${it.tx !== undefined ? 'Drag to point the line. Into the marker: no line' : 'Drag out a line to what it is about'}</title></circle>`;
         else out += `<rect x="${hx - s}" y="${hy - s}" width="${2 * s}" height="${2 * s}" fill="#fff" stroke="#1e88e5" stroke-width="1.5" vector-effect="non-scaling-stroke" transform="rotate(${r} ${hx} ${hy})"/>`;
       }
       if (r) out += `<text x="${cx}" y="${it.y + it.h / 2}" dy="${-(it.h / 2 + 34 / z)}" font-size="${11 / z}" text-anchor="middle" fill="#1e88e5" font-family="${FONT_CSS}" transform="rotate(${r} ${cx} ${cy})">${Math.round(r * 10) / 10}°</text>`;
@@ -2472,6 +2489,7 @@ function hitItem(pi, x, y) {
       if (qx >= b.x - t && qx <= b.x + b.w + t && qy >= b.y - t && qy <= b.y + b.h + t) return it;
       continue;
     }
+    if (it.kind === 'marker' && it.tx !== undefined && markerLead(it) && distToSeg(x, y, it.x + it.w / 2, it.y + it.h / 2, it.tx, it.ty) <= tol) return it;
     if (it.rot && ROT_KINDS.has(it.kind)) {
       const [qx, qy] = rotPt(it, x, y, -1), t = 2 / S.zoom;
       if (qx >= it.x - t && qx <= it.x + it.w + t && qy >= it.y - t && qy <= it.y + it.h + t) return it;
@@ -2512,7 +2530,7 @@ function handlesOf(it) {
   if (ROT_KINDS.has(it.kind)) {               // 4 corners + the round turn handle above the top edge
     const up = 22 / S.zoom;
     return [[it.x, it.y], [it.x + it.w, it.y], [it.x + it.w, it.y + it.h], [it.x, it.y + it.h], [it.x + it.w / 2, it.y - up, 'rot']]
-      .map(([hx, hy, k]) => [...rotPt(it, hx, hy), k]);
+      .map(([hx, hy, k]) => [...rotPt(it, hx, hy), k]).concat(it.kind !== 'marker' ? [] : [it.tx !== undefined ? [it.tx, it.ty, 'lead'] : [...rotPt(it, it.x + it.w / 2, it.y + it.h + 14 / S.zoom), 'lead']]);      // (a marker: the end of its line, or where to pull one out)
   }
   if (BOX_KINDS.has(it.kind) || SQUARE_KINDS.has(it.kind) || it.kind === 'field')
     return [[it.x, it.y], [it.x + it.w, it.y], [it.x + it.w, it.y + it.h], [it.x, it.y + it.h]];
@@ -2571,6 +2589,7 @@ function dragHandle(it, i, x, y, shift, orig) {
   }
   if (it.kind === 'measure') { it.points = orig.points.map((q, n) => (n === i ? [x, y] : q)); return; }
   if (it.kind === 'bubble' && i === 4) { it.tx = x; it.ty = y; return; }
+  if (it.kind === 'marker' && i === 5) { it.tx = x; it.ty = y; if (!markerLead(it)) { delete it.tx; delete it.ty; } else if (orig.tx === undefined && S.look.end !== 'arrow') it.leadEnd = S.look.end; return; }
   if (it.kind === 'pen') {                   // stretch the drawing to the new box
     const ob = bbox(orig), oc = [[ob.x, ob.y], [ob.x + ob.w, ob.y], [ob.x + ob.w, ob.y + ob.h], [ob.x, ob.y + ob.h]][(i + 2) % 4];
     const nb = {}; setBoxFrom(nb, oc[0], oc[1], x, y, false);
@@ -2796,6 +2815,7 @@ viewer.addEventListener('pointermove', (e) => {
     if (Math.hypot(x - last[0], y - last[1]) >= 1 / S.zoom) { pts.push([x, y]); renderAnnots(pg.index); }
   } else if (d.type === 'stamp') {
     d.cx = x; d.cy = y;
+    if (d.kind === 'marker') { pg.ghost = ''; const it = markerDrawn(d); pg.preview = it.tx === undefined ? '' : `<g opacity="0.75">${itemSvg(it, S.zoom)}</g>`; renderAnnots(pg.index); return; }
     const a = stampKindAspect(d.kind), s = Math.max(Math.abs(x - d.x) / a, Math.abs(y - d.y)), w = s * a;
     pg.preview = s > 4 / S.zoom ? `<rect x="${x < d.x ? d.x - w : d.x}" y="${y < d.y ? d.y - s : d.y}" width="${w}" height="${s}" fill="none" stroke="#1e88e5" stroke-dasharray="4 3" vector-effect="non-scaling-stroke"/>` : '';
     renderAnnots(pg.index);
@@ -2869,9 +2889,10 @@ viewer.addEventListener('pointerup', (e) => {
     let s = Math.max(Math.abs(d.cx - d.x) / a, Math.abs(d.cy - d.y)), x, y;
     if (s < 6 / S.zoom) { s = stampSizeFor(d.kind); x = d.x - s * a / 2; y = d.y - s / 2; }
     else { x = d.cx < d.x ? d.x - s * a : d.x; y = d.cy < d.y ? d.y - s : d.y; }
+    if (d.kind === 'marker') { const m = markerDrawn(d); s = m.h; ({ x, y } = m); }
     snapshot();
     const it = { id: S.nextId++, page: pg.index, kind: d.kind, x, y, w: s * a, h: s, color: S.colors[d.kind], width: 2 };
-    if (d.kind === 'marker') { Object.assign(it, { n: nextMarkerNumber(pg.index) }, newLook('marker')); markerFit(it); if (S.count) S.count.asked = false; setTimeout(() => { if (S.items.includes(it)) sameNumber(it); }, 0); }
+    if (d.kind === 'marker') { Object.assign(it, { n: nextMarkerNumber(pg.index) }, newLook('marker')); { const m = markerDrawn(d, it.n); Object.assign(it, { x: m.x, y: m.y, w: m.w, h: m.h }); if (m.tx !== undefined) { it.tx = m.tx; it.ty = m.ty; } else delete it.leadEnd; } if (S.count) S.count.asked = false; setTimeout(() => { if (S.items.includes(it)) sameNumber(it); }, 0); }
     if (d.kind === 'stamp') { Object.assign(it, stampFromDesign(curStamp(), true, pg.index)); stampPrint = Math.random() * 2 - 1; }
     S.items.push(it);
     if (d.kind === 'stamp' && it.num !== undefined) takeNumbers(it.design, 1, [it.id], it.num);
@@ -3018,7 +3039,7 @@ function itemMenu(it, cx, cy) {
     (one && it.kind === 'stamp' && it.design && S.stamps.some((d) => d.id === it.design) ? '<button data-a="design">Change this stamp design…</button>' : '') +
     (it.kind === 'signature' && !it.pic && qsOn() && qsSigOf(it) ? `<button data-a="learn">Remember this form…</button>` : '') +
     (rot ? '<div class="sep"></div><button data-a="rl">↺ Turn 5° left</button><button data-a="rr">↻ Turn 5° right</button>' +
-           (it.rot ? '<button data-a="r0">Straighten</button>' : '') : '') +
+           (it.rot ? '<button data-a="r0">Straighten</button>' : '') : '') + (it.kind === 'marker' && S.items.some((i) => S.selected.has(i.id) && i.kind === 'marker' && i.tx !== undefined) ? '<button data-a="nolead">Remove the line</button>' : '') +
     spacingRow() + (it.kind === 'marker' && S.pages.length > 1 ? `<div class="sep"></div><div class="ls-row"><span id="mk-l">Count</span><div class="seg" role="group" aria-labelledby="mk-l">${[['Whole PDF', false], ['Each page', true]].map(([w, v]) => `<button type="button" data-mk="${v ? 1 : 0}" class="${v === countsByPage() ? 'on' : ''}" aria-pressed="${v === countsByPage()}">${w}</button>`).join('')}</div></div>` : '') +
     (S.items.some((i) => S.selected.has(i.id) && centers(i)) ? '<div class="sep"></div><button data-a="cx">Center on page</button><button data-a="cy">Center top to bottom</button>' : '') +
     '<div class="sep"></div><button data-a="dup">Duplicate<span class="k">Ctrl+D</span></button><button data-a="front">Bring to front</button><button data-a="back">Send to back</button>' +
@@ -3105,6 +3126,7 @@ $('#ctx-menu').onclick = (e) => {
   else if (a === 'learn') qsRemember();
   else if (a === 'follow') followLink(linkOf(it));
   else if (a === 'design') openStampCreator(S.stamps.find((d) => d.id === it.design));
+  else if (a === 'nolead') { snapshot(); for (const i of S.items) if (S.selected.has(i.id) && i.kind === 'marker') { delete i.tx; delete i.ty; delete i.leadEnd; } changed(); }
   else if (a === 'rl' || a === 'rr' || a === 'r0') {
     snapshot(); it.rot = a === 'r0' ? 0 : +(((it.rot || 0) + (a === 'rl' ? -5 : 5) + 540) % 360 - 180).toFixed(1); changed();
   } else if (a === 'cx' || a === 'cy') centerSelected(a === 'cy');
@@ -3147,6 +3169,11 @@ function hover(e) {
     if (!S.drag) document.body.classList.toggle('over-item', !!cur);    // the text I-beam only where there's no item
   } else viewer.style.cursor = S.tool === 'hand' && linkHover(pg, e) ? 'pointer' : '';
   if (S.tool === 'signature' || STAMP_KINDS.has(S.tool)) updateGhost(pg, e);
+}
+// the marker a press and drag gives: where it was let go, with a line to where it was pressed. Hardly moved: just a marker there
+function markerDrawn(d, n = nextMarkerNumber(d.pg.index)) {
+  const s = stampSizeFor('marker'), far = Math.hypot(d.cx - d.x, d.cy - d.y) > Math.max(s * 0.8, 8 / S.zoom), it = { kind: 'marker', w: s, h: s, color: S.colors.marker, n, ...newLook('marker') };
+  markerFit(it); it.x = (far ? d.cx : d.x) - it.w / 2; it.y = (far ? d.cy : d.y) - it.h / 2; if (far) { it.tx = d.x; it.ty = d.y; if (!markerLead(it)) { delete it.tx; delete it.ty; } } return it;
 }
 function updateGhost(pg, e) {
   if (GUIDE.pg !== pg) guideOff();
@@ -4621,14 +4648,14 @@ $('#i-radius').onchange = (e) => {
 };
 // Background of a numbered marker, a box or a circle, and a marker's outline. With the tool in hand it is also how the next ones
 // look, remembered on this computer; with Select only the picked ones change
-const MK = { of: '', now: null, is: {}, n: null }, LOOK_KEY = 'quickpdf.shapeLook.v1', looksSaved = () => { const hex = (c) => /^#[0-9a-f]{6}$/i.test(c || ''), o = loadJson(LOOK_KEY, null) || {}, n = +o.olw; return { bg: Object.fromEntries(['marker', 'rect', 'ellipse'].map((k) => [k, /^(none|same|#[0-9a-f]{6})$/i.test(o.bg?.[k]) ? o.bg[k] : bgPlain(k)])), ol: o.ol === true, olw: n >= 0.25 && n <= 10 ? n : 1.5, olc: hex(o.olc) ? o.olc : 'same', gap: o.gap !== false, mark: hex(o.mark) ? o.mark : null, ink: hex(o.ink) ? o.ink : null, shape: Object.hasOwn(MARK_SHAPES, o.shape || '') ? o.shape : 'circle', pre: markWord(o.pre), suf: markWord(o.suf), fmt: MARK_FMTS.has(o.fmt) ? o.fmt : '', step: clamp(Math.round(+o.step) || 1, 1, 100), v: o.v }; };
+const MK = { of: '', now: null, is: {}, n: null }, LOOK_KEY = 'quickpdf.shapeLook.v1', looksSaved = () => { const hex = (c) => /^#[0-9a-f]{6}$/i.test(c || ''), o = loadJson(LOOK_KEY, null) || {}, n = +o.olw; return { bg: Object.fromEntries(['marker', 'rect', 'ellipse'].map((k) => [k, /^(none|same|#[0-9a-f]{6})$/i.test(o.bg?.[k]) ? o.bg[k] : bgPlain(k)])), ol: o.ol === true, olw: n >= 0.25 && n <= 10 ? n : 1.5, olc: hex(o.olc) ? o.olc : 'same', gap: o.gap !== false, mark: hex(o.mark) ? o.mark : null, ink: hex(o.ink) ? o.ink : null, shape: Object.hasOwn(MARK_SHAPES, o.shape || '') ? o.shape : 'circle', pre: markWord(o.pre), suf: markWord(o.suf), fmt: MARK_FMTS.has(o.fmt) ? o.fmt : '', step: clamp(Math.round(+o.step) || 1, 1, 100), end: ['dot', 'none'].includes(o.end) ? o.end : 'arrow', v: o.v }; };
 function lookNow() {
   S.look = looksSaved(); const l = S.look;       // new markers start white with a red number and outline (also where an older look was remembered: once)
   if (l.v !== 2) { Object.assign(l, { v: 2, mark: null, ol: true, olw: 1.5, olc: '#e53935', gap: false }); l.bg.marker = 'same'; }
   S.colors.marker = l.mark || DEFAULT_COLORS.marker;
 }
 lookNow();
-const newLook = (kind) => { const it = { kind }; if (BG_KINDS.has(kind)) setBg(it, S.look.bg[kind]); if (kind === 'marker' && S.look.ol) { it.ol = S.look.olw; it.olColor = S.look.olc; if (S.look.gap) it.olGap = true; } if (kind === 'marker') { if (S.look.ink) it.inkColor = S.look.ink; if (S.look.shape !== 'circle') it.mshape = S.look.shape; if (S.look.pre) it.markPre = S.look.pre; if (S.look.suf) it.markSuf = S.look.suf; if (S.look.fmt) it.markFmt = S.look.fmt; } delete it.kind; return it; };
+const newLook = (kind) => { const it = { kind }; if (BG_KINDS.has(kind)) setBg(it, S.look.bg[kind]); if (kind === 'marker' && S.look.ol) { it.ol = S.look.olw; it.olColor = S.look.olc; if (S.look.gap) it.olGap = true; } if (kind === 'marker') { if (S.look.ink) it.inkColor = S.look.ink; if (S.look.shape !== 'circle') it.mshape = S.look.shape; if (S.look.pre) it.markPre = S.look.pre; if (S.look.suf) it.markSuf = S.look.suf; if (S.look.fmt) it.markFmt = S.look.fmt; if (S.look.end !== 'arrow') it.leadEnd = S.look.end; } delete it.kind; return it; };
 const bgTargets = () => styleTargets().filter((i) => BG_KINDS.has(i.kind) && i.kind !== 'marker' && S.items.includes(i)), markTargets = () => styleTargets().filter((i) => i.kind === 'marker' && S.items.includes(i));
 let bgLive = false;
 function setBackground(v, live = false) {
@@ -4637,7 +4664,7 @@ function setBackground(v, live = false) {
   if (sel.length) { if (!bgLive) snapshot(); sel.forEach((i) => setBg(i, v)); changed(); }
   bgLive = live && sel.length > 0; showLook();
 }
-// a marker's: { fill: colour or false, ol, olw, olc, gap, ink: colour or null (goes with the rest), shape, pre, suf: words around the number, fmt: how it is written, step }
+// a marker's: { fill: colour or false, ol, olw, olc, gap, ink: colour or null (goes with the rest), shape, pre, suf: words around the number, fmt: how it is written, step, end: what its line ends in }
 function setMarker(o) {
   if (o.olw) o.olw = clamp(Math.round(o.olw * 4) / 4, 0.25, 10);
   const l = S.look, held = S.tool === 'marker', { fill, ...r } = o;
@@ -4649,7 +4676,7 @@ function setMarker(o) {
     if (fill && l.olc === 'same') l.olc = S.colors.marker;
     if (('pre' in o || 'suf' in o || 'fmt' in o || 'step' in o) && S.count && !S.count.asked) S.count = null;
     Object.assign(l, r); if (fill !== undefined) l.bg.marker = fill ? 'same' : 'none'; if (fill) S.colors.marker = l.mark = fill;
-  } else for (const k of ['olw', 'olc', 'gap', 'step']) if (k in r) l[k] = r[k];
+  } else for (const k of ['olw', 'olc', 'gap', 'step', 'end']) if (k in r) l[k] = r[k];
   saveJson(LOOK_KEY, l);
   const sel = 'step' in o ? [] : markTargets(); if (sel.length) {
     snapshot();
@@ -4660,6 +4687,7 @@ function setMarker(o) {
       if (i.ol > 0) { if (o.olw) i.ol = o.olw; if (o.olc) i.olColor = o.olc; if (o.gap) i.olGap = true; else if (o.gap === false) delete i.olGap; }
       if (o.ink) i.inkColor = o.ink; else if (o.ink === null) delete i.inkColor;
       for (const [k, w] of [['pre', 'markPre'], ['suf', 'markSuf'], ['fmt', 'markFmt']]) if (k in o) { if (o[k]) i[w] = o[k]; else delete i[w]; if (i.mshape === 'oval') markerFit(i); }
+      if (o.end) { if (o.end === 'arrow' || i.tx === undefined) delete i.leadEnd; else i.leadEnd = o.end; }
       if (o.shape) { if (o.shape === 'circle') delete i.mshape; else i.mshape = o.shape; markerFit(i); }
     }
     changed();
@@ -4667,14 +4695,14 @@ function setMarker(o) {
   msPopOff(); showLook(); fitStyle();
 }
 // A marker's part of the style bar: its shape, and the colours of its filling, outline and number, each with a small window
-const markPic = (look, n, px) => { const i = { ...look, w: 20, h: 20, x: 0, y: 0, n, ol: look.ol > 0 ? 1.4 : 0 }; delete i.rot; markerFit(i); return `<svg viewBox="${i.x - 0.5} -0.5 ${i.w + 1} 21" height="${px}" width="${px * (i.w + 1) / 21}" aria-hidden="true">${itemSvg(i, 1)}</svg>`; };
+const markPic = (look, n, px) => { const i = { ...look, w: 20, h: 20, x: 0, y: 0, n, ol: look.ol > 0 ? 1.4 : 0 }; delete i.rot; delete i.tx; delete i.ty; markerFit(i); return `<svg viewBox="${i.x - 0.5} -0.5 ${i.w + 1} 21" height="${px}" width="${px * (i.w + 1) / 21}" aria-hidden="true">${itemSvg(i, 1)}</svg>`; };
 function showNext(n, look) {                       // the number the next one gets (or the picked one's), also on the shape's button
   const el = $('#i-num'), abc = MK.now?.markFmt === 'A', v = markNum(n, abc ? 'A' : ''); if (document.activeElement !== el) { if (el.type !== (abc ? 'text' : 'number')) el.type = abc ? 'text' : 'number'; if (el.value !== v) el.value = v; }
   if (MK.now && (look || MK.n !== n)) { MK.n = n; if (MK.of === 'next' && !$('#mk-pop').contains(document.activeElement)) numberingSee(); $('#mk-shape i').innerHTML = markPic(MK.now, n, 20); }
 }
 function mkShow() {                               // the open window follows what is chosen
   const el = $('#mk-pop'), { of, is, now } = MK; if (!of) return;
-  if (of === 'shape') { for (const b of el.querySelectorAll('[data-s]')) { const on = b.dataset.s === (now.mshape || 'circle'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); } return; }
+  if (of === 'shape') { for (const b of el.querySelectorAll('[data-s]')) { const on = b.dataset.s === (now.mshape || 'circle'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); } for (const b of el.querySelectorAll('[data-end]')) { const on = b.dataset.end === (now.tx !== undefined || S.tool === 'marker' ? now.leadEnd || 'arrow' : S.look.end); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); } return; }
   if (of === 'next') {
     for (const [id, v] of [['#i-pre', now.markPre], ['#i-suf', now.markSuf]]) if (document.activeElement !== $(id)) $(id).value = v || '';
     const by = countsByPage(); for (const b of el.querySelectorAll('[data-count]')) { const on = (b.dataset.count === 'page') === by; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
@@ -4688,6 +4716,7 @@ function mkShow() {                               // the open window follows wha
   if (of === 'line') { const w = $('#i-ol'); if (document.activeElement !== w) w.value = now.ol > 0 ? +now.ol.toFixed(2) : S.look.olw; $('#i-gap').checked = now.ol > 0 ? !!now.olGap : S.look.gap; $('#i-gap').disabled = is.fill === 'none' || c === 'none'; }
 }
 function mkOff() { if (!MK.of) return false; $('#mk-pop').hidden = true; const b = $('#mk-' + MK.of); b.classList.remove('on'); b.setAttribute('aria-expanded', false); MK.of = ''; return true; }
+const LEAD_ICON = (end) => `<svg viewBox="0 0 26 12" width="26" height="12" fill="currentColor" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M24 6H${end === 'arrow' ? 8 : 3}"/>${end === 'arrow' ? '<path d="M2.500 6l7-3v6z" stroke-width="1" stroke-linejoin="round"/>'.replace('2.500', '2.5') : end === 'dot' ? '<circle cx="5" cy="6" r="2.4"/>' : ''}</svg>`;
 const segRow = (id, name, key, list) => `<div class="mk-row"><span id="${id}">${name}</span><div class="seg" role="group" aria-labelledby="${id}">${list.map(([v, w, tip]) => `<button type="button" data-${key}="${v}"${tip ? ` title="${tip}"` : ''}>${w}</button>`).join('')}</div></div>`;
 function numberingRows() {
   const word = (id, w, ph) => `<label for="${id}">${w}</label><input class="num" id="${id}" type="text" maxlength="8" placeholder="${ph}" autocomplete="off" spellcheck="false">`;
@@ -4706,7 +4735,7 @@ function mkOpen(of) {
   const el = $('#mk-pop'), btn = $('#mk-' + of), was = MK.of; mkOff(); if (was === of) return; MK.of = of;
   const no = { fill: ['none', 'No fill'], line: ['none', 'No outline'], num: ['auto', 'Automatic'] }[of], name = { shape: 'Shape', fill: 'Fill', line: 'Outline', num: 'Number', next: 'Numbering' }[of];
   el.setAttribute('aria-label', name);
-  el.innerHTML = `<b>${name}</b>` + (of === 'next' ? numberingRows() : of === 'shape' ? `<div class="mk-shapes">${Object.entries(MARK_SHAPES).map(([k, w]) => `<button type="button" data-s="${k}">${markPic({ ...MK.now, mshape: k === 'circle' ? undefined : k }, k === 'oval' ? 128 : 1, 26)}<span>${w}</span></button>`).join('')}</div>` :
+  el.innerHTML = `<b>${name}</b>` + (of === 'next' ? numberingRows() : of === 'shape' ? `<div class="mk-shapes">${Object.entries(MARK_SHAPES).map(([k, w]) => `<button type="button" data-s="${k}">${markPic({ ...MK.now, mshape: k === 'circle' ? undefined : k }, k === 'oval' ? 128 : 1, 26)}<span>${w}</span></button>`).join('')}</div>${segRow('mk-el', 'Line', 'end', [['arrow', LEAD_ICON('arrow'), 'Ends in an arrow'], ['dot', LEAD_ICON('dot'), 'Ends in a dot'], ['none', LEAD_ICON('none'), 'Just a line']])}<p id="mk-tip">${S.tool === 'marker' ? 'For a line: press on the spot, drag to where the balloon goes.' : 'Drag the yellow dot to add or point its line.'}</p>` :
     `<div class="mk-sw">${SWATCHES.map((c) => `<button type="button" class="swatch" data-c="${c}" style="background:${c}" aria-label="${c}"></button>`).join('')}<label class="swatch custom" title="Any other colour"><span>+</span><input type="color" aria-label="Any other colour"></label></div><button type="button" class="bgb mk-no" data-c="${no[0]}"${of === 'num' ? ' title="Goes with the outline, and is always readable on the filling"' : ''}><i class="${no[0]}"></i>${no[1]}</button>` +
     (of === 'line' ? '<div class="mk-row"><label for="i-ol">Thickness</label><input class="num" id="i-ol" type="number" min="0.25" max="10" step="0.25"></div><label class="mk-row" title="A white ring between the outline and the filling">Gap inside<input type="checkbox" id="i-gap"></label>' : ''));
   el.hidden = false; btn.classList.add('on'); btn.setAttribute('aria-expanded', true); mkShow();
@@ -4819,7 +4848,7 @@ $('#i-num').onchange = (e) => {
 };
 $('#i-num').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } };
 for (const k of ['shape', 'fill', 'line', 'num', 'next']) $('#mk-' + k).onclick = () => mkOpen(k);
-$('#mk-pop').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; const at = MK.of; if (b.dataset.count) { countBy(b.dataset.count === 'page'); return; } if ('fmt' in b.dataset) { setMarker({ fmt: b.dataset.fmt }); return; } if (b.id === 'mk-list') { mkOff(); setSideTab('mk'); setThumbsShown(true); return; } if (b.dataset.tidy) { renumber(b.dataset.tidy === 'place'); return; } if (b.dataset.s) { setMarker({ shape: b.dataset.s }); mkOff(); } else mkPick(b.dataset.c); if (!MK.of) $('#mk-' + at).focus({ preventScroll: true }); };
+$('#mk-pop').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; const at = MK.of; if (b.dataset.count) { countBy(b.dataset.count === 'page'); return; } if (b.dataset.end) { setMarker({ end: b.dataset.end }); return; } if ('fmt' in b.dataset) { setMarker({ fmt: b.dataset.fmt }); return; } if (b.id === 'mk-list') { mkOff(); setSideTab('mk'); setThumbsShown(true); return; } if (b.dataset.tidy) { renumber(b.dataset.tidy === 'place'); return; } if (b.dataset.s) { setMarker({ shape: b.dataset.s }); mkOff(); } else mkPick(b.dataset.c); if (!MK.of) $('#mk-' + at).focus({ preventScroll: true }); };
 $('#mk-pop').oninput = (e) => { const el = e.target; if (el.id === 'i-pre' || el.id === 'i-suf') { const v = markWord(el.value); if (v !== el.value) el.value = v; numberingSee({ markPre: $('#i-pre').value, markSuf: $('#i-suf').value }); } };
 $('#mk-pop').onkeydown = (e) => { if (e.key === 'Enter' && e.target.matches('.num')) { e.preventDefault(); e.target.blur(); } };
 $('#mk-pop').onchange = (e) => { const el = e.target; if (el.id === 'i-step') { el.value = clamp(Math.round(+el.value) || 1, 1, 100); setMarker({ step: +el.value }); return; } if (el.id === 'i-pre' || el.id === 'i-suf') { setMarker({ [el.id.slice(2)]: markWord(el.value) }); return; } if (el.id === 'i-ol') { const v = +el.value || 1.5; setMarker({ ol: true, olw: v }); el.value = S.look.olw; } else if (el.id === 'i-gap') setMarker({ gap: el.checked }); else mkPick(el.value); };
@@ -6578,7 +6607,8 @@ function itemOps(it, ctx, cover = false) {      // cover: only what covers the w
       ops.push(P.stroke());
       break;
     case 'marker': {
-      const cx = it.x + it.w / 2, cy = markerMid(it), fs = markerFont(it), label = markerText(it), m = markerLook(it), round = (r) => pdfSteps(markerSteps(it, r));
+      const cx = it.x + it.w / 2, cy = markerMid(it), fs = markerFont(it), label = markerText(it), m = markerLook(it), round = (r) => pdfSteps(markerSteps(it, r)), l = markerLead(it);
+      if (l) { ops.push(P.setStrokingRgbColor(...hexRgb(l.color)), P.setLineWidth(l.w), P.moveTo(l.line[0], l.line[1]), P.lineTo(l.line[2], l.line[3]), P.stroke()); if (l.head) ops.push(P.setFillingRgbColor(...hexRgb(l.color)), ...pdfSteps(l.head), P.fill()); }
       if (m.gap) ops.push(P.setFillingRgbColor(1, 1, 1), ...round(m.r), P.fill());
       if (m.bg) ops.push(P.setFillingRgbColor(...hexRgb(m.bg)), ...round(m.fill), P.fill());
       if (m.ol) ops.push(P.setStrokingRgbColor(...hexRgb(m.line)), P.setLineWidth(m.ol), ...round(m.r), P.stroke());
@@ -18441,7 +18471,8 @@ function itemTip(it) {
   ttip.classList.remove('beside'); ttip.classList.add('on', 'item'); tipItem = it;
   const p = S.pages[it.page].el.getBoundingClientRect(), v = viewer.getBoundingClientRect(), o = outerBox(it), z = p.width / S.pages[it.page].w, w = ttip.offsetWidth, h = ttip.offsetHeight;
   const mid = p.left + (o.x + o.w / 2) * z, top = p.top + o.y * z, bottom = p.top + (o.y + o.h) * z, above = S.selected.has(it.id) ? 40 : 12;       // (clear of its corners, and of the round handle over it)
-  const below = bottom + 14 + h < v.bottom || top - above - h < v.top, left = clamp(mid - w / 2, 6, innerWidth - w - 6);
+  const line = it.kind === 'marker' && (it.tx !== undefined ? it.ty > it.y + it.h / 2 : S.selected.has(it.id));      // (its line, or the dot to pull one out, is below: the card over it)
+  const below = line ? top - above - h < v.top : bottom + 14 + h < v.bottom || top - above - h < v.top, left = clamp(mid - w / 2, 6, innerWidth - w - 6);
   ttip.classList.toggle('up', !below);
   Object.assign(ttip.style, { left: left + 'px', top: Math.min(below ? bottom + 14 : top - above - h, v.bottom - h - 8) + 'px' }); ttip.style.setProperty('--ax', clamp(mid - left, 14, w - 14) + 'px');
 }
