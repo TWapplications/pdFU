@@ -2824,7 +2824,7 @@ viewer.addEventListener('contextmenu', (e) => {
     e.preventDefault();
     const m = $('#ctx-menu');
     m.innerHTML = '<button data-a="copy">Copy<span class="k">Ctrl+C</span></button><div class="sep"></div>' +
-      '<button data-a="hl">Highlight selected text</button><button data-a="ul">Underline selected text</button><button data-a="xo">Cross out selected text</button><button data-a="hidew">Whiteout selected text</button><button data-a="hider">Redact selected text</button><button data-a="link">Link selected text…</button>';
+      '<button data-a="hl">Highlight selected text</button><button data-a="ul">Underline selected text</button><button data-a="xo">Cross out selected text</button><button data-a="bm">Bookmark selected text<span class="k">Ctrl+B</span></button><button data-a="hidew">Whiteout selected text</button><button data-a="hider">Redact selected text</button><button data-a="link">Link selected text…</button>';
     m.classList.add('open');
     const r = m.getBoundingClientRect();
     m.style.left = Math.min(e.clientX, window.innerWidth - r.width - 6) + 'px';
@@ -2918,10 +2918,12 @@ $('#ctx-menu').onclick = (e) => {
   if (!a || !it) return;
   closeCtx();
   if (it === 'pic') { picDo(a); return; }
+  if (it === 'bm') { bmDo(a); return; }
   if (it === 'tab') { tabMenu(a); return; }
   if (it === 'page') { pageDo(a); return; }
   if (it === 'folders') { if (a === 'edit') editFolders(); else reorderFolders(true); return; }
   if (it === 'selection') {
+    if (a === 'bm') { addBookmark(); return; }
     if (a === 'copy') copyWords(window.getSelection().toString());
     else if (a === 'link') linkSelection();
     else coverSelection({ hl: 'highlight', ul: 'underline', xo: 'strike', hidew: 'whiteout' }[a] || 'redact');
@@ -7656,20 +7658,27 @@ async function drawnLink(d) {
 }
 // Picking a spot: the window steps aside, a line follows the mouse, a click sets it. then(null) after Esc or Cancel
 let pickEnd = null;
-function pickSpot(then) {
-  pickEnd?.(null, true);
+// opt (bookmarks): say = what the bar says, words = a click on words gives them too, and words can be dragged over; here = the view as it is will do ('here')
+function pickSpot(then, opt = null) {
+  pickEnd?.(null, true); $('#lk-pick span').innerHTML = opt?.say || '<b>Click the spot the link should go to</b> Scroll as far as you need'; $('#lk-pick-here').hidden = !opt?.here; let from = null;
   const bar = $('#lk-pick'), line = document.createElement('div'), token = S.docToken, ac = new AbortController(), on = { capture: true, signal: ac.signal }; line.className = 'lk-guide';
   const end = pickEnd = (spot, drop) => { pickEnd = null; ac.abort(); clearInterval(watch); bar.hidden = true; line.remove(); document.body.classList.remove('lk-picking'); if (!drop && token === S.docToken) then(spot); };
   const watch = setInterval(() => { if (token !== S.docToken || ORG.on || FORM.on || document.querySelector('dialog[open]')) end(null, true); }, 300);      // gone on to something else
   viewer.addEventListener('pointermove', (e) => { const pg = pageAt(e.clientX, e.clientY); if (!pg) { line.remove(); return; } if (line.parentNode !== pg.el) pg.el.appendChild(line); line.style.top = toPage(pg, e)[1] * S.zoom + 'px'; }, on);
   viewer.addEventListener('pointerdown', (e) => {
     const r = viewer.getBoundingClientRect(); if (e.button !== 0 || e.clientX > r.left + viewer.clientWidth || e.clientY > r.top + viewer.clientHeight) return;      // (the scroll bars work)
+    if (opt?.words && e.target.closest('.textLayer span')) { e.stopImmediatePropagation(); from = { x: e.clientX, y: e.clientY }; return; }      // on words: maybe a drag over them; settled when the button is let go
     e.preventDefault(); e.stopImmediatePropagation(); const pg = pageAt(e.clientX, e.clientY); if (!pg) return;
+    if (opt?.words) { end(spotAt(pg, e.clientX, e.clientY)); return; }
     const [x, y] = apply6(invert(pg.transform), 0, Math.max(0, toPage(pg, e)[1] - 10)); end({ to: pg.index, toX: +x.toFixed(1), toY: +y.toFixed(1) });
   }, on);
+  window.addEventListener('pointerup', (e) => {
+    if (!from) return; const { x, y } = from, moved = Math.hypot(e.clientX - x, e.clientY - y) > 5; from = null; e.stopImmediatePropagation();
+    const s = moved && selSpot(), pg = pageAt(x, y); if (s) end(s); else if (pg) { window.getSelection().removeAllRanges(); end(spotAt(pg, x, y)); }
+  }, on);
   for (const t of ['dblclick', 'contextmenu']) viewer.addEventListener(t, (e) => { e.preventDefault(); e.stopImmediatePropagation(); }, on);
-  window.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); end(null); } else if (e.key.length === 1 || e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); e.stopImmediatePropagation(); } }, on);
-  $('#lk-pick-no').onclick = () => end(null);
+  window.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); end(null); } else if (opt?.here && (e.key === 'Enter' && !e.target.closest?.('#lk-pick') || (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b')) { e.preventDefault(); e.stopImmediatePropagation(); end('here'); } else if (e.key.length === 1 || e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); e.stopImmediatePropagation(); } }, on);
+  $('#lk-pick-no').onclick = () => end(null); $('#lk-pick-here').onclick = () => end('here');
   $('#toast').classList.remove('on'); { const g = $('#g-style').getBoundingClientRect(); bar.style.top = (g.height && !STYBAR.at ? g.bottom + 10 : $('#main').getBoundingClientRect().top + 14) + 'px'; }
   document.body.classList.add('lk-picking'); bar.hidden = false; viewer.focus({ preventScroll: true });
 }
@@ -17571,36 +17580,57 @@ function renderBookmarks() {
   $('#bm-count').textContent = S.pdf && S.bm.length ? bmCount() : '';
   if (sideTab() !== 'bm' || !S.pdf) return;
   const tree = $('#bm-tree'), top = tree.scrollTop;
+  const many = bmCount() > 1; tree.classList.toggle('grips', many);
   const rows = (list, depth) => list.map((b) => {
     const t = b.page != null ? b.page + 1 : b.url ? '↗' : '';
     return `<div class="bm-row${b.id === bmSel ? ' sel' : ''}${b.id === bmCur ? ' cur' : ''}" data-id="${b.id}" draggable="true" style="--d:${depth}"` +
       ` title="${esc(b.title)}${b.page != null ? ` (page ${b.page + 1})` : b.url ? ` (${esc(b.url)})` : ''}">` +
-      `<span class="bm-tw" data-tw="1">${b.kids.length ? (b.open ? '▾' : '▸') : ''}</span>` +
+      (many ? ROW_GRIP : '') + `<span class="bm-tw" data-tw="1">${b.kids.length ? (b.open ? '▾' : '▸') : ''}</span>` +
       `<span class="bm-t" style="${b.bold ? 'font-weight:700;' : ''}${b.italic ? 'font-style:italic;' : ''}">${esc(b.title)}</span><span class="bm-p">${t}</span></div>` +
       (b.open && b.kids.length ? rows(b.kids, depth + 1) : '');
   }).join('');
   const has = !!S.bm.length, sel = !!(bmSel && bmFind(bmSel));
-  $('#bm-rename').disabled = $('#bm-del').disabled = !sel;
+  $('#bm-edit').disabled = $('#bm-del').disabled = !sel;
   $('#bm-fold').disabled = !has; $('#bm-toc').hidden = !has;
   $('#bm-panel').classList.toggle('empty', !has);
   tree.innerHTML = has ? rows(S.bm, 0)
     : `<div class="nl-empty">No bookmarks in this PDF.<br><br>Bookmarks are a clickable table of contents that Adobe, Edge and phones show too.<br><br>` +
-      `To add one, go to the spot and click <b>+ Add</b> (Ctrl+B). Select a heading on the page first to use its words as the name.</div>`;
+      `<b>To add one:</b> click <b>+ Add</b>, then click the spot on the page. On a heading, its words become the name.<br><br>It works on scans too. Or select words on the page first, then press Ctrl+B.</div>`;
   tree.scrollTop = top;
 }
 function bmSelect(id) { bmSel = id; renderBookmarks(); }
+// Spots for bookmarks: { page, vy (points from the page's top), words }
+function selSpot() {                             // the selected words: a little above them
+  const sel = window.getSelection(), words = (sel && !sel.isCollapsed && viewer.contains(sel.anchorNode) ? sel.toString() : '').replace(/\s+/g, ' ').trim().slice(0, 120); if (!words) return null;
+  const q = [...sel.getRangeAt(0).getClientRects()].find((x) => x.width > 0 && x.height > 0), y = q && q.top + q.height / 2;
+  const on = q && S.pages.find((x) => { const e = x.el.getBoundingClientRect(); return y >= e.top && y <= e.bottom && q.left < e.right && q.right > e.left; });
+  if (!on) return { ...viewSpot(), words };
+  const e = on.el.getBoundingClientRect(); return { page: on.index, vy: Math.max(0, (q.top - e.top) / (e.width / on.w) - 10), words };
+}
+function spotAt(pg, cx, cy) {                    // a click: a little above it, or above the line of words it is on (then their name too)
+  const e = pg.el.getBoundingClientRect(), k = e.width / pg.w;
+  const all = [...pg.el.querySelectorAll('.textLayer span')].filter((s) => !s.firstElementChild && s.textContent.trim()).map((s) => ({ s: s.textContent, r: s.getBoundingClientRect() })).filter(({ r }) => cy >= r.top - r.height && cy <= r.bottom + r.height);
+  const hit = all.find(({ r }) => cx >= r.left && cx <= r.right && cy >= r.top && cy <= r.bottom);
+  if (!hit) return { page: pg.index, vy: Math.max(0, (cy - e.top) / k - 10), words: '' };
+  const h = hit.r.height, mid = (r) => r.top + r.height / 2, row = all.filter(({ r }) => Math.abs(mid(r) - mid(hit.r)) < h * 0.4).sort((x, y) => x.r.left - y.r.left), at = row.indexOf(hit);
+  let lo = at, hi = at; while (lo > 0 && row[lo].r.left - row[lo - 1].r.right < h * 1.5) lo--; while (hi < row.length - 1 && row[hi + 1].r.left - row[hi].r.right < h * 1.5) hi++;
+  const line = row.slice(lo, hi + 1), words = line.map((x, i) => (i && x.r.left - line[i - 1].r.right > h * 0.12 ? ' ' : '') + x.s).join('').replace(/\s+/g, ' ').trim().slice(0, 120);
+  return { page: pg.index, vy: Math.max(0, (Math.min(...line.map((x) => x.r.top)) - e.top) / k - 10), words };
+}
+function spotPdf({ page, vy }) {                 // as a bookmark keeps it: in the page's own coordinates (on a page on its side the place down the page is its x)
+  const T = S.pages[page].transform; if (vy < 2) return { page, x: null, y: null };
+  const [x, y] = apply6(invert(T), 0, vy); return { page, x: Math.abs(T[1]) > Math.abs(T[0]) ? x : null, y };
+}
 function addBookmark() {
   if (!S.pdf || FORM.on || ORG.on) return;
-  const sel = window.getSelection(), words = (sel && !sel.isCollapsed && viewer.contains(sel.anchorNode) ? sel.toString() : '').replace(/\s+/g, ' ').trim().slice(0, 120);
-  // with words selected: where they are, a little above them. Otherwise the view as it is now
-  let { page: pi, vy } = viewSpot();
-  if (words) {
-    const q = [...sel.getRangeAt(0).getClientRects()].find((x) => x.width > 0 && x.height > 0), y = q && q.top + q.height / 2;
-    const on = q && S.pages.find((x) => { const e = x.el.getBoundingClientRect(); return y >= e.top && y <= e.bottom && q.left < e.right && q.right > e.left; });
-    if (on) { const e = on.el.getBoundingClientRect(); pi = on.index; vy = Math.max(0, (q.top - e.top) / (e.width / on.w) - 10); }
-  }
-  const pg = S.pages[pi], y = vy < 2 ? null : apply6(invert(pg.transform), 0, vy)[1];
-  const b = { id: ++bmUid, title: words || `Page ${pi + 1}`, page: pi, x: null, y, open: true, bold: false, italic: false, url: null, kids: [] };
+  const s = selSpot(); if (s) { bmPut(s, false); return; }
+  if (document.querySelector('dialog[open]')) return;
+  pickSpot((p) => { if (p === 'here') bmPut({ ...viewSpot(), words: '' }, true); else if (p) bmPut(p, !window.getSelection().toString()); },
+    { say: '<b>Click the spot to bookmark</b> On a heading, its words become the name', words: true, here: true });
+}
+function bmPut(spot, name) {                     // name: open the box for its name
+  const { words, page: pi } = spot, at = spotPdf(spot), y = at.y;
+  const b = { id: ++bmUid, title: words || `Page ${pi + 1}`, ...at, open: true, bold: false, italic: false, url: null, kids: [] };
   bmSnap();
   const s = bmSel && bmFind(bmSel);
   if (s) s.list.splice(s.i + 1, 0, b);           // after the chosen one, beside it
@@ -17608,17 +17638,38 @@ function addBookmark() {
     const at = S.bm.findIndex((o) => o.page != null && (o.page > pi || (o.page === pi && y != null && o.y != null && o.y < y)));
     S.bm.splice(at < 0 ? S.bm.length : at, 0, b);
   }
-  if (words) sel.removeAllRanges();
+  window.getSelection().removeAllRanges();
   bmSel = b.id; bmCur = b.id;
   if (sideTab() !== 'bm') setSideTab('bm');
   if (!thumbsShown()) setThumbsShown(true);
   bmChanged();
-  if (!words) bmRename(b.id);
+  if (name) bmRename(b.id);
   else status(`Added the bookmark "${words}". Double-click it to rename, drag to move it.`, 5000);
 }
+function bmRespot(id) {                          // another spot for it: its name, its place in the list and what is inside it stay
+  const f = bmFind(id); if (!f) return;
+  if (f.b.page != null && !f.b.url) bmGo(f.b);      // start from where it is now
+  pickSpot((p) => {
+    const f = bmFind(id); if (!p || !f) return;
+    const at = spotPdf(p === 'here' ? viewSpot() : p); window.getSelection().removeAllRanges();
+    bmSnap(); Object.assign(f.b, at, { url: null }); bmSel = bmCur = id; bmHeld = viewer.scrollTop; bmChanged(); toast('Bookmark moved', `"${f.b.title}" now goes to page ${at.page + 1}`, 3000);
+  }, { say: `<b>Click the new spot</b> for "${esc(f.b.title.length > 40 ? f.b.title.slice(0, 38) + '…' : f.b.title)}"`, words: true, here: true });
+}
+function bmIn(id) { const f = bmFind(id), prev = f?.list[f.i - 1]; if (prev) { bmSnap(); f.list.splice(f.i, 1); prev.kids.push(f.b); prev.open = true; bmChanged(); } }      // into the one above it
+function bmOut(id) { const f = bmFind(id); if (f?.parent) { const p = bmFind(f.parent.id); bmSnap(); f.list.splice(f.i, 1); p.list.splice(p.i + 1, 0, f.b); bmChanged(); } }      // to the level above, just after its parent
+function bmMenu(id, cx, cy) {                    // Edit ▾, or a right-click on it
+  const f = bmFind(id), m = $('#ctx-menu'); if (!f) return;
+  m.innerHTML = '<button data-a="name">Rename<span class="k">F2</span></button><button data-a="spot">New spot on the page…</button>' +
+    (f.i || f.parent ? '<div class="sep"></div>' : '') + (f.i ? '<button data-a="in">Put inside the one above<span class="k">Alt+→</span></button>' : '') + (f.parent ? '<button data-a="out">Move out a level<span class="k">Alt+←</span></button>' : '') +
+    '<div class="sep"></div><button data-a="del" class="danger">Delete<span class="k">Del</span></button>';
+  m.classList.add('open'); ctxItem = 'bm'; const r = m.getBoundingClientRect();
+  m.style.left = Math.max(4, Math.min(cx, window.innerWidth - r.width - 6)) + 'px'; m.style.top = Math.max(4, Math.min(cy, window.innerHeight - r.height - 6)) + 'px';
+}
+const bmDo = (a) => ({ name: bmRename, spot: bmRespot, in: bmIn, out: bmOut, del: bmDelete })[a]?.(bmSel);
 function bmRename(id) {
   const row = document.querySelector(`#bm-tree .bm-row[data-id="${id}"]`), f = bmFind(id);
   if (!row || !f) return;
+  pickEnd?.(null, true);
   row.draggable = false;
   const t = row.querySelector('.bm-t'), inp = document.createElement('input');
   inp.className = 'bm-in'; inp.value = f.b.title; inp.spellcheck = true;
@@ -17658,7 +17709,8 @@ function bmMove(id, targetId, where) {          // where: 'before', 'after' or '
 }
 function bmVisible() { const out = []; const go = (l) => l.forEach((b) => { out.push(b); if (b.open) go(b.kids); }); go(S.bm); return out; }
 $('#bm-add').onclick = addBookmark;
-$('#bm-rename').onclick = () => bmSel && bmRename(bmSel);
+$('#bm-edit').onclick = (e) => { if (!bmSel || performance.now() - ctxClosed < 400) return; const r = e.currentTarget.getBoundingClientRect(); bmMenu(bmSel, r.left, r.bottom + 4); };
+$('#bm-tree').addEventListener('contextmenu', (e) => { const row = e.target.closest('.bm-row'); if (!row || e.target.closest('.bm-in')) return; e.preventDefault(); bmSelect(+row.dataset.id); bmMenu(bmSel, e.clientX, e.clientY); });
 $('#bm-del').onclick = () => bmSel && bmDelete(bmSel);
 $('#bm-fold').onclick = () => {                  // open all, or close all if all are open
   const withKids = [...bmWalk()].map(([b]) => b).filter((b) => b.kids.length);
@@ -17683,11 +17735,10 @@ $('#bm-tree').addEventListener('keydown', (e) => {
   if (e.altKey && f && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
     const j = f.i + (e.key === 'ArrowUp' ? -1 : 1);
     if (j >= 0 && j < f.list.length) { bmSnap(); f.list.splice(f.i, 1); f.list.splice(j, 0, f.b); bmChanged(); }
-  } else if (e.altKey && f && e.key === 'ArrowRight') {            // into the one above it
-    const prev = f.list[f.i - 1];
-    if (prev) { bmSnap(); f.list.splice(f.i, 1); prev.kids.push(f.b); prev.open = true; bmChanged(); }
-  } else if (e.altKey && f && e.key === 'ArrowLeft') {             // out to the level above, just after its parent
-    if (f.parent) { const p = bmFind(f.parent.id); bmSnap(); f.list.splice(f.i, 1); p.list.splice(p.i + 1, 0, f.b); bmChanged(); }
+  } else if (e.altKey && f && e.key === 'ArrowRight') {
+    bmIn(f.b.id);
+  } else if (e.altKey && f && e.key === 'ArrowLeft') {
+    bmOut(f.b.id);
   } else if (e.key === 'ArrowDown') go(vis[Math.min(vis.length - 1, i + 1)] || vis[0]);
   else if (e.key === 'ArrowUp') go(vis[Math.max(0, i - 1)] || vis[0]);
   else if (e.key === 'ArrowRight' && f?.b.kids.length) { if (!f.b.open) { f.b.open = true; renderBookmarks(); } else go(f.b.kids[0]); }
@@ -17710,18 +17761,19 @@ const bmZone = (row, e) => { const r = row.getBoundingClientRect(), f = (e.clien
 const bmClearDrop = () => document.querySelectorAll('#bm-tree .drop-before, #bm-tree .drop-after, #bm-tree .drop-inside').forEach((r) => r.classList.remove('drop-before', 'drop-after', 'drop-inside'));
 $('#bm-tree').addEventListener('dragover', (e) => {
   const row = e.target.closest('.bm-row');
-  if (bmDrag == null || !row) return;
+  if (bmDrag == null) return;
   e.preventDefault();
   bmClearDrop();
+  if (!row) { [...document.querySelectorAll('#bm-tree .bm-row')].at(-1)?.classList.add('drop-after'); return; }      // under them all: last
   if (+row.dataset.id !== bmDrag) row.classList.add('drop-' + bmZone(row, e));
 });
 $('#bm-tree').addEventListener('dragleave', (e) => { if (!e.relatedTarget || !$('#bm-tree').contains(e.relatedTarget)) bmClearDrop(); });
 $('#bm-tree').addEventListener('drop', (e) => {
   const row = e.target.closest('.bm-row');
   bmClearDrop();
-  if (bmDrag == null || !row) return;
+  if (bmDrag == null) return;
   e.preventDefault();
-  bmMove(bmDrag, +row.dataset.id, bmZone(row, e));
+  if (row) bmMove(bmDrag, +row.dataset.id, bmZone(row, e)); else bmMove(bmDrag, S.bm.at(-1).id, 'after');
   bmDrag = null;
 });
 $('#bm-tree').addEventListener('dragend', () => { bmDrag = null; bmClearDrop(); });
