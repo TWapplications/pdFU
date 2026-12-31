@@ -2231,7 +2231,7 @@ function renderAnnots(pi) {
     if (it.page !== pi || S.editor?.eats?.has(it.id)) continue;      // (a changed line that is part of the paragraph being edited)
     if (it.kind === 'highlight' || it.hl) hl += itemSvg(it, S.zoom); else { if (isCovered(it)) cov += itemSvg(it, S.zoom, false, 1); ann += itemSvg(it, S.zoom, false, 2); }
     if (editMarked(it)) sel += editMark(it, S.zoom);
-    if (S.selected.has(it.id)) sel += selectionSvg(it, S.zoom);
+    if (S.selected.has(it.id) && !(it.kind === 'text' && S.editor?.item === it)) sel += selectionSvg(it, S.zoom);      // (while typing the text box has its own outline and handles: only that one)
   }
   const ed = S.editor?.item;
   if (ed?.cover && ed.page === pi && !S.items.includes(ed)) cov = itemSvg(ed, S.zoom) + cov;   // a new edit: cover the original while typing
@@ -2412,7 +2412,7 @@ function handlesOf(it) {
   return [];
 }
 function hitHandle(pi, x, y) {
-  if (S.selected.size !== 1 || (S.tool !== 'select' && S.tool !== 'edittext')) return null;
+  if (S.editor || S.selected.size !== 1 || (S.tool !== 'select' && S.tool !== 'edittext')) return null;
   const it = itemById([...S.selected][0]);
   if (!it || it.page !== pi || (S.tool === 'edittext' && it.kind !== 'text')) return null;
   const tol = 7 / S.zoom;
