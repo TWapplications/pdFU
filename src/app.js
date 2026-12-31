@@ -440,6 +440,21 @@ function runLines(it) {                     // the runs cut into lines
 const runCss = (it, r) => `${r.i ? 'italic ' : ''}${r.b ? 'bold ' : ''}${it.size}px ${it.font ? it.font.css : FONT_CSS}`;
 const screenWidth = (it) => (r) => { measureCtx.font = runCss(it, r); return measureCtx.measureText(r.t).width; };
 // where each piece of each line goes: lines [{ y (baseline), w, segs: [{ ...run, x, w }] }]
+// A line of a contents page (it.toc: w its full width, gap what is between the dots and the page number, color and b the dots'):
+// the title at the left, the page number at the right edge, and as many dots as fit in between
+const TOC_END = /((?:\s+\.){3,}\s*|\s*\.{4,}\s*)(\S{1,12})\s*$/;
+function tocParts(it, segs) {                    // → the line's pieces [title, dots, number], or null when it isn't one (any more)
+  const s = segs.map((r) => r.t).join(''), m = it.toc && !it.para && s.match(TOC_END); if (!m) return null;
+  const cut = (a, b) => { let at = 0; return segs.map((r) => { const q = { ...r, t: r.t.slice(Math.max(0, a - at), Math.max(0, b - at)) }; at += r.t.length; return q; }).filter((r) => r.t); };
+  const a = m.index, b = a + m[1].length; return [cut(0, a), cut(a, b), cut(b, b + m[2].length)];
+}
+function tocLayout(it, segs, widthOf) {
+  const p = tocParts(it, segs); if (!p) return null;
+  const place = (l, x) => l.map((r) => { const w = widthOf(r), sg = { ...r, x, w }; x += w; return sg; }), wide = (l) => l.reduce((n, r) => n + widthOf(r), 0);
+  const title = place(p[0], it.x), end = title.length ? title.at(-1).x + title.at(-1).w : it.x, nw = wide(p[2]), dot = { ...p[1][0], b: !!it.toc.b, i: false, u: false, s: false, color: it.toc.color }, one = /\s\./.test(p[1].map((r) => r.t).join('')) ? ' .' : '.';
+  const right = Math.max(it.x + it.toc.w, end + 0.5 * it.size + nw), stop = right - nw - it.toc.gap, dw = widthOf({ ...dot, t: one }), n = dw > 0 ? Math.max(0, Math.floor((stop - end - (one === '.' ? 0.25 : 0.52) * it.size + 0.05) / dw)) : 0;      // (counted from the right, so that they line up with the lines above and below)
+  return { w: right - it.x, segs: [...title, { ...dot, t: one.repeat(n) + ' ', x: stop - n * dw, w: n * dw }, ...place(p[2], right - nw)] };
+}
 function textLayout(it, widthOf) {
   if (it.para) {
     const p = it.para, ls = (p.ls || 0) * it.size, wide = (r) => widthOf(r) + ls * r.t.length;
@@ -455,7 +470,8 @@ function textLayout(it, widthOf) {
       return { y: it.y + it.size * BASELINE + i * it.size * p.lh, x: x0, w: x - x0, segs };
     });
   }
-  return runLines(it).map((line, i) => {
+  const cut = runLines(it), toc = it.toc && cut.length === 1 && tocLayout(it, cut[0], widthOf); if (toc) return [{ y: it.y + it.size * BASELINE, ...toc }];
+  return cut.map((line, i) => {
     let x = it.x;
     const segs = line.map((r) => { const w = widthOf(r), sg = { ...r, x, w }; x += w; return sg; });
     return { y: it.y + it.size * BASELINE + i * it.size * LINE_H, w: x - it.x, segs };
@@ -558,15 +574,27 @@ const stampWidth = (it) => Math.max(1, it.w * 0.13);
 // The number's size by its digits, then shrunk (for this marker only) when it would not fit across the
 // circle, measured in the bold font the saved PDF uses, so the screen and the file agree.
 let markerBold = null;
-// A marker's number and outline have its colour. On a background they would vanish on (its own colour, or one next to it)
-// they turn black or white, and the outline moves in from the rim so it still shows
+// A marker is filled with its colour, the number black or white on it; not filled ('none') the number has the colour. The outline
+// (ol: thickness, olColor: 'same' or its own) is the rim; olGap: a white ring between it and the filling. Markers from before
+// have no olColor: number and ring in their colour on a background of any other
 function markerLook(it) {
-  const bg = bgOf(it), own = !bg || !tooClose(it.color, bg, 1.25);
-  const ol = Math.min(it.ol > 0 ? it.ol : 0, it.w * 0.15);
-  return { bg, ink: own ? it.color : contrastOn(bg), ol, r: it.w / 2 - ol * (own ? 0.5 : 1.5) };
+  const bg = bgOf(it), ol = Math.min(it.ol > 0 ? it.ol : 0, it.w * 0.15), R = it.w / 2;
+  if (!ol || !it.olColor) {
+    const own = !bg || !tooClose(it.color, bg, 1.25), ink = own ? it.color : contrastOn(bg), r = R - ol * (own ? 0.5 : 1.5); return { bg, ink, ol, r, line: ink, fill: R, room: ol ? 2 * r - ol : it.w };
+  }
+  const line = it.olColor === 'same' ? it.color : it.olColor, gap = !!bg && !!it.olGap, fill = gap ? R - 2 * ol : R - ol / 2, on = bg && contrastOn(bg);
+  return { bg, ink: !bg ? it.color : on === '#000000' && !tooClose(line, bg, 3) ? line : on, ol, r: R - ol / 2, line, fill, gap, room: 2 * (gap ? fill : R - ol) };      // (on a light filling the number takes the outline's colour, where that reads well)
+}
+// one from before, in the terms of now: looks the same (called when its style is changed)
+function markerForm(it) {
+  if (it.kind !== 'marker' || (it.olColor && it.ol > 0)) return it;
+  const bg = bgOf(it), own = !!bg && !tooClose(it.color, bg, 1.25), hex = /^#/.test(it.bgColor || '');
+  if (it.ol > 0) { it.olColor = own ? it.color : 'same'; if (bg && !own) it.olGap = true; else delete it.olGap; }
+  if (hex) { it.color = bg; delete it.bgColor; }
+  return it;
 }
 function markerFont(it) {
-  const label = String(it.n), base = it.h * (label.length >= 3 ? 0.4 : label.length === 2 ? 0.5 : 0.6), k = markerLook(it), room = k.ol ? 2 * k.r - k.ol : it.w;
+  const label = String(it.n), base = it.h * (label.length >= 3 ? 0.4 : label.length === 2 ? 0.5 : 0.6), room = markerLook(it).room;
   let w1;
   try { w1 = (markerBold ||= PDFLib.StandardFontEmbedder.for('Helvetica-Bold')).widthOfTextAtSize(label, 1); } catch (e) { w1 = label.length * 0.6; }
   return Math.min(base, (room * 0.8) / Math.max(w1, 0.01), room * 0.85);
@@ -1265,6 +1293,8 @@ function cleanMarks(list, pages) {                                       // the 
       const p = at.para, ok = Number.isFinite(p.w) && Number.isFinite(p.lh); if (!ok) { delete at.para; continue; }
       at.para = { w: clamp(p.w, 1, 1e5), lh: clamp(p.lh, 0.3, 10), al: ['l', 'c', 'r', 'j'].includes(p.al) ? p.al : 'l', ...(Number.isFinite(p.ind) ? { ind: clamp(p.ind, -2000, 2000) } : {}), ...(Number.isFinite(p.ls) ? { ls: clamp(p.ls, -0.5, 5) } : {}), br: Array.isArray(p.br) ? p.br.filter(Number.isInteger) : [] };
     }
+    if (it.toc) { const c = it.toc; if (it.kind !== 'text' || ![c.w, c.gap].every(Number.isFinite)) delete it.toc; else it.toc = { w: clamp(c.w, 1, 1e5), gap: clamp(c.gap, 0, 1000), color: c.color || it.color, b: !!c.b }; }
+    if (it.olColor && !/^(same|#[0-9a-f]{6})$/i.test(it.olColor)) delete it.olColor; if ('olGap' in it) it.olGap = it.olGap === true;
     if ('width' in o) it.width = it.width === undefined ? 2 : clamp(it.width, 0.1, 200);
     if ('size' in o) it.size = it.size === undefined ? 12 : clamp(it.size, 1, 2000);
     if (it.kind === 'measure' && !goodMeasure(it)) return null;
@@ -2117,7 +2147,7 @@ function itemSvg(it, z, inline = false, part = 0) {      // part: 1 only its cov
       return `<path d="${(k === 'check' ? CHECK_PTS : CROSS_PTS).map((s) => 'M' + s.map(([px, py]) => `${it.x + px * it.w} ${it.y + py * it.h}`).join('L')).join('')}" fill="none" stroke="${c}" stroke-width="${stampWidth(it)}" stroke-linecap="round" stroke-linejoin="round"/>`;
     case 'marker': {
       const fs = markerFont(it), m = markerLook(it), at = `cx="${it.x + it.w / 2}" cy="${it.y + it.h / 2}"`;
-      return `<circle ${at} r="${it.w / 2}" fill="${esc(m.bg || 'none')}"/>` + (m.ol ? `<circle ${at} r="${m.r}" fill="none" stroke="${esc(m.ink)}" stroke-width="${m.ol}"/>` : '') +
+      return (m.gap ? `<circle ${at} r="${m.r}" fill="#ffffff"/>` : '') + `<circle ${at} r="${m.fill}" fill="${esc(m.bg || 'none')}"/>` + (m.ol ? `<circle ${at} r="${m.r}" fill="none" stroke="${esc(m.line)}" stroke-width="${m.ol}"/>` : '') +
              `<text x="${it.x + it.w / 2}" y="${it.y + it.h / 2 + fs * 0.36}" font-family="${FONT_CSS}" font-weight="bold" font-size="${fs}" text-anchor="middle" fill="${esc(m.ink)}">${esc(it.n)}</text>`;
     }
     case 'stamp': {
@@ -2146,7 +2176,7 @@ function itemSvg(it, z, inline = false, part = 0) {      // part: 1 only its cov
       if (S.editor?.item === it) return cov;               // being edited: the text box shows the words
       const L = textLayout(it, screenWidth(it));
       return cov + textDecoSvg(it, c, L) + `<text font-family="${esc(f ? f.css : FONT_CSS)}" font-size="${it.size}" fill="${c}"${it.para?.ls ? ` letter-spacing="${it.para.ls * it.size}"` : ''} xml:space="preserve">` +
-        L.map((l) => `<tspan x="${l.x ?? it.x}" y="${l.y}">` + (l.segs.length ? l.segs.map((sg) => `<tspan${it.para?.al === 'j' ? ` x="${sg.x}"` : ''}${sg.b ? ' font-weight="bold"' : ''}${sg.i ? ' font-style="italic"' : ''}>${esc(sg.t)}</tspan>`).join('') : ' ') + '</tspan>').join('') + '</text>';
+        L.map((l) => `<tspan x="${l.x ?? it.x}" y="${l.y}">` + (l.segs.length ? l.segs.map((sg) => `<tspan${it.para?.al === 'j' || it.toc ? ` x="${sg.x}"` : ''}${sg.color ? ` fill="${esc(sg.color)}"` : ''}${sg.b ? ' font-weight="bold"' : ''}${sg.i ? ' font-style="italic"' : ''}>${esc(sg.t)}</tspan>`).join('') : ' ') + '</tspan>').join('') + '</text>';
     }
   }
   return '';
@@ -2439,6 +2469,7 @@ function setLineTo(it, ax, ay, bx, by, snap) {
 }
 function textScale(it, o, f) {                 // o: as it was
   it.size = +clamp(o.size * f, 4, 400).toFixed(1); if (Math.abs(f - 1) < 0.004) it.size = o.size;
+  if (o.toc) { const k = it.size / o.size; it.toc = { ...o.toc, w: +(o.toc.w * k).toFixed(2), gap: +(o.toc.gap * k).toFixed(2) }; }
   if (o.para) { const k = it.size / o.size; it.para = { ...o.para, w: +(o.para.w * k).toFixed(2), ...(o.para.ind ? { ind: +(o.para.ind * k).toFixed(2) } : {}) }; }
 }
 function dragHandle(it, i, x, y, shift, orig) {
@@ -3088,13 +3119,14 @@ function newTextStyle() {                       // style for a new text box, fro
 const FMT_CMD = { bold: 'bold', italic: 'italic', underline: 'underline', strike: 'strikeThrough' };
 const FMT_FLAG = { bold: 'b', italic: 'i', underline: 'u', strike: 's' };
 function richFill(el, it) {
-  el.textContent = '';
-  for (const r of textRuns(it)) {
+  el.textContent = ''; const toc = it.toc && !it.text.includes('\n') && tocParts(it, textRuns(it));
+  for (const r of toc ? toc.flat() : textRuns(it)) {
     if (!r.t) continue;                          // an empty box stays empty: the caret then has one place to be
     const sp = document.createElement('span');
     sp.textContent = r.t;
     sp.style.fontWeight = r.b ? 'bold' : 'normal'; sp.style.fontStyle = r.i ? 'italic' : 'normal';
     sp.style.textDecoration = [r.u && 'underline', r.s && 'line-through'].filter(Boolean).join(' ') || 'none';
+    if (toc && r === toc[1][0]) { sp.className = 'toc-dots'; sp.contentEditable = 'false'; sp.dataset.t = toc[1].map((q) => q.t).join(''); sp.style.color = it.toc.color; } else if (toc && toc[1].includes(r)) continue;      // the dots: one piece, as many as fit (see tocFit)
     el.appendChild(sp);
   }
 }
@@ -3115,6 +3147,7 @@ function richRead(el) {                        // the words and their styles, as
     for (const c of n.childNodes) {
       if (c.nodeType === 3) { if (c.data) runs.push({ t: c.data.replace(/\u00a0/g, ' ').replace(/\r/g, ''), ...style(c) }); }
       else if (c.nodeName === 'BR') { if (c !== el.lastChild || c.previousSibling) runs.push({ t: '\n', ...style(c.previousSibling?.nodeType === 3 ? c.previousSibling : c) }); }
+      else if (c.nodeType === 1 && c.dataset.t && c.className === 'toc-dots') runs.push({ t: c.dataset.t, ...style(c.firstChild || c) });
       else if (c.nodeType === 1) {
         if (/^(DIV|P)$/.test(c.nodeName) && runs.length) runs.push({ t: '\n', ...style(c.firstChild || c) });
         walk(c);
@@ -3231,6 +3264,12 @@ function openEditor(pg, item, x, y, noSnapshot = false) {
   }, 0);
   updateStyleBar();
 }
+function tocFit(ed) {                            // typing in a line of a contents page: the dots fill what is left, the page number stays at the edge
+  const { ta, item: it } = ed, d = ta.querySelector('.toc-dots'); if (!d) return; const z = S.zoom, r = document.createRange();
+  r.setStart(ta, 0); r.setEndBefore(d); const a = r.collapsed ? 0 : r.getBoundingClientRect().width; r.selectNodeContents(ta); r.setStartAfter(d); const b = r.collapsed ? 0 : r.getBoundingClientRect().width;
+  const room = Math.max(0.5 * it.size * z, it.toc.w * z - a - b), one = /\s\./.test(d.dataset.t) ? ' .' : '.', dw = screenWidth(it)({ t: one, b: it.toc.b }) * z, n = dw > 0 ? Math.max(0, Math.floor((room - it.toc.gap * z - (one === '.' ? 0.25 : 0.52) * it.size * z + 0.05) / dw)) : 0, t = one.repeat(n);
+  if (d.textContent !== t) d.textContent = t; Object.assign(d.style, { width: room + 'px', paddingRight: it.toc.gap * z + 'px' });
+}
 function styleEditor() {
   const { ta, item } = S.editor, z = S.zoom;
   if (item.kind === 'bubble') {
@@ -3248,6 +3287,7 @@ function styleEditor() {
     Object.assign(ta.style, { background: '', minWidth: 0, minHeight: item.para.lh * item.size * z + 'px', paddingRight: 0, top: (item.y + (0.6 - item.para.lh / 2) * item.size) * z - 1 + 'px' }, paraStyle(item, z));
     paraWarn(S.editor);
   }
+  if (item.toc) tocFit(S.editor);
   const h = ta.offsetHeight;
   dotsSoon();
   if (S.editor.wide) { const tall = clamp(h - 8, 9, 24); Object.assign(S.editor.wide.style, { left: item.para ? (item.x + item.para.w) * z + 1 + 'px' : ta.offsetLeft + ta.offsetWidth - 5 + 'px', top: ta.offsetTop + (h - tall) / 2 - (tall < 24 ? 1 : 0) + 'px', height: tall + 'px' }); }
@@ -3375,7 +3415,24 @@ async function unseenFonts(pg) {
   } catch (e) { /* the sizes as they are */ }
   return out;
 }
-const runAt = (runs, x, y) => runs.find((r) => x >= r.x - 1 && x <= r.x + r.w + 1 && y >= r.top - 1 && y <= r.bottom + 1);
+const runAt = (runs, x, y) => tocLines(runs).find((r) => x >= r.x - 1 && x <= r.x + r.w + 1 && y >= r.top - 1 && y <= r.bottom + 1);
+// The page's pieces of text with each line of a contents page as one: its title, dots and page number belong together, also
+// where they are in other fonts or colours (a bold title, grey dots). Those have .toc, see tocLayout
+const TOC_LINES = new WeakMap(), PAGE_NO = /^(?:[$\u20ac\u00a3]?\d[\d.,-]{0,9}|[ivxlc]{1,7}|[A-Z]{1,2}[-.]?\d{1,4})$/i;
+function tocLines(runs) {
+  if (TOC_LINES.has(runs)) return TOC_LINES.get(runs);
+  const gone = new Set(), made = new Map();
+  for (const d of runs) if (/(?:^|\s)\.(?:\s+\.){2,}|\.{4,}/.test(d.text)) {
+    const row = runs.filter((r) => Math.abs(r.base - d.base) < 0.3 * Math.min(r.size, d.size)).sort((p, q) => p.x - q.x), k = row.indexOf(d), near = (p, q) => p && q && q.x - p.x - p.w < 2.5 * d.size && q.x - p.x - p.w > -0.5 * d.size;
+    const left = /^\./.test(d.text) && near(row[k - 1], d) ? row[k - 1] : null, right = /\.$/.test(d.text) && near(d, row[k + 1]) && PAGE_NO.test(row[k + 1].text) ? row[k + 1] : null;
+    const l = [left, d, right].filter(Boolean), text = l.map((r) => r.text).join(' '), m = text.match(TOC_END); if (!m || m.index < 1 || !PAGE_NO.test(m[2])) continue;
+    const first = l[0], last = l.at(-1), x1 = last.x + last.w, parts = l.flatMap((r) => r.parts), dots = parts.filter((p) => /^[\s.]+$/.test(p.str)), num = right || parts.findLast((p) => p.str.trim() === m[2]);
+    const f = `100px ${FONT_CSS}`; measureCtx.font = f; const nx = num ? num.x : x1 - measureCtx.measureText(m[2]).width * first.size / 100, end = dots.length ? Math.max(...dots.map((p) => p.x + p.w - (p.str.length - p.str.trimEnd().length) * 0.278 * p.size)) : null;
+    const gap = end !== null && end < nx + 0.1 ? Math.max(0, nx - end) : (m[1].length - m[1].trimEnd().length) * 0.278 * first.size, from = dots.length ? Math.min(...dots.map((p) => p.x)) : nx - gap - Math.min(4 * first.size, 0.3 * (nx - first.x));
+    made.set(l[0], { ...first, text, w: x1 - first.x, parts, top: Math.min(...l.map((r) => r.top)), bottom: Math.max(...l.map((r) => r.bottom)), toc: { gap, dots: [from, nx - gap], font: (dots[0] || first).fontName } }); l.forEach((r) => gone.add(r));
+  }
+  const out = made.size ? runs.flatMap((r) => (made.has(r) ? [made.get(r)] : gone.has(r) ? [] : [r])) : runs; TOC_LINES.set(runs, out); return out;
+}
 let localFontList = null;
 async function localFonts() {
   if (localFontList) return localFontList;
@@ -3443,7 +3500,7 @@ function sampleColours(pg, box) {
   const sum = [0, 0, 0]; let n = 0;
   for (let i = 0; i < px.length; i += 4) { const p = [px[i], px[i + 1], px[i + 2]]; if (dist(p) >= max * 0.9) { sum[0] += p[0]; sum[1] += p[1]; sum[2] += p[2]; n++; } }
   const fg = sum.map((v) => v / n);
-  out.fg = fg.every((v) => v < 70) ? '#000000' : hex(fg);
+  out.fg = fg.every((v) => v < 70) ? '#000000' : hex(fg); out.ink = hex(fg);
   return out;
 }
 async function editPdfText(pg, x, y) {
@@ -3465,6 +3522,11 @@ async function lineItem(pg, run) {               // a line of the PDF as a text 
   cover.c = bg;
   const it = { id: S.nextId++, page: pg.index, kind: 'text', x: run.x, y: run.base - run.size * BASELINE, size: +run.size.toFixed(2),
                text: run.text, orig: run.text, look: { size: +run.size.toFixed(2), color: fg, font }, color: fg, font, cover, src: `${run.x.toFixed(1)},${run.base.toFixed(1)}` };
+  if (run.toc) {
+    const [a, b] = run.toc.dots, own = sampleColours(pg, { x: a, y: run.base - 0.22 * run.size, w: b - a, h: 0.3 * run.size }).fg;
+    { const c = sampleColours(pg, { x: run.x, y: run.top, w: Math.max(4, a - run.x), h: run.bottom - run.top }); if (c.ink) it.color = it.look.color = c.ink; }      // (exactly: the lines around it are not black either)
+    it.toc = { w: +run.w.toFixed(2), gap: +run.toc.gap.toFixed(2), color: own, b: run.toc.font === run.fontName ? font.bold : (await fontForRun(pg, { ...run, fontName: run.toc.font }, false)).bold };
+  }
   return it;
 }
 /* ---------- Edit, by paragraph ---------- */
@@ -3541,7 +3603,7 @@ function pageBlocks(runs) {                      // the page's text as blocks: [
 const lineBox = (l) => { const t = Math.min(...l.runs.map((r) => r.top)), b = Math.max(...l.runs.map((r) => r.bottom)); return { x: l.x, y: t, w: l.right - l.x, h: b - t }; };
 function blockBox(b) { const l = b.lines.map(lineBox), x = Math.min(...l.map((r) => r.x)), y = Math.min(...l.map((r) => r.y)); return { x, y, w: Math.max(...l.map((r) => r.x + r.w)) - x, h: Math.max(...l.map((r) => r.y + r.h)) - y }; }
 const blockAt = (runs, x, y) => {                // (also between two of its lines)
-  const r = runAt(runs, x, y), all = pageBlocks(runs);
+  const r = runAt(runs, x, y), all = pageBlocks(runs); if (r?.toc) return null;      // (a line of a contents page is a line, also by paragraph)
   return (r && all.find((b) => b.lines.some((l) => l.runs.includes(r)))) || all.map((b) => [b, blockBox(b)]).filter(([, c]) => inRect(c, x, y)).sort((a, b) => a[1].w * a[1].h - b[1].w * b[1].h)[0]?.[0];
 };
 function linesIn(runs, box, x0) {                // a box dragged round some lines: those lines, of the one column it started in
@@ -3664,9 +3726,10 @@ function sideTool(ed) {
   const { pg, item: it, ta } = ed, h = document.createElement('div'); h.className = 'editor-w'; h.title = 'Drag to make the box wider or narrower: the words wrap to fit'; ed.wide = h; pg.el.append(h);
   h.addEventListener('pointerdown', (e) => {
     e.preventDefault(); e.stopPropagation(); h.setPointerCapture(e.pointerId);
-    const r = document.createRange(); r.selectNodeContents(ta); const x0 = e.clientX, w0 = it.para ? it.para.w : Math.max(ta.textContent ? r.getBoundingClientRect().width / S.zoom + 0.1 * it.size : 0, 3 * it.size), moved = (ev) => {
-      if (!it.para && Math.abs(ev.clientX - x0) < 3) return;
+    const r = document.createRange(); r.selectNodeContents(ta); const x0 = e.clientX, w0 = it.para ? it.para.w : Math.max(ta.textContent ? r.getBoundingClientRect().width / S.zoom + 0.1 * it.size : 0, 3 * it.size), t0 = it.toc?.w || 0, moved = (ev) => {
+      if (!it.para && Math.abs(ev.clientX - x0) < 3) return; const dots = it.toc && !it.para && ta.querySelector('.toc-dots');
       if (S.items.includes(it) && !ed.moveSnap) { snapshot(); ed.moveSnap = true; }
+      if (dots) { it.toc = { ...it.toc, w: +clamp(t0 + (ev.clientX - x0) / S.zoom, 3 * it.size, Math.max(t0, pg.w - it.x)).toFixed(2) }; ed.styled = true; styleEditor(); return; }      // a line of a contents page: more or fewer dots
       if (!it.para) { it.para = { w: w0, lh: LINE_H, al: 'l' }; paraTools(ed); }
       it.para.w = +clamp(w0 + (ev.clientX - x0) / S.zoom, Math.min(w0, 3 * it.size), Math.max(w0, pg.w - it.x)).toFixed(2); ed.styled = true; styleEditor();
     };
@@ -3788,7 +3851,7 @@ function textBoxes(pg) {
   if (pg.runs?.of !== p) { p.then((l) => { if (pg.runsP !== p) return; pg.runs = { of: p, l }; if (textBoxesOn()) renderAnnots(pg.index); }, () => {}); return ''; }
   const mine = S.items.filter((i) => i.page === pg.index && i.kind === 'text' && i !== S.editor?.item), changed = new Set(mine.map((i) => i.src).concat(S.editor?.item.src || [])), n = (v) => +v.toFixed(1);
   const under = mine.concat(S.editor?.item.page === pg.index ? S.editor.item : []).filter((i) => i.para && i.cover).flatMap(coverRects), free = (r) => !changed.has(runKeyOf(r)) && !under.some((c) => inRect(c, ...runMid(r)));
-  const d = (PARA.on ? pageBlocks(pg.runs.l).filter((b) => b.lines.some((l) => l.runs.some(free))).map(blockBox).map((b) => ({ x: b.x, w: b.w, top: b.y, bottom: b.y + b.h })) : pg.runs.l.filter(free)).map((r) => [r.x - 2, r.top - 1, r.w + 4, r.bottom - r.top + 2]).concat(mine.filter((i) => !i.rot).map((i) => { const b = bbox(i); return [b.x - 2, b.y - 1, b.w + 4, b.h + 2]; }));
+  const d = (PARA.on ? pageBlocks(pg.runs.l).filter((b) => b.lines.some((l) => l.runs.some((r) => free(r) && !tocLines(pg.runs.l).some((q) => q.toc && inRect({ x: q.x, y: q.top, w: q.w, h: q.bottom - q.top }, ...runMid(r)))))).map(blockBox).map((b) => ({ x: b.x, w: b.w, top: b.y, bottom: b.y + b.h })).concat(tocLines(pg.runs.l).filter((r) => r.toc && free(r))) : tocLines(pg.runs.l).filter(free)).map((r) => [r.x - 2, r.top - 1, r.w + 4, r.bottom - r.top + 2]).concat(mine.filter((i) => !i.rot).map((i) => { const b = bbox(i); return [b.x - 2, b.y - 1, b.w + 4, b.h + 2]; }));
   return `<path class="text-boxes" d="${d.map(([x, y, w, h]) => `M${n(x)} ${n(y)}h${n(w)}v${n(h)}h${n(-w)}z`).join('')}" fill="none" stroke="#1e88e5" stroke-opacity=".55" stroke-width="1" vector-effect="non-scaling-stroke"/>`;
 }
 $('#f-boxes').onclick = () => { textBoxesWanted = !textBoxesWanted; localStorage.setItem(TEXT_BOXES_KEY, JSON.stringify(textBoxesWanted)); updateStyleBar(); S.pages.forEach((pg) => renderAnnots(pg.index)); };
@@ -4472,35 +4535,53 @@ $('#i-radius').onchange = (e) => {
 };
 // Background of a numbered marker, a box or a circle, and a marker's outline. With the tool in hand it is also how the next ones
 // look, remembered on this computer; with Select only the picked ones change
-const LOOK_KEY = 'quickpdf.shapeLook.v1', looksSaved = () => { const o = loadJson(LOOK_KEY, null) || {}, n = +o.olw; return { bg: Object.fromEntries(['marker', 'rect', 'ellipse'].map((k) => [k, /^(none|same|#[0-9a-f]{6})$/i.test(o.bg?.[k]) ? o.bg[k] : bgPlain(k)])), ol: o.ol === true, olw: n >= 0.25 && n <= 10 ? n : 1.5 }; };
-S.look = looksSaved();
-const newLook = (kind) => { const it = { kind }; if (BG_KINDS.has(kind)) setBg(it, S.look.bg[kind]); if (kind === 'marker' && S.look.ol) it.ol = S.look.olw; delete it.kind; return it; };
-const bgTargets = () => styleTargets().filter((i) => BG_KINDS.has(i.kind) && S.items.includes(i));
+const LOOK_KEY = 'quickpdf.shapeLook.v1', looksSaved = () => { const hex = (c) => /^#[0-9a-f]{6}$/i.test(c || ''), o = loadJson(LOOK_KEY, null) || {}, n = +o.olw; return { bg: Object.fromEntries(['marker', 'rect', 'ellipse'].map((k) => [k, /^(none|same|#[0-9a-f]{6})$/i.test(o.bg?.[k]) ? o.bg[k] : bgPlain(k)])), ol: o.ol === true, olw: n >= 0.25 && n <= 10 ? n : 1.5, olc: hex(o.olc) ? o.olc : 'same', gap: o.gap !== false, mark: hex(o.mark) ? o.mark : null }; };
+function lookNow() {                              // (also with what was remembered from before: a background of any colour, and a ring in the marker's)
+  S.look = looksSaved(); const l = S.look; if (l.mark) S.colors.marker = l.mark;
+  if (/^#/.test(l.bg.marker)) { const m = markerForm({ kind: 'marker', color: S.colors.marker, bgColor: l.bg.marker, ol: l.olw, w: 20 }); S.colors.marker = l.mark = m.color; l.bg.marker = 'same'; l.olc = m.olColor; l.gap = !!m.olGap; saveJson(LOOK_KEY, l); }
+}
+lookNow();
+const newLook = (kind) => { const it = { kind }; if (BG_KINDS.has(kind)) setBg(it, S.look.bg[kind]); if (kind === 'marker' && S.look.ol) { it.ol = S.look.olw; it.olColor = S.look.olc; if (S.look.gap) it.olGap = true; } delete it.kind; return it; };
+const bgTargets = () => styleTargets().filter((i) => BG_KINDS.has(i.kind) && i.kind !== 'marker' && S.items.includes(i)), markTargets = () => styleTargets().filter((i) => i.kind === 'marker' && S.items.includes(i));
 let bgLive = false;
 function setBackground(v, live = false) {
-  if (BG_KINDS.has(S.tool)) { if (S.tool === 'marker' && S.look.bg.marker === 'same' && v !== 'same') S.look.ol = true; S.look.bg[S.tool] = v; if (!live) saveJson(LOOK_KEY, S.look); }      // (no longer a solid dot: the number is circled)
+  if (BG_KINDS.has(S.tool)) { S.look.bg[S.tool] = v; if (!live) saveJson(LOOK_KEY, S.look); }
   const sel = bgTargets();
-  if (sel.length) { if (!bgLive) snapshot(); sel.forEach((i) => { if (i.kind === 'marker' && !i.bgColor && v !== 'same') i.ol ||= S.look.olw; setBg(i, v); }); changed(); }
+  if (sel.length) { if (!bgLive) snapshot(); sel.forEach((i) => setBg(i, v)); changed(); }
   bgLive = live && sel.length > 0; showLook();
 }
-function setOutline(on, w) {
-  w = clamp(Math.round((w || 1.5) * 4) / 4, 0.25, 10); S.look.olw = w; if (S.tool === 'marker') S.look.ol = on; saveJson(LOOK_KEY, S.look);
-  const sel = styleTargets().filter((i) => i.kind === 'marker' && S.items.includes(i));
-  if (sel.length) { snapshot(); sel.forEach((i) => { if (on) i.ol = w; else delete i.ol; }); changed(); }
+// a marker's: filled or only the number, and its outline: { ol, olw, olc, gap }
+function setMarker(o) {
+  if (o.olw) o.olw = clamp(Math.round(o.olw * 4) / 4, 0.25, 10);
+  if ('fill' in o && !o.fill && !S.look.ol && S.tool === 'marker') o.ol = true;      // (no longer a solid dot: the number is circled)
+  const l = S.look, { fill, ...r } = o; if (S.tool === 'marker') { Object.assign(l, r); if (fill !== undefined) l.bg.marker = fill ? 'same' : 'none'; } else for (const k of ['olw', 'olc', 'gap']) if (k in r) l[k] = r[k]; saveJson(LOOK_KEY, l);
+  const sel = markTargets(); if (sel.length) {
+    snapshot();
+    for (const i of sel) {
+      markerForm(i); if (fill !== undefined) { setBg(i, fill ? 'same' : 'none'); if (!fill && !(i.ol > 0)) Object.assign(i, { ol: l.olw, olColor: l.olc }); }
+      if (o.ol === false) { delete i.ol; delete i.olColor; delete i.olGap; } else if (o.ol && !(i.ol > 0)) { Object.assign(i, { ol: l.olw, olColor: l.olc }); if (l.gap) i.olGap = true; }
+      if (i.ol > 0) { if (o.olw) i.ol = o.olw; if (o.olc) i.olColor = o.olc; if (o.gap) i.olGap = true; else if (o.gap === false) delete i.olGap; }
+    }
+    changed();
+  }
   showLook();
 }
 function showLook() {                              // what the style bar shows of it
-  const t = S.tool, sel = bgTargets(), on = BG_KINDS.has(t) || sel.length > 0, m = sel.find((i) => i.kind === 'marker'), mark = t === 'marker' || !!m;
-  $('#sty-bg').style.display = on ? '' : 'none'; $('#sty-ol').style.display = mark ? '' : 'none';
-  if (!on) { closeBg(); return; }
+  const t = S.tool, sel = bgTargets(), on = BG_KINDS.has(t) || sel.length > 0, was = markTargets()[0], m = was && markerForm({ ...was }), mark = t === 'marker' || !!m;
+  $('#sty-bg').style.display = sel.length || (on && !mark) ? '' : 'none'; $('#sty-ol').style.display = $('#sty-fill').style.display = mark ? '' : 'none';
+  if (mark) {
+    const l = S.look, ol = m ? m.ol > 0 : l.ol, fill = m ? !!bgOf(m) : l.bg.marker !== 'none', main = m ? m.color : S.colors.marker, c = m?.olColor || l.olc;
+    $('#i-fill').checked = fill; $('#i-olon').checked = ol; $('#i-ol').disabled = $('#ol-cur').disabled = !ol; $('#i-ol').value = m?.ol > 0 ? +m.ol.toFixed(2) : l.olw; $('#ol-cur i').style.background = c === 'same' ? main : c; $('#ol-cur').dataset.c = c === 'same' ? main : c;
+    $('#i-gap').checked = m?.ol > 0 ? !!m.olGap : l.gap; $('#i-gap').disabled = !ol || !fill;
+    if (t === 'marker' && S.mouse) updateGhost(pageAt(S.mouse.x, S.mouse.y), { clientX: S.mouse.x, clientY: S.mouse.y });
+  }
+  if (!sel.length && (mark || !on)) { closeBg(); return; }
   const it = sel[0], v = it ? it.bgColor || bgPlain(it.kind) : S.look.bg[t], main = it ? it.color : S.colors[t], chip = $('#bg-cur i');
   chip.className = v === 'none' ? 'none' : ''; chip.style.background = v === 'none' ? '' : v === 'same' ? main : v;
   $('#bg-none').classList.toggle('on', v === 'none'); $('#bg-same').classList.toggle('on', v === 'same'); $('#bg-same i').style.background = main;
   for (const b of document.querySelectorAll('#bg-sw .swatch')) b.classList.toggle('on', b.dataset.c === v.toLowerCase());
   if (document.activeElement !== $('#bg-any')) $('#bg-any').value = /^#/.test(v) ? v : '#ffffff';
-  $('#bg-note').hidden = mark || v === 'none';
-  const ol = m ? m.ol > 0 : S.look.ol; $('#i-olon').checked = ol; $('#i-ol').disabled = !ol; $('#i-ol').value = m?.ol > 0 ? +m.ol.toFixed(2) : S.look.olw;
-  if (MARK_KINDS.has(t) && S.mouse) updateGhost(pageAt(S.mouse.x, S.mouse.y), { clientX: S.mouse.x, clientY: S.mouse.y });
+  $('#bg-note').hidden = v === 'none';
 }
 function closeBg() { $('#bg-pop').classList.remove('open'); $('#bg-cur').setAttribute('aria-expanded', false); }
 $('#bg-sw').innerHTML = SWATCHES.map((c) => `<button type="button" class="swatch" data-c="${c}" style="background:${c}" title="${c}" aria-label="${c}"></button>`).join('');
@@ -4514,7 +4595,8 @@ $('#bg-pop').onclick = (e) => { const b = e.target.closest('button'); if (b) { s
 $('#bg-any').oninput = (e) => setBackground(e.target.value, true); $('#bg-any').onchange = (e) => setBackground(e.target.value);
 document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#bg-pop, #bg-cur')) closeBg(); }, true); window.addEventListener('resize', closeBg);
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#bg-pop').classList.contains('open')) { e.preventDefault(); e.stopPropagation(); closeBg(); $('#bg-cur').focus(); } }, true);
-$('#i-olon').onchange = (e) => setOutline(e.target.checked, +$('#i-ol').value); $('#i-ol').onchange = (e) => setOutline(true, +e.target.value);
+$('#i-olon').onchange = (e) => setMarker({ ol: e.target.checked }); $('#i-ol').onchange = (e) => setMarker({ ol: true, olw: +e.target.value || 1.5 }); $('#i-fill').onchange = (e) => setMarker({ fill: e.target.checked }); $('#i-gap').onchange = (e) => setMarker({ gap: e.target.checked });
+$('#ol-cur').onclick = (e) => { const b = e.currentTarget, was = MS.pop?.pick; msPopOff(); if (!was) msPop(b, { now: b.dataset.c, colors: SWATCHES, pick: (c) => setMarker({ ol: true, olc: c }) }); };
 // size of ticks, crosses and markers: the selected ones (kept centred) and the next ones placed
 function setMarkSize(h) {
   h = clamp(Math.round(h * 2) / 2, 6, 144);
@@ -4593,10 +4675,10 @@ function setColor(c, live = false) {
     $('#cur-color').value = c; markSwatch(c);
   } else if (!live) {
     const sel = styleTargets().filter((i) => S.items.includes(i));
-    if (sel.length) { snapshot(); sel.forEach((i) => (i.color = c)); changed(); }
+    if (sel.length) { snapshot(); sel.forEach((i) => { markerForm(i); i.color = c; }); changed(); }
   }
   const ck = HIDE_SEL[S.tool] || S.tool;
-  if (S.colors[ck]) { S.colors[ck] = c; $('#cur-color').value = c; markSwatch(c); }
+  if (S.colors[ck]) { S.colors[ck] = c; $('#cur-color').value = c; markSwatch(c); if (ck === 'marker') { S.look.mark = c; if (!live) saveJson(LOOK_KEY, S.look); showLook(); } }
 }
 function markSwatch(c) {             // ring around the colour the current tool will use
   c = (c || '').toLowerCase();
@@ -6276,8 +6358,9 @@ function itemOps(it, ctx, cover = false) {      // cover: only what covers the w
         P.appendBezierCurve(cx - k * rr, cy + rr, cx - rr, cy + k * rr, cx - rr, cy),
         P.appendBezierCurve(cx - rr, cy - k * rr, cx - k * rr, cy - rr, cx, cy - rr),
         P.appendBezierCurve(cx + k * rr, cy - rr, cx + rr, cy - k * rr, cx + rr, cy), P.closePath()];
-      if (m.bg) ops.push(P.setFillingRgbColor(...hexRgb(m.bg)), ...round(it.w / 2), P.fill());
-      if (m.ol) ops.push(P.setStrokingRgbColor(...hexRgb(m.ink)), P.setLineWidth(m.ol), ...round(m.r), P.stroke());
+      if (m.gap) ops.push(P.setFillingRgbColor(1, 1, 1), ...round(m.r), P.fill());
+      if (m.bg) ops.push(P.setFillingRgbColor(...hexRgb(m.bg)), ...round(m.fill), P.fill());
+      if (m.ol) ops.push(P.setStrokingRgbColor(...hexRgb(m.line)), P.setLineWidth(m.ol), ...round(m.r), P.stroke());
       const tw = ctx.bold.widthOfTextAtSize(label, fs);
       ops.push(P.setFillingRgbColor(...hexRgb(m.ink)), P.beginText(), P.setFontAndSize(ctx.boldName(), fs),
         P.setTextMatrix(1, 0, 0, -1, cx - tw / 2, cy + fs * 0.36), P.showText(ctx.bold.encodeText(label)), P.endText());
@@ -6356,7 +6439,7 @@ function itemOps(it, ctx, cover = false) {      // cover: only what covers the w
     case 'text': {
       if (cover) { ops.push(P.setFillingRgbColor(...hexRgb(it.cover.c))); for (const c of coverRects(it)) rect(c.x, c.y, c.w, c.h); ops.push(P.fill(), P.popGraphicsState()); return ops; }
       if (!it.text.trim()) break;
-      const more = (sg) => { const [fname, font, set, f] = ctx.fontFor(it, sg); return { t: sg.t, b: !!sg.b, i: !!sg.i, fname, font, set, color: it.color, css: it.font ? it.font.css : FONT_CSS, sans: !f || (!f.ps && (f.std || 'Helvetica') === 'Helvetica'), skew: f?.fauxItalic ? 0.2 : 0, fauxBold: !!f?.fauxBold, id: fname }; };
+      const more = (sg) => { const [fname, font, set, f] = ctx.fontFor(it, sg); return { t: sg.t, b: !!sg.b, i: !!sg.i, fname, font, set, color: sg.color || it.color, css: it.font ? it.font.css : FONT_CSS, sans: !f || (!f.ps && (f.std || 'Helvetica') === 'Helvetica'), skew: f?.fauxItalic ? 0.2 : 0, fauxBold: !!f?.fauxBold, id: fname }; };
       const L = textLayout(it, (sg) => { const [, fnt, fset] = ctx.fontFor(it, sg), t = plainChars(sg.t); return hasAll(fset, t) ? plainWidth(fnt, t) * it.size : ctx.extra.width(more(sg), it.size); });
       ops.push(P.setFillingRgbColor(r, g, b));
       const bars = textDecoBars(it, L);
@@ -6371,8 +6454,10 @@ function itemOps(it, ctx, cover = false) {      // cover: only what covers the w
           ops.push(P.endText(), ...ctx.extra.ops(more(sg), sg.x, line.y, it.size, ctx.pg), P.beginText()); continue;
         }
         if (fb !== stroked) { ops.push(P.setTextRenderingMode(fb ? P.TextRenderingMode.FillAndStroke : P.TextRenderingMode.Fill)); stroked = fb; }
+        if (sg.color) ops.push(P.setFillingRgbColor(...hexRgb(sg.color)), P.setStrokingRgbColor(...hexRgb(sg.color)));
         // y axis points down in our space, so flip the text back upright
         ops.push(P.setFontAndSize(fname, it.size), P.setTextMatrix(1, 0, skew, -1, sg.x, line.y), P.showText(fnt.encodeText(t)));
+        if (sg.color) ops.push(P.setFillingRgbColor(r, g, b), P.setStrokingRgbColor(r, g, b));
       }
       if (stroked) ops.push(P.setTextRenderingMode(P.TextRenderingMode.Fill));
       ops.push(P.endText());
@@ -12941,17 +13026,17 @@ function msColor(c, id) {
   else { S.colors.measure = c; saveJson(MS_COLOR_KEY, c); msEach((i) => { i.color = c; }); }
   renderMeasures();
 }
-function msPop(btn) {                            // the small window with the colours, by the dot that was clicked
-  const el = $('#ms-pop'), id = +btn.closest('[data-id]')?.dataset.id || 0, now = ((id ? itemById(id)?.color : S.colors.measure) || '').toLowerCase(), own = !MS_COLORS.includes(now); MS.pop = { id };
-  el.innerHTML = MS_COLORS.map((c) => `<button type="button" class="swatch${c === now ? ' on' : ''}" data-c="${c}" style="background:${c}" aria-label="${c}" aria-pressed="${c === now}"></button>`).join('') + `<label class="swatch custom${own ? ' on' : ''}" title="Any other colour"${own ? ` style="background:${esc(now)}"` : ''}><span>+</span><input type="color" value="${esc(now)}" aria-label="Any other colour"></label>`;
-  el.hidden = false; const r = btn.getBoundingClientRect(), w = el.offsetWidth, h = el.offsetHeight; el.style.left = clamp(r.left + r.width / 2 - w / 2, 6, innerWidth - w - 6) + 'px'; el.style.top = (r.bottom + 6 + h > innerHeight ? r.top - 6 - h : r.bottom + 6) + 'px';
+function msPop(btn, own2 = null) {                            // the small window with the colours, by the dot that was clicked
+  const el = $('#ms-pop'), id = +btn.closest('[data-id]')?.dataset.id || 0, now = ((own2 ? own2.now : id ? itemById(id)?.color : S.colors.measure) || '').toLowerCase(), list = own2?.colors || MS_COLORS, own = !list.includes(now); MS.pop = { id, pick: own2?.pick };
+  el.innerHTML = list.map((c) => `<button type="button" class="swatch${c === now ? ' on' : ''}" data-c="${c}" style="background:${c}" aria-label="${c}" aria-pressed="${c === now}"></button>`).join('') + `<label class="swatch custom${own ? ' on' : ''}" title="Any other colour"${own ? ` style="background:${esc(now)}"` : ''}><span>+</span><input type="color" value="${esc(now)}" aria-label="Any other colour"></label>`;
+  el.hidden = false; const r = btn.getBoundingClientRect(), w = el.offsetWidth, h = el.offsetHeight; el.style.left = clamp(r.left + r.width / 2 - w / 2, 6, innerWidth - w - 6) + 'px'; el.style.top = (r.bottom + 6 + h > innerHeight ? r.top - 6 - h : r.bottom + 6) + 'px'; el.classList.toggle('five', list.length > 8); { const at = besideStyle(btn, w, h); if (at) { el.style.left = at.left + 'px'; el.style.top = at.top + 'px'; } }
   btn.classList.add('on'); el.querySelector('.on')?.focus?.({ preventScroll: true });
 }
-const msPopOff = () => { const el = $('#ms-pop'); if (el.hidden) return false; el.hidden = true; MS.pop = null; document.querySelectorAll('.ms-dot.on').forEach((b) => b.classList.remove('on')); return true; };
+const msPopOff = () => { const el = $('#ms-pop'); if (el.hidden) return false; el.hidden = true; MS.pop = null; document.querySelectorAll('.ms-dot.on, #ol-cur.on').forEach((b) => b.classList.remove('on')); return true; };
 $('#ms-col').onclick = (e) => { const was = !!MS.pop && !MS.pop.id; msPopOff(); if (!was) msPop(e.currentTarget); };
-$('#ms-pop').onclick = (e) => { const b = e.target.closest('[data-c]'); if (!b) return; const id = MS.pop?.id; msPopOff(); msColor(b.dataset.c, id); };
-$('#ms-pop').onchange = (e) => { const id = MS.pop?.id; msPopOff(); msColor(e.target.value, id); };
-document.addEventListener('pointerdown', (e) => { if (!e.target.closest?.('#ms-pop, .ms-dot')) msPopOff(); }, true);
+$('#ms-pop').onclick = (e) => { const b = e.target.closest('[data-c]'); if (!b) return; const { id, pick } = MS.pop || {}; msPopOff(); if (pick) pick(b.dataset.c); else msColor(b.dataset.c, id); };
+$('#ms-pop').onchange = (e) => { const { id, pick } = MS.pop || {}; msPopOff(); if (pick) pick(e.target.value); else msColor(e.target.value, id); };
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest?.('#ms-pop, .ms-dot, #ol-cur')) msPopOff(); }, true);
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && msPopOff()) { e.preventDefault(); e.stopPropagation(); } }, true);
 for (const [q, on] of [[window, 'resize'], [$('#ms-list'), 'scroll']]) q.addEventListener(on, msPopOff);
 function setMsUnit(u) { saveJson(MS_UNIT_KEY, u); if (MS.on) msEach((i) => { i.unit = u; }); }
@@ -18063,7 +18148,7 @@ const TIP_NAMES = { 'b-toolmore': 'More tools', 'b-undo': 'Undo', 'b-redo': 'Red
   'nav-next': 'Next page', 'lb-out': 'Weaker', 'lb-in': 'Stronger', 'lb-close': 'Close the magnifier', 'sw-cur': 'Colour', 'tab-add': 'Open more files' };
 const ttip = document.createElement('div');
 ttip.id = 'ttip'; ttip.setAttribute('role', 'tooltip'); document.body.appendChild(ttip);
-let tipBtn = null, tipTimer = 0, tipItem = null, tipWait = null;           // tipItem: something on the page that has the card now, tipWait: is about to; see itemTip
+let tipHeld = null, tipBtn = null, tipTimer = 0, tipItem = null, tipWait = null;           // tipItem: something on the page that has the card now, tipWait: is about to; see itemTip
 function tipText(el) {
   const raw = (el.dataset.tipTitle ?? el.title ?? '').trim();
   if (!raw) return null;
@@ -18121,8 +18206,8 @@ document.addEventListener('pointerover', (e) => {
     if (el === tipBtn || ttip.contains(e.target)) { clearTimeout(tipTimer); return; }
     if (!el) { clearTimeout(tipTimer); tipTimer = setTimeout(hideTip, 350); return; }
   }
-  if (el === tipBtn) return;
-  hideTip();
+  if (el === tipBtn && el) return;
+  hideTip(); if (el !== tipHeld) { if (e.buttons) return; tipHeld = null; } else if (el) return;      // (dragging a handle: no card over what you are lining up, and none again until the mouse has left it)
   if (!el || e.pointerType === 'touch' || !el.title.trim()) return;
   const now = el.closest('#titlebar, #bar1, #statusbar, #loupebar, #rail, #g-style, #find-grip');
   tipTimer = setTimeout(() => { if (el.isConnected && el.matches(':hover')) showTip(el); }, now ? 60 : 350);
@@ -18153,7 +18238,7 @@ viewer.addEventListener('pointermove', (e) => {
 viewer.addEventListener('pointerleave', () => { if (tipItem || tipWait) hideTip(); });
 let tipTop = 0; viewer.addEventListener('scroll', () => { if ((tipItem || tipWait) && Math.abs(viewer.scrollTop + viewer.scrollLeft - tipTop) > 2) hideTip(); }, { passive: true });      // (choosing something sends a scroll that goes nowhere)
 ttip.onclick = (e) => { if (e.target.closest('.tl')) { hideTip(); openQuickSetting(); } };
-document.addEventListener('pointerdown', (e) => { if (!ttip.contains(e.target)) hideTip(); }, true);         // clicking: the menu or the tool takes over
+document.addEventListener('pointerdown', (e) => { if (ttip.contains(e.target)) return; hideTip(); tipHeld = e.target.closest?.('.editor-grip, .editor-w, .editor-size') || null; }, true);         // clicking: the menu or the tool takes over
 window.addEventListener('blur', hideTip);
 document.addEventListener('keydown', hideTip, true);
 let fitQueued = false;
@@ -19043,7 +19128,7 @@ function backupApply(got) {
     throw e;
   }
   S.stamps = loadStamps(); loadSigs(); QS.list = qsClean(loadJson(QS_KEY, [])); qsShowOn(); MYD.cur = ''; dtLoad(); dtFind(); updateStampButton();
-  S.textStyle = loadTextStyle(); S.radius = loadJson(RADIUS_KEY, 0); S.hlWidth = loadJson(HLW_KEY, 12); findColour(loadJson(FINDCOL_KEY, null)); S.markSize = { ...STAMP_SIZE, ...loadJson(MARK_SIZE_KEY, {}) }; S.look = looksSaved();
+  S.textStyle = loadTextStyle(); S.radius = loadJson(RADIUS_KEY, 0); S.hlWidth = loadJson(HLW_KEY, 12); findColour(loadJson(FINDCOL_KEY, null)); S.markSize = { ...STAMP_SIZE, ...loadJson(MARK_SIZE_KEY, {}) }; lookNow();
   applyTheme(); updateStyleBar(); renderRecent();
 }
 const backupDay = (iso) => { const d = new Date(iso); return isNaN(d) ? 'an unknown day' : d.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }); };

@@ -117,8 +117,8 @@ body.nofile #tools .btn.on .ico { color: inherit; }
 #bg-sw { display: flex; justify-content: space-between; padding: 5px 3px; } #bg-sw .swatch { width: 14px; height: 14px; }
 #bg-lab { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 3px; color: var(--bar-fg); } #bg-any { width: 92px; height: 24px; padding: 0; border: 1px solid #3a404a; border-radius: 6px; background: none; cursor: pointer; } #bg-any::-webkit-color-swatch-wrapper { padding: 2px; } #bg-any::-webkit-color-swatch { border: 0; border-radius: 3px; }
 #bg-note { padding: 2px 3px 0; font-size: 11.5px; line-height: 15px; color: var(--bar-dim); }
-#sty-ol label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; } #sty-ol input[type=checkbox] { width: 14px; height: 14px; margin: 0; accent-color: var(--accent); } #i-ol:disabled { opacity: .5; }
-#g-style.side #sty-bg .label { font-size: 0; } #g-style.side #sty-bg .label::after { content: 'Back'; font-size: 10px; } #g-style.side #bg-cur { justify-content: center; padding: 0; gap: 3px; } #g-style.side #bg-cur i { width: 15px; } #g-style.side #bg-pop { width: 204px; } #g-style.side #sty-ol label { flex-direction: column; gap: 3px; }
+:is(#sty-ol, #sty-fill) label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; } :is(#sty-ol, #sty-fill) input[type=checkbox] { width: 14px; height: 14px; margin: 0; accent-color: var(--accent); } #i-ol:disabled, #ol-cur:disabled, #sty-ol label:has(:disabled) { opacity: .5; } #ol-cur { padding: 0 4px; } #sty-ol label + .num { margin-right: 0; } #ms-pop.five { grid-template-columns: repeat(5, 22px); }
+#g-style.side #sty-bg .label { font-size: 0; } #g-style.side #sty-bg .label::after { content: 'Back'; font-size: 10px; } #g-style.side #bg-cur { justify-content: center; padding: 0; gap: 3px; } #g-style.side #bg-cur i { width: 15px; } #g-style.side #bg-pop { width: 204px; } #g-style.side #ol-cur { justify-content: center; } #g-style.side :is(#sty-ol, #sty-fill) label { flex-direction: column; gap: 3px; }
 #g-style:not(.side, .swfold) #sty-boxes::before { content: ''; width: 1px; height: 18px; margin: 0 7px 0 3px; background: color-mix(in srgb, var(--ttx) 28%, transparent); }      /* the boxes button is no font style */
 #g-style .label { color: var(--ttx); opacity: .85; margin: 0 2px 0 6px; } #g-style .label.two { font-size: 10.5px; line-height: 10.5px; text-align: right; }
 #g-style select, #g-style .num, #g-style .fmt, #g-style #mark-minus { height: 22px; box-sizing: border-box; padding-top: 0; padding-bottom: 0; }          
@@ -671,7 +671,7 @@ body.tool-draw .page { cursor: crosshair; }
 .editor { position: absolute; z-index: 5; border: 1px dashed var(--accent); background: rgba(255,255,255,.35);
           outline: none; resize: none; overflow: hidden; padding: 0; margin: 0; white-space: pre; line-height: 1.2;
           font-family: Helvetica, Arial, sans-serif; min-width: 30px; }
-.editor.rich { width: max-content; height: auto; cursor: text; }
+.editor.rich { width: max-content; height: auto; cursor: text; } .editor .toc-dots { display: inline-block; box-sizing: border-box; text-align: right; white-space: pre; overflow-x: clip; }
 .editor-grip { position: absolute; z-index: 6; width: 20px; height: 20px; display: flex; align-items: center; justify-content: center;
                background: var(--accent-fill); color: #fff; border-radius: 5px; cursor: move; box-shadow: 0 1px 4px #0005; touch-action: none; }
 .editor-grip:hover { filter: brightness(1.15); }
@@ -1647,7 +1647,8 @@ html:not(.light) #g-style.side #i-dash { background-image: url("data:image/svg+x
     <span id="sty-bg" class="sty" style="display:none"><span class="label">Background</span><button type="button" class="bgb" id="bg-cur" title="Background: none, solid or any colour" aria-label="Background" aria-haspopup="true" aria-expanded="false"><i></i><span class="caret">▾</span></button>
       <span id="bg-pop"><button type="button" class="bgb" id="bg-none"><i class="none"></i>No background</button><button type="button" class="bgb" id="bg-same"><i></i>Same colour (solid)</button>
         <span id="bg-sw"></span><label id="bg-lab">Any colour<input type="color" id="bg-any" value="#ffffff" aria-label="Any colour for the background"></label><span id="bg-note" hidden>Covers the words underneath, but doesn't remove them. Redact does that.</span></span></span>
-    <span id="sty-ol" class="sty" style="display:none"><label class="label" title="An outline around the number"><input type="checkbox" id="i-olon">Outline</label><input class="num" id="i-ol" type="number" min="0.25" max="10" step="0.25" value="1.5" title="Thickness of the outline (0.25–10)" aria-label="Thickness of the outline"></span>
+    <span id="sty-fill" class="sty" style="display:none"><label class="label" title="Filled with the colour. Off: only the number has the colour, and the page shows through"><input type="checkbox" id="i-fill">Filled</label></span>
+    <span id="sty-ol" class="sty" style="display:none"><label class="label" title="An outline around the number"><input type="checkbox" id="i-olon">Outline</label><input class="num" id="i-ol" type="number" min="0.25" max="10" step="0.25" value="1.5" title="Thickness of the outline (0.25–10)" aria-label="Thickness of the outline"><button type="button" class="bgb" id="ol-cur" title="Colour of the outline" aria-label="Colour of the outline"><i></i></button><label class="label" title="A white ring between the outline and the filling"><input type="checkbox" id="i-gap">Gap</label></span>
   </div>
 <div id="viewer" tabindex="0">
   <div id="pages"></div>
