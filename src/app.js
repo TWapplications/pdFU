@@ -577,14 +577,41 @@ let markerBold = null;
 // A marker is filled with its colour, the number black or white on it; not filled ('none') the number has the colour. The outline
 // (ol: thickness, olColor: 'same' or its own) is the rim; olGap: a white ring between it and the filling. Markers from before
 // have no olColor: number and ring in their colour on a background of any other
+// Shapes other than the circle (it.mshape). Corners from the middle of the circle that fits inside, for a marker 2 high; that circle's size (a) and
+// how far below the marker's middle it sits (dy). Every side touches it, so a line further in is the same shape, smaller
+const MARK_SHAPES = { circle: 'Circle', oval: 'Oval', hex: 'Hexagon', oct: 'Octagon', sq: 'Square', dia: 'Diamond', tri: 'Triangle' };
+const MARK_POLY = (() => {
+  const h = Math.sqrt(0.75), o = Math.tan(Math.PI / 8), i = 2 / (1 + Math.sqrt(5)), q = 0.92;
+  return { hex: { a: h, dy: 0, p: [[-0.5, -h], [0.5, -h], [1, 0], [0.5, h], [-0.5, h], [-1, 0]] }, oct: { a: 1, dy: 0, p: [[-o, -1], [o, -1], [1, -o], [1, o], [o, 1], [-o, 1], [-1, o], [-1, -o]] },
+    sq: { a: q, dy: 0, p: [[-q, -q], [q, -q], [q, q], [-q, q]] }, dia: { a: Math.SQRT1_2, dy: 0, p: [[0, -1], [1, 0], [0, 1], [-1, 0]] }, tri: { a: i, dy: 1 - i, p: [[0, i - 2], [1, i], [-1, i]] } };
+})();
+const markerH = (it) => (it.mshape === 'oval' ? it.h : it.w), markerMid = (it) => it.y + it.h / 2 + (MARK_POLY[it.mshape]?.dy || 0) * it.w / 2;
+// the marker's shape as steps, r from its middle (r = half its height: all of it)
+function markerSteps(it, r) {
+  const cx = it.x + it.w / 2, cy = markerMid(it), R = markerH(it) / 2, g = MARK_POLY[it.mshape];
+  if (g) { const k = Math.max(0, g.a * R - (R - r)) / g.a; return [...g.p.map(([x, y], i) => [i ? 'L' : 'M', cx + x * k, cy + y * k]), ['Z']]; }
+  const s = it.mshape === 'oval' ? Math.max(0, (it.w - it.h) / 2) : 0, k = 0.5522847498 * r, x = cx + s, l = cx - s;
+  return [['M', l, cy - r], ['L', x, cy - r], ['C', x + k, cy - r, x + r, cy - k, x + r, cy], ['C', x + r, cy + k, x + k, cy + r, x, cy + r], ['L', l, cy + r], ['C', l - k, cy + r, l - r, cy + k, l - r, cy], ['C', l - r, cy - k, l - k, cy - r, l, cy - r], ['Z']];
+}
+// what stands in it: the number with its own words before and after (A-1, 12B). Only letters the saved PDF's font has
+const markerText = (it) => (it.markPre || '') + it.n + (it.markSuf || ''), markWord = (v) => String(v ?? '').replace(/[^\x20-\x7e\xa0-\xff]|[<>"'&`]/g, '').slice(0, 8);
+const digitsWide = (n) => { try { return (markerBold ||= PDFLib.StandardFontEmbedder.for('Helvetica-Bold')).widthOfTextAtSize(String(n), 1); } catch (e) { return String(n).length * 0.6; } };
+const markerAspect = (shape, n) => (shape === 'oval' ? Math.max(1.35, digitsWide(n) * 0.56 + 0.62) : 1);      // an oval is as long as its number needs
+function markerFit(it) { const w = it.h * markerAspect(it.mshape, markerText(it)); it.x += (it.w - w) / 2; it.w = w; }
+function setMarkNumber(it, n) { it.n = n; if (it.mshape === 'oval') markerFit(it); }
 function markerLook(it) {
-  const bg = bgOf(it), ol = Math.min(it.ol > 0 ? it.ol : 0, it.w * 0.15), R = it.w / 2;
+  const k = markerRim(it), own = it.inkColor;     // a number with a colour of its own, unless it would vanish on the filling
+  if (own && !(k.bg && tooClose(own, k.bg, 1.25))) k.ink = own;
+  return k;
+}
+function markerRim(it) {
+  const bg = bgOf(it), H = markerH(it), ol = Math.min(it.ol > 0 ? it.ol : 0, H * 0.15), R = H / 2;
   const pale = !bg && hexRgb(it.color).every((v) => v > 0.94);      // (white and not filled: the number would not show)
   if (!ol || !it.olColor) {
-    const own = !bg || !tooClose(it.color, bg, 1.25), ink = pale ? '#000000' : own ? it.color : contrastOn(bg), r = R - ol * (own ? 0.5 : 1.5); return { bg, ink, ol, r, line: ink, fill: R, room: ol ? 2 * r - ol : it.w };
+    const own = !bg || !tooClose(it.color, bg, 1.25), ink = pale ? '#000000' : own ? it.color : contrastOn(bg), r = R - ol * (own ? 0.5 : 1.5); return { bg, ink, ol, r, line: ink, fill: R, room: ol ? 2 * r - ol : H };
   }
   const line = it.olColor === 'same' ? it.color : it.olColor, gap = !!bg && !!it.olGap, fill = gap ? R - 2 * ol : R - ol / 2, on = bg && contrastOn(bg);
-  return { bg, ink: !bg ? (pale ? line : it.color) : on === '#000000' && !tooClose(line, bg, 3) ? line : on, ol, r: R - ol / 2, line, fill, gap, room: 2 * (gap ? fill : R - ol) };      // (on a light filling the number takes the outline's colour, where that reads well)
+  return { bg, ink: !bg ? line : on === '#000000' && !tooClose(line, bg, 3) ? line : on, ol, r: R - ol / 2, line, fill, gap, room: 2 * (gap ? fill : R - ol) };      // (on a light filling the number takes the outline's colour, where that reads well)
 }
 // one from before, in the terms of now: looks the same (called when its style is changed)
 function markerForm(it) {
@@ -595,9 +622,14 @@ function markerForm(it) {
   return it;
 }
 function markerFont(it) {
-  const label = String(it.n), base = it.h * (label.length >= 3 ? 0.4 : label.length === 2 ? 0.5 : 0.6), room = markerLook(it).room;
-  let w1;
-  try { w1 = (markerBold ||= PDFLib.StandardFontEmbedder.for('Helvetica-Bold')).widthOfTextAtSize(label, 1); } catch (e) { w1 = label.length * 0.6; }
+  const g = MARK_POLY[it.mshape];
+  if (g) {                                       // the largest that stays inside every side
+    const k = markerLook(it), R = it.w / 2, a = g.a * R - (R - k.room / 2), w = digitsWide(markerText(it)) / 2;
+    return Math.min(it.h * 0.6, 0.88 * Math.min(...g.p.map((p, i) => { const q = g.p[(i + 1) % g.p.length], dx = q[0] - p[0], dy = q[1] - p[1], l = Math.hypot(dx, dy); return a / (Math.abs(dy / l) * w + Math.abs(dx / l) * 0.36); })));
+  }
+  if (it.mshape === 'oval') return Math.min(it.h * 0.56, (it.w - it.h + markerLook(it).room * 0.86) / Math.max(digitsWide(markerText(it)), 0.01), markerLook(it).room * 0.85);
+  const label = markerText(it), base = it.h * (label.length >= 3 ? 0.4 : label.length === 2 ? 0.5 : 0.6), room = markerLook(it).room;
+  const w1 = digitsWide(label);
   return Math.min(base, (room * 0.8) / Math.max(w1, 0.01), room * 0.85);
 }
 function contrastOn(hex) {
@@ -1009,7 +1041,7 @@ const designName = (d) => d.pic ? 'Picture' : d.rows ? stampRowsName(d) : [d.mai
 const designH = (d) => d.h || stampHFor(stampFromDesign(d, false), stampDefaultH());   // each stamp has its own height (points)
 const stampSizeFor = (kind) => (kind === 'stamp' ? designH(curStamp()) : S.markSize?.[kind] || STAMP_SIZE[kind]);
 const sizeText = (pt) => `${(pt / 72).toFixed(2)} in · ${Math.round(pt * 25.4 / 72)} mm`;
-const stampKindAspect = (kind) => (kind === 'stamp' ? stampAspect(stampFromDesign(curStamp(), false)) : 1);
+const stampKindAspect = (kind) => (kind === 'stamp' ? stampAspect(stampFromDesign(curStamp(), false)) : kind === 'marker' ? markerAspect(S.look.shape, S.look.pre + nextMarkerNumber() + S.look.suf) : 1);
 function roundRectPath(x, y, w, h, r) {        // [svg path, list of pdf-lib ops builder]
   return `M${x + r} ${y}H${x + w - r}Q${x + w} ${y} ${x + w} ${y + r}V${y + h - r}Q${x + w} ${y + h} ${x + w - r} ${y + h}H${x + r}Q${x} ${y + h} ${x} ${y + h - r}V${y + r}Q${x} ${y} ${x + r} ${y}Z`;
 }
@@ -1163,10 +1195,11 @@ function applyStamp(it, label, pages, takeSnapshot, newH = null, typed = [], ans
 // there already, then the next ones that are still free. Made from what is on the pages, so Undo takes the count back too.
 // One count for the whole PDF, or one for each page (S.countBy, chosen when a number comes again or in a marker's menu;
 // not chosen: by page when the pages with markers all start with the same number)
-const markersOn = (pi = null) => S.items.filter((i) => i.kind === 'marker' && (pi === null || i.page === pi));
+// Markers with other words around the number (A-1, B-1) are a count of their own
+const markersOn = (pi = null, of = { markPre: S.look.pre, markSuf: S.look.suf }) => S.items.filter((i) => i.kind === 'marker' && (pi === null || i.page === pi) && (i.markPre || '') === (of.markPre || '') && (i.markSuf || '') === (of.markSuf || ''));
 function countsByPage(but = null) {               // but: as it was without that one
   if (S.countBy?.doc === S.docToken) return S.countBy.page;
-  const low = new Map(); for (const i of markersOn()) if (i !== but) low.set(i.page, Math.min(i.n, low.get(i.page) ?? Infinity)); return low.size > 1 && new Set(low.values()).size === 1;
+  const low = new Map(); for (const i of markersOn(null, but || undefined)) if (i !== but) low.set(i.page, Math.min(i.n, low.get(i.page) ?? Infinity)); return low.size > 1 && new Set(low.values()).size === 1;
 }
 const markPage = () => (S.mouse && pageAt(S.mouse.x, S.mouse.y))?.index ?? currentPage();
 function nextMarkerNumber(pi = markPage()) {
@@ -1177,9 +1210,9 @@ function nextMarkerNumber(pi = markPage()) {
 let sameTimer = 0;
 const sameOff = () => { clearTimeout(sameTimer); const el = $('#mk-same'); if (el.hidden) return false; el.hidden = true; return true; };
 function sameNumber(it) {
-  const by = countsByPage(it), twin = markersOn().filter((i) => i !== it && i.n === it.n && (!by || i.page === it.page)), here = twin.some((i) => i.page === it.page); if (!twin.length) return;
-  const fresh = !here && markersOn(it.page).length === 1 && S.countBy?.doc !== S.docToken, el = $('#mk-same');
-  el.innerHTML = `<b>Number ${it.n} is already on ${here ? 'this page' : 'page ' + (twin[0].page + 1)}</b>` + (fresh ? '<span>Count each page on its own?</span><div><button type="button" class="go" data-k="page">Each page on its own</button><button type="button" data-k="doc">One count</button></div>' : '<div><button type="button" class="go" data-k="keep">Keep both</button><button type="button" data-k="undo">Undo</button></div>');
+  const by = countsByPage(it), twin = markersOn(null, it).filter((i) => i !== it && i.n === it.n && (!by || i.page === it.page)), here = twin.some((i) => i.page === it.page); if (!twin.length) return;
+  const fresh = !here && markersOn(it.page, it).length === 1 && S.countBy?.doc !== S.docToken, el = $('#mk-same');
+  el.innerHTML = `<b>Number ${esc(markerText(it))} is already on ${here ? 'this page' : 'page ' + (twin[0].page + 1)}</b>` + (fresh ? '<span>Count each page on its own?</span><div><button type="button" class="go" data-k="page">Each page on its own</button><button type="button" data-k="doc">One count</button></div>' : '<div><button type="button" class="go" data-k="keep">Keep both</button><button type="button" data-k="undo">Undo</button></div>');
   el.onclick = (e) => { const k = e.target.closest('button')?.dataset.k; if (!k) return; sameOff(); if (k === 'undo') undo(); if (k === 'page' || k === 'doc') countBy(k === 'page'); };
   el.hidden = false; const g = $('#g-style').getBoundingClientRect(), r = ($('#i-num').offsetWidth ? $('#i-num') : $('#g-style')).getBoundingClientRect(), w = el.offsetWidth, h = el.offsetHeight, at = besideStyle($('#i-num'), w, h);      // by the number in the style bar: beside the marker it would lie where the next one goes
   el.style.left = (at ? at.left : clamp(r.left + r.width / 2 - w / 2, 8, innerWidth - w - 8)) + 'px'; el.style.top = (at ? at.top : g.bottom + 8 + h < innerHeight ? g.bottom + 8 : g.top - h - 8) + 'px'; sameTimer = setTimeout(sameOff, 15000);
@@ -1320,7 +1353,7 @@ function cleanMarks(list, pages) {                                       // the 
       at.para = { w: clamp(p.w, 1, 1e5), lh: clamp(p.lh, 0.3, 10), al: ['l', 'c', 'r', 'j'].includes(p.al) ? p.al : 'l', ...(Number.isFinite(p.ind) ? { ind: clamp(p.ind, -2000, 2000) } : {}), ...(Number.isFinite(p.ls) ? { ls: clamp(p.ls, -0.5, 5) } : {}), br: Array.isArray(p.br) ? p.br.filter(Number.isInteger) : [] };
     }
     if (it.toc) { const c = it.toc; if (it.kind !== 'text' || ![c.w, c.gap].every(Number.isFinite)) delete it.toc; else it.toc = { w: clamp(c.w, 1, 1e5), gap: clamp(c.gap, 0, 1000), color: c.color || it.color, b: !!c.b }; }
-    if (it.olColor && !/^(same|#[0-9a-f]{6})$/i.test(it.olColor)) delete it.olColor; if ('olGap' in it) it.olGap = it.olGap === true;
+    if (it.olColor && !/^(same|#[0-9a-f]{6})$/i.test(it.olColor)) delete it.olColor; if ('olGap' in it) it.olGap = it.olGap === true; if (it.inkColor && !/^#[0-9a-f]{6}$/i.test(it.inkColor)) delete it.inkColor; if (it.mshape && (it.mshape === 'circle' || !Object.hasOwn(MARK_SHAPES, it.mshape))) delete it.mshape; for (const k of ['markPre', 'markSuf']) if (k in it && !(typeof it[k] === 'string' && (it[k] = markWord(it[k])))) delete it[k];
     if ('width' in o) it.width = it.width === undefined ? 2 : clamp(it.width, 0.1, 200);
     if ('size' in o) it.size = it.size === undefined ? 12 : clamp(it.size, 1, 2000);
     if (it.kind === 'measure' && !goodMeasure(it)) return null;
@@ -2172,9 +2205,9 @@ function itemSvg(it, z, inline = false, part = 0) {      // part: 1 only its cov
     case 'check': case 'cross':
       return `<path d="${(k === 'check' ? CHECK_PTS : CROSS_PTS).map((s) => 'M' + s.map(([px, py]) => `${it.x + px * it.w} ${it.y + py * it.h}`).join('L')).join('')}" fill="none" stroke="${c}" stroke-width="${stampWidth(it)}" stroke-linecap="round" stroke-linejoin="round"/>`;
     case 'marker': {
-      const fs = markerFont(it), m = markerLook(it), at = `cx="${it.x + it.w / 2}" cy="${it.y + it.h / 2}"`;
-      return (m.gap ? `<circle ${at} r="${m.r}" fill="#ffffff"/>` : '') + `<circle ${at} r="${m.fill}" fill="${esc(m.bg || 'none')}"/>` + (m.ol ? `<circle ${at} r="${m.r}" fill="none" stroke="${esc(m.line)}" stroke-width="${m.ol}"/>` : '') +
-             `<text x="${it.x + it.w / 2}" y="${it.y + it.h / 2 + fs * 0.36}" font-family="${FONT_CSS}" font-weight="bold" font-size="${fs}" text-anchor="middle" fill="${esc(m.ink)}">${esc(it.n)}</text>`;
+      const fs = markerFont(it), m = markerLook(it), cy = markerMid(it), el = (r, more) => (it.mshape ? `<path d="${svgSteps(markerSteps(it, r))}" ${more}/>` : `<circle cx="${it.x + it.w / 2}" cy="${cy}" r="${r}" ${more}/>`);
+      return (m.gap ? el(m.r, 'fill="#ffffff"') : '') + el(m.fill, `fill="${esc(m.bg || 'none')}"`) + (m.ol ? el(m.r, `fill="none" stroke="${esc(m.line)}" stroke-width="${m.ol}"`) : '') +
+             `<text x="${it.x + it.w / 2}" y="${cy + fs * 0.36}" font-family="${FONT_CSS}" font-weight="bold" font-size="${fs}" text-anchor="middle" fill="${esc(m.ink)}">${esc(markerText(it))}</text>`;
     }
     case 'stamp': {
       const P_ = stampParts(it), ruleC = P_.on || c, inked = (o) => (it.ink ? `<g opacity="${it.ink}" style="mix-blend-mode:multiply">${o}</g>` : o);      // ink: see-through, darkens what's under it
@@ -2306,7 +2339,7 @@ function snapshot() {
   if (S.undo.length > 200) S.undo.shift();
   S.redo = [];
 }
-function changed() { S.dirty = true; renderAllAnnots(); if (S.tool === 'marker' && document.activeElement !== $('#i-num')) $('#i-num').value = nextMarkerNumber(); updateTitle(); if (S.ms) msStoreSoon(); if (msHidden()) cleanAgain(); }
+function changed() { S.dirty = true; renderAllAnnots(); if (S.tool === 'marker') showNext(nextMarkerNumber()); updateTitle(); if (S.ms) msStoreSoon(); if (msHidden()) cleanAgain(); }
 let notesListTimer = 0;
 function notesChanged() { cancelAnimationFrame(notesListTimer); notesListTimer = requestAnimationFrame(() => { renderNotesList(); renderEdits(); renderFields(); renderMeasures(); }); }
 // The whole of it as it was when opened or last saved. Undone back to exactly that, there is nothing left to save. Anything that
@@ -2811,7 +2844,7 @@ viewer.addEventListener('pointerup', (e) => {
     else { x = d.cx < d.x ? d.x - s * a : d.x; y = d.cy < d.y ? d.y - s : d.y; }
     snapshot();
     const it = { id: S.nextId++, page: pg.index, kind: d.kind, x, y, w: s * a, h: s, color: S.colors[d.kind], width: 2 };
-    if (d.kind === 'marker') { Object.assign(it, { n: nextMarkerNumber(pg.index) }, newLook('marker')); if (S.count) S.count.asked = false; setTimeout(() => { if (S.items.includes(it)) sameNumber(it); }, 0); }
+    if (d.kind === 'marker') { Object.assign(it, { n: nextMarkerNumber(pg.index) }, newLook('marker')); markerFit(it); if (S.count) S.count.asked = false; setTimeout(() => { if (S.items.includes(it)) sameNumber(it); }, 0); }
     if (d.kind === 'stamp') { Object.assign(it, stampFromDesign(curStamp(), true, pg.index)); stampPrint = Math.random() * 2 - 1; }
     S.items.push(it);
     if (d.kind === 'stamp' && it.num !== undefined) takeNumbers(it.design, 1, [it.id], it.num);
@@ -2879,7 +2912,7 @@ async function editItem(it) {
   else if (it.kind === 'marker') {
     const v = await askText('Number for this marker', it.n);
     const n = parseInt(v, 10);
-    if (v !== null && n >= 0 && n !== it.n) { snapshot(); it.n = n; changed(); }
+    if (v !== null && n >= 0 && n !== it.n) { snapshot(); setMarkNumber(it, n); changed(); }
   } else if (it.kind === 'link') linkDialog(linkParts(it));
   else if (it.kind === 'stamp') stampDialog(it, false);
   else if (it.kind === 'note') openNote(it);
@@ -3094,7 +3127,7 @@ function updateGhost(pg, e) {
   lastGhostPage = pg;
   if (pg && STAMP_KINDS.has(S.tool)) {
     const [x, y] = toPage(pg, e), s = stampSizeFor(S.tool), w = s * stampKindAspect(S.tool);
-    const tmp = { kind: S.tool, x: x - w / 2, y: y - s / 2, w, h: s, color: S.colors[S.tool], n: nextMarkerNumber(pg.index), ...newLook(S.tool) }; if (S.tool === 'marker' && document.activeElement !== $('#i-num') && +$('#i-num').value !== tmp.n) $('#i-num').value = tmp.n;
+    const tmp = { kind: S.tool, x: x - w / 2, y: y - s / 2, w, h: s, color: S.colors[S.tool], n: nextMarkerNumber(pg.index), ...newLook(S.tool) }; if (S.tool === 'marker') { markerFit(tmp); showNext(tmp.n); }
     if (S.tool === 'stamp') Object.assign(tmp, stampFromDesign(curStamp(), true, pg.index));
     pg.ghost = `<g opacity="0.45">${itemSvg(tmp, S.zoom)}</g>`;
     printGuide(pg, [tmp]);
@@ -4561,14 +4594,14 @@ $('#i-radius').onchange = (e) => {
 };
 // Background of a numbered marker, a box or a circle, and a marker's outline. With the tool in hand it is also how the next ones
 // look, remembered on this computer; with Select only the picked ones change
-const LOOK_KEY = 'quickpdf.shapeLook.v1', looksSaved = () => { const hex = (c) => /^#[0-9a-f]{6}$/i.test(c || ''), o = loadJson(LOOK_KEY, null) || {}, n = +o.olw; return { bg: Object.fromEntries(['marker', 'rect', 'ellipse'].map((k) => [k, /^(none|same|#[0-9a-f]{6})$/i.test(o.bg?.[k]) ? o.bg[k] : bgPlain(k)])), ol: o.ol === true, olw: n >= 0.25 && n <= 10 ? n : 1.5, olc: hex(o.olc) ? o.olc : 'same', gap: o.gap !== false, mark: hex(o.mark) ? o.mark : null, v: o.v }; };
+const MK = { of: '', now: null, is: {}, n: null }, LOOK_KEY = 'quickpdf.shapeLook.v1', looksSaved = () => { const hex = (c) => /^#[0-9a-f]{6}$/i.test(c || ''), o = loadJson(LOOK_KEY, null) || {}, n = +o.olw; return { bg: Object.fromEntries(['marker', 'rect', 'ellipse'].map((k) => [k, /^(none|same|#[0-9a-f]{6})$/i.test(o.bg?.[k]) ? o.bg[k] : bgPlain(k)])), ol: o.ol === true, olw: n >= 0.25 && n <= 10 ? n : 1.5, olc: hex(o.olc) ? o.olc : 'same', gap: o.gap !== false, mark: hex(o.mark) ? o.mark : null, ink: hex(o.ink) ? o.ink : null, shape: Object.hasOwn(MARK_SHAPES, o.shape || '') ? o.shape : 'circle', pre: markWord(o.pre), suf: markWord(o.suf), v: o.v }; };
 function lookNow() {
   S.look = looksSaved(); const l = S.look;       // new markers start white with a red number and outline (also where an older look was remembered: once)
   if (l.v !== 2) { Object.assign(l, { v: 2, mark: null, ol: true, olw: 1.5, olc: '#e53935', gap: false }); l.bg.marker = 'same'; }
   S.colors.marker = l.mark || DEFAULT_COLORS.marker;
 }
 lookNow();
-const newLook = (kind) => { const it = { kind }; if (BG_KINDS.has(kind)) setBg(it, S.look.bg[kind]); if (kind === 'marker' && S.look.ol) { it.ol = S.look.olw; it.olColor = S.look.olc; if (S.look.gap) it.olGap = true; } delete it.kind; return it; };
+const newLook = (kind) => { const it = { kind }; if (BG_KINDS.has(kind)) setBg(it, S.look.bg[kind]); if (kind === 'marker' && S.look.ol) { it.ol = S.look.olw; it.olColor = S.look.olc; if (S.look.gap) it.olGap = true; } if (kind === 'marker') { if (S.look.ink) it.inkColor = S.look.ink; if (S.look.shape !== 'circle') it.mshape = S.look.shape; if (S.look.pre) it.markPre = S.look.pre; if (S.look.suf) it.markSuf = S.look.suf; } delete it.kind; return it; };
 const bgTargets = () => styleTargets().filter((i) => BG_KINDS.has(i.kind) && i.kind !== 'marker' && S.items.includes(i)), markTargets = () => styleTargets().filter((i) => i.kind === 'marker' && S.items.includes(i));
 let bgLive = false;
 function setBackground(v, live = false) {
@@ -4577,33 +4610,76 @@ function setBackground(v, live = false) {
   if (sel.length) { if (!bgLive) snapshot(); sel.forEach((i) => setBg(i, v)); changed(); }
   bgLive = live && sel.length > 0; showLook();
 }
-// a marker's: filled or only the number, and its outline: { ol, olw, olc, gap }
+// a marker's: { fill: colour or false, ol, olw, olc, gap, ink: colour or null (goes with the rest), shape, pre, suf: words around the number }
 function setMarker(o) {
   if (o.olw) o.olw = clamp(Math.round(o.olw * 4) / 4, 0.25, 10);
-  if ('fill' in o && !o.fill && !S.look.ol && S.tool === 'marker') o.ol = true;      // (no longer a solid dot: the number is circled)
-  const l = S.look, { fill, ...r } = o; if (S.tool === 'marker') { Object.assign(l, r); if (fill !== undefined) l.bg.marker = fill ? 'same' : 'none'; } else for (const k of ['olw', 'olc', 'gap']) if (k in r) l[k] = r[k]; saveJson(LOOK_KEY, l);
+  const l = S.look, held = S.tool === 'marker', { fill, ...r } = o;
+  const inkStays = (i) => { const k = markerLook(i); return k.ol && k.ink === k.line ? k.ink : null; };      // the outline goes: a number in its colour keeps it
+  if (held) {
+    const now = { kind: 'marker', x: 0, y: 0, w: 20, h: 20, n: 1, color: S.colors.marker, ...newLook('marker') };
+    if (o.ol === false && !l.ink) l.ink = inkStays(now);
+    if (fill === false && !l.ol) l.ol = true;      // (no longer a solid dot: the number is circled)
+    if (fill && l.olc === 'same') l.olc = S.colors.marker;
+    if (('pre' in o || 'suf' in o) && S.count && !S.count.asked) S.count = null;
+    Object.assign(l, r); if (fill !== undefined) l.bg.marker = fill ? 'same' : 'none'; if (fill) S.colors.marker = l.mark = fill;
+  } else for (const k of ['olw', 'olc', 'gap']) if (k in r) l[k] = r[k];
+  saveJson(LOOK_KEY, l);
   const sel = markTargets(); if (sel.length) {
     snapshot();
     for (const i of sel) {
-      markerForm(i); if (fill !== undefined) { setBg(i, fill ? 'same' : 'none'); if (!fill && !(i.ol > 0)) Object.assign(i, { ol: l.olw, olColor: l.olc }); }
+      markerForm(i); if (o.ol === false && !i.inkColor) { const c = inkStays(i); if (c) i.inkColor = c; }
+      if (fill !== undefined) { if (fill) { if (i.olColor === 'same') i.olColor = i.color; i.color = fill; } setBg(i, fill ? 'same' : 'none'); if (!fill && !(i.ol > 0)) Object.assign(i, { ol: l.olw, olColor: l.olc }); }
       if (o.ol === false) { delete i.ol; delete i.olColor; delete i.olGap; } else if (o.ol && !(i.ol > 0)) { Object.assign(i, { ol: l.olw, olColor: l.olc }); if (l.gap) i.olGap = true; }
       if (i.ol > 0) { if (o.olw) i.ol = o.olw; if (o.olc) i.olColor = o.olc; if (o.gap) i.olGap = true; else if (o.gap === false) delete i.olGap; }
+      if (o.ink) i.inkColor = o.ink; else if (o.ink === null) delete i.inkColor;
+      for (const [k, w] of [['pre', 'markPre'], ['suf', 'markSuf']]) if (k in o) { if (o[k]) i[w] = o[k]; else delete i[w]; if (i.mshape === 'oval') markerFit(i); }
+      if (o.shape) { if (o.shape === 'circle') delete i.mshape; else i.mshape = o.shape; markerFit(i); }
     }
     changed();
   }
   msPopOff(); showLook(); fitStyle();
 }
+// A marker's part of the style bar: its shape, and the colours of its filling, outline and number, each with a small window
+const markPic = (look, n, px) => { const i = { ...look, w: 20, h: 20, x: 0, y: 0, n, ol: look.ol > 0 ? 1.4 : 0 }; delete i.rot; markerFit(i); return `<svg viewBox="${i.x - 0.5} -0.5 ${i.w + 1} 21" height="${px}" width="${px * (i.w + 1) / 21}" aria-hidden="true">${itemSvg(i, 1)}</svg>`; };
+function showNext(n, look) {                       // the number the next one gets (or the picked one's), also on the shape's button
+  const el = $('#i-num'); if (document.activeElement !== el && el.value !== String(n)) el.value = n;
+  if (MK.now && (look || MK.n !== n)) { MK.n = n; $('#mk-shape i').innerHTML = markPic(MK.now, n, 20); }
+}
+function mkShow() {                               // the open window follows what is chosen
+  const el = $('#mk-pop'), { of, is, now } = MK; if (!of) return;
+  if (of === 'shape') { for (const b of el.querySelectorAll('[data-s]')) { const on = b.dataset.s === (now.mshape || 'circle'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); } return; }
+  const c = is[of].toLowerCase(), auto = of === 'num' && !now.inkColor, none = c === 'none' || auto; let own = !none;
+  for (const b of el.querySelectorAll('.swatch[data-c]')) { const on = !none && b.dataset.c === c; if (on) own = false; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
+  const any = el.querySelector('.custom'), inp = any.querySelector('input'); any.classList.toggle('on', own); any.style.background = own ? c : ''; if (document.activeElement !== inp) inp.value = c === 'none' ? '#ffffff' : c;
+  { const b = el.querySelector('.mk-no'); if (b) { b.classList.toggle('on', none); b.setAttribute('aria-pressed', none); } }
+  if (of === 'num') for (const [id, v] of [['#i-pre', now.markPre], ['#i-suf', now.markSuf]]) if (document.activeElement !== $(id)) $(id).value = v || '';
+  if (of === 'line') { const w = $('#i-ol'); if (document.activeElement !== w) w.value = now.ol > 0 ? +now.ol.toFixed(2) : S.look.olw; $('#i-gap').checked = now.ol > 0 ? !!now.olGap : S.look.gap; $('#i-gap').disabled = is.fill === 'none' || c === 'none'; }
+}
+function mkOff() { if (!MK.of) return false; $('#mk-pop').hidden = true; const b = $('#mk-' + MK.of); b.classList.remove('on'); b.setAttribute('aria-expanded', false); MK.of = ''; return true; }
+function mkOpen(of) {
+  const el = $('#mk-pop'), btn = $('#mk-' + of), was = MK.of; mkOff(); if (was === of) return; MK.of = of;
+  const no = { fill: ['none', 'No fill'], line: ['none', 'No outline'], num: ['auto', 'Automatic'] }[of], name = { shape: 'Shape', fill: 'Fill', line: 'Outline', num: 'Number' }[of];
+  el.setAttribute('aria-label', name);
+  el.innerHTML = `<b>${name}</b>` + (of === 'shape' ? `<div class="mk-shapes">${Object.entries(MARK_SHAPES).map(([k, w]) => `<button type="button" data-s="${k}">${markPic({ ...MK.now, mshape: k === 'circle' ? undefined : k }, k === 'oval' ? 128 : 1, 26)}<span>${w}</span></button>`).join('')}</div>` :
+    `<div class="mk-sw">${SWATCHES.map((c) => `<button type="button" class="swatch" data-c="${c}" style="background:${c}" aria-label="${c}"></button>`).join('')}<label class="swatch custom" title="Any other colour"><span>+</span><input type="color" aria-label="Any other colour"></label></div><button type="button" class="bgb mk-no" data-c="${no[0]}"${of === 'num' ? ' title="Goes with the outline, and is always readable on the filling"' : ''}><i class="${no[0]}"></i>${no[1]}</button>` +
+    (of === 'line' ? '<div class="mk-row"><label for="i-ol">Thickness</label><input class="num" id="i-ol" type="number" min="0.25" max="10" step="0.25"></div><label class="mk-row" title="A white ring between the outline and the filling">Gap inside<input type="checkbox" id="i-gap"></label>' : of === 'num' ? '<div class="mk-row"><label for="i-pre">Before</label><input class="num" id="i-pre" type="text" maxlength="8" placeholder="A-" autocomplete="off" spellcheck="false"></div><div class="mk-row"><label for="i-suf">After</label><input class="num" id="i-suf" type="text" maxlength="8" placeholder="B" autocomplete="off" spellcheck="false"></div>' : ''));
+  el.hidden = false; btn.classList.add('on'); btn.setAttribute('aria-expanded', true); mkShow();
+  const g = $('#g-style').getBoundingClientRect(), r = btn.getBoundingClientRect(), w = el.offsetWidth, h = el.offsetHeight, at = besideStyle(btn, w, h) || { left: clamp(r.left + r.width / 2 - w / 2, 6, Math.max(6, innerWidth - w - 6)), top: g.bottom + 6 + h > innerHeight ? Math.max(6, g.top - 6 - h) : g.bottom + 6 };
+  el.style.left = at.left + 'px'; el.style.top = at.top + 'px';
+}
+function mkPick(c) { const of = MK.of; setMarker(of === 'fill' ? { fill: c === 'none' ? false : c } : of === 'num' ? { ink: c === 'auto' ? null : c } : c === 'none' ? { ol: false } : { ol: true, olc: c }); if (of !== 'line') mkOff(); }
 function showLook() {                              // what the style bar shows of it
-  const t = S.tool, sel = bgTargets(), on = BG_KINDS.has(t) || sel.length > 0, was = markTargets()[0], m = was && markerForm({ ...was }), mark = t === 'marker' || !!m;
-  const one = t !== 'marker' && markTargets().length === 1 ? was : null; $('#sty-num').style.display = t === 'marker' || one ? '' : 'none';
-  if (t === 'marker' || one) { $('#num-l').textContent = one ? 'Number' : 'Next'; if (document.activeElement !== $('#i-num')) $('#i-num').value = one ? one.n : nextMarkerNumber(); $('#i-num').title = one ? "This marker's number" : 'The number the next marker gets. Type another one to go on from there'; }
-  $('#sty-bg').style.display = sel.length || (on && !mark) ? '' : 'none'; $('#sty-ol').style.display = $('#sty-fill').style.display = mark ? '' : 'none';
+  const t = S.tool, sel = bgTargets(), on = BG_KINDS.has(t) || sel.length > 0, ms = markTargets(), mark = t === 'marker' || (ms.length > 0 && ms.length === styleTargets().length), was = mark ? ms[0] : null;
+  const one = t !== 'marker' && mark && ms.length === 1 ? was : null; $('#sty-num').style.display = t === 'marker' || one ? '' : 'none';
+  $('#sty-bg').style.display = sel.length || (on && !mark) ? '' : 'none'; $('#sty-mk').style.display = $('#sty-shape').style.display = mark ? '' : 'none'; $('#g-style').classList.toggle('mk', mark);
   if (mark) {
-    const l = S.look, ol = m ? m.ol > 0 : l.ol, fill = m ? !!bgOf(m) : l.bg.marker !== 'none', main = m ? m.color : S.colors.marker, c = m?.olColor || l.olc;
-    $('#i-fill').checked = fill; $('#i-olon').checked = ol; $('#sty-ol').classList.toggle('open', ol); $('#sty-ol').classList.toggle('nogap', !fill); $('#i-ol').value = m?.ol > 0 ? +m.ol.toFixed(2) : l.olw; $('#ol-cur i').style.background = c === 'same' ? main : c; $('#ol-cur').dataset.c = c === 'same' ? main : c;
-    $('#i-gap').checked = m?.ol > 0 ? !!m.olGap : l.gap;
+    const n = one ? one.n : t === 'marker' ? nextMarkerNumber() : was.n, now = MK.now = { kind: 'marker', w: 20, h: 20, color: S.colors.marker, ...(was ? markerForm({ ...was }) : newLook('marker')), x: 0, y: 0, n }, k = markerLook(now);
+    $('#num-l').textContent = one ? 'No.' : 'Next'; $('#i-num').title = one ? "This marker's number" : 'The number the next marker gets. Type another one to go on from there';
+    MK.is = { fill: k.bg || 'none', line: k.ol ? k.line : 'none', num: k.ink };
+    for (const p of ['fill', 'line', 'num']) { const c = MK.is[p], b = $('#mk-' + p), i = b.firstElementChild; i.className = c === 'none' ? 'none' : ''; i.style.background = c === 'none' ? '' : c; b.dataset.c = c; }
+    showNext(n, true); mkShow();
     if (t === 'marker' && S.mouse) updateGhost(pageAt(S.mouse.x, S.mouse.y), { clientX: S.mouse.x, clientY: S.mouse.y });
-  }
+  } else mkOff();
   if (!sel.length && (mark || !on)) { closeBg(); return; }
   const it = sel[0], v = it ? it.bgColor || bgPlain(it.kind) : S.look.bg[t], main = it ? it.color : S.colors[t], chip = $('#bg-cur i');
   chip.className = v === 'none' ? 'none' : ''; chip.style.background = v === 'none' ? '' : v === 'same' ? main : v;
@@ -4627,12 +4703,17 @@ window.addEventListener('keydown', (e) => { if (!/^(Control|Shift|Alt|Meta)$/.te
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#bg-pop').classList.contains('open')) { e.preventDefault(); e.stopPropagation(); closeBg(); $('#bg-cur').focus(); } }, true);
 $('#i-num').onchange = (e) => {
   const n = clamp(parseInt(e.target.value, 10), 0, 99999), it = S.tool !== 'marker' && markTargets().length === 1 ? markTargets()[0] : null;
-  if (n >= 0) { if (!it) S.count = { doc: S.docToken, pi: markPage(), n, asked: true }; else if (n !== it.n) { snapshot(); it.n = n; changed(); } }
+  if (n >= 0) { if (!it) S.count = { doc: S.docToken, pi: markPage(), n, asked: true }; else if (n !== it.n) { snapshot(); setMarkNumber(it, n); changed(); } }
   e.target.value = it ? it.n : nextMarkerNumber(); showLook();
 };
 $('#i-num').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } };
-$('#i-olon').onchange = (e) => { setMarker({ ol: e.target.checked }); $('#sty-ol').classList.toggle('slide', e.target.checked); }; $('#sty-ol').addEventListener('animationend', () => $('#sty-ol').classList.remove('slide')); $('#i-ol').onchange = (e) => setMarker({ ol: true, olw: +e.target.value || 1.5 }); $('#i-fill').onchange = (e) => setMarker({ fill: e.target.checked }); $('#i-gap').onchange = (e) => setMarker({ gap: e.target.checked });
-$('#ol-cur').onclick = (e) => { const b = e.currentTarget, was = MS.pop?.pick; msPopOff(); if (!was) msPop(b, { now: b.dataset.c, colors: SWATCHES, pick: (c) => setMarker({ ol: true, olc: c }) }); };
+for (const k of ['shape', 'fill', 'line', 'num']) $('#mk-' + k).onclick = () => mkOpen(k);
+$('#mk-pop').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; const at = MK.of; if (b.dataset.s) { setMarker({ shape: b.dataset.s }); mkOff(); } else mkPick(b.dataset.c); if (!MK.of) $('#mk-' + at).focus({ preventScroll: true }); };
+$('#mk-pop').oninput = (e) => { const el = e.target; if (el.id === 'i-pre' || el.id === 'i-suf') { const v = markWord(el.value); if (v !== el.value) el.value = v; } };
+$('#mk-pop').onkeydown = (e) => { if (e.key === 'Enter' && e.target.matches('.num')) { e.preventDefault(); e.target.blur(); } };
+$('#mk-pop').onchange = (e) => { const el = e.target; if (el.id === 'i-pre' || el.id === 'i-suf') { setMarker({ [el.id.slice(2)]: markWord(el.value) }); return; } if (el.id === 'i-ol') { const v = +el.value || 1.5; setMarker({ ol: true, olw: v }); el.value = S.look.olw; } else if (el.id === 'i-gap') setMarker({ gap: el.checked }); else mkPick(el.value); };
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest?.('#mk-pop, #mk-shape, #sty-mk .bgb')) mkOff(); }, true); window.addEventListener('resize', mkOff);
+window.addEventListener('keydown', (e) => { if (e.key !== 'Escape' || !MK.of) return; const b = $('#mk-' + MK.of); e.preventDefault(); e.stopPropagation(); mkOff(); b.focus({ preventScroll: true }); }, true);
 // size of ticks, crosses and markers: the selected ones (kept centred) and the next ones placed
 function setMarkSize(h) {
   h = clamp(Math.round(h * 2) / 2, 6, 144);
@@ -4791,9 +4872,7 @@ function fitStyle(dragging = false) {
     if (r.top - v.top > top + g.offsetHeight + 6) continue;       // moved lower down: not in its way
     if (l - w >= 8) right = Math.min(right, l); else top = Math.max(top, r.bottom - v.top + 6);
   }
-  // a marker's outline settings open to the right: the bar stands as if they were open, so that ticking Outline never moves it from under the mouse
-  let full = w; { const o = $('#sty-ol'), c = o.className; if (o.offsetWidth && !g.classList.contains('swfold')) { o.className = c + ' open'; o.classList.remove('nogap'); full = Math.max(w, g.offsetWidth); o.className = c; } }
-  g.style.left = Math.round(clamp((viewer.clientWidth - full) / 2, 8, Math.max(8, right - w))) + 'px';
+  g.style.left = Math.round(clamp((viewer.clientWidth - w) / 2, 8, Math.max(8, right - w))) + 'px';
   g.style.top = Math.round(top) + 'px';
 }
 // Standing at the left or right of the page. Its colours fold into one button when the window is low; false: still no room
@@ -6388,12 +6467,7 @@ function itemOps(it, ctx, cover = false) {      // cover: only what covers the w
       ops.push(P.stroke());
       break;
     case 'marker': {
-      const k = 0.5522847498, cx = it.x + it.w / 2, cy = it.y + it.h / 2, fs = markerFont(it), label = String(it.n), m = markerLook(it);
-      const round = (rr) => [P.moveTo(cx + rr, cy),
-        P.appendBezierCurve(cx + rr, cy + k * rr, cx + k * rr, cy + rr, cx, cy + rr),
-        P.appendBezierCurve(cx - k * rr, cy + rr, cx - rr, cy + k * rr, cx - rr, cy),
-        P.appendBezierCurve(cx - rr, cy - k * rr, cx - k * rr, cy - rr, cx, cy - rr),
-        P.appendBezierCurve(cx + k * rr, cy - rr, cx + rr, cy - k * rr, cx + rr, cy), P.closePath()];
+      const cx = it.x + it.w / 2, cy = markerMid(it), fs = markerFont(it), label = markerText(it), m = markerLook(it), round = (r) => pdfSteps(markerSteps(it, r));
       if (m.gap) ops.push(P.setFillingRgbColor(1, 1, 1), ...round(m.r), P.fill());
       if (m.bg) ops.push(P.setFillingRgbColor(...hexRgb(m.bg)), ...round(m.fill), P.fill());
       if (m.ol) ops.push(P.setStrokingRgbColor(...hexRgb(m.line)), P.setLineWidth(m.ol), ...round(m.r), P.stroke());
@@ -13068,11 +13142,11 @@ function msPop(btn, own2 = null) {                            // the small windo
   el.hidden = false; const r = btn.getBoundingClientRect(), w = el.offsetWidth, h = el.offsetHeight; el.style.left = clamp(r.left + r.width / 2 - w / 2, 6, innerWidth - w - 6) + 'px'; el.style.top = (r.bottom + 6 + h > innerHeight ? r.top - 6 - h : r.bottom + 6) + 'px'; el.classList.toggle('five', list.length > 8); { const at = besideStyle(btn, w, h); if (at) { el.style.left = at.left + 'px'; el.style.top = at.top + 'px'; } }
   btn.classList.add('on'); el.querySelector('.on')?.focus?.({ preventScroll: true });
 }
-const msPopOff = () => { const el = $('#ms-pop'); if (el.hidden) return false; el.hidden = true; MS.pop = null; document.querySelectorAll('.ms-dot.on, #ol-cur.on').forEach((b) => b.classList.remove('on')); return true; };
+const msPopOff = () => { const el = $('#ms-pop'); if (el.hidden) return false; el.hidden = true; MS.pop = null; document.querySelectorAll('.ms-dot.on').forEach((b) => b.classList.remove('on')); return true; };
 $('#ms-col').onclick = (e) => { const was = !!MS.pop && !MS.pop.id; msPopOff(); if (!was) msPop(e.currentTarget); };
 $('#ms-pop').onclick = (e) => { const b = e.target.closest('[data-c]'); if (!b) return; const { id, pick } = MS.pop || {}; msPopOff(); if (pick) pick(b.dataset.c); else msColor(b.dataset.c, id); };
 $('#ms-pop').onchange = (e) => { const { id, pick } = MS.pop || {}; msPopOff(); if (pick) pick(e.target.value); else msColor(e.target.value, id); };
-document.addEventListener('pointerdown', (e) => { if (!e.target.closest?.('#ms-pop, .ms-dot, #ol-cur')) msPopOff(); }, true);
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest?.('#ms-pop, .ms-dot')) msPopOff(); }, true);
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && msPopOff()) { e.preventDefault(); e.stopPropagation(); } }, true);
 for (const [q, on] of [[window, 'resize'], [$('#ms-list'), 'scroll']]) q.addEventListener(on, msPopOff);
 function setMsUnit(u) { saveJson(MS_UNIT_KEY, u); if (MS.on) msEach((i) => { i.unit = u; }); }
@@ -17705,7 +17779,7 @@ function editName(it) {
   if (it.kind === 'text' && it.cover) return isBack(it) ? 'Original text' : it.text.trim() ? 'Edited text' : 'Removed text';
   return EDIT_NAMES[it.kind] || SHAPES.find((s) => s?.[0] === it.kind)?.[1] || 'Markup';
 }
-const editWords = (it) => (it.kind === 'measure' ? `${msText(it)} · ${it.name}` : it.kind === 'marker' ? `No. ${it.n}` : it.kind === 'stamp' ? it.main || '' : it.kind === 'link' ? linkWords(linkOf(it)) : it.text || '') || '';
+const editWords = (it) => (it.kind === 'measure' ? `${msText(it)} · ${it.name}` : it.kind === 'marker' ? `No. ${markerText(it)}` : it.kind === 'stamp' ? it.main || '' : it.kind === 'link' ? linkWords(linkOf(it)) : it.text || '') || '';
 const MADE_ICO = (k) => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${{
   ocr: '<path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M8 9h8M8 12.500h8M8 16h5"/>', pages: '<rect x="4" y="3.500" width="11" height="14" rx="1.500"/><path d="M8 20.500h10.500a1.500 1.500 0 0 0 1.500-1.500V7"/>',
   pic: '<rect x="3.500" y="5" width="17" height="14" rx="2"/><circle cx="8.500" cy="10" r="1.500"/><path d="M4 17l5-4 3 2.500 4-4.500 4.500 5"/>', form: '<rect x="3" y="7" width="18" height="10" rx="2"/><path d="M7 10.200v3.600"/>' }[k] || '<path d="M6 3h8l4 4v14H6zM14 3v4h4"/>'}</svg>`;
