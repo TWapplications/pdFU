@@ -14,7 +14,7 @@ Actions ▾ → Header & footer adds page numbers, dates or text to every page. 
 
 Form → Find the fields for me turns a blank form into a fillable one: it adds a field at each empty box, table cell, write-on line, typed ____ and ☐ square, names each from the words beside it, and spots dates and signatures. A row of little letter boxes becomes one field with a letter in each. It works on scanned forms too (better after OCR). The fields are ordinary ones, to check and change.
 
-Actions ▾ → Compare shows two versions side by side with the changes in the text highlighted; Export saves or copies pages as PNG/JPG pictures or text.
+Actions ▾ → Compare shows two versions side by side with the changes in the text highlighted; Pages to pictures saves or copies pages as PNG/JPG pictures or text.
 
 Your PDFs never leave your computer. The page opens and saves files locally and sends nothing anywhere. Signatures are kept in the browser's storage on your PC.
 

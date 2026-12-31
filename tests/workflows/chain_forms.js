@@ -91,7 +91,7 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
   await typeInto(p, 'Price', '10');
   check(/40/.test(await shown(p, 'Amount') || '') && /42/.test(await shown(p, 'Total') || ''), 'maths still works after the page move', `${await shown(p, 'Amount')} / ${await shown(p, 'Total')}`);
   await p.evaluate(() => QuickPDF.goToPage(2)); await p.waitForTimeout(400);
-  await p.keyboard.press('Control+b'); await p.waitForTimeout(300); await p.keyboard.press('Control+a'); await p.keyboard.type('Invoice form'); await p.keyboard.press('Enter');
+  await p.keyboard.press('Control+b'); await p.keyboard.press('Enter'); await p.waitForTimeout(300); await p.keyboard.press('Control+a'); await p.keyboard.type('Invoice form'); await p.keyboard.press('Enter');
   const bx = await p.locator('.page[data-index="2"]').boundingBox();
   await p.keyboard.press('o'); await p.mouse.click(bx.x + bx.width * 0.85, bx.y + 60); await p.waitForTimeout(300);
   await p.fill('#np-text', 'Price agreed by phone'); await p.keyboard.press('Escape'); await p.keyboard.press('v');

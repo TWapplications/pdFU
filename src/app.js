@@ -12566,11 +12566,12 @@ const msLong = (p) => p.slice(1).reduce((t, q, i) => t + Math.hypot(q[0] - p[i][
 const msInside = (p) => Math.abs(p.reduce((t, q, i) => { const n = p[(i + 1) % p.length]; return t + q[0] * n[1] - n[0] * q[1]; }, 0)) / 2;
 const msReal = (it) => (it.m === 'area' ? msInside(it.points) * it.k * it.k : msLong(it.points) * it.k);
 const msText = (it) => (it.m === 'area' ? msArea : msLen)(msReal(it), it.unit);
+const MS_IN = { in: 1, ft: 12, yd: 36, mi: 63360, mm: 1 / 25.4, cm: 1 / 2.54, m: 1000 / 25.4, km: 1e6 / 25.4 };
 // What people type for a length: 7'-11", 95 1/2", 2413 mm, 2.4 m; a plain number is in the unit chosen. → inches
 function msParse(s, plain = '') {
   s = s.trim().replace(/[’′]/g, "'").replace(/[”″]|''/g, '"').replace(/(\d),(?=\d{3}(\D|$))/g, '$1').replace(/,/g, '.'); let m;
   const num = (x) => { let q; if ((q = /^(\d+)[ -]+(\d+)\/(\d+)$/.exec(x))) return +q[1] + q[2] / q[3]; if ((q = /^(\d+)\/(\d+)$/.exec(x))) return q[1] / q[2]; return /^\d*\.?\d+$/.test(x) ? +x : NaN; };
-  if ((m = /^(\d*\.?\d+)\s*(mm|cm|m)$/i.exec(s))) return (m[1] * { mm: 1, cm: 10, m: 1000 }[m[2].toLowerCase()]) / 25.4;
+  if ((m = /^(\d*\.?\d+)\s*(mm|cm|km|m|yd|mi)$/i.exec(s))) return m[1] * MS_IN[m[2].toLowerCase()];
   if ((m = /^(\d*\.?\d+)\s*(?:'|ft|feet|foot)\.?\s*-?\s*(?:([\d ./-]+?)\s*(?:"|in(?:ch(?:es)?)?\.?)?)?$/i.exec(s))) return m[1] * 12 + (m[2] ? num(m[2].trim()) : 0);
   if ((m = /^([\d ./-]+?)\s*(?:"|in(?:ch(?:es)?)?\.?)$/i.exec(s))) return num(m[1].trim());
   return plain && plain !== 'ftin' && !isNaN(num(s)) ? num(s) * { in: 1, mm: 1 / 25.4, m: 1000 / 25.4 }[plain] : NaN;
@@ -12700,10 +12701,16 @@ function msPreview(pg = MS.pg) {
   pg.preview = out; renderAnnots(pg.index);
 }
 function msHover(pg, e) {
+  MS.ev = pg && { clientX: e.clientX, clientY: e.clientY, altKey: e.altKey, shiftKey: e.shiftKey };
   if (!pg) { if (MS.cur) { MS.cur = null; msPreview(MS.shown); } return; }
   const [x, y] = toPage(pg, e), h = !MS.pts.length && !MS.cal && msGrab(pg, x, y), over = !h && !MS.pts.length && !MS.cal && msLabelAt(pg, x, y);
   viewer.style.cursor = h ? 'move' : over ? 'pointer' : ''; MS.cur = over ? null : { pg, ...msSnap(pg, x, y, e, MS.pg === pg ? msLast() : null) }; msPreview(pg);
 }
+// Alt (no snapping) and Shift (straight) show at once, without moving the mouse; Alt by itself must not go to the window's own menu
+for (const t of ['keydown', 'keyup']) window.addEventListener(t, (e) => {
+  if (!MS.on || S.tool !== 'measure' || !['Alt', 'Shift'].includes(e.key) || e.target.closest?.('input, select, dialog')) return; if (e.key === 'Alt') e.preventDefault();
+  if (e.repeat || !MS.ev || S.drag) return; const pg = pageAt(MS.ev.clientX, MS.ev.clientY); if (pg) msHover(pg, { ...MS.ev, altKey: e.altKey, shiftKey: e.shiftKey });
+});
 const msPicked = () => S.items.find((i) => i.kind === 'measure' && S.selected.has(i.id));
 function msGrab(pg, x, y) { const it = msPicked(); if (it?.page !== pg.index) return null; const i = it.points.findIndex((q) => Math.hypot(q[0] - x, q[1] - y) <= 8 / S.zoom); return i < 0 ? null : { it, i }; }
 const msLabelAt = (pg, x, y) => msOn(pg.index).reverse().find((it) => { const b = measureGeom(it).box; return x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h; });
@@ -12742,8 +12749,8 @@ function msEnd() { const pg = MS.pg; MS.pts = []; MS.pg = null; MS.cal = false; 
 function msBack() { if (!MS.pts.length) return false; MS.pts.pop(); if (!MS.pts.length) MS.pg = null; msPreview(MS.shown); msHint(); return true; }      // one point back
 function msHint() {
   const n = MS.pts.length, area = MS.m === 'area', what = MS.cal ? (n ? 'Now click the other end of that length.' : 'Click one end of a length you know, such as one the drawing gives in numbers. Zoom in to be exact.')
-    : !msScale(currentPage()) ? 'Click the page to set its scale first.' : !n ? { dist: 'Click two points to measure between them.', path: 'Click where the path starts.', area: 'Click the first corner.' }[MS.m]
-    : MS.m === 'dist' ? 'Click the other end. Esc cancels.' : `Click each corner. ${area && n > 2 ? 'Click the first one again, or double-click, to close it.' : 'Double-click or Enter ends it.'}`;
+    : !msScale(currentPage()) ? 'Click the page to set its scale first.' : !n ? { dist: 'Click two points to measure between them.', path: 'Click where the path starts.', area: 'Click the first corner.' }[MS.m] + (msPicked() ? ' To fine-tune the last one, drag its end; hold Alt for no snapping.' : '')
+    : MS.m === 'dist' ? 'Click the other end. Hold Alt to place it exactly, without snapping or straightening. Esc cancels.' : `Click each corner. ${area && n > 2 ? 'Click the first one again, or double-click, to close it.' : 'Double-click or Enter ends it.'} Hold Alt to place one exactly, without snapping.`;
   status(what, 60000); const el = $('#ms-hint'); if (el) el.textContent = what;
 }
 async function msEnter() {
@@ -12782,19 +12789,53 @@ function msSetScale(pi, k, by, all) {
 /* ---- the scale window ---- */
 async function msAskScale(pi) {
   const d = $('#dlg-ms'), now = msScale(pi), pane = (k) => { for (const el of d.querySelectorAll('[data-ms]')) el.hidden = el.dataset.ms !== k; }; MS.at = pi; MS.len = 0;
-  $('#ms-title').textContent = S.pages.length > 1 ? `Set the scale of page ${pi + 1}` : 'Set the scale'; $('#ms-found').hidden = true; pane('how'); $('#ms-all-l').hidden = S.pages.length < 2; $('#ms-all').checked = false; $('#ms-ok').hidden = true; if (!d.open) d.showModal();
+  $('#ms-title').textContent = S.pages.length > 1 ? `Set the scale of page ${pi + 1}` : 'Set the scale'; $('#ms-found').hidden = true; pane('how'); $('#ms-all-l').hidden = S.pages.length < 2; $('#ms-all').checked = false; $('#ms-ok').hidden = $('#ms-say').hidden = true; if (!d.open) d.showModal();
   const found = await msPrinted(pi); if (!found || !d.open || MS.at !== pi) return; $('#ms-found').hidden = false; $('#ms-found b').textContent = `Use the scale printed on the page: ${found}`; $('#ms-found').dataset.v = found;
 }
+// the scale in two boxes, so it can't be read two ways: what it measures on paper, and what that is in real life
+const MS_SYS = { imp: { a: ['in', 'ft'], b: ['ft', 'in', 'yd', 'mi'], eg: ['1/4', '1'] }, met: { a: ['cm', 'mm', 'm'], b: ['m', 'cm', 'mm', 'km'], eg: ['1', '5'] }, rat: { a: [], b: [], eg: ['1', '50'] } };
+const MS_WORD = { in: ['inch', 'inches'], ft: ['foot', 'feet'], yd: ['yard', 'yards'], mi: ['mile', 'miles'], mm: ['mm', 'mm'], cm: ['cm', 'cm'], m: ['m', 'm'], km: ['km', 'km'] };
+function msSys(sys, vals = ['', ''], units = []) {
+  const q = MS_SYS[sys]; MS.sys = sys; for (const b of $('#ms-sys').children) { b.classList.toggle('on', b.dataset.v === sys); b.setAttribute('aria-pressed', b.dataset.v === sys); }
+  ['a', 'b'].forEach((k, i) => { const s = $(`#ms-${k}u`); s.hidden = !q[k].length; s.innerHTML = q[k].map((u) => `<option value="${u}">${MS_WORD[u][1]}</option>`).join(''); if (q[k].includes(units[i])) s.value = units[i]; $(`#ms-${k}`).placeholder = 'e.g. ' + q.eg[i]; $(`#ms-${k}`).value = vals[i]; });
+  $('#ms-eq').textContent = sys === 'rat' ? ':' : '='; msSay();
+}
+function msFill(text) {                          // a whole scale (the one set now, or pasted into a box) → the two boxes
+  const r = /^\s*(\d*\.?\d+)\s*:\s*(\d*\.?\d+)\s*$/.exec(text); if (r) { msSys('rat', [r[1], r[2]]); return; }
+  const part = (s) => { s = s.trim().replace(/[’′]/g, "'").replace(/[”″]|''/g, '"').replace(/^([\d.]+)'\s*-?\s*0"$/, "$1'"); const m = /^([\d ./-]+?)\s*("|'|in|ft|yd|mi|mm|cm|km|m)$/i.exec(s); return m ? [m[1], { '"': 'in', "'": 'ft' }[m[2]] || m[2].toLowerCase()] : [s, 'ft']; };
+  const [x, y] = text.split('=').map(part); msSys(['mm', 'cm', 'm', 'km'].includes(x[1]) ? 'met' : 'imp', [x[0], y[0]], [x[1], y[1]]);
+}
+function msTwo() {                               // what the boxes say: { k, by, words }, null while one is empty, NaN in k when it can't be read
+  const [x, y] = ['a', 'b'].map((c) => { const v = $(`#ms-${c}`).value.trim(), u = $(`#ms-${c}u`).value || 'in', own = msParse(v), n = msParse(v + '"');      // (a unit typed in the box itself wins)
+    return isNaN(own) ? { v, n: n * MS_IN[u], by: v + ({ in: '"', ft: "'" }[u] || ' ' + u), say: `${v} ${MS_WORD[u][+(n > 1)]}` } : { v, n: own, by: v, say: v }; });
+  if (!x.v || !y.v) return null; const rat = MS.sys === 'rat'; return { k: y.n / x.n / 72, by: rat ? `${x.v}:${y.v}` : `${x.by} = ${y.by}`, words: rat ? `1 on paper is ${+(y.n / x.n).toFixed(3)} in real life, in any unit` : `${x.say} on paper is ${y.say} in real life` };
+}
+const msGood = (k) => k > 1e-6 && k < 1e5;
+function msSay(sent = false) {                   // under the boxes: how pdFU reads it; the red words only after Set scale
+  const el = $('#ms-say'); let html = '', bad = false;
+  if (MS.len) { const v = msParse($('#ms-val').value, msUnit()); if (msGood(v / MS.len)) html = `Reads as <b>${esc(msLen(v, 'ftin'))}</b> or <b>${esc(msLen(v, 'mm'))}</b>`; else if (sent) { html = `Type a length with its unit: 7'-11", 95 1/2", 3 yd, 2413 mm, 241 cm or 2.4 m.`; bad = true; } else html = 'Feet, inches, yards, mm, cm or m.'; }
+  else {
+    const q = msTwo(), r = q && q.k * 72;
+    if (q && msGood(q.k)) html = `<b>${esc(q.words)}</b>` + (r < 1 ? `<br>Drawn ${+(1 / r).toFixed(2)} times bigger than it really is` : r === 1 ? '<br>Drawn at its real size' : MS.sys === 'rat' ? '' : `<br>The same as 1:${+r.toFixed(2)}`);
+    else if (sent) { html = q ? 'Type numbers, such as 1/4, 0.5 or 1 1/2.' : 'Fill in both boxes.'; bad = true; }
+    else html = MS.sys === 'rat' ? 'For a scale written like 1:50.' : `For a scale written like ${MS.sys === 'imp' ? `1/4" = 1'-0"` : '1 cm = 5 m'}.`;
+  }
+  el.innerHTML = html; el.classList.toggle('bad', bad);
+}
 function msAskValue(pi, len) {                   // len: the points between the two clicks; 0: the scale itself is typed
-  const d = $('#dlg-ms'), now = msScale(pi); MS.at = pi; MS.len = len; for (const el of d.querySelectorAll('[data-ms]')) el.hidden = el.dataset.ms !== 'type';
-  $('#ms-title').textContent = len ? 'How long is it really?' : 'Type the scale'; $('#ms-lbl').textContent = len ? `As the drawing says it, such as 7'-11", 95 1/2" or 2413 mm` : `The paper = the real size, such as 1/4" = 1'-0", 1" = 20' or 1:50`;
-  $('#ms-val').value = !len && now && msParseScale(now.by) > 0 ? now.by : ''; $('#ms-err').textContent = ''; $('#ms-ok').hidden = false; $('#ms-all-l').hidden = S.pages.length < 2; if (!d.open) d.showModal(); $('#ms-val').focus(); $('#ms-val').select();
+  const d = $('#dlg-ms'), now = msScale(pi); MS.at = pi; MS.len = len; for (const el of d.querySelectorAll('[data-ms]')) el.hidden = el.dataset.ms !== (len ? 'type' : 'scale');
+  $('#ms-title').textContent = len ? 'How long is it really?' : 'Type the scale'; $('#ms-val').value = ''; $('#ms-say').hidden = false;
+  if (len) msSay(); else if (now && msParseScale(now.by) > 0) msFill(now.by); else msSys(['mm', 'm'].includes(msUnit()) ? 'met' : 'imp');
+  $('#ms-ok').hidden = false; $('#ms-all-l').hidden = S.pages.length < 2; if (!d.open) d.showModal(); const box = $(len ? '#ms-val' : '#ms-a'); box.focus(); box.select();
 }
 const msAskLength = (pi, len) => msAskValue(pi, len);
+$('#ms-sys').onclick = (e) => { const b = e.target.closest('[data-v]'); if (!b || b.dataset.v === MS.sys) return; msSys(b.dataset.v, b.dataset.v === 'rat' ? ['1', ''] : ['', '']); $(b.dataset.v === 'rat' ? '#ms-b' : '#ms-a').focus(); };
+for (const k of ['#ms-a', '#ms-b', '#ms-val']) $(k).oninput = (e) => { const v = e.target.value; if (k !== '#ms-val' && /[:=]/.test(v) && msParseScale(v) > 0) msFill(v); else msSay(); };      // (a whole scale pasted into one box)
+for (const k of ['#ms-au', '#ms-bu']) $(k).onchange = () => msSay();
 $('#ms-form').onsubmit = (e) => {
-  e.preventDefault(); if ($('#ms-ok').hidden) return; const v = $('#ms-val').value, k = MS.len ? msParse(v, msUnit()) / MS.len : msParseScale(v);
-  if (!(k > 1e-6 && k < 1e5)) { $('#ms-err').textContent = MS.len ? `Type a length with its unit, such as 7'-11" or 2413 mm.` : `Type it like 1/4" = 1'-0" or 1:50.`; $('#ms-val').focus(); return; }
-  $('#dlg-ms').close(); msSetScale(MS.at, k, MS.len ? `from ${v.trim().slice(0, 40)}` : v.trim().slice(0, 40), $('#ms-all').checked);
+  e.preventDefault(); if ($('#ms-ok').hidden) return; const v = $('#ms-val').value.trim().slice(0, 40), q = MS.len ? { k: msParse(v, msUnit()) / MS.len, by: `from ${v}` } : msTwo();
+  if (!q || !msGood(q.k)) { msSay(true); const ok = (x) => msParse(x) > 0 || msParse(x + '"') > 0; $(MS.len ? '#ms-val' : ok($('#ms-a').value) ? '#ms-b' : '#ms-a').focus(); return; }
+  $('#dlg-ms').close(); msSetScale(MS.at, q.k, q.by.slice(0, 48), $('#ms-all').checked);
 };
 $('#ms-know').onclick = () => { $('#dlg-ms').close(); if (currentPage() !== MS.at) goToPage(MS.at); MS.pts = []; MS.pg = null; MS.cal = true; renderMeasures(); msHint(); viewer.focus({ preventScroll: true }); };
 $('#ms-type').onclick = () => msAskValue(MS.at, 0);

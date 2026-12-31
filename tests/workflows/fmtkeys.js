@@ -85,7 +85,7 @@ const py = (code, f) => execFileSync('python3', ['-c', code, f]).toString();
 
   console.log('== nothing selected');
   await p.evaluate(() => { QuickPDF.S.selected.clear(); });
-  await p.keyboard.press('Control+b'); await p.waitForTimeout(300);
+  await p.keyboard.press('Control+b'); await p.keyboard.press('Enter'); await p.waitForTimeout(300);
   check(await bms() === bm0 + 1, 'Ctrl+B adds a bookmark when no text box is in play');
 
   check(!errs.length, 'no page errors', errs.join(' | '));

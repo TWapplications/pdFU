@@ -100,7 +100,7 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
   console.log('== bookmark + header & footer');
   await p.evaluate(() => QuickPDF.goToPage(0)); await p.waitForTimeout(500);
   console.log('   focus before b:', await p.evaluate(() => document.activeElement && (document.activeElement.id || document.activeElement.tagName)));
-  await p.keyboard.press('Control+b'); await p.waitForTimeout(400);
+  await p.keyboard.press('Control+b'); await p.keyboard.press('Enter'); await p.waitForTimeout(400);
   console.log('   focus after b:', await p.evaluate(() => document.activeElement && (document.activeElement.id || document.activeElement.className || document.activeElement.tagName)), JSON.stringify(await p.evaluate(() => QuickPDF.S.bm.map((x) => x.title))));
   await p.keyboard.press('Control+a'); await p.keyboard.type('Scanned invoice'); await p.keyboard.press('Enter'); await p.waitForTimeout(300);
   await p.click('#b-more'); await p.click('#more-menu [data-act="hf"]'); await p.waitForTimeout(500);
