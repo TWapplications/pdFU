@@ -12020,7 +12020,7 @@ function qsToFill(q) {                           // [{ w, v }]: the ones that ar
   const out = [], miss = []; for (const f of q.fields) {
     const l = [...S.fieldById.values()].filter((w) => w.name === f.name && w.type === f.type && w.editable !== false); if (!l.length) { miss.push(f); continue; }
     if (f.type === 'checkbox' || f.type === 'radiobutton') { const w = l.find((o) => String(o.exportValues) === f.val); if (w && !l.some((o) => fieldValue(o) === true)) out.push({ w, v: true }); continue; }
-    const w = l[0], now = qsAnswer(w); let v = f.val; if (f.date) { const t = qsDate(f.date); v = f.pre + (f.caps ? t.toUpperCase() : t) + f.post; } if (f.dt && DT.on) v = dtFor(QS.known?.pdf === S.pdf ? dtSet() : dtSet(q.set), w, f.dt) || v;        // (as My details has it now, from the set picked for this form)
+    const w = l[0], now = qsAnswer(w); let v = f.val; if (f.date) { const t = qsDate(f.date); v = f.pre + (f.caps ? t.toUpperCase() : t) + f.post; } if (f.dt && MYD.on) v = dtFor(QS.known?.pdf === S.pdf ? dtSet() : dtSet(q.set), w, f.dt) || v;        // (as My details has it now, from the set picked for this form)
     if (w.items?.length) { const has = (x) => w.items.some((o) => String(o.exportValue) === x); if ([v].flat().every(has) && (!now.length || String(now) === String(w.items[0].exportValue)) && String(now) !== String(v)) out.push({ w, v }); } else if (!String(now).trim()) out.push({ w, v });
   }
   return { fills: out, miss: miss.length };
@@ -12043,7 +12043,7 @@ async function qsRemember(fill = false) {                    // the window that 
   const pages = [...new Set([...list.map((i) => i.page), ...ans.slice(0, 1).map((w) => w.page)])], blank = []; for (const i of pages) if (!(await qsPage(S.pages[i])).ph.length && await pageHasPicture(S.pages[i])) blank.push(i);
   if (blank.length) { try { await readScans(blank, (t) => busy(true, t)); } finally { busy(false); } }
   const rows = []; for (const it of list) { const pg = S.pages[it.page], o = await qsPage(pg), s = o.ph.length < 3 ? null : await qsSpot(it, pg, o); rows.push({ it, s, on: !!s && (it.kind !== 'text' || !!s.date) }); }
-  const own = ans.some(qsOwn); for (const w of ans) { const val = qsAnswer(w), d = w.type === 'text' && qsDateIn(val); rows.push({ w, on: (fill && (!own || qsOwn(w))) || !!d, s: { what: 'field', name: w.name, type: w.type, val, ...(d || {}), ...(DT.on && DT.kinds.has(w.id) && val && val === dtFor(dtSet(), w, DT.kinds.get(w.id)) ? { dt: DT.kinds.get(w.id) } : {}) } }); }
+  const own = ans.some(qsOwn); for (const w of ans) { const val = qsAnswer(w), d = w.type === 'text' && qsDateIn(val); rows.push({ w, on: (fill && (!own || qsOwn(w))) || !!d, s: { what: 'field', name: w.name, type: w.type, val, ...(d || {}), ...(MYD.on && MYD.kinds.has(w.id) && val && val === dtFor(dtSet(), w, MYD.kinds.get(w.id)) ? { dt: MYD.kinds.get(w.id) } : {}) } }); }
   if (rows.length && !rows.some((r) => r.on)) for (const r of rows) r.on = !!r.s;
   if (!rows.some((r) => r.s) || (await Promise.all(pages.map((i) => qsPage(S.pages[i])))).every((o) => o.ph.length < 3)) { toast('This form has too few printed words', 'to know it by, so it can\'t be remembered', 5000, true); return; }
   const was = (await qsFind()).find((h) => h.level === 2)?.q, first = await qsPage(S.pages[Math.min(...pages)]), d = $('#dlg-qs');
@@ -12063,7 +12063,7 @@ async function qsRemember(fill = false) {                    // the window that 
       const spots = rows.filter((r) => r.it?.page === pi && on.has(r.s)).map(({ s }) => { const { by, ...q } = s; return { ...q, anchors: q.anchors.map(({ s: _, val, ...a }) => a) }; }); if (!spots.length && !(fields.length && pi === ans[0].page)) continue;
       const o = await qsPage(S.pages[pi]); groups.push({ pi, heads: o.heads.map((c) => qHash(c.t)), keys: ((l) => (l.length > 4 ? l : [...o.have]))([...new Set(o.ph.filter((c) => !c.val).map((c) => qHash(c.t)))]).slice(0, 400), spots });
     }
-    const q = qsClean([{ id: was?.id || 'q' + Date.now().toString(36), name: $('#qs-name').value.trim(), pages: S.pages.length, used: was?.used || 0, last: Date.now(), groups, fields, ...(fields.some((f) => f.dt) ? { set: DT.cur } : {}) }])[0]; if (!q) return;
+    const q = qsClean([{ id: was?.id || 'q' + Date.now().toString(36), name: $('#qs-name').value.trim(), pages: S.pages.length, used: was?.used || 0, last: Date.now(), groups, fields, ...(fields.some((f) => f.dt) ? { set: MYD.cur } : {}) }])[0]; if (!q) return;
     const before = QS.list; QS.list = [q, ...QS.list.filter((x) => x.id !== q.id)]; if (!qsSave()) { QS.list = before; return; }
     QS.known = { pdf: S.pdf, q }; d.close(); toast(`✓ ${q.name} is remembered`, soloKey('quicksign') ? `Next time, press ${soloKey('quicksign')}` : 'Next time: Sign ▾ → Quick sign', 4500);
   };
@@ -12145,7 +12145,7 @@ function qsLearn(q, at, on, asked) {
 async function qsOpened(token) {                 // a form that is known: say so
   if (!qsOn() || !QS.list.length || loadJson(QS_TELL_KEY, true) === false || S.signed) return;
   const h = (await qsFind().catch(() => []))[0]; if (token !== S.docToken || h?.level !== 2) return;
-  QS.known = { pdf: S.pdf, q: h.q }; if (h.q.set && DT.sets.some((x) => x.id === h.q.set)) { DT.cur = h.q.set; dtPanel(); } const first = h.at.find((a) => a.s.what === 'sig') || h.at[0], it = first?.p && qsItem(first), open = h.q.fields.length && qsToFill(h.q).fills.length; if (!it && !open) return;
+  QS.known = { pdf: S.pdf, q: h.q }; if (h.q.set && MYD.sets.some((x) => x.id === h.q.set)) { MYD.cur = h.q.set; dtPanel(); } const first = h.at.find((a) => a.s.what === 'sig') || h.at[0], it = first?.p && qsItem(first), open = h.q.fields.length && qsToFill(h.q).fills.length; if (!it && !open) return;
   const b = it && bbox(it); if (it && !open && S.items.some((o) => o.page === it.page && o.kind === it.kind && qsTaken(bbox(o), b))) return;
   toast(h.q.name, soloKey('quicksign') ? `Press ${soloKey('quicksign')} to ${first?.s.what === 'sig' ? 'sign it' : 'fill it in'} like last time` : 'Sign ▾ → Quick sign does it like last time', 5000);
 }
@@ -12192,15 +12192,15 @@ setTimeout(qsShowOn);        // (the remembered forms are read at the end of sta
 // gives it for people, and its code name must not contradict each other. Nothing goes in without a click.
 const DT_KEY = 'quickpdf.details.v1';
 const DT_KINDS = [['first', 'First name'], ['last', 'Last name'], ['job', 'Job title'], ['company', 'Company'], ['address', 'Street address'], ['city', 'City'], ['prov', 'Province or state'], ['postal', 'Postal or ZIP code'], ['country', 'Country'], ['phone', 'Phone'], ['email', 'Email']];
-const DT = { on: false, cur: '', sets: [], kinds: new Map(), token: 0, at: null, idx: -1, used: null };
+const MYD = { on: false, cur: '', sets: [], kinds: new Map(), token: 0, at: null, idx: -1, used: null };
 function dtLoad() {                              // only what can be used, also from a backup
   const d = loadJson(DT_KEY, {}) || {}, str = (v) => typeof v === 'string';
   const sets = (Array.isArray(d.sets) ? d.sets : []).filter((x) => x && str(x.id) && /^[\w-]{1,40}$/.test(x.id) && str(x.name) && x.name.trim()).slice(0, 20)
     .map((x) => ({ id: x.id, name: x.name.slice(0, 40), v: Object.fromEntries(DT_KINDS.filter(([k]) => str(x.v?.[k])).map(([k]) => [k, x.v[k].slice(0, 200)])) }));
-  DT.on = d.on === true; DT.sets = sets.length ? sets : [{ id: 'work', name: 'Work', v: {} }, { id: 'personal', name: 'Personal', v: {} }];
-  DT.cur = DT.sets.some((x) => x.id === (DT.cur || d.cur)) ? DT.cur || d.cur : DT.sets[0].id;
+  MYD.on = d.on === true; MYD.sets = sets.length ? sets : [{ id: 'work', name: 'Work', v: {} }, { id: 'personal', name: 'Personal', v: {} }];
+  MYD.cur = MYD.sets.some((x) => x.id === (MYD.cur || d.cur)) ? MYD.cur || d.cur : MYD.sets[0].id;
 }
-const dtSave = () => saveJson(DT_KEY, { on: DT.on, cur: DT.cur, sets: DT.sets }), dtSet = (id = DT.cur) => DT.sets.find((x) => x.id === id) || DT.sets[0];
+const dtSave = () => saveJson(DT_KEY, { on: MYD.on, cur: MYD.cur, sets: MYD.sets }), dtSet = (id = MYD.cur) => MYD.sets.find((x) => x.id === id) || MYD.sets[0];
 // what a set says for a kind of field; whole: the form has one box for all of the address
 function dtValue(set, kind, whole = false) {
   const v = (k) => (set.v[k] || '').trim(), line = [[v('city'), v('prov')].filter(Boolean).join(', '), v('postal')].filter(Boolean).join(' ');
@@ -12237,11 +12237,11 @@ async function dtPrinted(w, boxes) {             // the words printed for it: le
 }
 const dtFont = (i, q) => { try { return S.pages[i].proxy.commonObjs.get(q.fontName)?.name || ''; } catch (e) { return ''; } };
 async function dtFind() {                        // what each field of this PDF asks for
-  const pdf = S.pdf, mine = ++DT.token; DT.kinds = new Map(); dtPanel(); if (!DT.on || !pdf || FORM.on || !S.fieldById.size) return;
+  const pdf = S.pdf, mine = ++MYD.token; MYD.kinds = new Map(); dtPanel(); if (!MYD.on || !pdf || FORM.on || !S.fieldById.size) return;
   const out = new Map(), by = new Map(); for (const w of S.fieldById.values()) { if (!by.has(w.page)) by.set(w.page, []); by.get(w.page).push({ w, b: fieldBox(w) }); }
   for (const boxes of by.values()) for (const { w } of boxes) {
     if (!['text', 'combobox'].includes(w.type) || w.password || w.calc || w.num || w.dateFmt || w.editable === false) continue;
-    const { label, head } = await dtPrinted(w, boxes).catch(() => ({ label: '', head: '' })); if (pdf !== S.pdf || mine !== DT.token) return;
+    const { label, head } = await dtPrinted(w, boxes).catch(() => ({ label: '', head: '' })); if (pdf !== S.pdf || mine !== MYD.token) return;
     const own = FF.names.get(w.id), named = dtKind(own || ''), code = dtKind(w.name.split('.').pop()), printed = dtKind(label), all = [named, printed, code];
     if (all.includes(false) || DT_HEAD.test(dtNorm(head).replace(/\//g, ' '))) continue;
     const known = [...new Set(all.filter(Boolean))], near = known.length === 2 && known.includes('name') && known.some((k) => k === 'first' || k === 'last');      // "Name", in a form that also calls it the last name
@@ -12249,9 +12249,9 @@ async function dtFind() {                        // what each field of this PDF 
     if (known.length > 1 && !near) continue; if (named && printed === null && !own) continue;
     out.set(w.id, near ? known.find((x) => x !== 'name') : k || code);
   }
-  DT.kinds = out; const known = S.pdf && QS.known?.pdf === S.pdf && QS.known.q.set; if (known && DT.sets.some((x) => x.id === known)) DT.cur = known; dtPanel();
+  MYD.kinds = out; const known = S.pdf && QS.known?.pdf === S.pdf && QS.known.q.set; if (known && MYD.sets.some((x) => x.id === known)) MYD.cur = known; dtPanel();
 }
-const dtAll = () => [...DT.kinds].map(([id, k]) => ({ w: S.fieldById.get(id), k })).filter((x) => x.w), dtWhole = () => ![...DT.kinds.values()].some((k) => k === 'city' || k === 'postal' || k === 'cityline');
+const dtAll = () => [...MYD.kinds].map(([id, k]) => ({ w: S.fieldById.get(id), k })).filter((x) => x.w), dtWhole = () => ![...MYD.kinds.values()].some((k) => k === 'city' || k === 'postal' || k === 'cityline');
 const DT_SHORT = { 'alberta': 'ab', 'british columbia': 'bc', 'manitoba': 'mb', 'new brunswick': 'nb', 'newfoundland and labrador': 'nl', 'nova scotia': 'ns', 'northwest territories': 'nt', 'nunavut': 'nu', 'ontario': 'on', 'prince edward island': 'pe', 'quebec': 'qc', 'saskatchewan': 'sk', 'yukon': 'yt', 'canada': 'ca', 'united states': 'us' };
 function dtFor(set, w, k) {                      // the set's words as this field can take them; '' when it can't
   const v = dtValue(set, k, dtWhole()); if (!v) return '';
@@ -12277,38 +12277,38 @@ function dtFillAll(set) {
   const fills = dtFills(set); if (!fills.length) return; dtPut(fills); dtUse(set);
   toast(`✓ Filled in ${fills.length} field${fills.length > 1 ? 's' : ''} from ${set.name}`, 'Check every entry before you save. Ctrl+Z takes it off', 6000);
 }
-function dtUse(set) { DT.cur = set.id; dtSave(); if (QS.known?.pdf === S.pdf && QS.known.q.set !== set.id && QS.list.includes(QS.known.q)) { QS.known.q.set = set.id; qsSave(); } dtPanel(); }
+function dtUse(set) { MYD.cur = set.id; dtSave(); if (QS.known?.pdf === S.pdf && QS.known.q.set !== set.id && QS.list.includes(QS.known.q)) { QS.known.q.set = set.id; qsSave(); } dtPanel(); }
 /* ---- under the field ---- */
 const dtPop = document.createElement('div'); dtPop.id = 'dt-pop'; dtPop.setAttribute('role', 'listbox'); dtPop.setAttribute('aria-label', 'My details'); document.body.append(dtPop);
-function dtHide() { DT.at = null; DT.idx = -1; dtPop.classList.remove('on'); }
+function dtHide() { MYD.at = null; MYD.idx = -1; dtPop.classList.remove('on'); }
 function dtShow(w) {
-  dtHide(); const k = DT.on && !FORM.on && S.tool === 'select' && w?.type === 'text' && w.el && !w.el.readOnly && dtEmpty(w) && DT.kinds.get(w.id); if (!k) return;
-  const by = new Map(); for (const x of DT.sets) { const v = dtFor(x, w, k); if (v) by.set(v, [...(by.get(v) || []), x]); } if (!by.size) return;
-  const all = DT.sets.map((x) => [x, dtFills(x).length]).filter(([, n]) => n > 1);
-  dtPop.innerHTML = [...by].map(([v, l]) => `<button type="button" role="option" data-one="${esc(l.includes(dtSet()) ? DT.cur : l[0].id)}"><span>${esc(v)}</span><small>${esc(l.map((x) => x.name).join(', '))}</small></button>`).join('') + (all.length ? '<hr>' : '') + all.map(([x, n]) => `<button type="button" role="option" class="all" data-all="${esc(x.id)}">Fill in all ${n} from ${esc(x.name)}</button>`).join('');
-  DT.at = w; dtPop.classList.add('on'); dtPlace();
+  dtHide(); const k = MYD.on && !FORM.on && S.tool === 'select' && w?.type === 'text' && w.el && !w.el.readOnly && dtEmpty(w) && MYD.kinds.get(w.id); if (!k) return;
+  const by = new Map(); for (const x of MYD.sets) { const v = dtFor(x, w, k); if (v) by.set(v, [...(by.get(v) || []), x]); } if (!by.size) return;
+  const all = MYD.sets.map((x) => [x, dtFills(x).length]).filter(([, n]) => n > 1);
+  dtPop.innerHTML = [...by].map(([v, l]) => `<button type="button" role="option" data-one="${esc(l.includes(dtSet()) ? MYD.cur : l[0].id)}"><span>${esc(v)}</span><small>${esc(l.map((x) => x.name).join(', '))}</small></button>`).join('') + (all.length ? '<hr>' : '') + all.map(([x, n]) => `<button type="button" role="option" class="all" data-all="${esc(x.id)}">Fill in all ${n} from ${esc(x.name)}</button>`).join('');
+  MYD.at = w; dtPop.classList.add('on'); dtPlace();
 }
 function dtPlace() {
-  if (!DT.at?.el?.isConnected) { dtHide(); return; } const q = DT.at.el.getBoundingClientRect(), v = viewer.getBoundingClientRect(); if (q.bottom < v.top || q.top > v.bottom) { dtPop.classList.remove('on'); return; } dtPop.classList.add('on');
+  if (!MYD.at?.el?.isConnected) { dtHide(); return; } const q = MYD.at.el.getBoundingClientRect(), v = viewer.getBoundingClientRect(); if (q.bottom < v.top || q.top > v.bottom) { dtPop.classList.remove('on'); return; } dtPop.classList.add('on');
   const h = dtPop.offsetHeight, under = q.bottom + 5 + h < innerHeight - 4 || q.top - 5 - h < 0; dtPop.style.left = clamp(q.left, 6, innerWidth - dtPop.offsetWidth - 6) + 'px'; dtPop.style.top = (under ? q.bottom + 5 : q.top - 5 - h) + 'px';
 }
 function dtPick(b) {
-  const w = DT.at, set = DT.sets.find((x) => x.id === (b.dataset.one || b.dataset.all)); if (!w || !set) return;
-  if (b.dataset.all) { dtFillAll(set); return; } const v = dtFor(set, w, DT.kinds.get(w.id)); dtHide(); if (v && dtEmpty(w)) { dtPut([{ w, v }]); dtUse(set); }
+  const w = MYD.at, set = MYD.sets.find((x) => x.id === (b.dataset.one || b.dataset.all)); if (!w || !set) return;
+  if (b.dataset.all) { dtFillAll(set); return; } const v = dtFor(set, w, MYD.kinds.get(w.id)); dtHide(); if (v && dtEmpty(w)) { dtPut([{ w, v }]); dtUse(set); }
 }
 dtPop.addEventListener('mousedown', (e) => e.preventDefault());        // (the field keeps the typing)
 dtPop.onclick = (e) => { const b = e.target.closest('button'); if (b) dtPick(b); };
 const dtOf = (e) => S.fieldById.get(e.target.closest?.('.qp-field')?.dataset.fid);
 pagesEl.addEventListener('focusin', (e) => { const w = dtOf(e); if (w) dtShow(w); }); pagesEl.addEventListener('focusout', dtHide);
-pagesEl.addEventListener('click', (e) => { const w = dtOf(e); if (w && w !== DT.at) dtShow(w); });
+pagesEl.addEventListener('click', (e) => { const w = dtOf(e); if (w && w !== MYD.at) dtShow(w); });
 pagesEl.addEventListener('input', (e) => { const w = dtOf(e); if (w) { w.el?.classList.remove('dt-new'); if (dtEmpty(w)) dtShow(w); else dtHide(); } });
 pagesEl.addEventListener('keydown', (e) => {
-  if (!DT.at || !dtPop.classList.contains('on')) return; const l = [...dtPop.querySelectorAll('button')];
+  if (!MYD.at || !dtPop.classList.contains('on')) return; const l = [...dtPop.querySelectorAll('button')];
   if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); dtHide(); }
-  else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !e.altKey && !e.ctrlKey) { e.preventDefault(); e.stopImmediatePropagation(); DT.idx = e.key === 'ArrowDown' ? (DT.idx + 1) % l.length : (DT.idx <= 0 ? l.length : DT.idx) - 1; l.forEach((b, i) => { b.classList.toggle('on', i === DT.idx); b.setAttribute('aria-selected', i === DT.idx); }); }
-  else if (e.key === 'Enter' && DT.idx >= 0) { e.preventDefault(); e.stopImmediatePropagation(); dtPick(l[DT.idx]); }
+  else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !e.altKey && !e.ctrlKey) { e.preventDefault(); e.stopImmediatePropagation(); MYD.idx = e.key === 'ArrowDown' ? (MYD.idx + 1) % l.length : (MYD.idx <= 0 ? l.length : MYD.idx) - 1; l.forEach((b, i) => { b.classList.toggle('on', i === MYD.idx); b.setAttribute('aria-selected', i === MYD.idx); }); }
+  else if (e.key === 'Enter' && MYD.idx >= 0) { e.preventDefault(); e.stopImmediatePropagation(); dtPick(l[MYD.idx]); }
 }, true);
-viewer.addEventListener('scroll', () => { if (DT.at) dtPlace(); }, { passive: true }); window.addEventListener('resize', () => { if (DT.at) dtPlace(); });
+viewer.addEventListener('scroll', () => { if (MYD.at) dtPlace(); }, { passive: true }); window.addEventListener('resize', () => { if (MYD.at) dtPlace(); });
 /* ---- in the Form fields panel ---- */
 function dtTyped() {                             // answers typed here that the set has nothing for yet
   const set = dtSet(), out = {}; for (const { w, k } of dtAll()) { if (!qsOwn(w) || dtEmpty(w) || w.type !== 'text') continue; const v = String(fieldValue(w)).trim(); if (v.length > 200) continue;
@@ -12317,12 +12317,12 @@ function dtTyped() {                             // answers typed here that the 
 }
 function dtPanel() {
   for (const e of pagesEl.querySelectorAll('.qp-field.dt-new')) { const w = S.fieldById.get(e.dataset.fid); if (!w || dtEmpty(w)) e.classList.remove('dt-new'); }      // (undone)
-  const box = $('#dt-box'), any = DT.on && !FORM.on && DT.kinds.size; box.hidden = !any; if (!any) return;
-  const set = dtSet(), n = dtFills(set).length, keep = Object.keys(dtTyped()).length, html = (DT.sets.length > 1 ? `<div class="seg" role="group" aria-label="Which details to use">${DT.sets.map((x) => `<label><input type="radio" name="dt-set" value="${esc(x.id)}"${x === set ? ' checked' : ''}><span>${esc(x.name)}</span></label>`).join('')}</div>` : '') +
+  const box = $('#dt-box'), any = MYD.on && !FORM.on && MYD.kinds.size; box.hidden = !any; if (!any) return;
+  const set = dtSet(), n = dtFills(set).length, keep = Object.keys(dtTyped()).length, html = (MYD.sets.length > 1 ? `<div class="seg" role="group" aria-label="Which details to use">${MYD.sets.map((x) => `<label><input type="radio" name="dt-set" value="${esc(x.id)}"${x === set ? ' checked' : ''}><span>${esc(x.name)}</span></label>`).join('')}</div>` : '') +
     (n ? `<button type="button" data-a="fill">Fill in ${n} from ${esc(set.name)}</button>` : '') + (keep ? `<button type="button" data-a="keep" title="Next time, a form that asks for the same things can have them from here">Save ${keep} answer${keep > 1 ? 's' : ''} to ${esc(set.name)}</button>` : '') + (!n && !keep ? `<p>${Object.values(set.v).some((v) => v.trim()) ? `Nothing left to fill in from ${esc(set.name)}.` : `${esc(set.name)} is empty.`} <button type="button" class="lnk" data-a="edit">My details…</button></p>` : '');
   if (box.dataset.h !== html) { box.dataset.h = html; const had = document.activeElement?.name === 'dt-set' && box.contains(document.activeElement); box.innerHTML = html; if (had) box.querySelector('input:checked')?.focus(); }
 }
-$('#dt-box').onchange = (e) => { if (e.target.name === 'dt-set') { DT.cur = e.target.value; dtSave(); dtPanel(); } };
+$('#dt-box').onchange = (e) => { if (e.target.name === 'dt-set') { MYD.cur = e.target.value; dtSave(); dtPanel(); } };
 $('#dt-box').onclick = async (e) => {
   const a = e.target.closest('[data-a]')?.dataset.a, set = dtSet(); if (a === 'fill') dtFillAll(set); else if (a === 'edit') openDetails();
   else if (a === 'keep') { const l = dtTyped(); if (await ask(`Save these to ${set.name}?\n\n${DT_KINDS.filter(([k]) => k in l).map(([k, t]) => `${t}: ${l[k]}`).join('\n')}`, { ok: 'Save' })) { Object.assign(set.v, l); dtSave(); dtPanel(); toast(`✓ Saved to ${set.name}`, 'Change it in Settings → Forms & signing → My details', 4500); } }
@@ -12330,16 +12330,16 @@ $('#dt-box').onclick = async (e) => {
 async function openDetails() { await openSettings(); $('#dlg-settings .set-tab[data-pane=forms]').click(); $('#set-dt-more').open = true; $('#set-dt-more').scrollIntoView({ block: 'start' }); $('#set-dt-on').focus({ preventScroll: true }); }
 /* ---- in Settings ---- */
 function renderDetails() {
-  $('#set-dt-on').checked = DT.on; $('#set-dt-state').textContent = DT.on ? 'On' : 'Off'; $('#set-dt-state').classList.toggle('on', DT.on); $('#set-dt-edit').hidden = !DT.on; const set = dtSet();
-  $('#set-dt-sets').innerHTML = DT.sets.map((x) => `<label><input type="radio" name="set-dt" value="${esc(x.id)}"${x === set ? ' checked' : ''}><span>${esc(x.name)}</span></label>`).join('');
-  $('#set-dt-list').innerHTML = DT_KINDS.map(([k, t]) => `<label for="dt-${k}">${t}</label><input id="dt-${k}" data-k="${k}" maxlength="200" autocomplete="off" spellcheck="false" value="${esc(set.v[k] || '')}">`).join(''); $('#set-dt-del').hidden = DT.sets.length < 2;
+  $('#set-dt-on').checked = MYD.on; $('#set-dt-state').textContent = MYD.on ? 'On' : 'Off'; $('#set-dt-state').classList.toggle('on', MYD.on); $('#set-dt-edit').hidden = !MYD.on; const set = dtSet();
+  $('#set-dt-sets').innerHTML = MYD.sets.map((x) => `<label><input type="radio" name="set-dt" value="${esc(x.id)}"${x === set ? ' checked' : ''}><span>${esc(x.name)}</span></label>`).join('');
+  $('#set-dt-list').innerHTML = DT_KINDS.map(([k, t]) => `<label for="dt-${k}">${t}</label><input id="dt-${k}" data-k="${k}" maxlength="200" autocomplete="off" spellcheck="false" value="${esc(set.v[k] || '')}">`).join(''); $('#set-dt-del').hidden = MYD.sets.length < 2;
 }
-$('#set-dt-on').onchange = (e) => { DT.on = e.target.checked; dtSave(); renderDetails(); dtFind(); };
-$('#set-dt-sets').onchange = (e) => { DT.cur = e.target.value; dtSave(); renderDetails(); $('#set-dt-sets input:checked').focus(); dtPanel(); };
+$('#set-dt-on').onchange = (e) => { MYD.on = e.target.checked; dtSave(); renderDetails(); dtFind(); };
+$('#set-dt-sets').onchange = (e) => { MYD.cur = e.target.value; dtSave(); renderDetails(); $('#set-dt-sets input:checked').focus(); dtPanel(); };
 $('#set-dt-list').oninput = (e) => { const k = e.target.dataset.k; if (k) { dtSet().v[k] = e.target.value; dtSave(); dtPanel(); } };
-$('#set-dt-add').onclick = async () => { const n = (await askText('Name for the new set', '', 'Add'))?.trim().slice(0, 40); if (!n) return; const x = { id: 's' + Date.now().toString(36), name: n, v: {} }; DT.sets.push(x); DT.cur = x.id; dtSave(); renderDetails(); dtPanel(); };
+$('#set-dt-add').onclick = async () => { const n = (await askText('Name for the new set', '', 'Add'))?.trim().slice(0, 40); if (!n) return; const x = { id: 's' + Date.now().toString(36), name: n, v: {} }; MYD.sets.push(x); MYD.cur = x.id; dtSave(); renderDetails(); dtPanel(); };
 $('#set-dt-ren').onclick = async () => { const x = dtSet(), n = (await askText('New name for this set', x.name, 'Rename'))?.trim().slice(0, 40); if (n) { x.name = n; dtSave(); renderDetails(); dtPanel(); } };
-$('#set-dt-del').onclick = async () => { const x = dtSet(); if (DT.sets.length < 2 || !(await ask(`Delete "${x.name}"?\n\nForms you filled in with it are not affected.`, { ok: 'Delete' }))) return; DT.sets = DT.sets.filter((y) => y !== x); DT.cur = DT.sets[0].id; dtSave(); renderDetails(); dtPanel(); };
+$('#set-dt-del').onclick = async () => { const x = dtSet(); if (MYD.sets.length < 2 || !(await ask(`Delete "${x.name}"?\n\nForms you filled in with it are not affected.`, { ok: 'Delete' }))) return; MYD.sets = MYD.sets.filter((y) => y !== x); MYD.cur = MYD.sets[0].id; dtSave(); renderDetails(); dtPanel(); };
 dtLoad();
 
 /* ============================== Measure ============================== */
@@ -13600,7 +13600,7 @@ async function fieldNames(sigPages) {
   }
   FF.names = names; S.sigFields = sigs; if (names.size || sigs.length) fieldsSoon(); dtFind();
 }
-const fieldLabel = (f) => (FF.names.get(f.id) || f.name.split('.').pop().replace(/\[\d+\]/g, '').replace(/_+/g, ' ')).replace(/\s+/g, ' ').trim() || 'Field';
+const fieldLabel = (f) => (FF.names.get(f.id)?.replace(/\s*\([dmy]{1,4}([\/.\- ][dmy]{1,4}){1,2}\)\s*$/i, '') || f.name.split('.').pop().replace(/\[\d+\]/g, '').replace(/_+/g, ' ')).replace(/\s+/g, ' ').trim() || 'Field';
 function fieldRows() {
   const rows = [], seen = new Map();
   for (const pg of S.pages) {
@@ -18316,7 +18316,7 @@ window.addEventListener('storage', (e) => {
   else if (e.key === SIG_LAST_KEY) { if (e.newValue) sigLast = loadJson(SIG_LAST_KEY, sigLast); }
   else if (e.key === QS_KEY) QS.list = qsClean(loadJson(QS_KEY, []));
   else if (e.key === QS_ON_KEY) renderQuickSetting();
-  else if (e.key === DT_KEY) { const was = DT.on; dtLoad(); if (!$('#dlg-settings').contains(document.activeElement)) renderDetails(); if (DT.on !== was) dtFind(); else dtPanel(); }
+  else if (e.key === DT_KEY) { const was = MYD.on; dtLoad(); if (!$('#dlg-settings').contains(document.activeElement)) renderDetails(); if (MYD.on !== was) dtFind(); else dtPanel(); }
   else if (e.key === THEME_KEY) applyTheme();
   else if (e.key === RECENT_PREF_KEY && !S.pdf) renderRecent();
 });
@@ -18556,7 +18556,7 @@ function backupApply(got) {
     for (const [k, v] of before) if (v !== null) localStorage.setItem(k, v);
     throw e;
   }
-  S.stamps = loadStamps(); loadSigs(); QS.list = qsClean(loadJson(QS_KEY, [])); qsShowOn(); DT.cur = ''; dtLoad(); dtFind(); updateStampButton();
+  S.stamps = loadStamps(); loadSigs(); QS.list = qsClean(loadJson(QS_KEY, [])); qsShowOn(); MYD.cur = ''; dtLoad(); dtFind(); updateStampButton();
   S.textStyle = loadTextStyle(); S.radius = loadJson(RADIUS_KEY, 0); S.hlWidth = loadJson(HLW_KEY, 12); findColour(loadJson(FINDCOL_KEY, null)); S.markSize = { ...STAMP_SIZE, ...loadJson(MARK_SIZE_KEY, {}) }; S.look = looksSaved();
   applyTheme(); updateStyleBar(); renderRecent();
 }

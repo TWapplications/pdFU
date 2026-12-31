@@ -9,14 +9,14 @@ const fails = [], check = (ok, what, d = '') => { console.log((ok ? '  ok   ' : 
   const shot = async (n) => { if (process.env.QP_SHOTS) for (const t of ['light', 'dark']) { await p.evaluate((t) => { document.documentElement.classList.toggle('dark', t === 'dark'); document.documentElement.classList.toggle('light', t === 'light'); }, t); await p.waitForTimeout(150); await p.screenshot({ path: `${process.env.QP_SHOTS}/${n}_${t}.png` }); } };
   const open = async (f) => { await p.evaluate(() => { S.dirty = false; S.clean = null; }); await p.setInputFiles('#file-input', SP + f); await p.waitForFunction((f) => S.fileName === f && S.fieldById.size, f); await p.waitForTimeout(900); };
   const vals = () => p.evaluate(() => Object.fromEntries([...S.fieldById.values()].map((w) => [w.name, String(fieldValue(w) ?? '')]).filter(([, v]) => v.trim())));
-  const kinds = () => p.evaluate(() => Object.fromEntries([...S.fieldById.values()].map((w) => [w.name, DT.kinds.get(w.id) || ''])));
+  const kinds = () => p.evaluate(() => Object.fromEntries([...S.fieldById.values()].map((w) => [w.name, MYD.kinds.get(w.id) || ''])));
   const field = (n) => p.evaluate((n) => { const w = [...S.fieldById.values()].find((w) => w.name === n); w.el.scrollIntoView({ block: 'center' }); w.el.dataset.t = n; return `[data-t="${n}"]`; }, n);
   const click = async (n) => { await p.click(await field(n)); await p.waitForTimeout(80); }, pop = () => p.evaluate(() => (dtPop.classList.contains('on') ? [...dtPop.querySelectorAll('button')].map((b) => b.innerText.replace(/\s+/g, ' ').trim()) : []));
   const pane = async () => { await p.click('#b-settings'); await p.click('#dlg-settings .set-tab[data-pane=forms]'); };
   await p.goto(BASE + '/'); await p.waitForFunction(() => window.QuickPDF);
 
   // off until it's turned on
-  await open('dt_vendor.pdf'); await click('Text1'); check(!(await pop()).length && !(await p.evaluate(() => DT.on || DT.kinds.size)), 'off at first: no suggestions');
+  await open('dt_vendor.pdf'); await click('Text1'); check(!(await pop()).length && !(await p.evaluate(() => MYD.on || MYD.kinds.size)), 'off at first: no suggestions');
   await pane(); check(!(await p.isVisible('#set-dt-on')) && (await p.innerText('#set-dt-state')) === 'Off', 'in Settings, folded, with its state'); await p.click('#set-dt-more summary');
   check(await p.isVisible('#set-dt-more .set-care') && !(await p.isVisible('#set-dt-list')), 'the warning first, the list once it is on'); await p.check('#set-dt-on');
   const put = async (o) => { for (const [k, v] of Object.entries(o)) await p.fill('#dt-' + k, v); };
@@ -35,7 +35,7 @@ const fails = [], check = (ok, what, d = '') => { console.log((ok ? '  ok   ' : 
   await click('Text8'); check(!(await pop()).length, 'a field with an answer gets no offer'); await click('Text10'); check(!(await pop()).length, 'nor does PO number');
   await click('Text1'); check((await pop()).length > 0, 'offered'); await p.keyboard.type('Acme'); check(!(await pop()).length, 'typing puts the offer away'); await p.keyboard.press('Tab'); await p.waitForTimeout(100);
   await p.keyboard.press('Escape'); await p.waitForTimeout(50); check(!(await pop()).length && (await p.evaluate(() => !!document.activeElement.closest('.qp-field'))), 'Esc puts away only the offer');
-  await click('Text4'); await p.evaluate(() => { const w = DT.sets[0]; dtFillAll(w); }); await p.waitForTimeout(300); let v = await vals();
+  await click('Text4'); await p.evaluate(() => { const w = MYD.sets[0]; dtFillAll(w); }); await p.waitForTimeout(300); let v = await vals();
   check(v.Text1 === 'Acme' && v.Text8 === '902-555-0177' && v.Text2 === 'Jordan Ellis' && v.Text4 === '14 Harbour Road' && v.Text5 === 'Halifax' && v.Text6 === 'Nova Scotia' && v.Text7 === 'B3J0A1' && !v.Text10 && !v.Text11, 'all at once: answers stay, NS picks Nova Scotia, the code fits its 6 boxes', JSON.stringify(v));
   check((await p.$$('.qp-field.dt-new')).length === 7, 'what went in is tinted', (await p.$$('.qp-field.dt-new')).length + ''); await p.evaluate(() => document.activeElement.blur()); await shot('filled'); await p.keyboard.press('Control+z'); await p.waitForTimeout(300); v = await vals(); check(v.Text1 === 'Acme' && v.Text8 && !v.Text2 && !v.Text4, 'one undo takes all of it off', JSON.stringify(v)); check(!(await p.$('.qp-field.dt-new')), 'and the tint with it');
 
@@ -49,22 +49,22 @@ const fails = [], check = (ok, what, d = '') => { console.log((ok ? '  ok   ' : 
   await p.click('#dt-box .seg label:nth-child(2)'); await p.waitForTimeout(200); check(/Fill in 3 from Personal/.test(await p.innerText('#dt-box')), 'the set can be picked there', await p.innerText('#dt-box')); await p.click('#dt-box [data-a=fill]'); await p.waitForTimeout(300);
   v = await vals(); check(v.Text4 === '88 Mill Lane' && !v.Text5, 'only what the set has', JSON.stringify(v));
   await click('Text9'); await p.keyboard.type('jordan@home.example'); await p.keyboard.press('Tab'); await p.waitForTimeout(300); said = []; await p.click('#dt-box [data-a=keep]'); await p.waitForTimeout(400);
-  check((await p.evaluate(() => DT.sets[1].v.email)) === 'jordan@home.example' && (await p.evaluate(() => DT.sets[0].v.email)) === 'jordan@northwind.example', 'a typed answer can be saved to the set, after asking');
+  check((await p.evaluate(() => MYD.sets[1].v.email)) === 'jordan@home.example' && (await p.evaluate(() => MYD.sets[0].v.email)) === 'jordan@northwind.example', 'a typed answer can be saved to the set, after asking');
 
   // other people, headings, names that disagree
   await open('dt_apply.pdf'); k = await kinds(); check(k.a1 === 'first' && k.a2 === 'last' && !k.a3 && k.b1 === 'city' && k.b2 === 'prov' && k.b3 === 'postal' && k.b5 === 'address', 'words above the boxes, and several on a line', JSON.stringify(k));
   check(!k.b4 && !k.name && !k.c1 && !k.c2 && !k.c3, 'nothing for "Phone / Email", Supplier, an emergency contact or office use'); check(k.d1 === 'country' && k.contact_email === 'email', 'the form\'s own words for a field count');
-  await open('dt_list.pdf'); await p.evaluate(() => dtFillAll(DT.sets[0])); await p.waitForTimeout(300); v = await vals(); check(v.q130 === '14 Harbour Road, Halifax, NS B3J 0A1' && v.q100 === 'Jordan Ellis' && !v.q190, 'one box for the address gets all of it; a second Name stays empty', JSON.stringify(v));
+  await open('dt_list.pdf'); await p.evaluate(() => dtFillAll(MYD.sets[0])); await p.waitForTimeout(300); v = await vals(); check(v.q130 === '14 Harbour Road, Halifax, NS B3J 0A1' && v.q100 === 'Jordan Ellis' && !v.q190, 'one box for the address gets all of it; a second Name stays empty', JSON.stringify(v));
 
   // remembered forms: the set goes with the form
-  await p.evaluate(() => { localStorage.setItem(QS_ON_KEY, 'true'); DT.cur = 'personal'; dtSave(); }); await open('qf_a.pdf'); await p.evaluate(() => { DT.sets[1].v.company = 'Ellis Studio'; dtSave(); dtFillAll(DT.sets[1]); }); await p.waitForTimeout(300);
+  await p.evaluate(() => { localStorage.setItem(QS_ON_KEY, 'true'); MYD.cur = 'personal'; dtSave(); }); await open('qf_a.pdf'); await p.evaluate(() => { MYD.sets[1].v.company = 'Ellis Studio'; dtSave(); dtFillAll(MYD.sets[1]); }); await p.waitForTimeout(300);
   await p.keyboard.press('Escape'); await p.keyboard.press('j'); await p.waitForSelector('#dlg-qs[open]'); await p.click('#qs-ok'); await p.waitForTimeout(300); const q = await p.evaluate(() => QS.list.map((q) => [q.set, q.fields.map((f) => [f.name, f.dt || ''])]));
   check(q[0]?.[0] === 'personal' && q[0][1].some((f) => f[0] === 'company' && f[1] === 'company'), 'a remembered form knows its set', JSON.stringify(q));
-  await p.evaluate(() => { DT.sets[1].v.company = 'Ellis Studio Inc.'; DT.cur = 'work'; dtSave(); }); await open('qf_b.pdf'); await p.keyboard.press('Escape'); await p.keyboard.press('j'); await p.waitForTimeout(1500); if (await p.isVisible('dialog[open]')) { console.log('asked:', (await p.innerText('dialog[open]')).slice(0, 200)); await p.keyboard.press('Enter'); await p.waitForTimeout(800); }
-  v = await vals(); check(v.company === 'Ellis Studio Inc.' && (await p.evaluate(() => DT.cur)) === 'personal', 'the next one is filled in from it, as the details are now', JSON.stringify(v));
+  await p.evaluate(() => { MYD.sets[1].v.company = 'Ellis Studio Inc.'; MYD.cur = 'work'; dtSave(); }); await open('qf_b.pdf'); await p.keyboard.press('Escape'); await p.keyboard.press('j'); await p.waitForTimeout(1500); if (await p.isVisible('dialog[open]')) { console.log('asked:', (await p.innerText('dialog[open]')).slice(0, 200)); await p.keyboard.press('Enter'); await p.waitForTimeout(800); }
+  v = await vals(); check(v.company === 'Ellis Studio Inc.' && (await p.evaluate(() => MYD.cur)) === 'personal', 'the next one is filled in from it, as the details are now', JSON.stringify(v));
 
   // kept, backed up, cleared
-  check(await p.evaluate(() => BACKUP_KEYS.includes(DT_KEY) && CLEAR_KEYS.sigs.includes(DT_KEY)), 'in the backup, and in Clear my data'); await p.evaluate(() => { S.dirty = false; }); await p.reload(); await p.waitForFunction(() => window.QuickPDF); check((await p.evaluate(() => DT.sets[0].v.city)) === 'Halifax', 'still there next time');
-  await p.evaluate(() => { localStorage.setItem(DT_KEY, JSON.stringify({ on: 1, cur: 5, sets: [{ id: '<b>', name: 'x' }, { id: 'ok', name: '<img src=x>', v: { first: 5, last: 'B', bad: 'z' } }] })); DT.cur = ''; dtLoad(); }); check(JSON.stringify(await p.evaluate(() => [DT.on, DT.sets])) === '[false,[{"id":"ok","name":"<img src=x>","v":{"last":"B"}}]]', 'a damaged or strange backup is cleaned');
+  check(await p.evaluate(() => BACKUP_KEYS.includes(DT_KEY) && CLEAR_KEYS.sigs.includes(DT_KEY)), 'in the backup, and in Clear my data'); await p.evaluate(() => { S.dirty = false; }); await p.reload(); await p.waitForFunction(() => window.QuickPDF); check((await p.evaluate(() => MYD.sets[0].v.city)) === 'Halifax', 'still there next time');
+  await p.evaluate(() => { localStorage.setItem(DT_KEY, JSON.stringify({ on: 1, cur: 5, sets: [{ id: '<b>', name: 'x' }, { id: 'ok', name: '<img src=x>', v: { first: 5, last: 'B', bad: 'z' } }] })); MYD.cur = ''; dtLoad(); }); check(JSON.stringify(await p.evaluate(() => [MYD.on, MYD.sets])) === '[false,[{"id":"ok","name":"<img src=x>","v":{"last":"B"}}]]', 'a damaged or strange backup is cleaned');
   check(!errs.length, 'no errors on the page', errs.join('; ')); await b.close(); console.log(fails.length ? `\n${fails.length} FAILED` : '\nall ok'); process.exit(fails.length ? 1 : 0);
 })().catch((e) => { console.log('  FAIL ' + e.stack); process.exit(1); });
