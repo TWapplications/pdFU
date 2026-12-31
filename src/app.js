@@ -2165,7 +2165,7 @@ function pageMenu(i, x, y) {
   if (FORM.on) { status('Finish the form first, then change the pages.', 4000); return; }
   if (S.editor) commitEditor();
   const m = $('#ctx-menu'); TH.i = i; thDots(i);
-  m.innerHTML = `<div class="hd">Page ${i + 1}</div><button data-a="cimg">Copy as image<span class="k">Ctrl+C</span></button>${canCopyFile() ? '<button data-a="cpdf">Copy as PDF<span class="k">Ctrl+Shift+C</span></button>' : ''}<div class="sep"></div><button data-a="rl">↺ Turn left</button><button data-a="rr">↻ Turn right</button><div class="sep"></div><button data-a="dup">Duplicate</button><button data-a="blank">Add a blank page after</button><button data-a="add">Add other pages after…</button>` +
+  m.innerHTML = `<div class="hd">Page ${i + 1}</div><button data-a="cimg">Copy as image</button>${canCopyFile() ? '<button data-a="cpdf">Copy as PDF<span class="k">Ctrl+Shift+C</span></button>' : ''}<div class="sep"></div><button data-a="rl">↺ Turn left</button><button data-a="rr">↻ Turn right</button><div class="sep"></div><button data-a="dup">Duplicate</button><button data-a="blank">Add a blank page after</button><button data-a="add">Add other pages after…</button>` +
     `<div class="sep"></div><button data-a="own">Save as its own PDF…</button>${S.pages.length > 1 ? '<div class="sep"></div><button data-a="del" class="danger">Delete page</button>' : ''}`;
   m.classList.add('open'); ctxItem = 'page';
   m.style.left = Math.max(6, Math.min(x, innerWidth - m.offsetWidth - 6)) + 'px'; m.style.top = Math.max(6, Math.min(y, innerHeight - m.offsetHeight - 6)) + 'px';
@@ -2175,7 +2175,7 @@ async function pageDo(a) {
   if (a === 'rl' || a === 'rr') return turnPage(i, a === 'rl' ? -1 : 1);
   if (a === 'add') { openOrganizer(); if (!ORG.on) return; ORG.sel = new Set([ORG.list[i].id]); ORG.anchor = ORG.list[i].id; markOrgSel(); $('#org-grid').children[i]?.scrollIntoView({ block: 'center' }); openOrgIns($('#org-insert')); return; }
   const list = S.pages.map((p) => ({ id: orgUid++, src: 'doc', i: p.index, w: p.w, h: p.h }));
-  if (a === 'cimg') return copyPage(i);
+  if (a === 'cimg') return copyPage(i, true);
   if (a === 'own' || a === 'cpdf') { ORG.list = list; ORG.sel = new Set([list[i].id]); return orgSaveSelected(false, a === 'cpdf'); }
   if (a === 'del') { list.splice(i, 1); return rebuildPages(list, Math.min(i, list.length - 1), null, `Page ${i + 1} deleted. Ctrl+Z puts it back.`); }
   list.splice(i + 1, 0, a === 'dup' ? { ...list[i], id: orgUid++ } : { id: orgUid++, src: 'blank', w: pg.w, h: pg.h });
@@ -10070,11 +10070,11 @@ async function embedPicture(doc, f, b = null) {         // a picture file, into 
   }
   bmp.close(); return img;
 }
-async function imagesToPdf(files, title) {
+async function imagesToPdf(files, title, fill = null) {      // fill: [w, h] of a page the picture fills when it has the same shape
   const P = PDFLib, doc = await P.PDFDocument.create();
   for (const f of files) {
     const b = new Uint8Array(await f.arrayBuffer()), img = await embedPicture(doc, f, b), { width: w, height: h } = img, jpg = b[0] === 0xff && b[1] === 0xd8;
-    const [pw, ph, x, y, dw, dh] = picturePage(w, h, jpg && jpegTurned(b) ? null : imageDpi(b));
+    const [pw, ph, x, y, dw, dh] = fill && Math.abs(w / h / (fill[0] / fill[1]) - 1) < 0.03 ? [...fill, 0, 0, ...fill] : picturePage(w, h, jpg && jpegTurned(b) ? null : imageDpi(b));
     doc.addPage([pw, ph]).drawImage(img, { x, y, width: dw, height: dh });
   }
   doc.setTitle(title); doc.setProducer('pdFU'); doc.setCreator('pdFU');
@@ -10187,7 +10187,7 @@ async function picturesToPdfs(entries) {
 // image; pasted in pdFU it is a real page again. What was copied last (d) is told from the clipboard's own contents, so
 // something copied in another program always wins. From another pdFU window: that one is asked for it (d.from).
 const CLIP = { type: 'application/x-pdfu', d: null, n: 0, busy: false };
-function clipSet(d) { d.id = `${SESSION}.c${++CLIP.n}`; d.from = SESSION; CLIP.d = d; WINS.bc?.postMessage({ from: SESSION, t: 'copied', clip: { id: d.id, from: SESSION, kind: d.kind, mark: d.mark, file: d.file } }); }
+function clipSet(d) { if (!d) { CLIP.d = null; WINS.bc?.postMessage({ from: SESSION, t: 'copied', clip: null }); return; } d.id = `${SESSION}.c${++CLIP.n}`; d.from = SESSION; CLIP.d = d; WINS.bc?.postMessage({ from: SESSION, t: 'copied', clip: { id: d.id, from: SESSION, kind: d.kind, mark: d.mark, file: d.file } }); }
 const clipImages = (items) => { const o = {}, look = (v) => { if (typeof v === 'string') { if (v.length < 80 && S.images[v]) o[v] = S.images[v]; } else if (v && typeof v === 'object') Object.values(v).forEach(look); }; look(items); return o; };
 function clipPage(i) {                           // the page as it is now: its file, answers and markups
   const items = JSON.parse(JSON.stringify(S.items.filter((it) => it.page === i)));
@@ -10213,15 +10213,16 @@ async function clipFull(d) {                     // from another window: all of 
   const id = `${SESSION}.${++WINS.n}`, got = winHear(id, 8000, d.from); winSay(d.from, 'clipwant', { id, clip: d.id });
   const r = (await got)?.d; if (r) Object.assign(S.images, r.images); return r || null;
 }
-async function copyPage(i) {
+async function copyPage(i, image = false) {     // image: asked for as an image, so that is what it is in pdFU, too
   if (CLIP.busy || !(await fieldsReady()) || !(await mayCopy())) return; CLIP.busy = true;
   try {
     if (S.editor) commitEditor();
     const d = clipPage(i), blob = await exportPictures([i], 'png', { dpi: 200, marks: true }, 'page'); if (!blob) return;
-    d.mark = await clipMark(blob); clipSet(d); toast(`✓ Page ${i + 1} copied as an image`, 'press Ctrl+V in an email, a chat or another PDF', 3500);
+    if (image) { clipSet(null); toast(`✓ Page ${i + 1} copied as an image`, 'press Ctrl+V in an email, a chat or on a page', 3500); return; }
+    d.mark = await clipMark(blob); clipSet(d); toast(`✓ Page ${i + 1} copied`, 'Ctrl+V: an image in an email, a new page in a PDF', 3500);
   } finally { CLIP.busy = false; }
 }
-async function pastePage(d) {                    // after the page showing
+async function pastePage(d, pic = null) {        // after the page showing. pic: its image, when that was wanted instead
   if (CLIP.busy) return; const token = S.docToken, at = currentPage(); CLIP.busy = true;
   let key = null;
   try {
@@ -10236,8 +10237,33 @@ async function pastePage(d) {                    // after the page showing
       if (S.docToken !== token) { closeDoc(src.pdf); return; }
       key = String(orgUid++); ORG.ext.set(key, src); e = { id: orgUid++, src: 'ext', ext: key, i: d.i, w: pg.w, h: pg.h };
     }
-    list.splice(at + 1, 0, e); await rebuildPages(list, at + 1, null, `Page pasted after page ${at + 1}. Ctrl+Z takes it out.`);
+    list.splice(at + 1, 0, e); const ok = await rebuildPages(list, at + 1, null, `Page pasted after page ${at + 1}. Ctrl+Z takes it out.`);
+    if (ok && pic) {
+      const last = S.undo.at(-1); toastDo(`✓ Pasted as page ${at + 2}`, `Put it on page ${at + 1}`, 'As a picture you can move and resize, instead of a new page', async () => {
+        if (S.undo.at(-1) !== last || FORM.on || ORG.on) { status('Something was changed since. To paste it as a picture, right-click the page and choose Copy as image.', 7000); return; }
+        await undoStep(); goToPage(at); const l = [pic]; l.asked = true; await pastePictures(l);
+      });
+    }
   } catch (e) { console.error(e); alert('Could not paste the page:\n' + (e.message || e)); }
+  finally { CLIP.busy = false; busy(false); if (key) { const x = ORG.ext.get(key); ORG.ext.delete(key); if (x) closeDoc(x.pdf); } }
+}
+function toastDo(msg, label, title, go) {         // a banner with something else to do with what was just pasted
+  const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.title = title; toast(msg, '', 9000); $('#toast .toast-x').before(b);
+  b.onclick = () => { clearTimeout(toastTimer); $('#toast').classList.remove('on'); go(); };
+}
+// a picture as big as the page, or with a page's shape: maybe it was meant as a page
+const pageLike = ({ w, h }, pg) => (w * 0.75 >= pg.w * 0.9 && h * 0.75 >= pg.h * 0.9) || (Math.min(w, h) >= 600 && [pg.w / pg.h, 8.5 / 11, 11 / 8.5, 210 / 297, 297 / 210].some((r) => Math.abs(w / h / r - 1) < 0.03));
+async function picToPage(file, id, at, last) {   // the picture just pasted on page at: a page of its own after it instead
+  if (CLIP.busy || FORM.on || ORG.on || !S.pdf || S.pages.length <= at || !S.items.some((i) => i.id === id)) { status('That picture is not there any more.', 5000); return; }
+  const token = S.docToken; let key = null; CLIP.busy = true;
+  try {
+    if (S.editor) commitEditor();
+    busy(true, 'Adding the page…'); const src = await orgSource(file.name, await imagesToPdf([file], file.name, [S.pages[at].w, S.pages[at].h])), pg = src.pages[0]; if (S.docToken !== token) { closeDoc(src.pdf); return; }
+    key = String(orgUid++); ORG.ext.set(key, src);
+    if (S.undo.at(-1) === last) await undoStep(); else S.items = S.items.filter((i) => i.id !== id); S.selected.clear();
+    const list = S.pages.map((p) => ({ id: orgUid++, src: 'doc', i: p.index, w: p.w, h: p.h })); list.splice(at + 1, 0, { id: orgUid++, src: 'ext', ext: key, i: 0, w: pg.w, h: pg.h });
+    await rebuildPages(list, at + 1, null, `The picture is page ${at + 2} now. Ctrl+Z takes it out.`);
+  } catch (e) { console.error(e); alert('Could not make a page of the picture:\n' + (e.message || e)); }
   finally { CLIP.busy = false; busy(false); if (key) { const x = ORG.ext.get(key); ORG.ext.delete(key); if (x) closeDoc(x.pdf); } }
 }
 const clipReady = (e) => S.pdf && !e.defaultPrevented && !PIC.sel && !S.editor && !FORM.on && !ORG.on && !CMP.on && !document.querySelector('dialog[open]') && !String(window.getSelection()) &&
@@ -10279,7 +10305,7 @@ document.addEventListener('paste', (e) => {
   const mark = e.clipboardData?.getData(CLIP.type); if (mark) { e.preventDefault(); pasteMarks(mark); return; }
   const files = [...(e.clipboardData?.files || [])];
   if (files.length === 1 && CLIP.d?.kind === 'page' && S.pdf && !FORM.on && !e.pdfuSeen) {      // the page copied here last? Then it goes in as a page
-    e.preventDefault(); clipIsPage(files[0]).then((d) => { if (d) return pastePage(d); const again = new Event('paste', { bubbles: true, cancelable: true }); again.pdfuSeen = true; again.clipboardData = { files, getData: () => '' }; document.dispatchEvent(again); }); return;
+    e.preventDefault(); clipIsPage(files[0]).then((d) => { if (d) return pastePage(d, isImageName(files[0].name, files[0].type) ? files[0] : null); const again = new Event('paste', { bubbles: true, cancelable: true }); again.pdfuSeen = true; again.clipboardData = { files, getData: () => '' }; document.dispatchEvent(again); }); return;
   }
   const pics = files.filter((f) => isImageName(f.name, f.type)), pdfs = files.filter((f) => isPdfName(f.name, f.type));
   if (!pics.length && !pdfs.length) return;
@@ -10313,7 +10339,10 @@ async function pasteOnce(files, wanted, still) {
   snapshot();
   const ids = got.map(putPicture); setTool('select'); S.selected = new Set(ids); changed();
   if (ids.length > 1) status(`${ids.length} pictures pasted, all picked: click an empty spot, then drag them one by one.`, 8000);
-  else status('Picture pasted. Drag it to move it, drag a corner to resize it, Del removes it.', 6000);
+  else {
+    status('Picture pasted. Drag it to move it, drag a corner to resize it, Del removes it.', 6000);
+    const at = currentPage(), last = S.undo.at(-1); if (!files.asked && pageLike(got[0], S.pages[at])) toastDo(`✓ Pasted on page ${at + 1}`, 'Make it a new page', `After page ${at + 1}, instead of a picture on it`, () => picToPage(files[0], ids[0], at, last));
+  }
 }
 async function readPicture(file) {               // → { w, h, url }, or null
   let bmp; try { bmp = await createImageBitmap(file); } catch (e) { return null; }
