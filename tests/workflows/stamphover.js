@@ -21,7 +21,7 @@ let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' :
     check(await clear(), 'beside the stamp, not over it'); await p.mouse.move(...(await at(one, 0.4))); await wait(80); check(await tip() !== '', 'stays while the mouse moves over it'); await away(); check(await tip() === '', 'gone when the mouse leaves');
     await rest(low); check(await clear() && await p.evaluate(() => document.querySelector('#ttip').classList.contains('up')), 'above it at the bottom of the window'); await shot('low');
     await p.mouse.click(...(await at(low))); check(await tip() === '', 'gone on a click'); await p.mouse.move(...(await at(low, 0.45))); await wait(); check(await tip() !== '' && await clear(), 'a chosen one too, clear of its handles'); await shot('chosen'); await p.keyboard.press('Escape'); check(await tip() === '', 'gone on a key'); await away();
-    check(await rest(mark) === '1 Numbered marker Double-click to change its number', 'a numbered marker', await tip()); check(await rest(box, 0.5, 0) === '', 'nothing on a plain box'); await away();
+    check(await rest(mark) === 'Numbered marker Double-click to change its number', 'a numbered marker', await tip()); check(await rest(box, 0.5, 0) === '', 'nothing on a plain box'); await away();
     await p.evaluate(() => setTool('highlight')); check(await rest(one) === '', 'not with another tool'); await p.evaluate(() => setTool('select')); await away();
     await rest(one); await p.mouse.wheel(0, 120); await wait(150); check(await tip() === '', 'gone when the page scrolls'); await p.evaluate(() => { viewer.scrollTop = 0; }); await wait(150);
     // the drag, and what it says is true

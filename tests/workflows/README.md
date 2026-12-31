@@ -76,11 +76,14 @@ files with independent tools (qpdf through pikepdf, pypdf, pdftotext, pdffonts) 
 | `pagemenu.js` | The Pages side panel: Edit pages opens the Pages view, ⋯ on a page turns, duplicates, adds after, saves or deletes just that page |
 | `undoclean.js` | Everything undone or deleted again: no "Unsaved changes" left; anything still different (or not certain) stays unsaved |
 | `findscope.js` | Find the fields for me: This page or All pages, in Make form and in the Form fields panel |
+| `shapelook.js` | Background (none, solid, any colour) of numbered markers, boxes and circles, and a marker's outline: style bar, screen, saved PDF, remembered |
 | `underline.js` | Underline text and Cross out text: placed on the words, saved, still editable; own shortcut keys stay |
 | `manyfiles.js` | Split, and Compress multiple PDFs: right pages and names, nothing overwritten, protected and signed files handled, originals unchanged |
 | `paragraph.js` | Edit by paragraph: which lines belong together, lines breaking where they did, wrapping while typing, the warning when it runs into other text, saved, opened again, undone, searched, exported, on a turned page; the Line / Paragraph switch; no letters lost from fonts on the computer |
 | `listarrow.js` | A drop-down list shows a small arrow while filling in, on screen only, never in the saved PDF |
 | `tables.js` | More > Tables to Excel: every table of tables.pdf comes out row for row (tables.json), pages without one give none; the .xlsx holds real numbers, dates and merged cells; draw a box, copy, added and hidden words, a scan read in the window; tick boxes (ticks.pdf, ticks_scan.pdf) as ☐ and ☑ |
+| `measure.js` | Measure: scale from the title block, a known length or typed; distances, paths and areas that hold on to the drawing's own points; ticked ones added up, list dragged into order, Copy for Excel; off the page with Done and remembered, or kept and saved. Fixtures: `measure_fixture.py` |
+| `listorder.js` | Edits, comments and attached files dragged into an order of your own, kept in the PDF; + Add a comment in the Comments panel |
 | `quicksign.js` | Quick sign: sign a form once, J remembers it (signature, today's date, own words), J signs the next one like it: other data, lower line, scan, several in one PDF, another page number, two signers. Mill test reports (mtr_*.pdf, from mtr_fixture.py): onto the line without a question. Several signatures on a page, check marks, answers in fields (Quick fill), one undo. Another form gets nothing, a changed one or a line already signed asks; Settings, menu, backup |
 | `twopages.js` | Two pages side by side: pairs, sharp, stepping by two, the clicked page is current, remembered, back to the old zoom |
 | `pagebar.js` | The page bar in the status bar: never over the page, at six widths and while making a form; page number, zoom menu, hover cards |

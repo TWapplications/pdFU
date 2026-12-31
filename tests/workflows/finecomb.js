@@ -30,7 +30,7 @@ d.save('${F}')`]);
   check(z[0] > 1.2 && z[1] > 0 && Math.abs(z[1] - z[2]) < 20, 'a huge page doesn\'t make the others tiny, and page 1 is in the middle', z.join());
   await p.evaluate(() => { const it = S.items.find((i) => i.kind === 'note'); it.text += '!'; renderEdits(); });
   check(await n() === 'false,1', 'a comment you changed is an edit', await n());
-  const strip = () => p.evaluate(() => { const box = $('#rail').getBoundingClientRect(), bs = [...document.querySelectorAll('#rail button')].map((e) => e.getBoundingClientRect()), step = bs.slice(1, 5).map((r, i) => Math.round(r.top - bs[i].top));
+  const strip = () => p.evaluate(() => { const box = $('#rail').getBoundingClientRect(), bs = [...document.querySelectorAll('#rail button:not([hidden])')].map((e) => e.getBoundingClientRect()), step = bs.slice(1, 5).map((r, i) => Math.round(r.top - bs[i].top));
     return (bs.every((r, i) => r.left >= box.left && r.right <= box.right && r.bottom <= box.bottom && (!i || r.top >= bs[i - 1].bottom)) && new Set(step).size === 1) + ' ' + step.join(); });
   for (const t of ['pages', 'notes', 'bm', 'edits', 'att']) { await p.evaluate((t) => { setSideTab(t); setThumbsShown(true); }, t); await p.waitForTimeout(120); const r = await strip(); check(r.startsWith('true'), `the strip's icons are evenly spaced with ${t} open`, r); }
   await p.evaluate(() => openNotePop(S.items.find((i) => i.kind === 'note'))).catch(() => {});

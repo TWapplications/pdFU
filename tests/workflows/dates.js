@@ -47,7 +47,7 @@ const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if
     await require('./qpmsg')(p); await p.goto(BASE + '/'); await p.waitForFunction(() => window.QuickPDF);
     await p.click('#b-settings'); await p.click('#dlg-settings .set-tab[data-pane="forms"]'); await p.selectOption('#set-datefmt', 'dd/mm/yyyy'); await p.click('#set-close');
     await p.click('#b-settings'); await p.waitForTimeout(200);
-    check(await p.isVisible('#set-datefmt') && !(await p.isVisible('#set-theme')), 'Settings opens on the page you used last (Forms & dates)');
+    check(await p.isVisible('#set-datefmt') && !(await p.isVisible('#set-theme')), 'Settings opens on the page you used last (Forms & signing)');
     await p.click('#set-close');
     await p.setInputFiles('#file-input', SP + 'ad_boxes.pdf'); await p.waitForFunction(() => QuickPDF.S.pages.length);
     await p.click('#b-form'); await p.waitForSelector('#fp-auto'); await p.click('#fp-auto'); await p.waitForTimeout(2500);

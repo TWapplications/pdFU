@@ -20,7 +20,7 @@ const fails = [], check = (ok, what, d = '') => { console.log((ok ? '  ok   ' : 
   l = await items(); check(l.length === 3 && l[2].kind === 'strike' && l[2].x2 - l[2].x1 < 90, 'only the selected word', JSON.stringify(l[2])); if (SH) await p.screenshot({ path: SH + '/underline_page.png' });
   const out = await p.evaluate(async () => [...await buildPdf()]); await p.evaluate(() => { S.dirty = false; }); await open('again.pdf', Buffer.from(out)); check(JSON.stringify(await items()) === JSON.stringify(l), 'saved, opened again: the same, and still editable');
   // someone who already uses 1 for something keeps it
-  await p.evaluate(() => { S.dirty = false; localStorage.setItem('quickpdf.keys.v1', JSON.stringify({ on: true, off: [], keys: { pen: '1' } })); }); await p.reload(); await p.waitForFunction(() => window.QuickPDF); const k = await p.evaluate(() => [soloKey('pen'), soloKey('underlinesel'), soloKey('strikesel')].join()); check(k === '1,3,2', 'own keys stay; the new tool takes a free one', k);
+  await p.evaluate(() => { S.dirty = false; localStorage.setItem('quickpdf.keys.v1', JSON.stringify({ on: true, off: [], keys: { pen: '1' } })); }); await p.reload(); await p.waitForFunction(() => window.QuickPDF); const k = await p.evaluate(() => [soloKey('pen'), soloKey('underlinesel'), soloKey('strikesel')].join()); check(k === '1,4,2', 'own keys stay; the new tool takes a free one', k);
   check(await p.evaluate(() => /Line/.test(drawName('strikesel'))), 'on a scan it points to Line');
   check(!errs.length, 'no page errors', errs.join(' | ')); await b.close(); console.log(fails.length ? 'FAILED: ' + fails.join('; ') : 'ALL PASSED'); process.exit(fails.length ? 1 : 0);
 })().catch((e) => { console.log('  FAIL ' + e.stack); process.exit(1); });

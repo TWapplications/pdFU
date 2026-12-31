@@ -18,7 +18,7 @@ const fails = [], check = (ok, what, d = '') => { console.log((ok ? '  ok   ' : 
   const row = (id) => `#keys-rows [data-id="${id}"]`;
 
   const defs = await p.evaluate(() => SOLO.map((o) => [o.id, o.def])); let bad = [];
-  check(defs.length === 29 && new Set(defs.map((d) => d[1])).size === 29, 'twenty-nine of them, each with a key of its own');
+  check(defs.length === 30 && new Set(defs.map((d) => d[1])).size === 30, 'thirty of them, each with a key of its own');
   for (const [id, k] of defs) if (!['fav', 'signature', 'quicksign'].includes(id) && await press(k.toLowerCase()) !== id) bad.push(id);
   check(!bad.length, 'every key picks its tool', bad.join());
   // by hand: Settings → Manage shortcuts
