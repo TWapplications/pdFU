@@ -1626,7 +1626,7 @@ function setZoom(z, anchor = null, rolling = false) {
   if (S.selected.size) renderAllAnnots();      // resize handles depend on zoom
   scheduleRender(120);
 }
-// The wheel (Ctrl + wheel on the page, or over the %): any size. A slow notch is 2 percent up or down, spun fast
+// The wheel (Ctrl + wheel on the page, or over the %): any size. A slow notch is 1 percent up or down below 75%, 2 above; spun fast
 // it takes more, and the page glides there. Unless it is spun fast it stops at the round sizes and at Fit width / Fit page on the way, not past them.
 // A touchpad sends many small bits, which are followed as they come
 const ROLL_STOPS = [25, 50, 75, 100, 125, 150, 200, 300, 400], ROLL = { to: 0, at: null, ref: null, last: 0, raf: 0 };
@@ -1635,7 +1635,7 @@ function rollZoom(e, anchor = null) {
   const d = -e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 100 : 1), n = Math.abs(d); if (!d || !S.pages.length) return;
   const gap = e.timeStamp - ROLL.last; ROLL.last = e.timeStamp;
   if (n < 40) { rollStop(); setZoom(S.zoom * Math.exp(d * 0.0022), anchor); return; }
-  const cur = ROLL.raf ? ROLL.to : S.zoom, pct = cur / TRUE_SIZE * 100, up = d > 0, times = Math.max(1, Math.round(n / 120)), by = gap > 160 ? Math.max(2, pct * 0.02) : gap > 70 ? Math.max(3, pct * 0.05) : Math.max(4, pct * 0.12);
+  const cur = ROLL.raf ? ROLL.to : S.zoom, pct = cur / TRUE_SIZE * 100, up = d > 0, times = Math.max(1, Math.round(n / 120)), small = up ? pct < 74.9 : pct < 75.1, by = gap > 160 ? (small ? 1 : Math.max(2, pct * 0.02)) : gap > 70 ? Math.max(small ? 2 : 3, pct * 0.05) : Math.max(4, pct * 0.12);
   let to = Math.round(pct + (up ? by : -by) * times) / 100 * TRUE_SIZE;
   if (gap > 70) { const on = [...ROLL_STOPS.map((v) => v / 100 * TRUE_SIZE), ...fitSizes()].filter((v) => (up ? v > cur * 1.002 && v < to : v < cur / 1.002 && v > to)); if (on.length) to = up ? Math.min(...on) : Math.max(...on); }
   ROLL.to = clamp(to, ZOOM_MIN, ZOOM_MAX); if (gap > 300 || anchor?.x !== ROLL.at?.x || anchor?.y !== ROLL.at?.y) ROLL.ref = null; ROLL.at = anchor;
