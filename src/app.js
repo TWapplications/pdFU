@@ -2316,7 +2316,7 @@ const looksOf = (it) => JSON.stringify({ ...it, o: undefined });
 // Changes to the file itself (OCR, pages, pictures, compressing, a form…) don't lie on top of it as the other edits do. S.made: what they were, for the
 // Edits list and the recovery copy; a step of Undo has what it was before. Saved: they are simply part of the PDF, and leave the list
 const madeRow = (k, t, w = '', pages = null) => ({ u: Date.now().toString(36) + Math.random().toString(36).slice(2, 8), k, t, w, pages });
-function made(entry, row, keep = (r) => r) {
+function madeAdd(entry, row, keep = (r) => r) {
   entry.made = S.made; const l = S.made.map(keep), last = l.at(-1), same = last && row.k !== 'ocr' && last.k === row.k && last.t === row.t && last.w === row.w && !S.savedAs?.made?.includes(last.u);      // (moved the same picture again: one line)
   S.made = same ? [...l.slice(0, -1), row] : [...l, row]; renderEdits();
 }
@@ -3993,7 +3993,7 @@ async function picChange(what) {
     if (after.length !== want || !made.every((m) => after.some((p) => same(p.m, m)))) throw new PicNo('This picture is drawn in an unusual way, so changing it could damage the page.');
     const bytes = await doc.save({ useObjectStreams: false, updateFieldAppearances: false });
     const entry = { doc: src, items: JSON.stringify(S.items), bm: JSON.stringify(S.bm), bmT: S.bmTouched, skip: [S.hf?.skip, S.wm?.skip, S.bg?.skip], pic: pg.index };
-    await swapBase(bytes, pg.index, () => { S.undo.push(entry); S.redo = []; made(entry, madeRow('pic', what.file ? 'Picture replaced' : what.gone ? 'Picture removed' : what.copy ? 'Picture copied' : 'Picture changed', '', [pg.index])); picTrim(); if (own) { PIC.doc = doc; PIC.bytes = bytes; } });
+    await swapBase(bytes, pg.index, () => { S.undo.push(entry); S.redo = []; madeAdd(entry, madeRow('pic', what.file ? 'Picture replaced' : what.gone ? 'Picture removed' : what.copy ? 'Picture copied' : 'Picture changed', '', [pg.index])); picTrim(); if (own) { PIC.doc = doc; PIC.bytes = bytes; } });
     const near = (f) => Math.abs(f.x - to.x) + Math.abs(f.y - to.y) + Math.abs(f.w - to.w) + Math.abs(f.h - to.h), l = to ? (await picsOf(pg)).filter((q) => !q.sheet && near(q.f) < 2) : [];
     picSelect(pg, l.sort((p, q) => near(p.f) - near(q.f))[0] || null); updateButtons();
     return true;
@@ -7757,7 +7757,7 @@ async function editBase(what, fn, row = 'Details changed') {
     const entry = { doc: src, items: JSON.stringify(S.items), bm: JSON.stringify(S.bm), bmT: S.bmTouched, skip: [S.hf?.skip, S.wm?.skip, S.bg?.skip] }, top = viewer.scrollTop, left = viewer.scrollLeft;
     await loadBaseBytes(bytes, JSON.parse(entry.items));
     viewer.scrollTop = top; viewer.scrollLeft = left;
-    S.undo.push(entry); S.redo = []; made(entry, madeRow('file', row)); updateButtons();
+    S.undo.push(entry); S.redo = []; madeAdd(entry, madeRow('file', row)); updateButtons();
     return true;
   } catch (e) { console.error(e); alert('Could not change this PDF:\n' + e.message); return false; } finally { busy(false); }
 }
@@ -10566,7 +10566,7 @@ async function rebuildPages(list, goTo, before = null, doneMsg = '') {
     await loadBaseBytes(bytes, items.filter((i) => !i.away));
     renderBookmarks(); if (S.ms) msStoreSoon();
     const at = (i) => list.flatMap((e, n) => (e.src === 'doc' && e.i === i ? [n] : []));
-    S.undo.push(undoEntry); S.redo = []; made(undoEntry, madeRow('pages', 'Pages changed', pagesWords(list, wasN)), (r) => (r.pages ? { ...r, pages: r.pages.flatMap(at) } : r)); updateButtons();
+    S.undo.push(undoEntry); S.redo = []; madeAdd(undoEntry, madeRow('pages', 'Pages changed', pagesWords(list, wasN)), (r) => (r.pages ? { ...r, pages: r.pages.flatMap(at) } : r)); updateButtons();
     goToPage(goTo);
     if (doneMsg) { status(doneMsg, 5000); return true; }
     status(`Pages arranged: ${n} page${n === 1 ? '' : 's'}` + (gone ? ` (${gone} markup${gone === 1 ? '' : 's'} on removed pages went with them)` : '') +
@@ -11125,7 +11125,7 @@ async function runOcr(list, d) {
     const undoEntry = { doc: src, items: JSON.stringify(S.items), bm: JSON.stringify(S.bm), bmT: S.bmTouched };
     const page = currentPage(), items = S.items;
     await loadBaseBytes(out.bytes, items);
-    S.undo.push(undoEntry); S.redo = []; made(undoEntry, madeRow('ocr', 'Text read by OCR', `${out.words} word${out.words === 1 ? '' : 's'}`, [...results.keys()])); updateButtons();
+    S.undo.push(undoEntry); S.redo = []; madeAdd(undoEntry, madeRow('ocr', 'Text read by OCR', `${out.words} word${out.words === 1 ? '' : 's'}`, [...results.keys()])); updateButtons();
     goToPage(page);
     const n = results.size;
     toast(`🔎 Text recognized on ${n} page${n === 1 ? '' : 's'}`, `${out.words} words · Find, select and copy now work${OCR.cancel ? ' (stopped early: the pages read so far)' : ''}`, 5000);
@@ -11281,7 +11281,7 @@ async function runShrink(d, lvl) {
     const undoEntry = { doc: src, items: JSON.stringify(S.items), bm: JSON.stringify(S.bm), bmT: S.bmTouched };
     const page = currentPage();
     await loadBaseBytes(r.bytes, S.items);
-    S.undo.push(undoEntry); S.redo = []; made(undoEntry, madeRow('file', 'Compressed', `${fmtSize(before)} → ${fmtSize(r.bytes.length)}`)); updateButtons();
+    S.undo.push(undoEntry); S.redo = []; madeAdd(undoEntry, madeRow('file', 'Compressed', `${fmtSize(before)} → ${fmtSize(r.bytes.length)}`)); updateButtons();
     goToPage(page);
     toast(`${fmtSize(before)} → ${fmtSize(r.bytes.length)}`, `${Math.round(100 - 100 * r.bytes.length / before)}% smaller · ${r.changed} picture${r.changed === 1 ? '' : 's'} compressed`, 6000);
     status('Look over the pages: Ctrl+Z puts the full quality back. Save as keeps the original file as it was.', 10000);
@@ -16240,7 +16240,7 @@ async function applyFormMode() {
     await loadBaseBytes(bytes, others);
     const sums = runCalcs();
     if (sums.size) refreshFieldPages(sums);
-    S.undo.push(entry); S.redo = []; made(entry, madeRow('form', 'Form fields', `${n} field${n === 1 ? '' : 's'}`)); updateButtons();
+    S.undo.push(entry); S.redo = []; madeAdd(entry, madeRow('form', 'Form fields', `${n} field${n === 1 ? '' : 's'}`)); updateButtons();
     goToPage(cur);
     status(`Form ready: ${n} field${n === 1 ? '' : 's'}. Click a field to try it. Save to keep it. Ctrl+Z undoes the form changes.`, 9000);
     return true;
