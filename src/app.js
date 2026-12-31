@@ -2839,7 +2839,7 @@ function itemMenu(it, cx, cy) {
   m.innerHTML = (one && editLabel ? `<button data-a="edit">${editLabel}</button>` : '') +
     (one && it.kind === 'link' ? '<button data-a="follow">Open the link<span class="k">Ctrl+click</span></button>' : '') +
     (one && it.kind === 'stamp' && it.design && S.stamps.some((d) => d.id === it.design) ? '<button data-a="design">Change this stamp design…</button>' : '') +
-    (it.kind === 'signature' && !it.pic && qsSigOf(it) ? `<button data-a="learn">Remember this form…</button>` : '') +
+    (it.kind === 'signature' && !it.pic && qsOn() && qsSigOf(it) ? `<button data-a="learn">Remember this form…</button>` : '') +
     (rot ? '<div class="sep"></div><button data-a="rl">↺ Turn 5° left</button><button data-a="rr">↻ Turn 5° right</button>' +
            (it.rot ? '<button data-a="r0">Straighten</button>' : '') : '') +
     '<div class="sep"></div><button data-a="dup">Duplicate<span class="k">Ctrl+D</span></button><button data-a="front">Bring to front</button><button data-a="back">Send to back</button>' +
@@ -4674,6 +4674,7 @@ $('#sig-menu').onclick = async (e) => {
   closeSigMenu();
   if (b.dataset.act === 'new') { await newSignature(); return; }
   if (b.dataset.act === 'manage') { openSigManager(); return; }
+  if (b.dataset.act === 'qs-set') { openQuickSetting(); return; }
   if (b.dataset.act === 'quick' || b.dataset.act === 'learn') { if (!S.pdf) status('Open a PDF first.', 3000); else if (b.dataset.act === 'quick') quickSign(); else qsRemember(); return; }
   S.activeSig = b.dataset.sig; sigUsed(S.activeSig);
   if (S.pdf) { setTool('signature'); viewer.focus(); status(`${currentSig().name}: click to place it, or drag to set the size. Esc to cancel.`); }
@@ -11803,7 +11804,7 @@ window.addEventListener('keydown', (e) => { if (TB.pick && e.key === 'Escape') {
 // with one key. A form is known by its printed words (kept as numbers, not as text); the place, by the words beside it, so it is
 // found when the line is lower or on another page. When it is not sure, it asks; when the place can't be found, nothing is placed.
 // { id, name, pages, used, last, groups: [{ pi, heads, keys, spots: [{ what, sig, dx…, anchors: [{ t, dx, dy, d }], n, k, line, ink }] }] }
-const QS_KEY = 'quickpdf.quicksign.v1', QS_TELL_KEY = 'quickpdf.quicksignTell.v1', QS_HINT_KEY = 'quickpdf.quicksignHint.v1';
+const QS_KEY = 'quickpdf.quicksign.v1', QS_ON_KEY = 'quickpdf.quicksignOn.v1', QS_TELL_KEY = 'quickpdf.quicksignTell.v1', QS_HINT_KEY = 'quickpdf.quicksignHint.v1';
 const QS = { list: [], busy: false, known: null, cache: new WeakMap() };
 const QS_MARKS = ['check', 'cross'];
 const qNorm = (t) => t.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}]+/gu, ' ').trim();
@@ -11824,6 +11825,9 @@ function qsClean(l) {                            // what was stored, or came fro
     fields: list(q.fields, (f) => f && str(f.name) && f.name.length < 400 && FIELD_TYPES.has(f.type) && (str(f.val) || (Array.isArray(f.val) && f.val.every(str)))).map((f) => ({ name: f.name, type: f.type, val: str(f.val) ? f.val.slice(0, 5000) : f.val.slice(0, 200), ...(str(f.date) && QS_DATES.includes(f.date) ? { date: f.date, pre: str(f.pre) ? f.pre : '', post: str(f.post) ? f.post : '', ...(f.caps === true ? { caps: true } : {}) } : {}) })),
   })).map((q) => ({ ...q, groups: q.groups.filter((g) => g.spots.length || q.fields.length) })).filter((q) => q.groups.length && (q.fields.length || q.groups.some((g) => g.spots.length)));
 }
+const qsOn = () => loadJson(QS_ON_KEY, false) === true;       // off until it is turned on in Settings, beside the words that say to review what it does
+const QS_OFF_TIP = 'This is turned off. It remembers a form you did, then does the next one like it with one key. You can turn it on in Settings, beside a note to read first';
+async function openQuickSetting() { closeSigMenu(); await openSettings(); $('#dlg-settings .set-tab[data-pane=forms]').click(); $('#set-qs-on').focus(); }
 const qsSave = () => { try { localStorage.setItem(QS_KEY, JSON.stringify(QS.list)); return true; } catch (e) { alert('Could not keep this form: the storage is full.'); return false; } };
 // dates as people type them; the ones that are today's are written with the new day next time
 const QS_DATES = ['MMMM D, YYYY', 'MMM D, YYYY', 'MMM DD, YYYY', 'MMM D/YY', 'MMM DD YYYY', 'MMM D YYYY', 'D MMMM YYYY', 'D MMM YYYY', 'DD MMM YYYY', 'D-MMM-YYYY', 'DD-MMM-YYYY', 'D-MMM-YY', 'DD-MMM-YY', 'YYYY-MM-DD', 'YYYY/MM/DD', 'YYYY.MM.DD',
@@ -11982,7 +11986,7 @@ function qsFillIn(fills, tied) {
   refreshFieldPages(new Set([...pages, ...runCalcs()])); S.dirty = true; updateTitle(); updateButtons(); fieldsSoon();
 }
 const qsAll = () => [...qsMine(), ...S.items.filter((i) => i.kind === 'stamp' && S.stamps.some((d) => d.id === i.design)), ...S.items.filter((i) => QS_MARKS.includes(i.kind) || (i.kind === 'text' && !i.cover && i.text.trim()))].filter((i) => S.pages[i.page]);
-$('#ff-quick').onclick = () => quickSign(true);
+$('#ff-quick').onclick = () => (qsOn() ? quickSign(true) : openQuickSetting());
 const QS_ICO = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 15c2-4.5 3.8-7.5 5-7.5 1.700 0-.8 7 .8 7s2-3.8 3.300-3.8"/><path d="M3 20h10"/><path d="M18 3l-3.5 6.5h5L16 16"/></svg>';
 async function qsRemember(fill = false) {                    // the window that remembers this form
   if (!S.pdf || ORG.on || FORM.on) return; if (S.editor) commitEditor();
@@ -12029,6 +12033,7 @@ function qsItem({ s, pg, p }) {                  // the thing to place, or null 
 }
 async function quickSign(fill = false) {
   if (!S.pdf || QS.busy) return;
+  if (!qsOn()) { toast('Quick sign & fill is off', 'Turn it on in ⚙ Settings → Forms & signing', 5000); return; }
   if (ORG.on || FORM.on) { status(`Finish ${ORG.on ? 'arranging pages' : 'preparing the form'} first (Done or Cancel at the top right), then sign.`, 6000); return; }
   if (S.editor) commitEditor(); QS.busy = true;
   try { await qsRun(fill); } catch (e) { console.error(e); toast('Quick sign stopped', e.message, 5000, true); } finally { QS.busy = false; }
@@ -12072,7 +12077,7 @@ async function qsRun(fill) {
   const first = main(free); if (first?.a.s.what === 'sig') sigUsed(first.a.s.ref); setTool('select'); if (first) { S.selected = new Set(free.map((m) => m.it.id)); changed(); qsShow(first.it); } else if (!S.fields.get(currentPage())?.length) goToPage(fills[0].w.page);
   qsLearn(q, free.map((m) => m.a), hit.on, !sure); QS.known = { pdf: S.pdf, q };
   const left = hit.at.filter((a) => !a.p).length + miss, n = free.filter((m) => m.a.s.what === 'sig').length;
-  toast(n > 1 ? `✓ Signed in ${n} places` : n ? (fills.length ? '✓ Filled in and signed' : '✓ Signed') : '✓ Filled in', left ? `${q.name} · ${left} other thing${left > 1 ? 's' : ''} not placed: look it over` : `${q.name} · Ctrl+Z takes it off`, 4500, !!left);
+  toast(n > 1 ? `✓ Signed in ${n} places` : n ? (fills.length ? '✓ Filled in and signed' : '✓ Signed') : '✓ Filled in', left ? `${q.name} · ${left} other thing${left > 1 ? 's' : ''} not placed. Check every entry before you save` : `${q.name} · Check every entry before you save. Ctrl+Z takes it off`, 6000, !!left);
 }
 function qsShow(it) {                            // the signature in view, not only its page
   const r = S.pages[it.page].el.getBoundingClientRect(), v = viewer.getBoundingClientRect(), y = r.top + (it.y + it.h / 2) * S.zoom, x = r.left + (it.x + it.w / 2) * S.zoom;
@@ -12090,21 +12095,28 @@ function qsLearn(q, at, on, asked) {
   q.used++; q.last = Date.now(); qsSave();
 }
 async function qsOpened(token) {                 // a form that is known: say so
-  if (!QS.list.length || loadJson(QS_TELL_KEY, true) === false || S.signed) return;
+  if (!qsOn() || !QS.list.length || loadJson(QS_TELL_KEY, true) === false || S.signed) return;
   const h = (await qsFind().catch(() => []))[0]; if (token !== S.docToken || h?.level !== 2) return;
   QS.known = { pdf: S.pdf, q: h.q }; const first = h.at.find((a) => a.s.what === 'sig') || h.at[0], it = first?.p && qsItem(first), open = h.q.fields.length && qsToFill(h.q).fills.length; if (!it && !open) return;
   const b = it && bbox(it); if (it && !open && S.items.some((o) => o.page === it.page && o.kind === it.kind && qsTaken(bbox(o), b))) return;
   toast(h.q.name, soloKey('quicksign') ? `Press ${soloKey('quicksign')} to ${first?.s.what === 'sig' ? 'sign it' : 'fill it in'} like last time` : 'Sign ▾ → Quick sign does it like last time', 5000);
 }
 function qsMenu() {                              // its lines in the Sign ▾ menu
+  if (!qsOn()) return `<div class="sep"></div><button data-act="qs-set" class="is-off" data-setlink title="${QS_OFF_TIP}"><span class="qi">${QS_ICO}</span><span class="name">Quick sign</span><span class="k">Off</span></button>`;
   const k = soloKey('quicksign'), known = S.pdf && QS.known?.pdf === S.pdf && QS.list.some((q) => q.id === QS.known.q.id) ? QS.known.q : null, mine = S.pdf && (qsAll().length || qsFields().length), line = (act, t, key) => `<button data-act="${act}"><span class="qi">${QS_ICO}</span><span class="name">${t}</span>${key && k ? `<span class="k">${esc(k)}</span>` : ''}</button>`;
   return '<div class="sep"></div>' + (known || !mine ? line('quick', known ? `Quick sign: ${esc(known.name)}` : 'Quick sign', true) : '') + (mine ? line('learn', 'Remember this form…', !known) : '');
 }
 function qsHint() {                              // the first times something is signed by hand
-  const n = loadJson(QS_HINT_KEY, 0); if (n > 1 || QS.list.length || !soloKey('quicksign')) return; saveJson(QS_HINT_KEY, n + 1);
+  const n = loadJson(QS_HINT_KEY, 0); if (!qsOn() || n > 1 || QS.list.length || !soloKey('quicksign')) return; saveJson(QS_HINT_KEY, n + 1);
   toast('Do you sign this form often?', `Press ${soloKey('quicksign')} and pdFU remembers it for next time`, 5500);
 }
+const QS_FILL_TIP = $('#ff-quick').dataset.ktitle;
+function qsShowOn() {                            // off: Quick fill is grey, and its card links to the setting
+  const b = $('#ff-quick'), on = qsOn(); b.classList.toggle('is-off', !on); b.toggleAttribute('data-setlink', !on);
+  b.dataset.ktitle = on ? QS_FILL_TIP : QS_OFF_TIP; b.title = on ? QS_FILL_TIP.replace('{quicksign}', soloPar('quicksign')) : QS_OFF_TIP;
+}
 function renderQuickSetting() {
+  const on = qsOn(); $('#set-qs-on').checked = on; $('#set-qs-tell').closest('label').hidden = !on; $('#set-qs-forms').hidden = !on && !QS.list.length; qsShowOn();
   const k = soloKey('quicksign'), ul = $('#set-qs'); $('#set-qs-tell').checked = loadJson(QS_TELL_KEY, true) !== false;
   $('#set-qs-info').innerHTML = `<ol><li>Fill in and sign a form the usual way.</li><li>${k ? `Press <kbd>${esc(k)}</kbd>` : 'Click Sign ▾ → Remember this form'}, look over the list and click <b>Remember</b>.</li><li>Open the next one like it and ${k ? `press <kbd>${esc(k)}</kbd>` : 'click Sign ▾ → Quick sign'}.</li></ol>`;
   ul.innerHTML = QS.list.length ? [...QS.list].sort((a, b) => a.name.localeCompare(b.name)).map((q) => {
@@ -12123,7 +12135,8 @@ $('#set-qs').onchange = (e) => {                 // another signature: for every
   for (const s of l) if (s.ref === was) s.ref = e.target.value; qsSave(); renderQuickSetting();
 };
 $('#set-qs-tell').onchange = (e) => saveJson(QS_TELL_KEY, e.target.checked);
-QS.list = qsClean(loadJson(QS_KEY, []));
+$('#set-qs-on').onchange = (e) => { saveJson(QS_ON_KEY, e.target.checked); renderQuickSetting(); };
+QS.list = qsClean(loadJson(QS_KEY, [])); setTimeout(qsShowOn);
 
 /* ============================== Measure ============================== */
 // Distances, paths and areas on a drawing. A page has a scale (S.ms.k: real inches for one point of paper); each measurement
@@ -17388,7 +17401,7 @@ function keyCaps(k) {                         // "Ctrl+Shift+S" → three little
 function hideTip() {
   clearTimeout(tipTimer);
   if (tipBtn && tipBtn.dataset.tipTitle != null) { tipBtn.title = tipBtn.dataset.tipTitle; delete tipBtn.dataset.tipTitle; }
-  tipBtn = tipItem = tipWait = null; ttip.classList.remove('on', 'item');
+  tipBtn = tipItem = tipWait = null; ttip.classList.remove('on', 'item', 'link');
 }
 function showTip(el) {
   const t = tipText(el);
@@ -17397,7 +17410,8 @@ function showTip(el) {
   el.dataset.tipTitle = el.title; el.title = '';            // no browser tooltip on top of ours
   const ico = el.querySelector?.(':scope > .ico svg, :scope > svg');
   ttip.innerHTML = (t.name ? `<b>${ico ? `<span class="ti">${ico.outerHTML}</span>` : ''}<span>${esc(t.name)}</span></b>` : '') +
-    (t.d ? `<span class="d">${esc(t.d).replace('Boxes button: ', () => `<span class="tb">${$('#f-boxes').innerHTML}</span>`).replace('\n\n', '<span class="gap"></span>')}</span>` : '') + (t.key ? `<span class="k"><em>Shortcut</em>${keyCaps(t.key)}</span>` : '');
+    (t.d ? `<span class="d">${esc(t.d).replace('Boxes button: ', () => `<span class="tb">${$('#f-boxes').innerHTML}</span>`).replace('\n\n', '<span class="gap"></span>')}</span>` : '') + (t.key ? `<span class="k"><em>Shortcut</em>${keyCaps(t.key)}</span>` : '') + (el.hasAttribute('data-setlink') ? '<button type="button" class="tl">Open Settings →</button>' : '');
+  ttip.classList.toggle('link', el.hasAttribute('data-setlink'));
   const host = el.closest('dialog[open]') || document.body;
   if (ttip.parentNode !== host) host.appendChild(ttip);
   ttip.classList.add('on');
@@ -17408,11 +17422,16 @@ function showTip(el) {
   ttip.style.left = left + 'px';
   ttip.style.top = (below ? r.bottom + 9 : r.top - 9 - h) + 'px';
   ttip.style.setProperty('--ax', clamp(r.left + r.width / 2 - left, 14, w - 14) + 'px');
-  const at = el.closest('#rail') ? { left: r.left - w - 12, top: clamp(r.top + r.height / 2 - h / 2, 6, innerHeight - h - 6) } : besideStyle(el, w, h); ttip.classList.toggle('beside', !!at);
+  const m = el.hasAttribute('data-setlink') && el.closest('#sig-menu')?.getBoundingClientRect();       // (it stays, so it must not lie over the menu's other lines)
+  const at = m ? { left: m.right + 6 + w < innerWidth ? m.right + 6 : m.left - w - 6 > 0 ? m.left - w - 6 : left, top: m.right + 6 + w < innerWidth || m.left - w - 6 > 0 ? clamp(r.top - 8, 6, innerHeight - h - 6) : m.bottom + 6 } : el.closest('#rail') ? { left: r.left - w - 12, top: clamp(r.top + r.height / 2 - h / 2, 6, innerHeight - h - 6) } : besideStyle(el, w, h); ttip.classList.toggle('beside', !!at);
   if (at) { ttip.style.left = at.left + 'px'; ttip.style.top = at.top + 'px'; }      // the standing style bar and the strip at the right: next to it, not over its other buttons
 }
 document.addEventListener('pointerover', (e) => {
   const el = e.target.closest?.('[title]:not(dialog):not(input[type=text]):not(textarea):not(.page)');
+  if (ttip.classList.contains('link')) {         // a card with a link stays while the mouse is on it, and long enough to get there
+    if (el === tipBtn || ttip.contains(e.target)) { clearTimeout(tipTimer); return; }
+    if (!el) { clearTimeout(tipTimer); tipTimer = setTimeout(hideTip, 350); return; }
+  }
   if (el === tipBtn) return;
   hideTip();
   if (!el || e.pointerType === 'touch' || !el.title.trim()) return;
@@ -17444,7 +17463,8 @@ viewer.addEventListener('pointermove', (e) => {
 }, { passive: true });
 viewer.addEventListener('pointerleave', () => { if (tipItem || tipWait) hideTip(); });
 let tipTop = 0; viewer.addEventListener('scroll', () => { if ((tipItem || tipWait) && Math.abs(viewer.scrollTop + viewer.scrollLeft - tipTop) > 2) hideTip(); }, { passive: true });      // (choosing something sends a scroll that goes nowhere)
-document.addEventListener('pointerdown', hideTip, true);         // clicking: the menu or the tool takes over
+ttip.onclick = (e) => { if (e.target.closest('.tl')) { hideTip(); openQuickSetting(); } };
+document.addEventListener('pointerdown', (e) => { if (!ttip.contains(e.target)) hideTip(); }, true);         // clicking: the menu or the tool takes over
 window.addEventListener('blur', hideTip);
 document.addEventListener('keydown', hideTip, true);
 let fitQueued = false;
@@ -18092,6 +18112,7 @@ window.addEventListener('storage', (e) => {
   else if (e.key === STAMPS_KEY && e.newValue) { S.stamps = loadStamps(); updateStampButton(); if ($('#stamp-menu').classList.contains('open')) renderStampMenu(); }
   else if (e.key === SIG_LAST_KEY) { if (e.newValue) sigLast = loadJson(SIG_LAST_KEY, sigLast); }
   else if (e.key === QS_KEY) QS.list = qsClean(loadJson(QS_KEY, []));
+  else if (e.key === QS_ON_KEY) renderQuickSetting();
   else if (e.key === THEME_KEY) applyTheme();
   else if (e.key === RECENT_PREF_KEY && !S.pdf) renderRecent();
 });
@@ -18268,7 +18289,7 @@ if (justCleared) setTimeout(() => toast('✓ Cleared', 'pdFU no longer has it on
 // user keeps; with a password its contents are AES-256 encrypted. Not in it: what belongs to this browser alone
 // (recent files, quick saving folders, drafts, window layout).
 const BACKUP_KEY = 'quickpdf.backup.v1', BACKUP_REMIND_KEY = 'quickpdf.backupRemind.v1', BACKUP_APP = 'pdFU backup', BACKUP_ROUNDS = 600000;
-const BACKUP_KEYS = [PAPER_KEY, QS_KEY, QS_TELL_KEY, SIG_KEY, STAMPS_KEY, STAMP_CUR_KEY, STAMP_SIZE_KEY, STAMP_SCOPE_KEY, HF_KEY, HF_PRESETS_KEY, WM_KEY, TEXT_STYLE_KEY, RADIUS_KEY, MARK_SIZE_KEY, HLW_KEY, FINDCOL_KEY,
+const BACKUP_KEYS = [PAPER_KEY, QS_KEY, QS_ON_KEY, QS_TELL_KEY, SIG_KEY, STAMPS_KEY, STAMP_CUR_KEY, STAMP_SIZE_KEY, STAMP_SCOPE_KEY, HF_KEY, HF_PRESETS_KEY, WM_KEY, TEXT_STYLE_KEY, RADIUS_KEY, MARK_SIZE_KEY, HLW_KEY, FINDCOL_KEY,
   THEME_KEY, SOLO_KEY, RECENT_PREF_KEY, KEEP_ON_LEAVE_KEY, FOLDERS_NEVER_KEY, REDACT_OCR_KEY, SCRIPTS_KEY, DATE_FMT_KEY, AUTHOR_KEY, AUTHOR_ASKED_KEY, PRINT_NOTES_KEY, BACKUP_REMIND_KEY, STAMP_STATE_KEY];
 const BACKUP_PLAIN = new Set([STAMP_CUR_KEY, STAMP_SIZE_KEY, THEME_KEY]);       // kept as plain text, the rest as JSON
 const b64 = (u) => { let s = ''; for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode(...u.subarray(i, i + 8192)); return btoa(s); };
@@ -18331,7 +18352,7 @@ function backupApply(got) {
     for (const [k, v] of before) if (v !== null) localStorage.setItem(k, v);
     throw e;
   }
-  S.stamps = loadStamps(); loadSigs(); QS.list = qsClean(loadJson(QS_KEY, [])); updateStampButton();
+  S.stamps = loadStamps(); loadSigs(); QS.list = qsClean(loadJson(QS_KEY, [])); qsShowOn(); updateStampButton();
   S.textStyle = loadTextStyle(); S.radius = loadJson(RADIUS_KEY, 0); S.hlWidth = loadJson(HLW_KEY, 12); findColour(loadJson(FINDCOL_KEY, null)); S.markSize = { ...STAMP_SIZE, ...loadJson(MARK_SIZE_KEY, {}) }; S.look = looksSaved();
   applyTheme(); updateStyleBar(); renderRecent();
 }
