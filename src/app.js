@@ -2163,7 +2163,7 @@ function selectionSvg(it, z, one = S.selected.size === 1 && S.tool === 'select')
     return `<rect x="${b.x - pad}" y="${b.y - pad}" width="${b.w + 2 * pad}" height="${b.h + 2 * pad}" fill="none" stroke="#1e88e5" stroke-width="1" stroke-dasharray="4 3" vector-effect="non-scaling-stroke" transform="rotate(${it.prot} ${cx} ${cy})"/>`;
   }
   if (it.kind === 'measure') return it.points.map((q) => `<circle cx="${q[0]}" cy="${q[1]}" r="${(one || MS.on ? 5.5 : 4) / z}" fill="#fff" stroke="#1e88e5" stroke-width="2" vector-effect="non-scaling-stroke"/>`).join('');
-  const b = bbox(it), pad = 3 / z;
+  const b = bbox(asSeen(it)), pad = 3 / z;
   if (ROT_KINDS.has(it.kind)) {
     const r = it.rot || 0, cx = it.x + it.w / 2, cy = it.y + it.h / 2;
     let out = `<g transform="rotate(${r} ${cx} ${cy})"><rect x="${it.x - pad}" y="${it.y - pad}" width="${it.w + 2 * pad}" height="${it.h + 2 * pad}" fill="none" stroke="#1e88e5" stroke-width="1" stroke-dasharray="4 3" vector-effect="non-scaling-stroke"/>`;
@@ -2819,6 +2819,19 @@ function inSelected(pi, x, y) {
   return S.items.find((it) => { if (it.page !== pi || !S.selected.has(it.id)) return false; const b = outerBox(it); return x >= b.x - t && x <= b.x + b.w + t && y >= b.y - t && y <= b.y + b.h + t; });
 }
 // the box around an item as it looks on the page, turned or not
+const asSeen = (it) => (it.kind === 'text' && it.cover && !it.prot && it.text.trim() ? { ...it, cover: null } : it);      // a moved line where its words are now, without the spot they came from
+// Center on page: all that is selected as one, page by page. Not for what belongs to the words or the spot under it
+const NO_CENTER = new Set(['highlight', 'underline', 'strike', 'link', 'measure', 'note', 'field', 'redact', 'whiteout']);
+const centers = (it) => !NO_CENTER.has(it.kind) && !it.hl;
+function centerSelected(down) {
+  const sel = S.items.filter((i) => S.selected.has(i.id) && centers(i)), before = JSON.stringify(S.items); let moved = false;
+  for (const pi of new Set(sel.map((i) => i.page))) {
+    const l = sel.filter((i) => i.page === pi), pg = S.pages[pi], b = l.map((i) => outerBox(i.prot ? { ...i, cover: null } : asSeen(i))); if (!pg) continue;
+    const v = down ? (pg.h - Math.min(...b.map((c) => c.y)) - Math.max(...b.map((c) => c.y + c.h))) / 2 : (pg.w - Math.min(...b.map((c) => c.x)) - Math.max(...b.map((c) => c.x + c.w))) / 2;
+    if (Math.abs(v) < 0.05) continue; moved = true; for (const i of l) moveItem(i, { ...i }, down ? 0 : v, down ? v : 0);
+  }
+  if (moved) { pushBefore(before); changed(); } else status('Already in the center.', 3000);
+}
 function outerBox(it) {
   const b = bbox(it);
   if (!(it.rot && ROT_KINDS.has(it.kind))) return b;
@@ -2863,6 +2876,7 @@ function itemMenu(it, cx, cy) {
     (it.kind === 'signature' && !it.pic && qsOn() && qsSigOf(it) ? `<button data-a="learn">Remember this form…</button>` : '') +
     (rot ? '<div class="sep"></div><button data-a="rl">↺ Turn 5° left</button><button data-a="rr">↻ Turn 5° right</button>' +
            (it.rot ? '<button data-a="r0">Straighten</button>' : '') : '') +
+    (S.items.some((i) => S.selected.has(i.id) && centers(i)) ? '<div class="sep"></div><button data-a="cx">Center on page</button><button data-a="cy">Center top to bottom</button>' : '') +
     '<div class="sep"></div><button data-a="dup">Duplicate<span class="k">Ctrl+D</span></button><button data-a="front">Bring to front</button><button data-a="back">Send to back</button>' +
     `<div class="sep"></div><button data-a="del" class="danger">${one && it.cover && !isBack(it) ? 'Put the original text back' : 'Delete'}<span class="k">Del</span></button>`;
   m.classList.add('open');
@@ -2891,7 +2905,7 @@ function placeDots() {
       it = S.items.includes(DOTS.over) ? DOTS.over : S.items.findLast((i) => S.selected.has(i.id));
       if (it && (it.kind === 'note' || isField(it) || !S.pages[it.page])) it = null;
       if (it) {
-        const b = outerBox(it), W = S.pages[it.page].w * z;
+        const b = outerBox(asSeen(it)), W = S.pages[it.page].w * z;
         left = (b.x + b.w) * z + 10; top = b.y * z - 3;
         if (left + 22 > W) { left = b.x * z - 32; if (left < 2) { left = W - 24; top = b.y * z - 32; if (top < 2) top = (b.y + b.h) * z + 10; } }   // no room beside it
       }
@@ -2948,7 +2962,8 @@ $('#ctx-menu').onclick = (e) => {
   else if (a === 'design') openStampCreator(S.stamps.find((d) => d.id === it.design));
   else if (a === 'rl' || a === 'rr' || a === 'r0') {
     snapshot(); it.rot = a === 'r0' ? 0 : +(((it.rot || 0) + (a === 'rl' ? -5 : 5) + 540) % 360 - 180).toFixed(1); changed();
-  } else if (a === 'dup') duplicateSelected();
+  } else if (a === 'cx' || a === 'cy') centerSelected(a === 'cy');
+  else if (a === 'dup') duplicateSelected();
   else if (a === 'front' || a === 'back') {
     snapshot();
     const rest = S.items.filter((i) => !S.selected.has(i.id));
