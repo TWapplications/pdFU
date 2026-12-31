@@ -4564,15 +4564,15 @@ function setMarker(o) {
     }
     changed();
   }
-  showLook();
+  msPopOff(); showLook(); fitStyle();
 }
 function showLook() {                              // what the style bar shows of it
   const t = S.tool, sel = bgTargets(), on = BG_KINDS.has(t) || sel.length > 0, was = markTargets()[0], m = was && markerForm({ ...was }), mark = t === 'marker' || !!m;
   $('#sty-bg').style.display = sel.length || (on && !mark) ? '' : 'none'; $('#sty-ol').style.display = $('#sty-fill').style.display = mark ? '' : 'none';
   if (mark) {
     const l = S.look, ol = m ? m.ol > 0 : l.ol, fill = m ? !!bgOf(m) : l.bg.marker !== 'none', main = m ? m.color : S.colors.marker, c = m?.olColor || l.olc;
-    $('#i-fill').checked = fill; $('#i-olon').checked = ol; $('#i-ol').disabled = $('#ol-cur').disabled = !ol; $('#i-ol').value = m?.ol > 0 ? +m.ol.toFixed(2) : l.olw; $('#ol-cur i').style.background = c === 'same' ? main : c; $('#ol-cur').dataset.c = c === 'same' ? main : c;
-    $('#i-gap').checked = m?.ol > 0 ? !!m.olGap : l.gap; $('#i-gap').disabled = !ol || !fill;
+    $('#i-fill').checked = fill; $('#i-olon').checked = ol; $('#sty-ol').classList.toggle('open', ol); $('#sty-ol').classList.toggle('nogap', !fill); $('#i-ol').value = m?.ol > 0 ? +m.ol.toFixed(2) : l.olw; $('#ol-cur i').style.background = c === 'same' ? main : c; $('#ol-cur').dataset.c = c === 'same' ? main : c;
+    $('#i-gap').checked = m?.ol > 0 ? !!m.olGap : l.gap;
     if (t === 'marker' && S.mouse) updateGhost(pageAt(S.mouse.x, S.mouse.y), { clientX: S.mouse.x, clientY: S.mouse.y });
   }
   if (!sel.length && (mark || !on)) { closeBg(); return; }
@@ -4595,7 +4595,7 @@ $('#bg-pop').onclick = (e) => { const b = e.target.closest('button'); if (b) { s
 $('#bg-any').oninput = (e) => setBackground(e.target.value, true); $('#bg-any').onchange = (e) => setBackground(e.target.value);
 document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#bg-pop, #bg-cur')) closeBg(); }, true); window.addEventListener('resize', closeBg);
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#bg-pop').classList.contains('open')) { e.preventDefault(); e.stopPropagation(); closeBg(); $('#bg-cur').focus(); } }, true);
-$('#i-olon').onchange = (e) => setMarker({ ol: e.target.checked }); $('#i-ol').onchange = (e) => setMarker({ ol: true, olw: +e.target.value || 1.5 }); $('#i-fill').onchange = (e) => setMarker({ fill: e.target.checked }); $('#i-gap').onchange = (e) => setMarker({ gap: e.target.checked });
+$('#i-olon').onchange = (e) => { setMarker({ ol: e.target.checked }); $('#sty-ol').classList.toggle('slide', e.target.checked); }; $('#sty-ol').addEventListener('animationend', () => $('#sty-ol').classList.remove('slide')); $('#i-ol').onchange = (e) => setMarker({ ol: true, olw: +e.target.value || 1.5 }); $('#i-fill').onchange = (e) => setMarker({ fill: e.target.checked }); $('#i-gap').onchange = (e) => setMarker({ gap: e.target.checked });
 $('#ol-cur').onclick = (e) => { const b = e.currentTarget, was = MS.pop?.pick; msPopOff(); if (!was) msPop(b, { now: b.dataset.c, colors: SWATCHES, pick: (c) => setMarker({ ol: true, olc: c }) }); };
 // size of ticks, crosses and markers: the selected ones (kept centred) and the next ones placed
 function setMarkSize(h) {
@@ -4757,7 +4757,9 @@ function fitStyle(dragging = false) {
     if (r.top - v.top > top + g.offsetHeight + 6) continue;       // moved lower down: not in its way
     if (l - w >= 8) right = Math.min(right, l); else top = Math.max(top, r.bottom - v.top + 6);
   }
-  g.style.left = Math.round(clamp((viewer.clientWidth - w) / 2, 8, Math.max(8, right - w))) + 'px';
+  // a marker's outline settings open to the right: the bar stands as if they were open, so that ticking Outline never moves it from under the mouse
+  let full = w; { const o = $('#sty-ol'), c = o.className; if (o.offsetWidth && !g.classList.contains('swfold')) { o.className = c + ' open'; o.classList.remove('nogap'); full = Math.max(w, g.offsetWidth); o.className = c; } }
+  g.style.left = Math.round(clamp((viewer.clientWidth - full) / 2, 8, Math.max(8, right - w))) + 'px';
   g.style.top = Math.round(top) + 'px';
 }
 // Standing at the left or right of the page. Its colours fold into one button when the window is low; false: still no room
