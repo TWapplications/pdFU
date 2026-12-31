@@ -21,10 +21,10 @@ const fails = [], check = (ok, what, d = '') => { console.log((ok ? '  ok   ' : 
 
   // numbers
   const nums = await p.evaluate(() => ({ len: [["7'-11\"", ''], ['95 1/2"', ''], ['2413 mm', ''], ['2.4 m', ''], ["7' 11 1/2\"", ''], ['95', 'in'], ['95', ''], ['1,250 mm', ''], ['abc', 'in'], ["12'", '']].map((q) => +msParse(...q).toFixed(3)),
-    scale: ["1\" = 1'-0\"", '1:50', "1/4\" = 1'-0\"", "1\" = 20'", '1:1', 'x', '1:0', "3/32\" = 1'"].map((q) => +(msParseScale(q) * 72).toFixed(3)), out: [msLen(95, 'in'), msLen(55.69, 'in'), msLen(95, 'ftin'), msLen(95.99, 'ftin'), msLen(95, 'mm'), msLen(95, 'm'), msArea(864, 'ftin'), msArea(864, 'm'), msArea(12.5, 'in')] }));
+    scale: ["1\" = 1'-0\"", '1:50', "1/4\" = 1'-0\"", "1\" = 20'", '1:1', 'x', '1:0', "3/32\" = 1'"].map((q) => +(msParseScale(q) * 72).toFixed(3)), out: [msLen(95, 'in'), msLen(55.69, 'in'), msLen(95, 'ftin'), msLen(95.99, 'ftin'), msLen(95, 'mm'), msLen(1, 'mm'), msLen(343.11, 'mm'), msLen(95, 'm'), msArea(864, 'ftin'), msArea(864, 'm'), msArea(12.5, 'in')] }));
   check(JSON.stringify(nums.len) === JSON.stringify([95, 95.5, 95, 94.488, 95.5, 95, null, 49.213, null, 144]), 'reads lengths as people type them', JSON.stringify(nums.len));
   check(JSON.stringify(nums.scale) === JSON.stringify([12, 50, 48, 240, 1, null, 0, 128]), 'reads scales', JSON.stringify(nums.scale));
-  check(nums.out.join('|') === `95"|55 11/16"|7'-11"|8'-0"|2,413 mm|2.413 m|6.00 sq ft|0.56 m²|12.50 sq in`, 'writes them', nums.out.join('|'));
+  check(nums.out.join('|') === `95"|55 11/16"|7'-11"|8'-0"|2,413 mm|25.4 mm|8,715 mm|2.413 m|6.00 sq ft|0.56 m²|12.50 sq in`, 'writes them', nums.out.join('|'));
 
   // the scale: offered from the title block, then the first distance, on the drawing's own ends
   await open('ms_draw.pdf'); check(await p.isHidden('#side-tabs [data-side=ms]'), 'no Measure tab in the side panel until it is used'); const clean = await p.evaluate(() => S.dirty); await measure();
@@ -47,7 +47,7 @@ const fails = [], check = (ok, what, d = '') => { console.log((ok ? '  ok   ' : 
   check(await names() === 'Path 1,Length 1,Area 1,Length 2', 'dragged to the top of the list', await names()); await p.keyboard.press('Control+z'); await p.waitForTimeout(100); check(await names() === 'Length 1,Area 1,Path 1,Length 2', 'Ctrl+Z puts the order back', await names());
   await p.fill('.ms-row >> nth=0 >> input[type=text]', 'Run A'); await p.keyboard.press('Enter'); check((await all())[0][3] === 'Run A', 'a name of your own'); await p.click('#ms-copy'); await p.waitForTimeout(150);
   const clip = (await p.evaluate(() => navigator.clipboard.readText())).split(/\r?\n/); check(clip.length === 5 && clip[1] === `Run A\t7'-11"\t7.917\tft\t1` && clip[2].includes('\t6\tsq ft\t1'), 'copies rows for Excel', clip.slice(0, 3).join(' / '));
-  await p.click('.ms-row >> nth=3 >> button'); check((await all()).length === 3, 'one deleted from the list');
+  await p.click('.ms-row >> nth=3 >> button:not(.ms-dot)'); check((await all()).length === 3, 'one deleted from the list');
   await p.click('.ms-row >> nth=0 >> b'); let q = await at(670, 400); await p.mouse.move(...q); await p.mouse.down(); const to = await at(368, 300); await p.mouse.move(q[0] - 30, q[1] - 10); await p.mouse.move(...to, { steps: 4 }); await p.mouse.up(); await p.waitForTimeout(100);
   check((await vals()).split(' | ')[0] !== `7'-11"` && (await all()).length === 3, 'an end dragged elsewhere measures again', await vals()); await p.keyboard.press('Control+z'); check((await vals()).startsWith(`7'-11"`), 'and Ctrl+Z puts it back');
 

@@ -4261,7 +4261,7 @@ function updateStyleBar() {
     if (own) $('#cur-color').value = own.color;
     markSwatch(own?.color);
   }
-  const on = textOn || lineOn || cornerOn || MARK_KINDS.has(t) || !!S.colors[HIDE_SEL[t] || t] || targets.some((i) => i.color && !i.pic);
+  const on = t !== 'measure' && (textOn || lineOn || cornerOn || MARK_KINDS.has(t) || !!S.colors[HIDE_SEL[t] || t] || targets.some((i) => i.color && !i.pic));      // (Measure has its colours in its panel)
   $('#g-style').classList.toggle('off', !on);          // nothing to colour: it goes away
   fitStyle();
 }
@@ -12647,7 +12647,7 @@ dtLoad();
 // is an item of its own ({ kind: 'measure', m, points, k, unit … }) while the tool is on. Put away with Done they leave the
 // page: S.ms.list keeps them for the next time, and this computer remembers them by the file's own id and the words on the
 // page. With "Keep visible on the page" they stay as ordinary markups: saved in the PDF, printed, and moved with Select.
-const MS_KEY = 'quickpdf.measure.v1', MS_UNIT_KEY = 'quickpdf.units.v1', MS_NAMES = { dist: 'Length', path: 'Path', area: 'Area' };
+const MS_KEY = 'quickpdf.measure.v1', MS_UNIT_KEY = 'quickpdf.units.v1', MS_COLOR_KEY = 'quickpdf.measureColour.v1', MS_NAMES = { dist: 'Length', path: 'Path', area: 'Area' };
 const msUnit = () => { const u = loadJson(MS_UNIT_KEY, 'in'); return MS_UNITS.has(u) ? u : 'in'; };
 const msHidden = () => MS.on && !MS.keep, msSeen = (items) => (msHidden() ? items.filter((i) => i.kind !== 'measure') : items);      // what counts as part of the PDF now
 const msOn = (pi) => S.items.filter((i) => i.kind === 'measure' && i.page === pi);
@@ -12658,7 +12658,7 @@ function msFrac(x) {                             // 55 11/16
   return n ? `${w ? w + ' ' : ''}${n}/${d}` : String(w);
 }
 function msLen(v, u) {                           // v: inches
-  if (u === 'mm') return Math.round(v * 25.4).toLocaleString('en-CA') + ' mm';
+  if (u === 'mm') return (v * 25.4).toLocaleString('en-CA', { maximumFractionDigits: 1 }) + ' mm';      // (1" is 25.4, not 25)
   if (u === 'm') return (v * 0.0254).toFixed(3) + ' m';
   if (u === 'in') return msFrac(v) + '"';
   const r = Math.round(v * 16) / 16, f = Math.floor(r / 12); return (f ? f + "'-" : '') + msFrac(r - 12 * f) + '"';
@@ -12888,6 +12888,29 @@ function msLeave() {
 }
 // the unit, the scale and the tick apply to what is already measured, too
 function msEach(change) { const l = S.items.filter((i) => i.kind === 'measure'); if (!l.length) { renderMeasures(); msHint(); return; } snapshot(); l.forEach(change); changed(); msHint(); }
+// The colour: the dot in the panel for all of them and new ones (remembered), the dot of a row for that one
+const MS_COLORS = [DEFAULT_COLORS.measure, '#e53935', '#2e7d32', '#ef6c00', '#8e24aa', '#d81b60', '#000000'];
+const msHex = (c) => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c);
+{ const c = loadJson(MS_COLOR_KEY, ''); if (msHex(c)) S.colors.measure = c; }
+function msColor(c, id) {
+  if (!msHex(c)) return; const one = id && itemById(id); if (id && !one) return;
+  if (one) { if (one.color === c) return; snapshot(); one.color = c; changed(); }
+  else { S.colors.measure = c; saveJson(MS_COLOR_KEY, c); msEach((i) => { i.color = c; }); }
+  renderMeasures();
+}
+function msPop(btn) {                            // the small window with the colours, by the dot that was clicked
+  const el = $('#ms-pop'), id = +btn.closest('[data-id]')?.dataset.id || 0, now = ((id ? itemById(id)?.color : S.colors.measure) || '').toLowerCase(), own = !MS_COLORS.includes(now); MS.pop = { id };
+  el.innerHTML = MS_COLORS.map((c) => `<button type="button" class="swatch${c === now ? ' on' : ''}" data-c="${c}" style="background:${c}" aria-label="${c}" aria-pressed="${c === now}"></button>`).join('') + `<label class="swatch custom${own ? ' on' : ''}" title="Any other colour"${own ? ` style="background:${esc(now)}"` : ''}><span>+</span><input type="color" value="${esc(now)}" aria-label="Any other colour"></label>`;
+  el.hidden = false; const r = btn.getBoundingClientRect(), w = el.offsetWidth, h = el.offsetHeight; el.style.left = clamp(r.left + r.width / 2 - w / 2, 6, innerWidth - w - 6) + 'px'; el.style.top = (r.bottom + 6 + h > innerHeight ? r.top - 6 - h : r.bottom + 6) + 'px';
+  btn.classList.add('on'); el.querySelector('.on')?.focus?.({ preventScroll: true });
+}
+const msPopOff = () => { const el = $('#ms-pop'); if (el.hidden) return false; el.hidden = true; MS.pop = null; document.querySelectorAll('.ms-dot.on').forEach((b) => b.classList.remove('on')); return true; };
+$('#ms-col').onclick = (e) => { const was = !!MS.pop && !MS.pop.id; msPopOff(); if (!was) msPop(e.currentTarget); };
+$('#ms-pop').onclick = (e) => { const b = e.target.closest('[data-c]'); if (!b) return; const id = MS.pop?.id; msPopOff(); msColor(b.dataset.c, id); };
+$('#ms-pop').onchange = (e) => { const id = MS.pop?.id; msPopOff(); msColor(e.target.value, id); };
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest?.('#ms-pop, .ms-dot')) msPopOff(); }, true);
+window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && msPopOff()) { e.preventDefault(); e.stopPropagation(); } }, true);
+for (const [q, on] of [[window, 'resize'], [$('#ms-list'), 'scroll']]) q.addEventListener(on, msPopOff);
 function setMsUnit(u) { saveJson(MS_UNIT_KEY, u); if (MS.on) msEach((i) => { i.unit = u; }); }
 function msSetScale(pages, k, by) {              // what is measured on those pages already follows
   const to = new Set(pages); for (const i of to) S.ms.k[i] = { k, by };
@@ -12967,12 +12990,12 @@ $('#ms-cancel').onclick = () => $('#dlg-ms').close();
 function renderMeasures() {
   $('#side-tabs [data-side=ms]').hidden = !MS.on; if (!MS.on || sideTab() !== 'ms') return; const pi = currentPage(), k = msScale(pi), unit = msUnit();
   for (const b of $('#ms-kind').children) { const on = b.dataset.m === MS.m; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
-  $('#ms-scale b').textContent = k ? k.by : MS.cal ? 'Click both ends…' : 'Not set'; $('#ms-scale').classList.toggle('none', !k); $('#ms-unit').value = unit; $('#ms-keep').checked = MS.keep;
+  $('#ms-scale b').textContent = k ? k.by : MS.cal ? 'Click both ends…' : 'Not set'; $('#ms-scale').classList.toggle('none', !k); $('#ms-unit').value = unit; $('#ms-col i').style.background = S.colors.measure; $('#ms-keep').checked = MS.keep;
   $('#ms-note').textContent = MS.keep ? 'Saved in the PDF and printed, like your other markups.' : 'Done takes them off the page. They are back the next time you measure on this PDF.';
   if (rowDrag) return;
   const l = S.items.filter((i) => i.kind === 'measure'), many = S.pages.length > 1, box = $('#ms-list'); let html = '';
   for (const it of l) html += `<div class="nl-item ms-row${S.selected.has(it.id) ? ' on' : ''}${l.length > 1 ? ' row-can' : ''}" data-id="${it.id}" draggable="${l.length > 1}">${l.length > 1 ? `${ROW_GRIP}<input type="checkbox" title="Count it in the total" aria-label="Count ${esc(it.name)} in the total"${it.off ? '' : ' checked'}>` : ''}` +
-    `<input type="text" value="${esc(it.name || MS_NAMES[it.m])}" maxlength="80" spellcheck="false" aria-label="Name">${many ? `<span class="ms-p" title="Page ${it.page + 1}">p. ${it.page + 1}</span>` : ''}<b>${esc(msText(it))}</b><button type="button" title="Delete" aria-label="Delete ${esc(it.name)}">×</button></div>`;
+    `<button type="button" class="ms-dot" title="Change its colour" aria-label="Colour of ${esc(it.name || MS_NAMES[it.m])}" aria-haspopup="true"><i style="background:${esc(it.color)}"></i></button><input type="text" value="${esc(it.name || MS_NAMES[it.m])}" maxlength="80" spellcheck="false" aria-label="Name">${many ? `<span class="ms-p" title="Page ${it.page + 1}">p. ${it.page + 1}</span>` : ''}<b>${esc(msText(it))}</b><button type="button" title="Delete" aria-label="Delete ${esc(it.name)}">×</button></div>`;
   html ||= '<div class="nl-empty">Nothing measured yet.</div>';
   if (box.dataset.h !== html && !(box.contains(document.activeElement) && document.activeElement.tagName === 'INPUT' && MS.typing)) { box.dataset.h = html; box.innerHTML = html; }
   const inn = l.filter((i) => !i.off), add = (area) => { const q = inn.filter((i) => (i.m === 'area') === area); return q.length ? `<b>${esc((area ? msArea : msLen)(q.reduce((t, i) => t + msReal(i), 0), unit))}</b>` : ''; }, tick = $('#ms-sum input');
@@ -12990,6 +13013,7 @@ setTimeout(() => dragRows($('#ms-list'), '.ms-row', () => true, (el, rows) => {
   const l = rows.map((r) => itemById(+r.dataset.id)); snapshot(); let n = 0; S.items = S.items.map((i) => (i.kind === 'measure' ? l[n++] : i)); $('#ms-list').dataset.h = ''; changed();
 }));
 $('#ms-list').onclick = (e) => {
+  const dot = e.target.closest('.ms-dot'); if (dot) { const was = MS.pop?.id === +dot.closest('[data-id]').dataset.id; msPopOff(); if (!was) msPop(dot); return; }
   const it = itemById(+e.target.closest('[data-id]')?.dataset.id); if (!it || e.target.type === 'checkbox') return;
   if (e.target.closest('button')) { snapshot(); S.items = S.items.filter((i) => i !== it); S.selected.delete(it.id); changed(); return; }
   if (S.selected.has(it.id)) return; S.selected = new Set([it.id]); const b = bbox(it), a = S.pages[it.page].el.getBoundingClientRect(), v = viewer.getBoundingClientRect(), z = S.zoom;
