@@ -49,13 +49,13 @@ let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' :
   check(!/C/.test(await tabs()), 'Open, then Cancel: nothing happens');
   await p.evaluate(() => { next = ''; }); await p.click('#tab-add'); await p.waitForFunction(() => document.querySelectorAll('.tab').length === 3, null, { timeout: 8000 }).catch(() => {}); await p.waitForTimeout(300);
   check(/C/.test(await tabs()), "Open uses Windows' window", await tabs());
-  await p.click('#b-more'); await p.waitForTimeout(200);
-  check(await p.isVisible('#mm-email'), 'More has Email'); await p.click('#mm-email'); await p.waitForFunction(() => mailed, null, { timeout: 8000 }).catch(() => {});
+  await p.click('#b-file'); await p.waitForTimeout(200);
+  check(await p.isVisible('#mm-email'), 'File has Email'); await p.click('#mm-email'); await p.waitForFunction(() => mailed, null, { timeout: 8000 }).catch(() => {});
   const m = await p.evaluate(() => ({ mailed, lastName })); check(m.mailed?.subject === 'C' && m.mailed.size > 500 && m.lastName === 'C.pdf', 'Email hands over the whole PDF, with its name', JSON.stringify(m));
   // an email program that takes no files: the PDF is copied, a new message opens on OK
-  await p.evaluate(() => { next = 'nomail'; }); await p.click('#b-more'); await p.click('#mm-email'); await p.waitForSelector('#dlg-msg[open]', { timeout: 8000 }).catch(() => {}); const nm = await p.innerText('#dlg-msg').catch(() => '');
+  await p.evaluate(() => { next = 'nomail'; }); await p.click('#b-file'); await p.click('#mm-email'); await p.waitForSelector('#dlg-msg[open]', { timeout: 8000 }).catch(() => {}); const nm = await p.innerText('#dlg-msg').catch(() => '');
   check(/paste the PDF/.test(nm) && /Ctrl\+V/.test(nm), 'no program takes the file: it says to paste it', nm); await p.click('#dlg-msg button:has-text("Open a new email")').catch(() => {}); await p.waitForTimeout(200); check(await p.evaluate(() => opened) === 'C', 'and opens a new email', await p.evaluate(() => opened));
-  await p.evaluate(() => { next = ''; }); await p.click('#b-more'); await p.click('#mm-copy'); await p.waitForFunction(() => copied, null, { timeout: 8000 }).catch(() => {}); await p.waitForTimeout(200); check(await p.evaluate(() => copied) > 500 && /Ctrl\+V/.test(await p.innerText('#toast')), 'Copy the PDF copies the whole file', await p.innerText('#toast'));
+  await p.evaluate(() => { next = ''; }); await p.click('#b-file'); await p.click('#mm-copy'); await p.waitForFunction(() => copied, null, { timeout: 8000 }).catch(() => {}); await p.waitForTimeout(200); check(await p.evaluate(() => copied) > 500 && /Ctrl\+V/.test(await p.innerText('#toast')), 'Copy the PDF copies the whole file', await p.innerText('#toast'));
   // quick print: one click, straight to the printer
   const qp = await p.evaluate(() => { const b = document.querySelector('#b-quickprint'), r = b.getBoundingClientRect(), u = document.querySelector('#b-saveas2').getBoundingClientRect(); return { next: Math.round(r.x - u.right), y: Math.round(r.y - u.y), w: r.width, tip: b.title || b.dataset.tip }; });
   check(qp.next >= 0 && qp.next < 8 && qp.y === 0 && qp.w > 20 && await p.evaluate(() => document.querySelector('#b-quickprint').parentNode.id === 'tb-edit'), 'the printer icon is beside Save as', JSON.stringify(qp));

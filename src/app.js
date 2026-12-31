@@ -7687,7 +7687,7 @@ function linkDialog(parts, fresh = false, over = null) {      // over: what was 
   pick.innerHTML = '<option value="">Top of the page</option>' + (spot ? '<option value="spot">The spot you picked</option>' : '') + marks.map(([b, depth], i) => `<option value="${i}">${'\u2003'.repeat(Math.min(depth, 6))}${esc(b.title.length > 60 ? b.title.slice(0, 58) + '…' : b.title)}</option>`).join('');
   const now = it.toName ? marks.findIndex(([b]) => b.title === it.toName && b.page === it.to) : -1; pick.value = spot ? 'spot' : now < 0 ? '' : now; $('#lk-bmrow').hidden = !marks.length && !spot;
   pick.onchange = () => { if (pick.value !== '') page.value = (pick.value === 'spot' ? spot.to : marks[pick.value][0].page) + 1; }; page.oninput = () => { pick.value = ''; };
-  const look = () => { for (const b of d.querySelectorAll('.lk-kind button')) { b.classList.toggle('on', b.dataset.k === kind); b.setAttribute('aria-pressed', b.dataset.k === kind); } for (const r of d.querySelectorAll('[data-for]')) r.hidden = r.dataset.for !== kind; $('#lk-all').hidden = !fresh || !['web', 'mail'].includes(kind); $('#lk-err').textContent = ''; };
+  const look = () => { for (const b of d.querySelectorAll('.lk-kind button')) { b.classList.toggle('on', b.dataset.k === kind); b.setAttribute('aria-pressed', b.dataset.k === kind); } for (const r of d.querySelectorAll('[data-for]')) r.hidden = r.dataset.for !== kind; $('#lk-err').textContent = ''; };
   d.querySelector('.lk-kind').onclick = (e) => { const b = e.target.closest('button'); if (b) { kind = b.dataset.k; look(); if (kind !== 'file') field().focus(); } };
   d.oninput = () => ($('#lk-err').textContent = '');
   $('#lk-files').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; chosen = ATT.list[+b.dataset.i].key; files(); $('#lk-err').textContent = ''; $('#lk-files .on').focus(); };
@@ -7719,7 +7719,6 @@ function linkDialog(parts, fresh = false, over = null) {      // over: what was 
     const back = { to: undefined, toName: undefined, toX: undefined, toY: undefined, file: undefined, url: undefined, ...(page.value ? read() || {} : {}), line: $('#lk-line').checked }; d.close();
     pickSpot((s) => linkDialog(parts, fresh, s ? { ...back, toName: undefined, ...s } : back));
   };
-  $('#lk-all').onclick = () => { d.close(); setTool('select'); findAddresses(); };
   $('#lk-cancel').onclick = () => d.close();
   look(); d.showModal(); field().focus(); field().select?.();
 }
@@ -8926,7 +8925,7 @@ async function saveLocked() {
 // Teams, Nearby sharing… Nothing is uploaded by pdFU. Only shown where the browser can share files.
 const canShareFiles = () => { try { return !!navigator.canShare?.({ files: [new File(['%PDF'], 'x.pdf', { type: 'application/pdf' })] }); } catch (e) { return false; } };
 $('#mm-share').hidden = !canShareFiles();
-$('#mm-email').hidden = !SHELL; $('#mm-copy').hidden = !(SHELL?.version >= 4);
+$('#mm-email').hidden = !SHELL; $('#mm-copy').hidden = !(SHELL?.version >= 4); $('#fm-send').hidden = ['#mm-share', '#mm-email', '#mm-copy'].every((s) => $(s).hidden);
 // Before sharing: is anything still there under a Redact or Whiteout box? 'redact', 'whiteout', 'both' or ''.
 // A Whiteout over empty paper hides nothing, so the page is looked at without pdFU's own marks: any ink there counts.
 async function coveredWords() {
@@ -9251,7 +9250,7 @@ async function qpPrinters() {
 function qpShow() {
   const b = $('#b-quickprint'), pref = qpPref(), to = qpTo();
   b.hidden = !QP.can || !pref.on;
-  b.title = to ? `Quick print: every page, straight to ${to}` : 'Quick print: no printer is set up in Windows';
+  b.title = (to ? `Quick print: every page, straight to ${to}` : 'Quick print: no printer is set up in Windows') + '\n\nTo choose pages, copies or another printer: File ▾ → Print, or Ctrl+P';
   if (!$('#set-qp-sec')) return;
   $('#set-qp-sec').hidden = !QP.can;
   $('#set-qp-on').checked = pref.on; $('#set-qp-row').style.display = pref.on ? '' : 'none';
@@ -13382,14 +13381,15 @@ function toggleFileMenu() {
   const r = $('#b-file').getBoundingClientRect();
   m.style.left = Math.max(6, r.left - 3) + 'px'; m.style.top = r.bottom + 6 + 'px';
   for (const b of m.querySelectorAll('[data-go]')) b.disabled = $('#' + b.dataset.go).disabled;
+  for (const b of m.querySelectorAll('#fm-send button')) b.disabled = !S.pdf;
   m.classList.add('open'); $('#b-file').classList.add('menu-open');
 }
 function closeFileMenu() { $('#file-menu').classList.remove('open'); $('#b-file').classList.remove('menu-open'); }
 document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#file-menu, #b-file')) closeFileMenu(); }, true);
 window.addEventListener('blur', closeFileMenu);
 $('#b-file').onclick = toggleFileMenu;
-$('#file-menu').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b || b.disabled) return; closeFileMenu(); if (b.dataset.go) $('#' + b.dataset.go).click(); }, true);
-/* ---------- the More menu ---------- */
+$('#file-menu').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b || b.disabled) return; closeFileMenu(); if (b.dataset.go) $('#' + b.dataset.go).click(); else ({ share: () => shareFile(), copyfile: () => shareFile('copy'), email: () => shareFile(true) })[b.dataset.act]?.(); }, true);
+/* ---------- the Actions menu ---------- */
 function toggleMoreMenu() {
   const m = $('#more-menu');
   if (m.classList.contains('open')) { closeMoreMenu(); return; }
@@ -13402,7 +13402,7 @@ function toggleMoreMenu() {
     b.hidden = hide; b.disabled = !!src?.disabled; if (!hide) folded++;
   }
   $('#more-fold').classList.toggle('on', folded > 0);
-  m.classList.add('open'); $('#b-more').classList.add('menu-open');
+  m.classList.add('open'); $('#b-more').classList.add('menu-open'); m.style.left = Math.max(6, Math.min(r.left, innerWidth - m.offsetWidth - 6)) + 'px';
 }
 function closeMoreMenu() { $('#more-menu').classList.remove('open'); $('#b-more')?.classList.remove('menu-open'); }
 document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#more-menu, #b-more')) closeMoreMenu(); }, true);
@@ -13713,7 +13713,7 @@ function wireHeaderFooter() {
   $('#b-more').onclick = toggleMoreMenu;
   $('#toolmore-menu').onclick = (e) => { const b = e.target.closest('[data-t]'); if (!b) return; closeToolMore(); if (S.pdf) setTool(b.dataset.t); else status('Open a PDF first.', 3000); };
   $('#more-menu').addEventListener('click', (e) => { const b = e.target.closest('[data-fold]'); if (b && !b.disabled) { closeMoreMenu(); $('#' + b.dataset.fold).click(); } });
-  $('#more-menu').onclick = (e) => { const b = e.target.closest('[data-act]'); if (!b) return; closeMoreMenu(); ({ hf: openHeaderFooter, wm: openWatermark, bg: openBackground, link: addLinkTool, measure: () => (S.pdf ? setTool('measure') : status('Open a PDF first.', 3000)), split: openSplit, tables: openTables, lock: saveLocked, share: () => shareFile(), copyfile: () => shareFile('copy'), email: () => shareFile(true), compare: openCompare, export: openExport })[b.dataset.act](); };
+  $('#more-menu').onclick = (e) => { const b = e.target.closest('[data-act]'); if (!b) return; closeMoreMenu(); ({ hf: openHeaderFooter, wm: openWatermark, bg: openBackground, link: addLinkTool, addresses: findAddresses, toc: openToc, measure: () => (S.pdf ? setTool('measure') : status('Open a PDF first.', 3000)), split: openSplit, tables: openTables, lock: saveLocked, compare: openCompare, export: openExport })[b.dataset.act](); };
   wireCompare();
   $('#hf-form').addEventListener('submit', (e) => e.preventDefault());
   $('#hf-form').addEventListener('input', hfRead);
@@ -17745,7 +17745,7 @@ function fitToolbar() {
   if (wrapped()) { bar.classList.remove('words'); bar.classList.add('compact'); }
   if (wrapped()) bar.classList.add('tiny');
   if (!wrapped()) return;
-  // still more than one row: buttons move into menus a step at a time, File's into More ▾ (Form and OCR,
+  // still more than one row: buttons move into menus a step at a time, File's into Actions ▾ (Form and OCR,
   // then Pages), then the less-used tools into the Tools ▾ at the end of Tools (Hand,
   // then Pen and Edit text). The fewest steps that give the fewest rows win: nothing is hidden for no gain.
   const rows = () => [...bar.querySelectorAll(':scope > .grp, :scope > #corner')].map((g) => g.getBoundingClientRect().top)
@@ -17763,6 +17763,14 @@ function fitToolbar() {
   };
   // two rows whatever is folded: then the tools have the second one to themselves, with Find and the magnifier beside File
   if (fold() > 1) { bar.classList.remove(...STEPS); bar.classList.add('two'); fold(); }
+}
+
+// A list in use opens in pdFU's own look (.sel-own; the system's own marks the chosen line grey). Only while it is in use, with its size
+// held: in that look a list is as wide as what is chosen, not as its longest line, so it would jump
+if (window.CSS?.supports('appearance', 'base-select')) {
+  const own = (e) => { const s = e.target.closest?.('select'); if (!s || s.classList.contains('sel-own') || s.matches('.qp-field, [multiple], [size], #i-font, #i-dash') || s.disabled) return; const r = getComputedStyle(s); s.dataset.was = JSON.stringify([s.style.width, s.style.height]); s.style.width = r.width; s.style.height = r.height; s.classList.add('sel-own'); };
+  document.addEventListener('pointerdown', own, true); document.addEventListener('focusin', own, true);
+  document.addEventListener('focusout', (e) => { const s = e.target; if (!s.classList?.contains('sel-own') || s.matches(':open')) return; s.classList.remove('sel-own'); [s.style.width, s.style.height] = JSON.parse(s.dataset.was || '["",""]'); delete s.dataset.was; }, true);
 }
 
 // pdFU's own hover card, in place of the browser's slow plain tooltip: the name (with the button's icon) on top,
@@ -17819,7 +17827,7 @@ function showTip(el) {
   ttip.style.left = left + 'px';
   ttip.style.top = (below ? r.bottom + 9 : r.top - 9 - h) + 'px';
   ttip.style.setProperty('--ax', clamp(r.left + r.width / 2 - left, 14, w - 14) + 'px');
-  const m = el.hasAttribute('data-setlink') && el.closest('#sig-menu')?.getBoundingClientRect();       // (it stays, so it must not lie over the menu's other lines)
+  const m = (el.hasAttribute('data-setlink') ? el.closest('#sig-menu') : el.closest('#more-menu, #file-menu'))?.getBoundingClientRect();       // (it stays, so it must not lie over the menu's other lines)
   const at = m ? { left: m.right + 6 + w < innerWidth ? m.right + 6 : m.left - w - 6 > 0 ? m.left - w - 6 : left, top: m.right + 6 + w < innerWidth || m.left - w - 6 > 0 ? clamp(r.top - 8, 6, innerHeight - h - 6) : m.bottom + 6 } : el.closest('#rail') ? { left: r.left - w - 12, top: clamp(r.top + r.height / 2 - h / 2, 6, innerHeight - h - 6) } : besideStyle(el, w, h); ttip.classList.toggle('beside', !!at);
   if (at) { ttip.style.left = at.left + 'px'; ttip.style.top = at.top + 'px'; }      // the standing style bar and the strip at the right: next to it, not over its other buttons
 }
@@ -18167,7 +18175,7 @@ let showOff = () => {};
 function showSteps(k) {
   const t = SHOW[k], top = (key, open) => {
     const b = $(SHOW[key].at); if (b?.getClientRects().length) return [{ el: () => b, open }];
-    const fold = () => $(`#more-menu [data-fold=${b?.id}]`);        // no room for it on the bar: it is in More ▾
+    const fold = () => $(`#more-menu [data-fold=${b?.id}]`);        // no room for it on the bar: it is in Actions ▾
     return [{ el: () => $('#b-more'), open: () => { if (!$('#more-menu').classList.contains('open')) toggleMoreMenu(); } }, { el: fold, open: async () => { closeMoreMenu(); await open?.(); } }];
   }, last = { el: () => $(t.at) };
   bmShown = null;

@@ -1,4 +1,4 @@
-// More ▾ → Share: the file with its changes goes to the browser's Share window (Windows: Outlook, Mail, Teams,
+// File ▾ → Share: the file with its changes goes to the browser's Share window (Windows: Outlook, Mail, Teams,
 // Nearby sharing). The test browser has no Share window, so navigator.share is a stand-in that keeps the file.
 // Hidden where files can't be shared; words still under a Redact or Whiteout box are asked about every time; a slow build gets a one-click "Share".
 const { chromium } = require('playwright');
@@ -7,7 +7,7 @@ const SP = process.env.QP_FIXTURES || __dirname + '/fixtures/';
 const fails = [];
 const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL ') + what + (detail ? '  [' + detail + ']' : '')); if (!ok) fails.push(what); };
 const open = async (p, f) => { await p.setInputFiles('#file-input', SP + f); await p.waitForFunction(() => QuickPDF.S.pages.length && QuickPDF.S.pages[0]?.base); await p.waitForTimeout(500); };
-const share = async (p) => { await p.click('#b-more'); await p.click('#mm-share'); };
+const share = async (p) => { await p.click('#b-file'); await p.click('#mm-share'); };
 (async () => {
   const b = await chromium.launch(), errs = [];
   // 1. a browser that can't share files: no Share item
@@ -34,7 +34,7 @@ const share = async (p) => { await p.click('#b-more'); await p.click('#mm-share'
   });
   const dialogs = []; p.on('dialog', (d) => { dialogs.push(d.message()); d.accept(); });
   await p.goto(BASE + '/'); await p.waitForFunction(() => window.QuickPDF);
-  check(!(await p.locator('#mm-share').evaluate((e) => e.hidden)), 'the Share item is in More ▾ where files can be shared');
+  check(!(await p.locator('#mm-share').evaluate((e) => e.hidden)), 'the Share item is in File ▾ where files can be shared');
   await open(p, 'v1.pdf');
 
   // 2. with a change: the shared file has it, and the user is told the file itself isn't saved

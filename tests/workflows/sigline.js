@@ -51,7 +51,7 @@ let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' :
     const kept = await p.evaluate(() => JSON.parse(localStorage.getItem('quickpdf.signatures.v1')).items.at(-1).line); check(kept > s.line + 0.05 && !tt.sigDy && tt.sigDx === 0.1, `${theme}: and moved on the line; kept`, `${s.line} → ${kept}`);
     await shot('manage'); await p.click('#sigs-close');
     // typed: on the letters' baseline by itself; drawn: where it was drawn on the pad's line
-    await p.click('#b-more'); check(await p.isHidden('#mm-email') && await p.isVisible('#more-menu [data-act=wm]'), `${theme}: Email is only in the Windows app's menu`); await p.click('#b-more');
+    await p.click('#b-file'); check(await p.isHidden('#mm-email') && await p.isVisible('#b-props2'), `${theme}: Email is only in the Windows app's menu`); await p.click('#b-file');
     await open(); await p.click('#sig-tabs [data-mode=type]'); await p.fill('#sig-text', 'Gary Page'); await p.waitForSelector('#sig-fit image'); await p.waitForTimeout(400); await shot('typed');
     check(await p.$$eval('#sig-fonts button', (l) => l.length === 4 && l.every((b) => getComputedStyle(b).backgroundColor === 'rgb(255, 255, 255)')), `${theme}: the handwriting choices are on white paper`);
     await p.click('#sig-ok'); await p.waitForTimeout(150); s = await last(); check(s.line > 0.4 && s.line < 0.85, `${theme}: a typed name sits on its baseline`, String(s.line));
