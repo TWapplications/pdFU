@@ -478,7 +478,7 @@ function textSize(it) {
   if (it.para) { const x = Math.min(...L.map((l) => l.x)); return { x, w: Math.max(4, ...L.map((l) => l.x + l.w - x)), h: (L.length - 1) * it.size * it.para.lh + it.size * LINE_H, lines: L }; }
   return { x: it.x, w: Math.max(4, ...L.map((l) => l.w)), h: L.length * it.size * LINE_H, lines: it.text.split('\n') };
 }
-function bbox(it) {
+function bbox(it, all = false) {      // all: a changed line with the spot its words came from too
   if (BOX_KINDS.has(it.kind) || SQUARE_KINDS.has(it.kind) || it.kind === 'note' || it.kind === 'field') return { x: it.x, y: it.y, w: it.w, h: it.h };
   if (it.kind === 'bubble') {
     if (it.tx === undefined) return { x: it.x, y: it.y, w: it.w, h: it.h };
@@ -496,7 +496,7 @@ function bbox(it) {
     return { x, y, w: Math.abs(it.x2 - it.x1), h: Math.abs(it.y2 - it.y1) };
   }
   const t = textSize(it);
-  if (it.cover) {                                  // an edit of the PDF's text: its cover counts too
+  if (it.cover && (all || !it.text.trim())) {      // words taken out: what is left is the spot itself. Moved ones are only where they are now
     const c = it.cover, x = Math.min(t.x, c.x), y = Math.min(it.y, c.y);
     return { x, y, w: Math.max(t.x + t.w, c.x + c.w) - x, h: Math.max(it.y + t.h, c.y + c.h) - y };
   }
@@ -2163,7 +2163,7 @@ function selectionSvg(it, z, one = S.selected.size === 1 && S.tool === 'select')
     return `<rect x="${b.x - pad}" y="${b.y - pad}" width="${b.w + 2 * pad}" height="${b.h + 2 * pad}" fill="none" stroke="#1e88e5" stroke-width="1" stroke-dasharray="4 3" vector-effect="non-scaling-stroke" transform="rotate(${it.prot} ${cx} ${cy})"/>`;
   }
   if (it.kind === 'measure') return it.points.map((q) => `<circle cx="${q[0]}" cy="${q[1]}" r="${(one || MS.on ? 5.5 : 4) / z}" fill="#fff" stroke="#1e88e5" stroke-width="2" vector-effect="non-scaling-stroke"/>`).join('');
-  const b = bbox(asSeen(it)), pad = 3 / z;
+  const b = bbox(it), pad = 3 / z;
   if (ROT_KINDS.has(it.kind)) {
     const r = it.rot || 0, cx = it.x + it.w / 2, cy = it.y + it.h / 2;
     let out = `<g transform="rotate(${r} ${cx} ${cy})"><rect x="${it.x - pad}" y="${it.y - pad}" width="${it.w + 2 * pad}" height="${it.h + 2 * pad}" fill="none" stroke="#1e88e5" stroke-width="1" stroke-dasharray="4 3" vector-effect="non-scaling-stroke"/>`;
@@ -2819,14 +2819,13 @@ function inSelected(pi, x, y) {
   return S.items.find((it) => { if (it.page !== pi || !S.selected.has(it.id)) return false; const b = outerBox(it); return x >= b.x - t && x <= b.x + b.w + t && y >= b.y - t && y <= b.y + b.h + t; });
 }
 // the box around an item as it looks on the page, turned or not
-const asSeen = (it) => (it.kind === 'text' && it.cover && !it.prot && it.text.trim() ? { ...it, cover: null } : it);      // a moved line where its words are now, without the spot they came from
 // Center on page: all that is selected as one, page by page. Not for what belongs to the words or the spot under it
 const NO_CENTER = new Set(['highlight', 'underline', 'strike', 'link', 'measure', 'note', 'field', 'redact', 'whiteout']);
 const centers = (it) => !NO_CENTER.has(it.kind) && !it.hl;
 function centerSelected(down) {
   const sel = S.items.filter((i) => S.selected.has(i.id) && centers(i)), before = JSON.stringify(S.items); let moved = false;
   for (const pi of new Set(sel.map((i) => i.page))) {
-    const l = sel.filter((i) => i.page === pi), pg = S.pages[pi], b = l.map((i) => outerBox(i.prot ? { ...i, cover: null } : asSeen(i))); if (!pg) continue;
+    const l = sel.filter((i) => i.page === pi), pg = S.pages[pi], b = l.map(outerBox); if (!pg) continue;
     const v = down ? (pg.h - Math.min(...b.map((c) => c.y)) - Math.max(...b.map((c) => c.y + c.h))) / 2 : (pg.w - Math.min(...b.map((c) => c.x)) - Math.max(...b.map((c) => c.x + c.w))) / 2;
     if (Math.abs(v) < 0.05) continue; moved = true; for (const i of l) moveItem(i, { ...i }, down ? 0 : v, down ? v : 0);
   }
@@ -2905,7 +2904,7 @@ function placeDots() {
       it = S.items.includes(DOTS.over) ? DOTS.over : S.items.findLast((i) => S.selected.has(i.id));
       if (it && (it.kind === 'note' || isField(it) || !S.pages[it.page])) it = null;
       if (it) {
-        const b = outerBox(asSeen(it)), W = S.pages[it.page].w * z;
+        const b = outerBox(it), W = S.pages[it.page].w * z;
         left = (b.x + b.w) * z + 10; top = b.y * z - 3;
         if (left + 22 > W) { left = b.x * z - 32; if (left < 2) { left = W - 24; top = b.y * z - 32; if (top < 2) top = (b.y + b.h) * z + 10; } }   // no room beside it
       }
@@ -3744,7 +3743,7 @@ function editHover(pg, e) {
 // Picked by paragraph where the switch says Paragraph. All on one page; they stay together until Esc or a click elsewhere
 const PICK = { pg: null, l: [], n: 0, busy: false };
 const pickLive = () => { if (PICK.l.length && (S.pages[PICK.pg.index] !== PICK.pg || PICK.l.some((o) => o.on && !S.items.includes(o.it)))) { PICK.l = []; PICK.pg = null; PICK.n++; } return PICK.l.length > 0; };      // (undone, or another PDF)
-const pickBox = (o) => { const b = o.on ? bbox(o.it.prot ? o.it : { ...o.it, cover: null }) : o.b; return { x: b.x - 3, y: b.y - 2, w: b.w + 6, h: b.h + 4 }; };
+const pickBox = (o) => { const b = o.on ? bbox(o.it) : o.b; return { x: b.x - 3, y: b.y - 2, w: b.w + 6, h: b.h + 4 }; };
 function pickFrame() { const l = PICK.l.map(pickBox), x = Math.min(...l.map((b) => b.x)), y = Math.min(...l.map((b) => b.y)); return { x, y, w: Math.max(...l.map((b) => b.x + b.w)) - x, h: Math.max(...l.map((b) => b.y + b.h)) - y }; }
 const pickAt = (pg, x, y) => pickLive() && PICK.pg === pg && inRect(pickFrame(), x, y);
 function pickSvg(pg) {
@@ -7241,7 +7240,7 @@ async function coveredWordList(S, flat) {
         if (a.subtype === 'Stamp' && !a.contentsObj?.str) out.blind = true;       // a picture of something
       }
       const inv = invert(S.pages[i].transform);
-      for (const it of S.items) if (it.page === i && (it.text || it.label) && it.kind !== 'redact') { const q = bbox(it); if (over(boxAt(inv, [q.x, q.y, q.x + q.w, q.y + q.h]))) under.push(it.text, it.label, it.sub); }
+      for (const it of S.items) if (it.page === i && (it.text || it.label) && it.kind !== 'redact') { const q = bbox(it, true); if (over(boxAt(inv, [q.x, q.y, q.x + q.w, q.y + q.h]))) under.push(it.text, it.label, it.sub); }
       for (const w of [...wordsIn(all), ...wordsIn(under.join(' '))]) if (!seen.has(w)) out.add(w);
       for (const b of boxes) if (!out.blind && b.box && (await pageText(S.pdf, i, [b])).replace(/\s/g, '').length === all.replace(/\s/g, '').length && await inkUnder(i, b.on, APP.pdfjs.AnnotationMode.DISABLE, S)) out.blind = true;
     } catch (e) { console.warn('covered words', e); out.blind = true; }
