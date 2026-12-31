@@ -59,7 +59,7 @@ const soloPar = (id) => (soloKey(id) ? ` (${soloKey(id)})` : '');
 // where there are no words to select (a scan): the tool to use there
 const drawName = (sel) => { const t = [...HIDES, ...HLS].find((x) => x[0] === HIDE_SEL[sel]) || SHAPES.find((x) => x?.[0] === 'line'); return t[1] + soloPar(t[0]); };
 // a hover card with a line for each thing, where the one line of the status bar says too little
-const TOOL_CARDS = { edittext: "Edit: Click PDF text to change it\nLine or Paragraph: What a click takes\nDrag edited text to move it\nCtrl+click multiple lines to move them together\nKeeps the original font and size when possible\nBoxes button: Show all editable text\n\nClick a picture to move, resize, rotate or replace it" };
+const TOOL_CARDS = { edittext: "Edit: Click PDF text to change it\nLine or Paragraph: What a click takes\nDrag edited text to move it, a corner to resize it\nCtrl+click multiple lines to move them together\nKeeps the original font and size when possible\nBoxes button: Show all editable text\n\nClick a picture to move, resize, rotate or replace it" };
 const TOOL_TIPS = {
   field: 'Add a form field: click on the page, or drag a box. Click a field to pick it. Esc stops',
   select: 'Select: click an item, drag to move, drag a corner to resize, Del to delete, double-click text to edit',
@@ -2157,7 +2157,7 @@ function sigPath(strokes, x, y, w, h) {
     return 'M' + pts.map(([px, py]) => `${(x + px * w).toFixed(2)} ${(y + py * h).toFixed(2)}`).join('L');
   }).join('');
 }
-function selectionSvg(it, z, one = S.selected.size === 1 && S.tool === 'select') {      // one: with handles
+function selectionSvg(it, z, one = S.selected.size === 1 && (S.tool === 'select' || (S.tool === 'edittext' && it.kind === 'text')) && S.editor?.item !== it) {      // one: with handles
   if (it.prot && PROT_KINDS.has(it.kind)) {           // turned with its page: the outline turns too (no handles)
     const [cx, cy] = protCentre(it), b = bbox({ ...it, prot: 0 }), pad = 3 / z;
     return `<rect x="${b.x - pad}" y="${b.y - pad}" width="${b.w + 2 * pad}" height="${b.h + 2 * pad}" fill="none" stroke="#1e88e5" stroke-width="1" stroke-dasharray="4 3" vector-effect="non-scaling-stroke" transform="rotate(${it.prot} ${cx} ${cy})"/>`;
@@ -2405,15 +2405,16 @@ function handlesOf(it) {
     if (it.tx !== undefined) hs.push([it.tx, it.ty, true]);
     return hs;
   }
+  if (it.kind === 'text') { if (!it.text.trim()) return []; const b = bbox(it), p = 3 / S.zoom, x = b.x - p, y = b.y - p, X = b.x + b.w + p, Y = b.y + b.h + p; return [[x, y], [X, y], [X, Y], [x, Y]]; }
   if (it.kind === 'measure') return it.points;
   if (it.kind === 'pen') { const b = bbox(it); return [[b.x, b.y], [b.x + b.w, b.y], [b.x + b.w, b.y + b.h], [b.x, b.y + b.h]]; }
   if (LINE_KINDS.has(it.kind)) return [[it.x1, it.y1], [it.x2, it.y2]];
   return [];
 }
 function hitHandle(pi, x, y) {
-  if (S.selected.size !== 1 || S.tool !== 'select') return null;
+  if (S.selected.size !== 1 || (S.tool !== 'select' && S.tool !== 'edittext')) return null;
   const it = itemById([...S.selected][0]);
-  if (!it || it.page !== pi) return null;
+  if (!it || it.page !== pi || (S.tool === 'edittext' && it.kind !== 'text')) return null;
   const tol = 7 / S.zoom;
   const hs = handlesOf(it);
   for (let i = hs.length - 1; i >= 0; i--) if (Math.abs(hs[i][0] - x) <= tol && Math.abs(hs[i][1] - y) <= tol) return { it, i };
@@ -2436,11 +2437,20 @@ function setLineTo(it, ax, ay, bx, by, snap) {
   }
   it.x1 = ax; it.y1 = ay; it.x2 = bx; it.y2 = by;
 }
+function textScale(it, o, f) {                 // o: as it was
+  it.size = +clamp(o.size * f, 4, 400).toFixed(1); if (Math.abs(f - 1) < 0.004) it.size = o.size;
+  if (o.para) { const k = it.size / o.size; it.para = { ...o.para, w: +(o.para.w * k).toFixed(2), ...(o.para.ind ? { ind: +(o.para.ind * k).toFixed(2) } : {}) }; }
+}
 function dragHandle(it, i, x, y, shift, orig) {
   if (LINE_KINDS.has(it.kind)) {
     if (i === 1) setLineTo(it, orig.x1, orig.y1, x, y, shift);
     else { setLineTo(it, orig.x2, orig.y2, x, y, shift); [it.x1, it.y1, it.x2, it.y2] = [it.x2, it.y2, it.x1, it.y1]; }
     return;
+  }
+  if (it.kind === 'text') {                  // bigger or smaller letters, in proportion; the opposite corner stays put
+    const b = bbox(orig), c = [[b.x, b.y], [b.x + b.w, b.y], [b.x + b.w, b.y + b.h], [b.x, b.y + b.h]], [ox, oy] = c[(i + 2) % 4], [hx, hy] = c[i], w = hx - ox, h = hy - oy;
+    textScale(it, orig, ((x - ox) * w + (y - oy) * h) / (w * w + h * h));
+    const n = bbox(it); it.x += (i === 0 || i === 3 ? b.x + b.w - n.w : b.x) - n.x; it.y += (i < 2 ? b.y + b.h - n.h : b.y) - n.y; return;
   }
   if (it.kind === 'measure') { it.points = orig.points.map((q, n) => (n === i ? [x, y] : q)); return; }
   if (it.kind === 'bubble' && i === 4) { it.tx = x; it.ty = y; return; }
@@ -2504,7 +2514,7 @@ function toPage(pg, e) {
 
 viewer.addEventListener('pointerdown', (e) => {
   if (!S.pdf) return;
-  if (e.target.closest('.editor, .editor-grip')) return;
+  if (e.target.closest('.editor, .editor-grip, .editor-size')) return;
   if (e.button === 1 || (e.button === 0 && S.tool === 'hand')) {
     e.preventDefault();
     S.drag = { type: 'pan', x: e.clientX, y: e.clientY, sl: viewer.scrollLeft, st: viewer.scrollTop };
@@ -2585,8 +2595,9 @@ viewer.addEventListener('pointerdown', (e) => {
   }
   if (S.tool === 'edittext') {
     e.preventDefault(); if (e.ctrlKey || e.metaKey) { pickLine(pg, x, y); return; }
-    if (pickAt(pg, x, y)) { S.drag = { type: 'lines', pg, x, y, before: JSON.stringify(S.items) }; return; }
+    { const o = pickAt(pg, x, y); if (o) { S.drag = { type: 'lines', pg, x, y, grip: onGrip(o, x, y), before: JSON.stringify(S.items) }; return; } }
     pickDrop(); if (picDown(pg, x, y)) return;
+    { const h = hitHandle(pg.index, x, y); if (h) { S.drag = { type: 'resize', it: h.it, i: h.i, orig: { ...h.it }, before: JSON.stringify(S.items) }; return; } }
     const hit = hitItem(pg.index, x, y);
     if (hit && hit.kind === 'text') {               // an edited line: drag to move it, click to type
       S.selected = new Set([hit.id]);
@@ -2698,6 +2709,7 @@ viewer.addEventListener('pointerup', (e) => {
   if (!d) return;
   if (d.type === 'ms') { msDrop(d); return; }
   if (d.type === 'lines') {                       // a plain click on them: they let go, and it is a click like any other
+    if (d.grip) return;                           // (the handle is only for moving)
     pickDrop(); const pg = d.pg, hit = hitItem(pg.index, d.x, d.y);
     if (hit?.kind === 'text') openEditor(pg, hit); else pageRuns(pg).then(async (runs) => { const b = PARA.on && blockAt(runs, d.x, d.y); if (S.editor || S.drag || S.pages[pg.index] !== pg) return; if (!b || !await editPara(pg, b.lines, b.al)) editPdfText(pg, d.x, d.y); });
     return;
@@ -2992,7 +3004,8 @@ function hover(e) {
     let cur = '';
     if (pg) {
       const [x, y] = toPage(pg, e);
-      if (hitHandle(pg.index, x, y)) cur = 'nwse-resize';
+      const h = hitHandle(pg.index, x, y);
+      if (h) cur = h.it.kind === 'text' && h.i % 2 ? 'nesw-resize' : 'nwse-resize';
       else if (hitItem(pg.index, x, y)) cur = 'move';
     }
     if (linkHover(pg, e) && !cur) cur = 'pointer';
@@ -3124,7 +3137,7 @@ function openEditor(pg, item, x, y, noSnapshot = false) {
   if (it.kind === 'text') {                         // grip to drag the box while typing (even when it's still empty)
     const g = document.createElement('div');
     g.className = 'editor-grip'; g.title = 'Drag to move this text';
-    g.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14"><path d="M8 1l2.2 2.2H8.8V7h3.9V5.8L15 8l-2.3 2.2V9H8.8v3.8h1.4L8 15l-2.2-2.2h1.4V9H3.3v1.2L1 8l2.3-2.2V7h3.9V3.2H5.8z" fill="currentColor"/></svg>';
+    g.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14"><path d="' + GRIP + '" fill="currentColor"/></svg>';
     S.editor.grip = g; pg.el.appendChild(g);
     g.addEventListener('pointerdown', (e) => {
       e.preventDefault(); e.stopPropagation();           // keep typing in the box
@@ -3137,6 +3150,19 @@ function openEditor(pg, item, x, y, noSnapshot = false) {
       };
       const up = () => { g.removeEventListener('pointermove', move); g.removeEventListener('pointerup', up); g.removeEventListener('pointercancel', up); ta.focus({ preventScroll: true }); };
       g.addEventListener('pointermove', move); g.addEventListener('pointerup', up); g.addEventListener('pointercancel', up);
+    });
+  }
+  if (it.kind === 'text' && !it.prot) {
+    const c = document.createElement('div'); c.className = 'editor-size'; c.title = 'Drag to make the text bigger or smaller'; S.editor.corner = c; pg.el.appendChild(c);
+    c.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); e.stopPropagation(); c.setPointerCapture(e.pointerId);
+      const ed = S.editor, o = { ...it }, w = ta.offsetWidth, h = ta.offsetHeight, x0 = e.clientX, y0 = e.clientY;
+      const move = (ev) => {
+        if (S.items.includes(it) && !ed.moveSnap) { snapshot(); ed.moveSnap = true; }
+        textScale(it, o, 1 + ((ev.clientX - x0) * w + (ev.clientY - y0) * h) / (w * w + h * h)); ed.styled = true; styleEditor(); $('#i-size').value = it.size;
+      };
+      const up = () => { c.removeEventListener('pointermove', move); c.removeEventListener('pointerup', up); c.removeEventListener('pointercancel', up); ta.focus({ preventScroll: true }); };
+      c.addEventListener('pointermove', move); c.addEventListener('pointerup', up); c.addEventListener('pointercancel', up);
     });
   }
   pg.el.appendChild(ta);
@@ -3208,6 +3234,7 @@ function styleEditor() {
   }
   const h = ta.offsetHeight;
   dotsSoon();
+  if (S.editor.corner) { const p = item.para ? 5 : 0; Object.assign(S.editor.corner.style, { left: ta.offsetLeft + ta.offsetWidth + p - 5 + 'px', top: ta.offsetTop + h + p - 5 + 'px' }); }
   if (S.editor.grip) Object.assign(S.editor.grip.style, { left: (item.x + Math.min(0, item.para?.ind || 0)) * z - 22 + 'px', top: ta.offsetTop + Math.max(0, (h - 20) / 2) + 'px' });
 }
 function commitEditor() {
@@ -3217,7 +3244,7 @@ function commitEditor() {
   setTimeout(() => { updateStyleBar(); scheduleDraft(); }, 0);      // (words taken out again leave no recovery copy)
   const read = ed.rich ? richRead(ed.ta) : null;
   const text = read ? read.text : ed.ta.value.replace(/\s+$/, '');
-  ed.ta.remove(); ed.grip?.remove(); ed.wide?.remove(); ed.tip?.remove();
+  ed.ta.remove(); ed.grip?.remove(); ed.corner?.remove(); ed.wide?.remove(); ed.tip?.remove();
   const exists = S.items.includes(ed.item);
   if (ed.item.kind === 'bubble') {                    // a bubble stays even when empty
     if (text !== ed.item.text) {
@@ -3724,7 +3751,8 @@ function textBoxes(pg) {
 $('#f-boxes').onclick = () => { textBoxesWanted = !textBoxesWanted; localStorage.setItem(TEXT_BOXES_KEY, JSON.stringify(textBoxesWanted)); updateStyleBar(); S.pages.forEach((pg) => renderAnnots(pg.index)); };
 function editHover(pg, e) {
   const clear = () => { if (editHoverKey) { const p = S.pages[+editHoverKey.split(':')[0]]; if (p) { p.preview = ''; renderAnnots(p.index); } editHoverKey = ''; } };
-  { const on = !!pg && !S.editor && !S.drag && !e.ctrlKey && !e.metaKey && pickAt(pg, ...toPage(pg, e)); document.body.classList.toggle('pick-move', on); if (on) { clear(); return; } }
+  { const h = pg && !S.editor && !S.drag && hitHandle(pg.index, ...toPage(pg, e)); document.body.classList.toggle('size-nw', !!h && h.i % 2 === 0); document.body.classList.toggle('size-ne', !!h && h.i % 2 === 1); if (h) { clear(); return; } }
+  { const on = !!pg && !S.editor && !S.drag && !e.ctrlKey && !e.metaKey && !!pickAt(pg, ...toPage(pg, e)); document.body.classList.toggle('pick-move', on); if (on) { clear(); return; } }
   if (!pg || S.editor || S.drag || PIC.busy) { clear(); if (!pg) picHover(null, 0, 0); return; }
   if (!pg.runsP) { pageRuns(pg); return; }
   pg.runsP.then((runs) => {
@@ -3744,21 +3772,24 @@ function editHover(pg, e) {
 const PICK = { pg: null, l: [], n: 0, busy: false };
 const pickLive = () => { if (PICK.l.length && (S.pages[PICK.pg.index] !== PICK.pg || PICK.l.some((o) => o.on && !S.items.includes(o.it)))) { PICK.l = []; PICK.pg = null; PICK.n++; } return PICK.l.length > 0; };      // (undone, or another PDF)
 const pickBox = (o) => { const b = o.on ? bbox(o.it) : o.b; return { x: b.x - 3, y: b.y - 2, w: b.w + 6, h: b.h + 4 }; };
-function pickFrame() { const l = PICK.l.map(pickBox), x = Math.min(...l.map((b) => b.x)), y = Math.min(...l.map((b) => b.y)); return { x, y, w: Math.max(...l.map((b) => b.x + b.w)) - x, h: Math.max(...l.map((b) => b.y + b.h)) - y }; }
-const pickAt = (pg, x, y) => pickLive() && PICK.pg === pg && inRect(pickFrame(), x, y);
-function pickSvg(pg) {
-  if (PICK.pg !== pg || !pickLive()) return ''; const f = pickFrame(), k = 4 / S.zoom, many = PICK.l.length > 1;
-  return PICK.l.map(pickBox).map((b) => `<rect class="pick-line" x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="${2 / S.zoom}" fill="#1e88e5" fill-opacity=".16"${many ? '' : ' stroke="#1e88e5" stroke-width="1.5" vector-effect="non-scaling-stroke"'}/>`).join('') +
-    (many ? `<rect class="pick-frame" x="${f.x - k}" y="${f.y - k}" width="${f.w + 2 * k}" height="${f.h + 2 * k}" rx="${3 / S.zoom}" fill="none" stroke="#1e88e5" stroke-width="1.5" vector-effect="non-scaling-stroke"/>` : '');
+const pickGrip = (o) => { const b = pickBox(o); return [Math.max(b.x - 13 / S.zoom, 12 / S.zoom), b.y + b.h / 2]; };      // the middle of its blue handle
+const onGrip = (o, x, y) => { const [cx, cy] = pickGrip(o), r = 11 / S.zoom; return Math.abs(x - cx) <= r && Math.abs(y - cy) <= r; };
+const pickAt = (pg, x, y) => (pickLive() && PICK.pg === pg && PICK.l.find((o) => onGrip(o, x, y) || inRect(pickBox(o), x, y))) || null;
+const GRIP = 'M8 1l2.2 2.2H8.8V7h3.9V5.8L15 8l-2.3 2.2V9H8.8v3.8h1.4L8 15l-2.2-2.2h1.4V9H3.3v1.2L1 8l2.3-2.2V7h3.9V3.2H5.8z';
+function pickSvg(pg) {                           // each with a handle, and a line from handle to handle: they move as one
+  if (PICK.pg !== pg || !pickLive()) return ''; const k = 1 / S.zoom, at = PICK.l.map(pickGrip).sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+  return PICK.l.map(pickBox).map((b) => `<rect class="pick-line" x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="${2 * k}" fill="#1e88e5" fill-opacity=".14" stroke="#1e88e5" stroke-width="1" vector-effect="non-scaling-stroke"/>`).join('') +
+    (at.length > 1 ? `<polyline class="pick-join" points="${at.map((c) => c.join()).join(' ')}" fill="none" stroke="#2563eb" stroke-width="3" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>` : '') +
+    at.map(([x, y]) => `<g class="pick-grip" transform="translate(${x - 10 * k} ${y - 10 * k}) scale(${k})"><rect width="20" height="20" rx="5" fill="#2563eb"/><path transform="translate(3 3) scale(.875)" d="${GRIP}" fill="white"/></g>`).join('');
 }
 function pickSay() {
-  const n = PICK.l.length; status(!n ? 'Nothing picked.' : n === 1 ? 'Ctrl+click more lines to move them together, or drag this one.' : `${n} ${PICK.l.some((o) => o.it.para) ? 'pieces of text' : 'lines'} move together: drag them, or use the arrow keys (Shift: bigger steps). Ctrl+click adds or takes one out, Esc lets go.`, 60000);
+  const n = PICK.l.length; status(!n ? 'Nothing picked.' : n === 1 ? 'Ctrl+click more lines to move them together, or drag this one.' : `${n} ${PICK.l.some((o) => o.it.para) ? 'pieces of text' : 'lines'} move together: drag one of them, or use the arrow keys (Shift: bigger steps). Ctrl+click adds or takes one out, Esc lets go.`, 60000);
 }
 function pickDrop(quiet = false) { if (!PICK.l.length && !PICK.busy) return false; const pg = PICK.pg; PICK.l = []; PICK.pg = null; PICK.n++; document.body.classList.remove('pick-move'); if (pg && S.pages[pg.index] === pg) renderAnnots(pg.index); if (!quiet) status('', 1); return true; }
 async function pickLine(pg, x, y) {              // Ctrl+click: in, or out again
   pickLive(); if (PICK.busy) return; if (PICK.pg && PICK.pg !== pg) { pickDrop(true); }
   if (S.selected.size) { S.selected.clear(); renderAllAnnots(); } picDrop();
-  const at = PICK.l.findIndex((o) => inRect(pickBox(o), x, y));
+  const at = PICK.l.indexOf(pickAt(pg, x, y));
   if (at >= 0) { PICK.l.splice(at, 1); if (!PICK.l.length) PICK.pg = null; renderAnnots(pg.index); pickSay(); return; }
   const hit = hitItem(pg.index, x, y), n = ++PICK.n; let o = null;
   if (hit) { if (hit.kind !== 'text') { status('Only lines of text can be picked here. Use Select to move other things together (Shift+click).', 6000); return; } o = { it: hit, on: true }; }
