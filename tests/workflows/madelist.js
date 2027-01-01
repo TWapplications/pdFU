@@ -11,7 +11,7 @@ const fails = [], check = (ok, what, d = '') => { console.log((ok ? '  ok   ' : 
   const st = (p) => p.evaluate(() => ({ dirty: S.dirty, undo: S.undo.length, redo: S.redo.length, n: S.pages.length })), recover = async () => { const p = await start(); await p.waitForSelector('#dlg-recover[open]', { timeout: 8000 }); return p; };
   let p = await start(); await p.setInputFiles('#file-input', SP + 'scan.pdf'); await p.waitForFunction(() => S.pages[0]?.base); await p.waitForTimeout(500); check(!(await letters(p)), 'a scan, no words yet');
   await p.click('#b-ocr'); await p.waitForSelector('#dlg-ocr[open]'); await p.waitForTimeout(500); await p.click('#dlg-ocr input[value=this]'); await p.click('#ocr-ok'); await p.waitForFunction(() => S.undo.length === 1 && !document.querySelector('#dlg-ocr[open]'), null, { timeout: 90000 }); await p.waitForTimeout(500);
-  let l = await list(p); check(/In the PDF itself Text read by OCR Page 1 · \d+ words?/i.test(l) && (await pill(p)) === '1 edit', 'OCR is in the Edits list, and counted', l + ' / ' + (await pill(p))); await shot(p, 'made');
+  let l = await list(p); check(/In the PDF itself 1 Text read by OCR Page 1 · \d+ words?/i.test(l) && (await pill(p)) === '1 edit', 'OCR is in the Edits list, and counted', l + ' / ' + (await pill(p))); await shot(p, 'made');
   await p.waitForTimeout(3000); await p.close({ runBeforeUnload: false });
 
   // the restart
