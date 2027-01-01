@@ -1153,7 +1153,9 @@ dialog input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #ccd3de; 
 #help .h-box { position: relative; } #help .h-box svg { position: absolute; left: 14px; top: 12px; color: #6a717c; pointer-events: none; }
 #help-q { width: 100%; height: 42px; box-sizing: border-box; margin: 0; padding: 0 12px 0 42px; border: 1px solid #ccd3de; border-radius: 10px; font: inherit; font-size: 15px; background: #fff; } #help-q:focus { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); } #help-q::placeholder { color: #6a717c; opacity: 1; }
 #help .h-sub { margin: 20px 0 9px; font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: #6a717c; }
-#help .h-hows .h-cat { grid-column: 1 / -1; margin: 14px 0 1px; } #help .h-hows .h-cat:first-child { margin-top: 0; }
+#help .h-cat { grid-column: 1 / -1; margin: 0; } #help .h-cat button { display: flex; align-items: center; gap: 9px; width: 100%; height: 34px; padding: 0 10px 0 9px; border: 0; border-radius: 8px; background: none; color: #111; font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer; }
+#help .h-cat svg { flex: none; color: #6a717c; } #help .h-cat [aria-expanded=false] svg { transform: rotate(-90deg); } #help .h-cat i { flex: 1; height: 1px; margin: 0 4px; background: #d5dae1; } #help .h-cat em { font-style: normal; font-weight: 500; color: #6a717c; }
+#help .h-cat button:hover { background: #eef1f6; } #help .h-cat button:hover i { visibility: hidden; } #help .h-cat button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 #help .h-more { margin: 14px 0 0; } #h-all, #help .h-try button { padding: 0; border: 0; background: none; color: var(--tacc); font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer; } #h-all:hover, #help .h-try button:hover { text-decoration: underline; }
 #help .h-none p { margin: 0; font-size: 13.5px; color: #5b6472; } #help .h-none .h-no { margin: 0 0 4px; font-size: 16px; font-weight: 700; color: #111; }
 #help .h-none .h-try { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px 30px; margin: 22px 0 0; } #help .h-none .h-try button { font-size: 15px; }
@@ -1181,7 +1183,7 @@ html.dark .switch { background: #4a5261; } html.light .switch:checked, html.dark
 #help .ke-row button.ke-key.wait { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent); font-weight: 500; } #help .ke-row.clash button { height: 28px; padding: 0 11px; font-size: 12.5px; } #help .ke-row.clash { gap: 7px; }
 #help .ke-foot { display: flex; align-items: center; gap: 16px; font-size: 12.5px; color: #666; } #help .ke-foot span { flex: 1; } #help .ke-foot button { flex: none; }
 #help .h-hows { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; } #help .h-hows.one { grid-template-columns: minmax(0, 1fr); }
-#help .h-how { display: contents; } #help .h-how.h-rest { display: none; }      /* a title each; the steps open across the whole width, under that row (app.js gives the order) */
+#help .h-how { display: contents; } #help .h-how:is(.h-rest, .h-shut) { display: none; }      /* a title each; the steps open across the whole width, under that row (app.js gives the order) */
 #help .h-how h4 { margin: 0; min-width: 0; }
 #help .h-t { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; height: 100%; min-height: 40px; box-sizing: border-box; padding: 6px 13px 6px 14px; border: 1px solid #e3e7ee; border-radius: 9px; background: #fff; color: #111; font: inherit; font-size: 13.5px; font-weight: 600; text-align: left; cursor: pointer; }
 #help .h-t svg { flex: none; color: #6a717c; transition: transform .15s; } #help .h-t:hover { border-color: #aeb9ca; } #help .h-t:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

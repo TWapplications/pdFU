@@ -18973,11 +18973,20 @@ function wireHelp() {
     }
   };
   const openHow = (card, on) => { const grid = card.parentElement; for (const c of grid.querySelectorAll('.h-how')) { const yes = c === card && on; c.classList.toggle('on', yes); c.querySelector('.h-t').setAttribute('aria-expanded', yes); } rows(grid); };
+  // the categories fold; all closed at first, so the whole list of them fits on one screen
+  const catOpen = new Set(), foldCat = (h) => { const on = catOpen.has(h.dataset.c); h.firstElementChild.setAttribute('aria-expanded', on); for (const c of cards) if (c.dataset.c === h.dataset.c) { c.classList.toggle('h-shut', !on); if (!on && c.matches('.on')) openHow(c, false); } };
+  hows.addEventListener('click', (e) => {
+    const h = e.target.closest('.h-cat'); if (!h) return; const k = h.dataset.c, main = $('#help .set-main'); catOpen.has(k) ? catOpen.delete(k) : catOpen.add(k); foldCat(h); rows(hows);
+    if (catOpen.has(k)) { const r = cards.filter((c) => c.dataset.c === k && c.firstElementChild.getClientRects().length).at(-1).firstElementChild.getBoundingClientRect(), m = main.getBoundingClientRect(); if (r.bottom > m.bottom - 12) main.scrollTop += Math.min(r.bottom - m.bottom + 12, h.getBoundingClientRect().top - m.top - 12); }      // what opened comes into view
+  });
   const showAll = (on) => {
     const here = cards.filter((c) => getComputedStyle(c).display !== 'none' || c.matches('.h-rest')).filter((c) => !c.matches(SHELL ? '.in-browser' : '.in-app'));
-    cards.forEach((c) => c.classList.toggle('h-rest', !on && here.indexOf(c) >= COMMON)); if (!on) { const o = cards.find((c) => c.matches('.on.h-rest')); if (o) openHow(o, false); }
-    all.textContent = on ? 'Show fewer' : `Show all ${here.length}`; all.setAttribute('aria-expanded', on); $('#h-common').hidden = on; hows.querySelectorAll('.h-cat').forEach((h) => h.remove());
-    if (on) for (const k in CATS) { const h = document.createElement('h4'); h.className = 'h-sub h-cat'; h.textContent = CATS[k]; hows.append(h, ...cards.filter((c) => c.dataset.c === k)); } else hows.append(...cards);
+    cards.forEach((c) => { c.classList.toggle('h-rest', !on && here.indexOf(c) >= COMMON); c.classList.remove('h-shut'); }); if (!on) { const o = cards.find((c) => c.matches('.on.h-rest')); if (o) openHow(o, false); }
+    all.textContent = on ? 'Back to the common ones' : `Browse all ${here.length}`; all.setAttribute('aria-expanded', on); $('#h-common').hidden = on; hows.querySelectorAll('.h-cat').forEach((h) => h.remove());
+    if (on) for (const k in CATS) {
+      const h = document.createElement('h4'), l = cards.filter((c) => c.dataset.c === k); h.className = 'h-cat'; h.dataset.c = k;
+      h.innerHTML = `<button type="button"><svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.3L6 7.8l3.5-3.5"/></svg><span>${CATS[k]}</span><i></i><em>${l.filter((c) => here.includes(c)).length}</em></button>`; hows.append(h, ...l); foldCat(h);
+    } else hows.append(...cards);
     rows(hows);
   };
   all.onclick = () => { showAll(all.getAttribute('aria-expanded') !== 'true'); $('#help .set-main').scrollTop = 0; };
@@ -19027,7 +19036,7 @@ function wireHelp() {
     for (const g of groups) {
       const kind = g[0][1].kind, h = document.createElement('h4'), list = document.createElement('div'); h.className = 'h-sub'; h.textContent = KINDS[kind][0]; res.append(h, list);
       if (kind === 'how') list.className = 'h-hows one'; if (kind === 'key') list.className = 'h-keys';
-      for (const [, it] of g) { const c = kind === 'btn' ? helpButtonRow(it.el) : it.el.cloneNode(true); c.classList.remove('on', 'h-rest'); if (kind === 'feat') c.open = false; list.append(c); }
+      for (const [, it] of g) { const c = kind === 'btn' ? helpButtonRow(it.el) : it.el.cloneNode(true); c.classList.remove('on', 'h-rest', 'h-shut'); if (kind === 'feat') c.open = false; list.append(c); }
       if (kind === 'how') openHow(list.firstElementChild, g === groups[0]);
     }
     dlg.classList.toggle('nothing', !groups.length); $('#help .set-main').scrollTop = 0;

@@ -17,7 +17,10 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
   check(steps[0] === 1 && steps[1] && t0.every((t, i) => t[1] === t1[i][1]) && t1[0][2] === t1[1][2] && t1[1][2] < steps[2] && steps[2] < t1[2][2], 'a click opens the steps right across, under that row; no title changes places', JSON.stringify(steps));
   await p.click('#help .h-t >> text=Fill in a form'); check(await p.$$eval('#help .h-how.on', (l) => l.map((e) => e.querySelector('.h-t').textContent).join()) === 'Fill in a form', 'one open at a time');
   await p.click('#help .h-t >> text=Fill in a form'); check(await p.$$eval('#help .h-how.on', (l) => l.length) === 0, 'clicked again: closed');
-  const n = +(await p.textContent('#h-all')).match(/\d+/)[0]; await p.click('#h-all'); check((await tiles()).length === n && n > 20, 'Show all shows all', n); await p.click('#h-all'); check((await tiles()).length === 12, 'Show fewer: twelve again');
+  const n = +(await p.textContent('#h-all')).match(/\d+/)[0]; await p.click('#h-all'); const cats = await p.$$eval('#help .h-cat button', (l) => l.map((b) => [b.getAttribute('aria-expanded'), +b.querySelector('em').textContent, b.getClientRects().length]));
+  check(cats.length === 8 && cats.every((c) => c[0] === 'false' && c[2]) && cats.reduce((a, c) => a + c[1], 0) === n && n > 40 && !(await tiles()).length, 'Browse all: the categories, closed, with how many are in each', JSON.stringify(cats));
+  await p.click('#help .h-cat button >> text=Drawings'); await p.click('#help .h-cat button >> text=Pages'); check((await tiles()).length === cats[2][1] + cats[3][1], 'two open at a time'); await p.click('#help .h-t >> text=Measure a drawing'); await p.click('#help .h-cat button >> text=Drawings'); check((await tiles()).length === cats[2][1] && !(await p.$('#help .h-hows .h-how.on')), 'closing one takes its open steps along');
+  for (const b of await p.$$('#help .h-cat button[aria-expanded=false]')) await b.click(); check((await tiles()).length === n, 'all opened: every title', n); await p.click('#h-all'); check((await tiles()).length === 12, 'back to the twelve');
   await p.click('#help .set-tab[data-pane="keys"]'); await p.waitForTimeout(100);
   const keys = await p.$$eval('#help #keys-view .h-key', (r) => r.length);
   check(keys > 40, 'every shortcut listed', keys);
