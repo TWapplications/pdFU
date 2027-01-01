@@ -3160,6 +3160,7 @@ $('#ctx-menu').onclick = (e) => {
   closeCtx();
   if (it === 'pic') { picDo(a); return; }
   if (it === 'bm') { bmDo(a); return; }
+  if (it === 'tidy') { const l = balloonSets().map((s) => s.l); renumber(a === 'place', a === 'place' ? l : l.filter((x) => markGap(x).off)); return; }
   if (it === 'tab') { tabMenu(a); return; }
   if (it === 'tabs') { const i = +a.slice(3); if (S.list[i] && i !== S.listIdx) openEntry(i); return; }
   if (it === 'page') { pageDo(a); return; }
@@ -4808,6 +4809,13 @@ function mkPlace() {
   el.style.left = at.left + 'px'; el.style.top = at.top + 'px';
 }
 function mkPick(c) { const of = MK.of; setMarker(of === 'fill' ? { fill: c === 'none' ? false : c } : of === 'num' ? { ink: c === 'auto' ? null : c } : c === 'none' ? { ol: false } : { ol: true, olc: c }); if (of !== 'line') mkOff(); }
+// The headings of the Markers and Edits lists: a click folds what is under them away, for as long as the PDF is open
+const FOLDS = { doc: null, shut: new Set() }, foldKey = (list, k) => list + '\n' + k;
+function folded(list, k) { if (FOLDS.doc !== S.docToken) { FOLDS.doc = S.docToken; FOLDS.shut.clear(); } return FOLDS.shut.has(foldKey(list, k)); }
+const foldHead = (list, k, name, n) => `<button type="button" class="gr-h" data-fold="${esc(k)}" aria-expanded="${!folded(list, k)}"><svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M2.5 4.3L6 7.8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>${esc(name)}</span><i></i><em aria-label="${n} in it">${n}</em></button>`;
+function foldClicks(list, box, draw) {
+  box.addEventListener('click', (e) => { const h = e.target.closest('.gr-h'); if (!h) return; e.stopImmediatePropagation(); const k = h.dataset.fold, f = foldKey(list, k); folded(list, k) ? FOLDS.shut.delete(f) : FOLDS.shut.add(f); draw(); [...box.querySelectorAll('.gr-h')].find((x) => x.dataset.fold === k)?.focus({ preventScroll: true }); }, true);
+}
 /* ---- the Numbered markers panel: every numbered marker with a name, in the order of the numbers. Dragged to another place it gets the number of that place and the ones between move along ---- */
 const MK_DRAG_KEY = 'quickpdf.balloonDrag.v1', MK_AUTO_KEY = 'quickpdf.balloonAuto.v1', BL = { back: null, lines: false, html: '', only: loadJson(MK_DRAG_KEY, '') === 'row' };
 // counts that belong together: the same words around the number, and the page when each page is counted on its own
@@ -4833,12 +4841,12 @@ function renderBalloons() {
   const eye = (it) => { const mk = !BL.lines, on = mk ? !it.markOff : !it.leadOff && !it.markOff; return mk || it.tx !== undefined ? `<button type="button" class="bl-eye" aria-pressed="${on}"${!mk && it.markOff ? ' disabled' : ''} title="${!mk && it.markOff ? 'The marker itself is hidden' : `${on ? 'Hide' : 'Show'} ${mk ? 'it' : 'its leader line'}`}" aria-label="${mk ? 'Marker' : 'Leader line of'} ${esc(markerText(it))}">${LEAD_EYE(on)}</button>` : '<span class="bl-eye none" role="img" aria-label="No leader line" title="No leader line. To add one, click the marker on the page and drag its yellow dot"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M7 12h10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span>'; };
   for (const s of sets) {
     const bare = (it) => ({ ...it, markPre: '', markSuf: '' }), long = s.l.some((i) => (i.markPre || i.markSuf) && digitsWide(markerText(i)) > 3.2);      // long words: in the heading, not in every row, where the name needs the room
-    if (sets.length > 1 || long) html += `<div class="bl-h">${esc(long ? s.full : s.name)}</div>`; const can = s.l.length > 1, key = esc(markSeries(s.l[0]) + (by ? s.l[0].page : ''));
+    const can = s.l.length > 1, k = markSeries(s.l[0]) + (by ? s.l[0].page : ''), key = esc(k); if (sets.length > 1 || long) { html += foldHead('mk', k, long ? s.full : s.name, s.l.length); if (folded('mk', k)) continue; }
     for (const it of s.l) html += `<div class="nl-item bl-row${can ? ' row-can' : ''}" data-id="${it.id}" data-set="${key}" draggable="${can}">${can ? ROW_GRIP : ''}<button type="button" class="bl-go" title="Marker${/[:.]/.test(markerText(it)) ? '' : ' ' + esc(markerText(it))}: Click to show it on the page\nDouble-click to change its number" aria-label="Number ${esc(markerText(it))}: show it on the page">${markPic(long ? bare(it) : it, it.n, 24)}</button><input type="text" maxlength="120" spellcheck="false" placeholder="Name" aria-label="Name of ${esc(markerText(it))}">${eye(it)}<span class="bl-end">${many && !by ? `<span class="ms-p">p. ${it.page + 1}</span>` : ''}<button type="button" class="bl-x" title="Delete" aria-label="Delete ${esc(markerText(it))}">${ROW_X}</button></span></div>`;
   }
   html ||= '<div class="nl-empty">No markers yet. Click on the page to place the first one.</div>'; { $('#bl-top').hidden = !any; const add = S.tool === 'marker', nb = $('#bl-add'); if (nb.dataset.on !== String(add)) { nb.dataset.on = add; nb.setAttribute('aria-pressed', add); nb.innerHTML = add ? 'Done adding' : '<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M6 1v10M1 6h10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>Add markers'; nb.title = add ? 'Back to Select' : 'Then click on the page for each one'; } for (const b of $('#bl-what').children) { const on = (b.dataset.v === 'ln') === BL.lines; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
     const l = BL.lines ? lines : marks, on = l.length > 0 && l.every((i) => !(BL.lines ? i.leadOff || i.markOff : i.markOff)), b = $('#bl-all'); b.disabled = !l.length || (BL.lines && l.every((i) => i.markOff)); b.dataset.on = on; b.innerHTML = `<span>${on || !l.length ? 'Hide all' : 'Show all'}</span>${LEAD_EYE(on || !l.length)}`; b.title = BL.lines && !l.length ? 'No leader lines yet: press on the spot and drag to where the marker goes' : 'On the page and in print. Rest the mouse on a row to see a hidden one'; }
-  $('#bl-copy').disabled = !any; $('#bl-gaps').disabled = !sets.some((s) => markGap(s.l).off); $('#bl-place').disabled = !sets.some((s) => s.l.length > 1);
+  $('#bl-copy').disabled = !any; $('#bl-tidy').disabled = !sets.some((s) => s.l.length > 1 || markGap(s.l).off);
   for (const b of $('#bl-drag').children) { const on = (b.dataset.v === 'row') === BL.only; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
   $('#bl-hint').textContent = marks.length < 2 ? 'With two or more, drag to reorder them.' : !sets.some((s) => s.l.length > 1) ? (by ? 'Each page counts on its own, so rows move within their page.' : 'Rows move within their own count, and each count has only one.') : BL.only ? 'Drag to sort. The numbers stay the same.' : 'Drag a row and the numbers follow.';
   if (BL.html !== html) {                         // (what is being typed stays, with the cursor)
@@ -4893,8 +4901,12 @@ function balloonShow(it, pick) {
   $('#bl-drag').onclick = (e) => { const b = e.target.closest('[data-v]'); if (!b) return; BL.only = b.dataset.v === 'row'; saveJson(MK_DRAG_KEY, b.dataset.v);
     if (!BL.only && S.items.some((i) => i.kind === 'marker' && i.lo !== undefined)) { snapshot(); for (const i of S.items) if (i.kind === 'marker') delete i.lo; changed(); } renderBalloons(); };      // back to the order of the numbers
   $('#bl-add').onclick = () => setTool(S.tool === 'marker' ? 'select' : 'marker');
-  $('#bl-place').onclick = () => renumber(true, balloonSets().map((s) => s.l));
-  $('#bl-gaps').onclick = () => renumber(false, balloonSets().map((s) => s.l).filter((l) => markGap(l).off));
+  $('#bl-tidy').onclick = (e) => {
+    if (performance.now() - ctxClosed < 400) return;       // a second click closes the menu
+    const m = $('#ctx-menu'), r = e.currentTarget.getBoundingClientRect(), sets = balloonSets(), gaps = sets.some((s) => markGap(s.l).off), two = (a, name, text, on) => `<button class="two" data-a="${a}"${on ? '' : ' disabled'}><b>${name}</b><small>${text}</small></button>`; hideTip();
+    m.innerHTML = two('gaps', 'Close gaps', gaps ? 'Keeps the order: 1, 2, 5, 6 becomes 1, 2, 3, 4' : 'No missing or repeated numbers', gaps) + two('place', 'Renumber by position', 'Gives every marker a new number, from top to bottom and left to right', sets.some((s) => s.l.length > 1));
+    m.classList.remove('small', 'tabs-all'); m.classList.add('open'); ctxItem = 'tidy'; m.style.left = Math.max(6, Math.min(r.left, innerWidth - m.offsetWidth - 6)) + 'px'; m.style.top = Math.max(6, r.top - m.offsetHeight - 6) + 'px';
+  };
   $('#bl-copy').onclick = async () => {
     const safe = (v) => (/^[=+\-@]/.test(v) ? "'" + v : v).replace(/[\t\r\n]+/g, ' '), rows = [['Number', 'Name', 'Page'], ...balloonSets().flatMap((s) => s.l).map((i) => [safe(markerText(i)), safe(i.markName || ''), i.page + 1])];
     try { await navigator.clipboard.writeText(rows.map((r) => r.join('\t')).join('\r\n')); toast('✓ Copied', 'click a cell in Excel and press Ctrl+V', 3000); } catch (e) { toast('Could not copy', 'click the page once and try again', 4000, true); }
@@ -18191,7 +18203,10 @@ function setListOrder(el, rows) {
 /* ============================== Edits: everything added to the PDF, in a list, and marked on the pages ============================== */
 const EDIT_MARK_KEY = 'quickpdf.editMarks.v1';
 // mark: which are marked, all, sel (the selected ones) or off
-const EDITS = { mark: ((v) => (v === false ? 'off' : ['sel', 'off'].includes(v) ? v : 'all'))(loadJson(EDIT_MARK_KEY, 'all')), html: '', back: null, sel: '' };
+const EDITS = { mark: ((v) => (v === false ? 'off' : ['sel', 'off'].includes(v) ? v : 'all'))(loadJson(EDIT_MARK_KEY, 'all')), html: '', back: null, sel: '', by: loadJson('quickpdf.editsBy.v1', '') === 'type' ? 'type' : 'page' };
+// grouped by what they are, in this order
+const EDIT_TYPES = [['Text', 'text'], ['Edited text'], ['Highlights', 'highlight', 'underline', 'strike'], ['Comments', 'note'], ['Pen', 'pen'], ['Shapes'], ['Numbered markers', 'marker'], ['Signatures', 'signature'], ['Stamps', 'stamp'], ['Pictures', 'image'], ['Links', 'link'], ['Whiteout and redaction', 'whiteout', 'redact'], ['Measurements', 'measure']];
+const editType = (it) => (it.kind === 'text' && it.cover ? 1 : ((i) => (i < 0 ? 5 : i))(EDIT_TYPES.findIndex((t) => t.includes(it.kind, 1))));
 // (a comment that came with the file is not an edit until something about it is changed)
 const noteSig = (it) => JSON.stringify([it.text, Math.round(it.x), Math.round(it.y), it.color, it.icon, it.replies?.length || 0]);
 const isEdit = (it) => !isField(it) && !(it.kind === 'measure' && msHidden()) && !(it.was && it.was === noteSig(it));
@@ -18221,14 +18236,17 @@ function renderEdits() {
   $(`#ed-bar [value=${EDITS.mark}]`).checked = true;
   if (rowDrag) return;
   const sorted = list.map((it) => [it, listSpot(it)]).sort(byOrder), onPage = (n) => list.filter((i) => i.page === n).length > 1;
-  let html = '', last = -1, i = 0;
-  if (mine.length) html += '<div class="nl-page">In the PDF itself</div>' + mine.map((r) => `<button class="nl-item ed-item" data-made="${r.pages?.length ? r.pages[0] : ''}"><span class="ed-pic">${MADE_ICO(r.k)}</span><span class="ed-t"><b>${esc(r.t)}</b>${r.pages?.length || r.w ? `<span class="ed-w">${esc([r.pages?.length ? pageRange(r.pages) : '', r.w].filter(Boolean).join(' · '))}</span>` : ''}</span><span class="ed-new" title="Not saved yet" aria-label="Not saved yet"></span></button>`).join('');
-  if (S.hf || S.wm || S.bg) html += '<div class="nl-page">Every page</div>' + (S.hf ? '<button class="nl-item ed-item" data-doc="hf"><span class="ed-pic">☰</span><b>Header &amp; footer</b>' + dot('hf') + '</button>' : '') + (S.wm ? '<button class="nl-item ed-item" data-doc="wm"><span class="ed-pic">W</span><b>Watermark</b>' + dot('wm') + '</button>' : '') + (S.bg ? `<button class="nl-item ed-item" data-doc="bg"><span class="ed-pic"><span class="ed-bg" style="background:${S.bg.kind === 'image' ? `center / cover url(${imgHref(S.bg.img)})` : esc(S.bg.color)}"></span></span><b>Background</b>${dot('bg')}</button>` : '');
+  let html = '', last = -1, i = 0, open = true;
+  const type = EDITS.by === 'type', many = S.pages.length > 1, head = (k, name, n) => { html += foldHead('ed', k, name, n); return !folded('ed', k); };
+  for (const b of $('#ed-by').querySelectorAll('button')) { const on = b.dataset.v === EDITS.by; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
+  if (type) sorted.sort((x, y) => editType(x[0]) - editType(y[0]) || byOrder(x, y));
+  if (mine.length && head('pdf', 'In the PDF itself', mine.length)) html += mine.map((r) => `<button class="nl-item ed-item" data-made="${r.pages?.length ? r.pages[0] : ''}"><span class="ed-pic">${MADE_ICO(r.k)}</span><span class="ed-t"><b>${esc(r.t)}</b>${r.pages?.length || r.w ? `<span class="ed-w">${esc([r.pages?.length ? pageRange(r.pages) : '', r.w].filter(Boolean).join(' · '))}</span>` : ''}</span><span class="ed-new" title="Not saved yet" aria-label="Not saved yet"></span></button>`).join('');
+  if ((S.hf || S.wm || S.bg) && head('all', 'Every page', !!S.hf + !!S.wm + !!S.bg)) html += (S.hf ? '<button class="nl-item ed-item" data-doc="hf"><span class="ed-pic">☰</span><b>Header &amp; footer</b>' + dot('hf') + '</button>' : '') + (S.wm ? '<button class="nl-item ed-item" data-doc="wm"><span class="ed-pic">W</span><b>Watermark</b>' + dot('wm') + '</button>' : '') + (S.bg ? `<button class="nl-item ed-item" data-doc="bg"><span class="ed-pic"><span class="ed-bg" style="background:${S.bg.kind === 'image' ? `center / cover url(${imgHref(S.bg.img)})` : esc(S.bg.color)}"></span></span><b>Background</b>${dot('bg')}</button>` : '');
   for (const [it, b] of sorted) {
-    if (it.page !== last) { html += `<div class="nl-page">Page ${it.page + 1}</div>`; last = it.page; }
+    const g = type ? editType(it) : it.page; if (g !== last) { open = head(type ? 't' + g : 'p' + g, type ? EDIT_TYPES[g][0] : `Page ${g + 1}`, list.filter((x) => (type ? editType(x) : x.page) === g).length); last = g; } if (!open) continue;
     const p = Math.max(1.5, (it.width || 0)), pw = it.kind === 'text' ? Math.min(b.w, (it.size || 12) * 4) : b.w, ph = it.kind === 'text' ? Math.min(b.h, (it.size || 12) * 2.6) : b.h, words = editWords(it), was = it.cover && it.orig && it.orig.trim() !== it.text.trim() ? it.orig : '';
-    const more = onPage(it.page); html += `<button class="nl-item ed-item${more ? ' row-can' : ''}" data-id="${it.id}" draggable="${more}">${more ? ROW_GRIP : ''}<span class="ed-pic${it.kind === 'whiteout' || it.color === '#ffffff' ? ' g' : ''}">${i++ < 400 ? `<svg viewBox="${b.x - p} ${b.y - p} ${pw + 2 * p} ${ph + 2 * p}" aria-hidden="true">${itemSvg(it, 1)}</svg>` : ''}</span>` +
-      `<span class="ed-t"><b>${editName(it)}</b>${words.trim() ? `<span class="ed-w">${esc(words.slice(0, 160))}</span>` : ''}${was ? `<span class="ed-was">was: ${esc(was.slice(0, 160))}</span>` : ''}</span>${end(it, it.cover && !isBack(it) ? 'Put the original text back' : 'Delete')}</button>`;
+    const more = !type && onPage(it.page); html += `<button class="nl-item ed-item${more ? ' row-can' : ''}" data-id="${it.id}" draggable="${more}">${more ? ROW_GRIP : ''}<span class="ed-pic${it.kind === 'whiteout' || it.color === '#ffffff' ? ' g' : ''}">${i++ < 400 ? `<svg viewBox="${b.x - p} ${b.y - p} ${pw + 2 * p} ${ph + 2 * p}" aria-hidden="true">${itemSvg(it, 1)}</svg>` : ''}</span>` +
+      `<span class="ed-t"><b>${editName(it)}</b>${words.trim() ? `<span class="ed-w">${esc(words.slice(0, 160))}</span>` : ''}${was ? `<span class="ed-was">was: ${esc(was.slice(0, 160))}</span>` : ''}</span>${type && many ? `<span class="ms-p">p. ${it.page + 1}</span>` : ''}${end(it, it.cover && !isBack(it) ? 'Put the original text back' : 'Delete')}</button>`;
   }
   if (!html && S.dirty && S.pdf) {                 // "unsaved changes", and nothing to list: say what it is
     const l = [Object.keys(S.formVals).length ? 'answers in the form' : '', S.bmTouched ? 'bookmarks' : ''].filter(Boolean);
@@ -18270,6 +18288,8 @@ async function editDelete(r) {                   // the × of a row; what else i
 $('#ed-list').addEventListener('dblclick', (e) => { if (e.target.closest('.bl-x')) return; const it = S.items.find((i) => i.id === +e.target.closest('[data-id]')?.dataset.id); if (it) editItem(it); });
 const samePage = (a, b) => itemById(+a.dataset.id)?.page === itemById(+b.dataset.id)?.page;
 dragRows($('#ed-list'), '.ed-item[data-id]', samePage, setListOrder); dragRows($('#bl-list'), '.bl-row[data-id]', (a, b) => a.dataset.set === b.dataset.set, balloonMoved); dragRows($('#notes-list'), '.nl-item[data-id]', samePage, setListOrder);
+foldClicks('ed', $('#ed-list'), renderEdits); foldClicks('mk', $('#bl-list'), renderBalloons);
+$('#ed-by').onclick = (e) => { const b = e.target.closest('button'); if (!b || b.dataset.v === EDITS.by) return; EDITS.by = b.dataset.v; saveJson('quickpdf.editsBy.v1', EDITS.by); EDITS.sel = ''; renderEdits(); };
 $('#ed-bar').onchange = (e) => { EDITS.mark = e.target.value; saveJson(EDIT_MARK_KEY, EDITS.mark); renderAllAnnots(); };
 // the button in the bottom bar: the list and the marks on; again: back to how it was
 $('#b-edits').onclick = () => {
@@ -18283,6 +18303,7 @@ $('#unsaved').onclick = () => {
   if (S.editor) commitEditor();
   if (FORM.on) return;
   if (!editsOpen()) $('#b-edits').onclick();
+  for (const k of [...FOLDS.shut]) if (k.startsWith('ed\n')) FOLDS.shut.delete(k);
   renderEdits(); $('#ed-list .ed-new')?.scrollIntoView({ block: 'center' });
 };
 

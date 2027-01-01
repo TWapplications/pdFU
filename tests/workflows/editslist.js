@@ -73,6 +73,15 @@ let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' :
     for (const w of [1000, 640]) { await p.setViewportSize({ width: w, height: 700 }); await p.waitForTimeout(150); check(await p.evaluate(() => { const s = document.querySelector('#statusbar'); return s.scrollWidth <= s.clientWidth + 1; }), `${theme}: the bottom bar fits at ${w}`); }
     await shot('narrow'); await c.close();
   }
+  // grouped by page or by type, each group folds away
+  { const c = await b.newContext({ viewport: { width: 1280, height: 860 } }), p = await c.newPage(); p.on('pageerror', (e) => errs.push(e.message));
+    await p.goto(URL); await p.waitForFunction(() => window.QuickPDF && window.PDFLib); await p.setInputFiles('#file-input', path.join(__dirname, 'fixtures', 'five.pdf')); await p.waitForFunction(() => S.pages.length === 5);
+    await p.evaluate(() => { const t = (page, y) => ({ kind: 'text', page, x: 60, y, text: 'Hi', w: 60, size: 14, color: '#000000', font: 'Helvetica', bold: false, italic: false }), r = (page, y, kind) => ({ kind, page, x: 60, y, w: 80, h: 30, color: '#e53935', width: 2 }); for (const i of [t(0, 60), r(0, 120, 'rect'), t(2, 60), r(2, 120, 'highlight')]) S.items.push({ id: S.nextId++, h: 20, ...i }); changed(); setThumbsShown(true); setSideTab('edits'); });
+    const heads = () => p.$$eval('#ed-list .gr-h', (l) => l.map((h) => h.textContent).join('|')), rows = () => p.$$eval('#ed-list .ed-item', (l) => l.length), click = (n) => p.locator('#ed-list .gr-h').nth(n).click();
+    check(await heads() === 'Page 12|Page 32' && await rows() === 4, 'by page to begin with, each heading says how many', await heads());
+    await click(0); check(await rows() === 2 && await p.getAttribute('#ed-list .gr-h', 'aria-expanded') === 'false', 'a click on a heading folds its rows away'); await p.evaluate(() => { snapshot(); S.items[0].x += 5; changed(); }); await p.waitForTimeout(150); check(await rows() === 2, 'and it stays folded after a change'); await click(0); check(await rows() === 4, 'another opens it');
+    await p.click('#ed-by [data-v=type]'); check(await heads() === 'Text2|Highlights1|Shapes1' && (await p.$$eval('#ed-list .ms-p', (l) => l.map((x) => x.textContent).join())) === 'p. 1,p. 3,p. 3,p. 1', 'by type, with the page on each row', await heads());
+    await click(1); check(await rows() === 3, 'a type folds too'); await p.reload(); await p.waitForFunction(() => window.QuickPDF && window.PDFLib); check(await p.evaluate(() => EDITS.by) === 'type', 'the choice is kept'); await c.close(); }
   check(!errs.length, 'no page errors', errs.join('; '));
   await b.close(); console.log(fails ? `${fails} FAILED` : 'ALL PASSED'); process.exit(fails ? 1 : 0);
 })();
