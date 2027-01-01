@@ -13335,7 +13335,7 @@ dtLoad();
 // is an item of its own ({ kind: 'measure', m, points, k, unit … }) while the tool is on. Put away with Done they leave the
 // page: S.ms.list keeps them for the next time, and this computer remembers them by the file's own id and the words on the
 // page. With "Keep visible on the page" they stay as ordinary markups: saved in the PDF, printed, and moved with Select.
-const MS_KEY = 'quickpdf.measure.v1', MS_UNIT_KEY = 'quickpdf.units.v1', MS_COLOR_KEY = 'quickpdf.measureColour.v1', MS_NAMES = { dist: 'Length', path: 'Path', area: 'Area' };
+const MS_KEY = 'quickpdf.measure.v1', MS_UNIT_KEY = 'quickpdf.units.v1', MS_COLOR_KEY = 'quickpdf.measureColour.v1', MS_LINE_KEY = 'quickpdf.measureLine.v1', MS_LINES = [['', 'Solid'], ['dash', 'Dashed'], ['dot', 'Dotted']], MS_NAMES = { dist: 'Length', path: 'Path', area: 'Area' };
 const msUnit = () => { const u = loadJson(MS_UNIT_KEY, 'in'); return MS_UNITS.has(u) ? u : 'in'; };
 const msHidden = () => MS.on && !MS.keep, msSeen = (items) => (msHidden() ? items.filter((i) => i.kind !== 'measure') : items);      // what counts as part of the PDF now
 const msOn = (pi) => S.items.filter((i) => i.kind === 'measure' && i.page === pi);
@@ -13401,16 +13401,18 @@ function measureGeom(it, text = msText(it)) {
   const tick = (q, r) => { const L = Math.hypot(r[0] - q[0], r[1] - q[1]) || 1, x = ((r[1] - q[1]) / L) * s * 0.5, y = (-(r[0] - q[0]) / L) * s * 0.5; return [[q[0] - x, q[1] - y], [q[0] + x, q[1] + y]]; };
   return { area, text, tw, box: { x: cx - w / 2, y: cy - h / 2, w, h }, ticks: area || p.length < 2 ? [] : [tick(p[0], p[1]), tick(p.at(-1), p.at(-2))] };
 }
+const msLine = () => { const v = loadJson(MS_LINE_KEY, ''); return MS_LINES.some((q) => q[0] === v) ? v : ''; };      // the line type of new ones: '', 'dash' or 'dot'
+const msDash = (it) => (it.dash === 'dot' ? [0, it.width * 2.4] : it.dash === 'dash' ? [it.width * 3, it.width * 2.5] : null);      // (the line itself; its end ticks stay whole)
 function measureSvg(it, part = '') {              // part: only the 'line', only the 'label', or both
   const g = measureGeom(it), c = esc(it.color), b = g.box, s = it.size;
-  return (part === 'label' ? '' : `<path d="M${it.points.map((q) => q.join(' ')).join('L')}${g.area ? 'Z' : ''}" fill="${g.area ? c : 'none'}" fill-opacity="0.13" stroke="${c}" stroke-width="${it.width}" stroke-linejoin="round" stroke-linecap="round"/>` +
+  return (part === 'label' ? '' : `<path d="M${it.points.map((q) => q.join(' ')).join('L')}${g.area ? 'Z' : ''}" fill="${g.area ? c : 'none'}" fill-opacity="0.13" stroke="${c}" stroke-width="${it.width}"${msDash(it) ? ` stroke-dasharray="${msDash(it).map((v) => v || 0.01).join(' ')}"` : ''} stroke-linejoin="round" stroke-linecap="round"/>` +
     g.ticks.map(([a, z]) => `<path d="M${a.join(' ')}L${z.join(' ')}" stroke="${c}" stroke-width="${it.width}" stroke-linecap="round"/>`).join('')) +
     (part === 'line' ? '' : `<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" fill="#ffffff" stroke="${c}" stroke-width="${it.width * 0.6}"/><text x="${b.x + b.w / 2 - g.tw / 2}" y="${b.y + b.h / 2 + s * 0.36}" font-family="${FONT_CSS}" font-weight="bold" font-size="${s}" textLength="${g.tw}" lengthAdjust="spacingAndGlyphs" fill="${c}">${esc(g.text)}</text>`);
 }
 function measureOps(it, ctx) {
   const P = PDFLib, g = measureGeom(it), rgb = hexRgb(it.color), b = g.box, s = it.size, ops = [], path = (l) => l.forEach((q, i) => ops.push(i ? P.lineTo(...q) : P.moveTo(...q)));
   if (g.area) { ops.push(P.pushGraphicsState(), P.setGraphicsState(ctx.inkState(0.13)), P.setFillingRgbColor(...rgb)); path(it.points); ops.push(P.closePath(), P.fill(), P.popGraphicsState()); }
-  ops.push(P.setStrokingRgbColor(...rgb), P.setLineWidth(it.width)); path(it.points); if (g.area) ops.push(P.closePath()); ops.push(P.stroke());
+  ops.push(P.setStrokingRgbColor(...rgb), P.setLineWidth(it.width)); if (msDash(it)) ops.push(P.setLineCap(P.LineCapStyle.Round), P.setDashPattern(msDash(it), 0)); path(it.points); if (g.area) ops.push(P.closePath()); ops.push(P.stroke()); if (msDash(it)) ops.push(P.setDashPattern([], 0));
   for (const t of g.ticks) { path(t); ops.push(P.stroke()); }
   ops.push(P.setFillingRgbColor(1, 1, 1), P.setLineWidth(it.width * 0.6)); path([[b.x, b.y], [b.x + b.w, b.y], [b.x + b.w, b.y + b.h], [b.x, b.y + b.h]]); ops.push(P.closePath(), P.fillAndStroke());
   ops.push(P.setFillingRgbColor(...rgb), P.beginText(), P.setFontAndSize(ctx.boldName(), s), P.setTextMatrix(1, 0, 0, -1, b.x + b.w / 2 - g.tw / 2, b.y + b.h / 2 + s * 0.36), P.showText(ctx.bold.encodeText(g.text)), P.endText());
@@ -13485,7 +13487,7 @@ function msSnap(pg, x, y, e, prev = null, skip = null) {
 const msLast = () => MS.pts.at(-1) || null;
 function msNew(pg, points, m = MS.m) {
   const k = msScale(pg.index) || { k: 1, by: '' }, short = Math.min(pg.w, pg.h), size = clamp(13 / S.zoom, short / 110, short / 38);
-  return { id: S.nextId, page: pg.index, kind: 'measure', m, points, k: k.k, by: k.by, unit: msUnit(), color: S.colors.measure, size: +size.toFixed(2), width: +(size / 7).toFixed(2), name: '' };
+  return { id: S.nextId, page: pg.index, kind: 'measure', m, points, k: k.k, by: k.by, unit: msUnit(), color: S.colors.measure, size: +size.toFixed(2), width: +(size / 7).toFixed(2), name: '', ...(msLine() ? { dash: msLine() } : {}) };
 }
 function msPreview(pg = MS.pg) {
   if (MS.shown && MS.shown !== pg) { MS.shown.preview = ''; renderAnnots(MS.shown.index); }
@@ -13590,17 +13592,25 @@ function msColor(c, id) {
   else { S.colors.measure = c; saveJson(MS_COLOR_KEY, c); msEach((i) => { i.color = c; }); }
   renderMeasures();
 }
+function msSetLine(v, id) {
+  const one = id && itemById(id), to = (i) => { if (v) i.dash = v; else delete i.dash; }; if (id && !one) return;
+  if (one) { if ((one.dash || '') === v) return; snapshot(); to(one); changed(); }
+  else { saveJson(MS_LINE_KEY, v); msEach(to); }
+  renderMeasures();
+}
+const msLineSvg = (v, w = 22) => `<svg width="${w}" height="8" viewBox="0 0 ${w} 8" aria-hidden="true"><path d="M1.5 4H${w - 1.5}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"${v ? ` stroke-dasharray="${v === 'dot' ? '.01 4.7' : '4 4.5'}"` : ''}/></svg>`;
 function msPop(btn, own2 = null) {                            // the small window with the colours, by the dot that was clicked
-  const el = $('#ms-pop'), id = +btn.closest('[data-id]')?.dataset.id || 0, now = ((own2 ? own2.now : id ? itemById(id)?.color : S.colors.measure) || '').toLowerCase(), list = own2?.colors || MS_COLORS, own = !list.includes(now); MS.pop = { id, pick: own2?.pick };
-  el.innerHTML = list.map((c) => `<button type="button" class="swatch${c === now ? ' on' : ''}" data-c="${c}" style="background:${c}" aria-label="${c}" aria-pressed="${c === now}"></button>`).join('') + `<label class="swatch custom${own ? ' on' : ''}" title="Any other colour"${own ? ` style="background:${esc(now)}"` : ''}><span>+</span><input type="color" value="${esc(now)}" aria-label="Any other colour"></label>`;
+  const el = $('#ms-pop'), id = +btn.closest('[data-id]')?.dataset.id || 0, now = ((own2 ? own2.now : id ? itemById(id)?.color : S.colors.measure) || '').toLowerCase(), list = own2?.colors || MS_COLORS, own = !list.includes(now), only = btn.id === 'ms-line', ln = only ? msLine() : itemById(id)?.dash || ''; MS.pop = { id, pick: own2?.pick, btn };
+  const lines = only || (id && !own2) ? `<div class="ms-lt${only ? '' : ' cut'}" role="group" aria-label="Line type">${MS_LINES.map(([v, t]) => `<button type="button" data-l="${v}"${v === ln ? ' class="on"' : ''} aria-pressed="${v === ln}">${msLineSvg(v)}${t}</button>`).join('')}</div>` : ''; el.classList.toggle('only', only);
+  el.innerHTML = only ? lines : list.map((c) => `<button type="button" class="swatch${c === now ? ' on' : ''}" data-c="${c}" style="background:${c}" aria-label="${c}" aria-pressed="${c === now}"></button>`).join('') + `<label class="swatch custom${own ? ' on' : ''}" title="Any other colour"${own ? ` style="background:${esc(now)}"` : ''}><span>+</span><input type="color" value="${esc(now)}" aria-label="Any other colour"></label>` + lines;
   el.hidden = false; const r = btn.getBoundingClientRect(), w = el.offsetWidth, h = el.offsetHeight; el.style.left = clamp(r.left + r.width / 2 - w / 2, 6, innerWidth - w - 6) + 'px'; el.style.top = (r.bottom + 6 + h > innerHeight ? r.top - 6 - h : r.bottom + 6) + 'px'; el.classList.toggle('five', list.length > 8); { const at = besideStyle(btn, w, h); if (at) { el.style.left = at.left + 'px'; el.style.top = at.top + 'px'; } }
   btn.classList.add('on'); el.querySelector('.on')?.focus?.({ preventScroll: true });
 }
-const msPopOff = () => { const el = $('#ms-pop'); if (el.hidden) return false; el.hidden = true; MS.pop = null; document.querySelectorAll('.ms-dot.on').forEach((b) => b.classList.remove('on')); return true; };
-$('#ms-col').onclick = (e) => { const was = !!MS.pop && !MS.pop.id; msPopOff(); if (!was) msPop(e.currentTarget); };
-$('#ms-pop').onclick = (e) => { const b = e.target.closest('[data-c]'); if (!b) return; const { id, pick } = MS.pop || {}; msPopOff(); if (pick) pick(b.dataset.c); else msColor(b.dataset.c, id); };
+const msPopOff = () => { const el = $('#ms-pop'); if (el.hidden) return false; el.hidden = true; MS.pop = null; document.querySelectorAll('.ms-dot.on, .ms-tb.on').forEach((b) => b.classList.remove('on')); return true; };
+for (const q of ['#ms-col', '#ms-line']) $(q).onclick = (e) => { const b = e.currentTarget, was = MS.pop?.btn === b; msPopOff(); if (!was) msPop(b); };
+$('#ms-pop').onclick = (e) => { const l = e.target.closest('[data-l]'); if (l) { const { id } = MS.pop || {}; msPopOff(); msSetLine(l.dataset.l, id); return; } const b = e.target.closest('[data-c]'); if (!b) return; const { id, pick } = MS.pop || {}; msPopOff(); if (pick) pick(b.dataset.c); else msColor(b.dataset.c, id); };
 $('#ms-pop').onchange = (e) => { const { id, pick } = MS.pop || {}; msPopOff(); if (pick) pick(e.target.value); else msColor(e.target.value, id); };
-document.addEventListener('pointerdown', (e) => { if (!e.target.closest?.('#ms-pop, .ms-dot')) msPopOff(); }, true);
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest?.('#ms-pop, .ms-dot, .ms-tb')) msPopOff(); }, true);
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && msPopOff()) { e.preventDefault(); e.stopPropagation(); } }, true);
 for (const [q, on] of [[window, 'resize'], [$('#ms-list'), 'scroll']]) q.addEventListener(on, msPopOff);
 function setMsUnit(u) { saveJson(MS_UNIT_KEY, u); if (MS.on) msEach((i) => { i.unit = u; }); }
@@ -13686,7 +13696,7 @@ const msList = () => (msPaged() ? msAll().sort((a, b) => a.page - b.page) : msAl
 function renderMeasures() {
   $('#side-tabs [data-side=ms]').hidden = !S.pdf || !(MS.on || S.ms?.list.length || S.items.some((i) => i.kind === 'measure')); if (!MS.on || sideTab() !== 'ms') return; const pi = currentPage(), k = msScale(pi), unit = msUnit();
   for (const b of $('#ms-kind').children) { const on = b.dataset.m === MS.m; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
-  $('#ms-scale b').textContent = k ? k.by : MS.cal ? 'Click both ends…' : 'Not set'; $('#ms-scale').classList.toggle('none', !k); $('#ms-unit').value = unit; $('#ms-col i').style.background = S.colors.measure; $('#ms-keep').checked = MS.keep;
+  $('#ms-scale b').textContent = k ? k.by : MS.cal ? 'Click both ends…' : 'Not set'; $('#ms-scale').classList.toggle('none', !k); $('#ms-unit').value = unit; $('#ms-ub b').textContent = { ftin: 'ft-in' }[unit] || unit; $('#ms-col i').style.background = S.colors.measure; { const v = msLine(), b = $('#ms-line'); if (b.dataset.v !== v) { b.dataset.v = v; b.firstElementChild.innerHTML = msLineSvg(v); b.setAttribute('aria-label', 'Line type: ' + MS_LINES.find((q) => q[0] === v)[1]); } } $('#ms-keep').checked = MS.keep;
   $('#ms-note').textContent = MS.keep ? 'Saved in the PDF and printed, like your other markups.' : 'Done takes them off the page. They are back the next time you measure on this PDF.'; $('#ms-done').title = innerHeight <= 700 ? $('#ms-note').textContent : '';      // (a short window has no room for the line itself)
   if (rowDrag) return;
   const l = msList(), many = S.pages.length > 1, box = $('#ms-list'), by = msPaged(), n = (pg) => l.filter((i) => i.page === pg).length; let html = '', last = -1;
@@ -13695,7 +13705,7 @@ function renderMeasures() {
     if (by && it.page !== last) { last = it.page; html += foldHead('ms', 'p' + last, `Page ${last + 1}`, n(last)); } if (by && folded('ms', 'p' + it.page)) continue;
     const name = esc(it.name || MS_NAMES[it.m]), can = (by ? n(it.page) : l.length) > 1;
     html += `<div class="nl-item ms-row${S.selected.has(it.id) ? ' on' : ''}${can ? ' row-can' : ''}" data-id="${it.id}" draggable="${can}">${l.length > 1 ? (can ? ROW_GRIP : '<span class="row-grip" style="cursor:default"></span>') : ''}<span class="ms-tk">${l.length > 1 ? `<label title="Count it in the total"><input type="checkbox" aria-label="Count ${name} in the total"${it.off ? '' : ' checked'}></label>` : ''}` +
-      `<button type="button" class="ms-dot" title="Change its colour" aria-label="Colour of ${name}" aria-haspopup="true"><i style="background:${esc(it.color)}"></i></button></span><span class="ms-two"><input type="text" value="${name}" maxlength="80" spellcheck="false" aria-label="Name"><b title="${esc(msText(it))}">${esc(msText(it))}</b></span>` +
+      `<button type="button" class="ms-dot" title="Change its colour or line type" aria-label="Colour and line type of ${name}" aria-haspopup="true"><i style="background:${esc(it.color)}"></i></button></span><span class="ms-two"><input type="text" value="${name}" maxlength="80" spellcheck="false" aria-label="Name"><b title="${esc(msText(it))}">${esc(msText(it))}</b></span>` +
       `<span class="bl-end">${many && !by ? `<span class="ms-p">p. ${it.page + 1}</span>` : ''}<button type="button" class="bl-x x-red" title="Delete" aria-label="Delete ${name}">${ROW_X}</button></span></div>`;
   }
   html ||= '<div class="nl-empty">Nothing measured yet.</div>';
@@ -18730,6 +18740,7 @@ function fitToolbar() {
 if (window.CSS?.supports('appearance', 'base-select')) {
   const own = (e) => { const s = e.target.closest?.('select'); if (!s || s.classList.contains('sel-own') || s.matches('.qp-field, [multiple], [size], #i-font, #i-dash') || s.disabled) return; const r = getComputedStyle(s); s.dataset.was = JSON.stringify([s.style.width, s.style.height]); s.style.width = r.width; s.style.height = r.height; s.classList.add('sel-own'); };
   document.addEventListener('pointerdown', own, true); document.addEventListener('focusin', own, true);
+  window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && document.querySelector('select.sel-own:open')) e.stopImmediatePropagation(); }, true);      // Esc closes the list only, not the tool or panel behind it
   document.addEventListener('focusout', (e) => { const s = e.target; if (!s.classList?.contains('sel-own') || s.matches(':open')) return; s.classList.remove('sel-own'); [s.style.width, s.style.height] = JSON.parse(s.dataset.was || '["",""]'); delete s.dataset.was; }, true);
 }
 
