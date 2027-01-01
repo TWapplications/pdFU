@@ -3668,6 +3668,8 @@ function sampleColours(pg, box) {
   const bg = [...counts.entries()].sort((a, b) => b[1] - a[1])[0][0].split(',').map((v) => Math.min(255, (+v << 3) + 4));
   const hex = (p) => '#' + p.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('');
   out.bg = bg.every((v) => v > 236) ? '#ffffff' : hex(bg);
+  out.tint = out.bg;      // (for Word: a tint so pale that it counts as white here)
+  if (out.bg === '#ffffff') { const key = bg.map((v) => v >> 3).join(), n = [0, 0, 0]; let m = 0; for (let x = 0; x < w; x++) { const p = at(x, 0); if (p.map((v) => v >> 3).join() === key) { p.forEach((v, i) => { n[i] += v; }); m++; } } if (m && Math.min(...n) / m < 252.5) out.tint = hex(n.map((v) => v / m)); }
   const dist = (p) => Math.abs(p[0] - bg[0]) + Math.abs(p[1] - bg[1]) + Math.abs(p[2] - bg[2]);
   let max = 0;
   for (let i = 0; i < px.length; i += 4) max = Math.max(max, dist([px[i], px[i + 1], px[i + 2]]));
@@ -12760,7 +12762,7 @@ async function tickBoxes(pg, lines, words, scan) {
 }
 async function pageTables(pg, box = null, free = null) {     // (free: gets the words that are in no table)
   // → the page's tables, top to bottom; box: only what is in it, taken as a table
-  let lines = await pageLines(pg).catch(() => ({ hs: [], vs: [] })), words = await tableWords(pg), scan = false, seen = null;
+  let lines = await pageLines(pg, true).catch(() => ({ hs: [], vs: [] })), words = await tableWords(pg), scan = false, seen = null;
   if (!words.length) return [];
   if (lines.hs.length + lines.vs.length < 4 && await pageHasPicture(pg)) {               // a scan that was read: its lines from the picture
     scan = true; const sc = seen = await scanLines(pg, 215), join = (list, pos, a, b) => list.sort((p, q) => p[pos] - q[pos] || p[a] - q[a]).reduce((out, l) => { const m = out.find((o) => Math.abs(o[pos] - l[pos]) < 2 && l[a] <= o[b] + 4 && l[b] >= o[a] - 4); if (m) { m[a] = Math.min(m[a], l[a]); m[b] = Math.max(m[b], l[b]); } else out.push({ ...l }); return out; }, []);
@@ -12792,9 +12794,9 @@ async function pageTables(pg, box = null, free = null) {     // (free: gets the 
 }
 // A whole page as one sheet: its tables, and the words round them in the cells they stand over. The biggest table gives the
 // columns, so its numbers stay in one piece; without a table, the lines with more than one part do. → a table of its own, or null
-async function pageSheet(pg, B = null) {             // (B: the PDF as it would be saved, to take the pictures from)
+async function pageSheet(pg, withPics = false) {
   let words = []; const tables = await pageTables(pg, null, words), lines = []; if (!words.length && !tables.length) return null;
-  const pics = B ? await sheetPics(pg, B, words, tables) : []; words = words.filter((w) => !pics.some((p) => p.own && inRect(p, w.x + w.w / 2, w.base - w.size * 0.3)));      // (words in a drawing stay in it)
+  const pics = withPics ? await sheetPics(pg, words, tables) : []; words = words.filter((w) => !pics.some((p) => p.own && inRect(p, w.x + w.w / 2, w.base - w.size * 0.3)));      // (words in a drawing stay in it)
   for (const w of words.sort((a, b) => a.base - b.base || a.x - b.x)) { const l = lines.findLast((q) => Math.abs(q.base - w.base) < 0.35 * Math.min(q.size, w.size)); if (l) l.words.push(w); else lines.push({ base: w.base, size: w.size, words: [w] }); }
   for (const l of lines) {
     l.parts = []; for (const w of l.words.sort((a, b) => a.x - b.x)) { const p = l.parts.at(-1), gap = p ? w.x - p.x - p.w : 0; if (p && gap < 0.95 * w.size) { p.t += (gap > 0.1 * w.size ? ' ' : '') + w.t; p.w = w.x + w.w - p.x; p.b &&= w.b; } else l.parts.push({ t: w.t, x: w.x, w: w.w, b: w.b }); }
@@ -12806,10 +12808,10 @@ async function pageSheet(pg, B = null) {             // (B: the PDF as it would 
   const edge = [main ? main.x - 3 : Infinity, main ? main.x + main.w - 3 : -Infinity], more = [];
   for (const p of many) if (!main || p.x + p.w < edge[0] + 8 || p.x > edge[1]) { const m = more.at(-1); if (m && p.x - m.a < 14 && (p.x > edge[1]) === (m.a > edge[1])) { m.b = Math.max(m.b, p.x + p.w); } else more.push({ a: p.x, b: p.x + p.w }); }
   cols.push(...more.map((m) => [m.a, m.b])); if (!cols.length) cols.push([Math.min(...lines.map((l) => l.parts[0]?.x ?? 0)), pg.w]); cols.sort((a, b) => a[0] - b[0]);
-  for (const p of pics) if (p.x > cols.at(-1)[1] - 2) cols.push([p.x, p.x + p.w]);
+  for (const p of pics) if (!p.over && p.x > cols.at(-1)[1] - 2) cols.push([p.x, p.x + p.w]);
   const rows = [], placed = [], at = (r, c) => rows[r]?.[c], put = (r, c, v) => { (rows[r] ||= [])[c] = v; }, spots = (list) => { let last = -1; return list.map(([x, w]) => (last = Math.max(last + 1, near(x, w), 0))); };
   for (const l of lines) { const t = tables.find((t) => l.parts.length && inRect(t, l.parts[0].x + l.parts[0].w / 2, l.base - 0.3 * l.size)); if (t) { l.y = l.base < t.y + t.h / 2 ? t.y - 1 : t.y + t.h; l.h = 1; } }      // in no cell of the table it is in: above or under it
-  const blocks = [...tables.map((t) => ({ t, y: t.y, h: t.h })), ...lines.filter((l) => l.parts.length).map((l) => ({ l, y: l.y, h: l.h })), ...pics.map((p) => ({ p, y: p.y, h: p.h }))].sort((a, b) => a.y - b.y || (a.t ? -1 : 1)); let end = 0; const kept = [], bottom = () => Math.max(...placed.map((p) => p.y + p.h));
+  const blocks = [...tables.map((t) => ({ t, y: t.y, h: t.h })), ...lines.filter((l) => l.parts.length).map((l) => ({ l, y: l.y, h: l.h })), ...pics.filter((p) => !p.over).map((p) => ({ p, y: p.y, h: p.h }))].sort((a, b) => a.y - b.y || (a.t ? -1 : 1)); let end = 0; const kept = [], bottom = () => Math.max(...placed.map((p) => p.y + p.h));
   const colAt = (x) => Math.max(0, cols.findLastIndex((c) => x + 4 >= c[0])), level = (by, y) => { const k = (y - by.y) / by.h * by.sum.at(-1), i = by.sum.findIndex((q) => q > k); return by.r + (i < 0 ? by.sum.length - 1 : i); };
   for (const b of blocks) {
     if (b.p) {                                     // a picture: over cells nothing else goes in, or in the cell of the table it is in
@@ -12831,22 +12833,42 @@ async function pageSheet(pg, B = null) {             // (B: the PDF as it would 
     }));
     let sum = 0; placed.push({ ...b, r, sum: b.t ? b.t.rows.map((row) => (sum += Math.max(1, ...row.map((c) => (c && c.rs === 1 ? c.t.split('\n').length : 1))))) : [1] }); end = Math.max(end, r + n);
   }
+  for (const p of pics) if (p.over) {              // on top of the words: level with what it is level with on the page
+    const on = placed.filter((q) => p.y >= q.y - 1 && p.y < q.y + q.h).sort((a, b) => (b.t ? 1 : 0) - (a.t ? 1 : 0))[0], up = placed.filter((q) => q.y + q.h <= p.y + 1).sort((a, b) => b.y + b.h - a.y - a.h)[0], c = colAt(p.x), n = on ? on.sum.length : 0, k = on ? clamp((p.y - on.y) / on.h, 0, 1) * on.sum.at(-1) : 0, i = on ? Math.min(n - 1, on.sum.findIndex((q) => q > k) < 0 ? n - 1 : on.sum.findIndex((q) => q > k)) : 0;
+    Object.assign(p, { c, last: c, n: 1, dx: clamp((p.x - cols[c][0]) / (cols[c][1] - cols[c][0]), 0, 0.97), r: on ? on.r + i : up ? up.r + up.sum.length : 0, dy: on ? clamp(k - (on.sum[i - 1] || 0), 0, 0.9) : 0 });
+  }
   let W = Math.max(...Array.from(rows, (r) => r?.length || 0)); for (let r = 0; r < end; r++) { rows[r] ||= []; for (let c = 0; c < W; c++) rows[r][c] ||= { t: '', cs: 1, rs: 1 }; }
   for (let c = W - 1; c >= 0; c--) if (W > 1 && rows.every((r) => !r[c].under && !r[c].t && r[c].cs === 1) && !pics.some((p) => p.c === c)) { rows.forEach((r) => r.splice(c, 1)); W--; for (const p of pics) { if (p.c > c) p.c--; if (p.last >= c) p.last--; } }      // (a column nothing is in)
   return { x: 0, y: 0, w: pg.w, h: pg.h, rows, cols: Array(W).fill(0), lines: false, page: pg.index, last: pg.index, pics };
 }
+// What was put on a page, for Word and Excel: each thing with what lies on it as one see-through picture, so the words under it stay words
+function inkGroups(items, W, H, hide) {
+  const l = items.filter((q) => PIC_KINDS.has(q.kind) && !q.markOff).map((q) => ({ ...inkBox(q, W, H), its: [q] })).filter((b) => b.w > 1 && b.h > 1 && !hide.some((h) => h.x <= b.x + 1 && h.y <= b.y + 1 && h.x + h.w >= b.x + b.w - 1 && h.y + h.h >= b.y + b.h - 1));
+  for (let n = 0; n < l.length; n++) for (let j = n + 1; j < l.length; j++) if (wdOver(l[n], l[j])) { l[n] = { ...wdAround([l[n], l[j]]), its: [...l[n].its, ...l[j].its] }; l.splice(j, 1); j = n; } return l;
+}
+async function inkCut(b) {
+  const k = Math.min(300 / 72, Math.sqrt(12e6 / (b.w * b.h))), c = document.createElement('canvas'); c.width = Math.max(1, Math.round(b.w * k)); c.height = Math.max(1, Math.round(b.h * k));
+  const u = URL.createObjectURL(new Blob([`<svg xmlns="http://www.w3.org/2000/svg" width="${c.width}" height="${c.height}" viewBox="${b.x} ${b.y} ${b.w} ${b.h}">${itemsSvg(S.items.filter((q) => b.its.includes(q)), 1, true)}</svg>`], { type: 'image/svg+xml' })), im = new Image(); im.src = u;
+  try { await im.decode(); c.getContext('2d').drawImage(im, 0, 0); } finally { URL.revokeObjectURL(u); } return { bytes: new Uint8Array(await (await new Promise((ok) => c.toBlob(ok, 'image/png'))).arrayBuffer()), ext: 'png' };
+}
 // The pictures of a page for its sheet: logos, photos, drawings, stamps, signatures. Not the picture a scan is, nor tick boxes
-const PIC_KINDS = new Set(['image', 'signature', 'stamp', 'pen', 'rect', 'ellipse', 'line', 'arrow', 'bubble', 'marker', 'measure', 'polygon', 'polyline', 'cloud']);
-async function sheetPics(pg, B, words, tables) {
+const PIC_KINDS = new Set([...SQUARE_KINDS, 'pen', 'rect', 'rrect', 'cloud', 'ellipse', 'line', 'arrow', 'bubble', 'measure']);
+function inkBox(it, W, H) {                      // all the room something takes on the page: turned, with its arrowhead, its leader line and half its line
+  const b = outerBox(it), p = (it.width || 1) / 2 + (it.kind === 'cloud' ? 6 : 1), pts = [[b.x, b.y], [b.x + b.w, b.y + b.h], ...(it.kind === 'arrow' ? arrowHead(it) : []), ...(it.kind === 'marker' && it.tx !== undefined ? [[it.tx, it.ty]] : [])];
+  const X = pts.map((q) => q[0]), Y = pts.map((q) => q[1]), x = clamp(Math.min(...X) - p, 0, W), y = clamp(Math.min(...Y) - p, 0, H); return { x, y, w: clamp(Math.max(...X) + p, 0, W) - x, h: clamp(Math.max(...Y) + p, 0, H) - y };
+}
+async function sheetPics(pg, words, tables) {
   const W = pg.w, H = pg.h, all = await tableWords(pg), draw = await wdDrawings(pg.proxy, pg.transform, W, H, all.map((w) => ({ x: w.x, y: w.base - w.size, w: w.w, h: 1.2 * w.size }))), items = S.items.filter((q) => q.page === pg.index), hide = items.filter((q) => q.kind === 'redact' || q.kind === 'whiteout').map(bbox), ticks = words.concat(tables.flatMap((t) => t.rows.flat().filter((c) => c?.ws).flatMap((c) => c.ws))).filter((w) => w.box);
-  let pics = [...draw.pics, ...items.filter((q) => PIC_KINDS.has(q.kind)).map((q) => { const b = bbox(q), p = (q.width || 1) / 2 + 1, x = Math.max(0, b.x - p), y = Math.max(0, b.y - p); return { x, y, w: Math.min(W, b.x + b.w + p) - x, h: Math.min(H, b.y + b.h + p) - y, img: true }; })].filter((b) => b.w > 4 && b.h > 4 && !hide.some((h) => h.x <= b.x + 1 && h.y <= b.y + 1 && h.x + h.w >= b.x + b.w - 1 && h.y + h.h >= b.y + b.h - 1));
+  let pics = draw.pics.filter((b) => b.w > 4 && b.h > 4 && !hide.some((h) => h.x <= b.x + 1 && h.y <= b.y + 1 && h.x + h.w >= b.x + b.w - 1 && h.y + h.h >= b.y + b.h - 1));
   for (let n = 0; n < pics.length; n++) for (let j = n + 1; j < pics.length; j++) if (wdOver(pics[n], pics[j], 1)) { pics[n] = { ...wdAround([pics[n], pics[j]]), img: pics[n].img || pics[j].img }; pics.splice(j, 1); j = n; }
-  pics = pics.filter((b) => { const a = b.w * b.h; return a < 0.45 * W * H && !(b.w < 24 && b.h < 24 && ticks.some((q) => inRect({ x: q.x - 2, y: q.base - 1.1 * q.size - 2, w: q.w + 4, h: 1.4 * q.size + 4 }, b.x + b.w / 2, b.y + b.h / 2))) && !tables.some((t) => wdHold(b, t) || (wdHold(t, b) && a > 0.6 * t.w * t.h)); }).slice(0, 60); if (!pics.length) return [];
-  const c = await wdFull(B === S.pdf ? pg.proxy : await B.getPage(pg.index + 1), W, H); for (const p of pics) { p.own = !p.img && !tables.some((t) => wdOver(t, p)); p.cut = await wdCut(c, p, W); } return pics;
+  pics = pics.filter((b) => { const a = b.w * b.h; return a < 0.45 * W * H && !(b.w < 24 && b.h < 24 && ticks.some((q) => inRect({ x: q.x - 2, y: q.base - 1.1 * q.size - 2, w: q.w + 4, h: 1.4 * q.size + 4 }, b.x + b.w / 2, b.y + b.h / 2))) && !tables.some((t) => wdHold(b, t) || (wdHold(t, b) && a > 0.6 * t.w * t.h)); }).slice(0, 60);
+  const mine = inkGroups(items, W, H, hide).filter((b) => !(b.w < 30 && b.h < 30 && ticks.some((q) => inRect({ x: q.x - 2, y: q.base - 1.1 * q.size - 2, w: q.w + 4, h: 1.4 * q.size + 4 }, b.x + b.w / 2, b.y + b.h / 2)))).slice(0, 200);      // over words, a table or a drawing: it floats there; else it gets room of its own
+  for (const b of mine) { b.own = false; b.over = all.some((w) => wdOver(b, { x: w.x, y: w.base - 0.75 * w.size, w: w.w, h: 0.8 * w.size }, -1)) || tables.some((t) => wdOver(b, t)) || draw.pics.some((p) => wdOver(b, p)); b.cut = await inkCut(b); }
+  if (!pics.length) return mine; const c = await wdFull(pg.proxy, W, H, all.length > 0); for (const p of pics) { p.own = !p.img && !tables.some((t) => wdOver(t, p)); p.cut = await wdCut(c, p, W); } return [...pics, ...mine];
 }
 // How big a picture of a sheet is shown: as on the page, or smaller where a column with words is in the way. wide(c): a column's width
 function picSize(t, p, wide, k = 1) {
-  let room = -p.dx * wide(p.c); for (let c = p.c; ; c++) { if (c >= t.rows[0].length) { room = Infinity; break; } if (c > p.c && (p.cell ? c > p.last : t.rows.slice(p.r, p.r + p.n).some((r) => r[c] && (r[c].t || r[c].under)))) break; room += wide(c); }
+  if (p.over) return { w: p.w * k, h: p.h * k }; let room = -p.dx * wide(p.c); for (let c = p.c; ; c++) { if (c >= t.rows[0].length) { room = Infinity; break; } if (c > p.c && (p.cell ? c > p.last : t.rows.slice(p.r, p.r + p.n).some((r) => r[c] && (r[c].t || r[c].under)))) break; room += wide(c); }
   const f = clamp((room - 3) / (p.w * k), 0.35, 1); return { w: p.w * k * f, h: p.h * k * f };
 }
 function formSheet(list) {                       // the answers of a form: its fields down the side
@@ -12900,7 +12922,7 @@ function xlsxFile(sheets) {                       // [{ name, tables }] → the 
   let drawn = 0, shots = 0; const drawing = (list, wide) => {       // the pictures of a sheet, each held by the cell it starts in
     const E = (v) => Math.round(v * 12700), A = 'http://schemas.openxmlformats.org/drawingml/2006/', rels = [], id = ++drawn;
     const one = list.map(({ t, p, at }, i) => { const { w, h } = picSize(t, p, wide), m = `image${++shots}.${p.cut.ext}`; files.push({ name: `xl/media/${m}`, bytes: p.cut.bytes }); rels.push(`<Relationship Id="rId${i + 1}" Type="${NS}officeDocument/2006/relationships/image" Target="../media/${m}"/>`);
-      return `<xdr:oneCellAnchor><xdr:from><xdr:col>${p.c}</xdr:col><xdr:colOff>${E(p.dx * wide(p.c))}</xdr:colOff><xdr:row>${at + p.r}</xdr:row><xdr:rowOff>${E(1)}</xdr:rowOff></xdr:from><xdr:ext cx="${E(w)}" cy="${E(h)}"/><xdr:pic><xdr:nvPicPr><xdr:cNvPr id="${i + 2}" name="Picture ${i + 1}"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr><xdr:blipFill><a:blip r:embed="rId${i + 1}"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${E(w)}" cy="${E(h)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:oneCellAnchor>`; }).join('');
+      return `<xdr:oneCellAnchor><xdr:from><xdr:col>${p.c}</xdr:col><xdr:colOff>${E(p.dx * wide(p.c))}</xdr:colOff><xdr:row>${at + p.r}</xdr:row><xdr:rowOff>${E(1 + (p.dy || 0) * 15)}</xdr:rowOff></xdr:from><xdr:ext cx="${E(w)}" cy="${E(h)}"/><xdr:pic><xdr:nvPicPr><xdr:cNvPr id="${i + 2}" name="Picture ${i + 1}"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr><xdr:blipFill><a:blip r:embed="rId${i + 1}"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${E(w)}" cy="${E(h)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:oneCellAnchor>`; }).join('');
     add(`xl/drawings/drawing${id}.xml`, `<xdr:wsDr xmlns:xdr="${A}spreadsheetDrawing" xmlns:a="${A}main" xmlns:r="${NS}officeDocument/2006/relationships">${one}</xdr:wsDr>`); add(`xl/drawings/_rels/drawing${id}.xml.rels`, `<Relationships xmlns="${NS}package/2006/relationships">${rels.join('')}</Relationships>`); return id;
   };
   sheets.forEach((sh, si) => {
@@ -12952,7 +12974,7 @@ const wdAround = (l) => { const x = Math.min(...l.map((b) => b.x)), y = Math.min
 // The pictures and drawings of a page: what is drawn with curves or slanting lines, grouped where it touches. Straight lines
 // and plain frames belong to tables and forms. → { pics: [{ x, y, w, h, img }], dots: little circles, frames }
 async function wdDrawings(proxy, transform, W, H, words) {
-  const O = S.pdfjs.OPS, U = S.pdfjs.Util, ol = await proxy.getOperatorList({ annotationMode: S.pdfjs.AnnotationMode.DISABLE }), stack = [], seeds = [], dots = [], bars = [], fills = []; let m = transform.slice(), fill = '#000000', vis = true;
+  const O = S.pdfjs.OPS, U = S.pdfjs.Util, ol = await proxy.getOperatorList({ annotationMode: S.pdfjs.AnnotationMode.DISABLE }), stack = [], seeds = [], dots = [], bars = [], fills = [], rims = []; let m = transform.slice(), fill = '#000000', vis = true;
   const pt = (x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]], boxOf = (l) => { const X = l.map((p) => p[0]), Y = l.map((p) => p[1]), x = Math.min(...X), y = Math.min(...Y); return { x, y, w: Math.max(...X) - x, h: Math.max(...Y) - y }; };
   const white = (c) => { const q = /^#?([0-9a-f]{6})$/i.exec(c || ''); if (!q) return false; const n = parseInt(q[1], 16); return Math.min(n >> 16, (n >> 8) & 255, n & 255) > 244; };
   const FILL = new Set([O.fill, O.eoFill, O.fillStroke, O.eoFillStroke, O.closeFillStroke, O.closeEOFillStroke]), DRAW = new Set([...FILL, O.stroke, O.closeStroke]), IMG = new Set([O.paintImageXObject, O.paintInlineImageXObject, O.paintImageMaskXObject, O.paintImageMaskXObjectGroup, O.paintInlineImageXObjectGroup, O.paintImageXObjectRepeat, O.paintSolidColorImageMask]);
@@ -12965,6 +12987,10 @@ async function wdDrawings(proxy, transform, W, H, words) {
     else if (fn === O.constructPath && DRAW.has(a[0])) {
       const d = a[1]?.[0]; if (!d || (FILL.has(a[0]) && a[0] !== O.fillStroke && white(fill))) return; let cur = null; const subs = [];
       for (let i = 0; i < d.length;) { const c = d[i++]; if (c === 0) { subs.push(cur = { p: [pt(d[i++], d[i++])], curves: 0, slant: false }); } else if (c === 1) { const q = pt(d[i++], d[i++]); if (cur) { const z = cur.p.at(-1); if (Math.abs(q[0] - z[0]) > 1.5 && Math.abs(q[1] - z[1]) > 1.5) cur.slant = true; cur.p.push(q); } } else if (c === 2 || c === 3) { const n = c === 2 ? 6 : 4, q = pt(d[i + n - 2], d[i + n - 1]); i += n; if (cur) { cur.p.push(q); cur.curves++; } } else if (c !== 4) break; }
+      if (FILL.has(a[0]) && subs.length === 2 && subs.every((q) => !q.curves && !q.slant && q.p.length < 6)) {      // a box with a smaller one cut out of it: a border, maybe on one side only
+        const [o, n] = subs.map((q) => boxOf(q.p)).sort((p, q) => q.w * q.h - p.w * p.h), side = { l: n.x - o.x, t: n.y - o.y, r: o.x + o.w - n.x - n.w, b: o.y + o.h - n.y - n.h };
+        if (Object.values(side).every((v) => v > -0.05 && v < 16) && n.h > 0.5 * o.h && n.w > 0.5 * o.w) { rims.push({ ...o, side, ink: fill }); return; }
+      }
       for (const s of subs) {
         if (s.p.length < 2) continue; const b = boxOf(s.p); if (b.w > 0.97 * W && b.h > 0.97 * H) continue;
         const flat = FILL.has(a[0]) && !s.slant && b.w > 20 && b.h > 7 && (!s.curves || s.p.length > 6) && !(b.w > 0.9 * W && b.h > 0.9 * H); if (flat) fills.push({ ...b, bg: fill });
@@ -12982,7 +13008,7 @@ async function wdDrawings(proxy, transform, W, H, words) {
   for (let i = 0; i < g.length; i++) if (g[i] === -1) { const todo = [i]; g[i] = ++n; while (todo.length) { const j = todo.pop(), r = (j / C) | 0, c = j % C; for (let y = Math.max(0, r - 1); y <= Math.min(R - 1, r + 1); y++) for (let x = Math.max(0, c - 1); x <= Math.min(C - 1, c + 1); x++) if (g[y * C + x] === -1) { g[y * C + x] = n; todo.push(y * C + x); } } }
   const by = new Map(); for (const b of seeds) { const i = g[clamp(Math.floor(b.y / k), 0, R - 1) * C + clamp(Math.floor(b.x / k), 0, C - 1)], o = by.get(i); if (!o) by.set(i, { ...b, img: !!b.img, n: 1 }); else by.set(i, { ...wdAround([o, b]), img: o.img && !!b.img, n: o.n + 1 }); }
   const pics = [...by.values()]; for (let again = true; again;) { again = false; for (let i = 0; i < pics.length && !again; i++) for (let j = i + 1; j < pics.length; j++) if (wdOver(pics[i], pics[j])) { pics[i] = { ...wdAround([pics[i], pics[j]]), img: pics[i].img && pics[j].img, n: pics[i].n + pics[j].n }; pics.splice(j, 1); again = true; break; } }
-  return { pics: pics.filter((b) => (b.w > 5 && b.h > 5) || b.w + b.h > 24).map((b) => { const x = Math.max(0, b.x), y = Math.max(0, b.y); return { ...b, x, y, w: Math.min(W, b.x + b.w) - x, h: Math.min(H, b.y + b.h) - y }; }).filter((b) => b.w > 2 && b.h > 2), dots, fills };
+  return { pics: pics.filter((b) => (b.w > 5 && b.h > 5) || b.w + b.h > 24).map((b) => { const x = Math.max(0, b.x), y = Math.max(0, b.y); return { ...b, x, y, w: Math.min(W, b.x + b.w) - x, h: Math.min(H, b.y + b.h) - y }; }).filter((b) => b.w > 2 && b.h > 2), dots, fills, rims };
 }
 // The page drawn sharp enough to print (bare: without its words), and a piece of it as a picture file
 async function wdFull(view, W, H, bare) {
@@ -13015,7 +13041,7 @@ async function wdPage(i, B, ask) {
     for (const l of a.lines) { if (!l.t.trim()) continue; const c = l.box(0, l.t.length), X = c.map((p) => p[0]), Y = c.map((p) => p[1]), x = Math.min(...X), y = Math.min(...Y), h = Math.max(...Y) - y, size = it ? it.size : clamp(h * 0.7, 6, 11), base = it ? y + size * BASELINE : y + h / 2 + size * 0.35, r = { text: l.t.trim(), x, w: it ? Math.max(...X) - x : Math.min(Math.max(...X) - x, roughWidth(l.t) / 100 * size * 1.05), base, size, top: base - 0.8 * size, bottom: base + 0.2 * size, parts: [], fg: it?.color, fontName: it ? 'it' + it.id : 'answer', item: it ? it.font || {} : { std: 'Helvetica', name: '' } }; runs.push({ ...r, ...(await look(r)) }); } }
   if (S.hf && B !== S.pdf) { const p = { proxy: view, transform: view.getViewport({ scale: 1 }).transform, index: -1 }; for (const r of await pageRuns(p)) if ((r.base < 0.12 * H || r.base > 0.88 * H) && !runs.some((q) => Math.abs(q.base - r.base) < 2 && q.x < r.x + r.w && q.x + q.w > r.x)) runs.push({ ...r, ...(await look(r, p)) }); }
   for (const r of runs) r.text = wdText(r.text);
-  const boxOf = (r) => ({ x: r.x, y: r.top, w: r.w, h: r.bottom - r.top }); let lines = await pageLines(pg).catch(() => ({ hs: [], vs: [] })); const busyPage = lines.hs.length > 500 && lines.hs[0].lw === 9; if (busyPage) lines = { hs: [], vs: [] };
+  const boxOf = (r) => ({ x: r.x, y: r.top, w: r.w, h: r.bottom - r.top }); let lines = await pageLines(pg, true).catch(() => ({ hs: [], vs: [] })); const busyPage = lines.hs.length > 500 && lines.hs[0].lw === 9; if (busyPage) lines = { hs: [], vs: [] };
   const draw = await wdDrawings(pg.proxy, pg.transform, W, H, runs.map(boxOf)), tables = busyPage ? [] : await pageTables(pg).catch((e) => { console.warn(e); return []; });
   let boxes = []; try { const t = await tickBoxes(pg, lines, [], null); boxes = t.words; lines = t.lines; } catch (e) { /* none */ }
   for (const q of [...boxes, ...draw.dots.map((b) => ({ t: '○', x: b.x, w: b.w, size: b.h * 1.1, base: b.y + b.h }))]) if (q.t && !runs.some((r) => inRect(boxOf(r), q.x + q.w / 2, q.base - q.size * 0.4))) runs.push({ text: q.t, x: q.x, w: q.w, base: q.base - 0.08 * q.size, size: q.size, top: q.base - q.size, bottom: q.base + 0.1 * q.size, parts: [], fontName: 'box', mark: true, ...(await look({ mark: true, fontName: 'box' })) });
@@ -13026,27 +13052,30 @@ async function wdPage(i, B, ask) {
     const near = (q) => wdOver({ x: q.x + 2, y: q.y + 2, w: q.w - 4, h: q.h - 4 }, b); if (b.w < 12 || b.h < 7 || tables.some((t) => near(t)) || b.w * b.h > 0.7 * W * H) { if (!tables.some((t) => near(t)) && b.w > 0.7 * W) frames.push({ ...b, page: true }); continue; }
     if (g.xs.length === 2 && g.ys.length === 2) frames.push({ ...b, line: dark(b.x, b.y + b.h / 2) }); else tables.push({ ...b, cols: g.xs.slice(1).map((x, n) => [g.xs[n], x]), rows: gridCells(g, tw, true).rows, lines: true }); }
   for (const f of draw.fills) { if (tables.some((t) => wdHold({ x: t.x - 3, y: t.y - 3, w: t.w + 6, h: t.h + 6 }, f) || wdHold({ x: f.x - 1, y: f.y - 1, w: f.w + 2, h: f.h + 2 }, t)) || draw.pics.some((p) => wdOver(p, f, 1))) continue; const o = frames.find((q) => Math.abs(q.x - f.x) < 3 && Math.abs(q.y - f.y) < 3 && Math.abs(q.w - f.w) < 6 && Math.abs(q.h - f.h) < 6); if (o) o.bg = f.bg; else frames.push({ ...f }); }
+  for (const f of draw.rims) if (f.side.l > 2 && f.side.r < 0.3 && f.h > 16 && !tables.some((t) => wdOver(t, f, -2))) {      // a note with a bar down its left side
+    const o = frames.find((q) => Math.abs(q.x - f.x) < 3 && Math.abs(q.y - f.y) < 3 && Math.abs(q.w - f.w) < 6 && Math.abs(q.h - f.h) < 6), bar = { w: f.side.l, ink: f.ink }; if (o) o.bar = bar; else frames.push({ x: f.x, y: f.y, w: f.w, h: f.h, bar, bg: sampleColours(seen, { x: f.x + f.side.l + 1, y: f.y + f.h / 2, w: f.w - f.side.l - 4, h: 4 }).tint }); }
   for (const q of items) if (q.kind === 'redact') { const o = bbox(q); frames.push({ x: o.x, y: o.y, w: o.w, h: o.h, bg: q.color || '#000000' }); }
   for (const t of tables) if (!t.lines) {       // a line under the headings, or above the total
     const at = t.rows.map((r) => { const B = r.flatMap((q) => (q?.ws || []).map((w) => w.base)); return B.length ? [Math.min(...B), Math.max(...B)] : null; }); t.under = {}; for (const l of lines.hs) { if (tables.some((q) => q.lines && l.y > q.y - 3 && l.y < q.y + q.h + 3 && l.x1 < q.x + q.w && l.x2 > q.x) || Math.min(l.x2, t.x + t.w) - Math.max(l.x1, t.x) < 0.6 * t.w || l.y <= t.y - 3 || l.y >= t.y + t.h + 3) continue; let n = -1; at.forEach((b, k) => { if (b && b[1] < l.y + 1) n = k; }); t.under[n] = { x1: l.x1, x2: l.x2, lw: l.lw, ink: dark((l.x1 + l.x2) / 2, l.y, 1, 1.5) }; }
   } else t.ink = dark(t.x, t.y + Math.min(t.h / 2, 5), 2.5);
   // pictures and drawings. Words in a drawing stay in it; a picture behind a whole page of words goes behind them
-  const DRAWN = new Set(['image', 'signature', 'stamp', 'pen', 'rect', 'ellipse', 'line', 'arrow', 'bubble', 'marker', 'measure', 'polygon', 'polyline', 'cloud', 'tick', 'cross', 'dot']), turned = [];
+  const turned = [];
   for (const t of (await pg.proxy.getTextContent()).items) { if (!t.str?.trim()) continue; const m = S.pdfjs.Util.transform(pg.transform, t.transform); if (Math.abs(m[1]) < 1e-3 && Math.abs(m[2]) < 1e-3) continue; const s = Math.hypot(m[2], m[3]) || 1, u = Math.hypot(m[0], m[1]) || 1, ax = m[0] / u * t.width, ay = m[1] / u * t.width, ux = m[2] / s * s, uy = m[3] / s * s, X = [m[4], m[4] + ax, m[4] + ux, m[4] + ax + ux], Y = [m[5], m[5] + ay, m[5] + uy, m[5] + ay + uy], x = Math.min(...X) - 1, y = Math.min(...Y) - 1; turned.push({ x, y, w: Math.max(...X) + 1 - x, h: Math.max(...Y) + 1 - y }); }
-  let pics = [...draw.pics, ...turned, ...items.filter((q) => DRAWN.has(q.kind)).map((q) => { const b = bbox(q), p = (q.width || 1) / 2 + 1; return { x: b.x - p, y: b.y - p, w: b.w + 2 * p, h: b.h + 2 * p }; })].filter((b) => !hide.some((h) => h.x <= b.x + 1 && h.y <= b.y + 1 && h.x + h.w >= b.x + b.w - 1 && h.y + h.h >= b.y + b.h - 1));
+  let pics = [...draw.pics, ...turned].filter((b) => !hide.some((h) => h.x <= b.x + 1 && h.y <= b.y + 1 && h.x + h.w >= b.x + b.w - 1 && h.y + h.h >= b.y + b.h - 1));
   for (let n = 0; n < pics.length; n++) for (let j = n + 1; j < pics.length; j++) if (wdOver(pics[n], pics[j], 1) && !(pics[n].img && pics[j].img)) { pics[n] = { ...wdAround([pics[n], pics[j]]) }; pics.splice(j, 1); j = n; }
+  const inked = inkGroups(items, W, H, hide), overs = inked.filter((b) => scan || runs.some((r) => wdOver(b, boxOf(r), -1)) || tables.some((t) => wdOver(b, t)) || pics.some((p) => wdOver(b, p))); pics.push(...inked.filter((b) => !overs.includes(b)));      // over words, a table or a drawing: it floats there
   let back = null; const prose = pageBlocks(runs).filter((b) => b.lines.filter((l) => l.soft).length > 1).reduce((n, b) => n + b.lines.reduce((k, l) => k + l.text.length, 0), 0);
   pics = pics.filter((b) => { if (b.w * b.h < 0.45 * W * H) return true; const has = runs.filter((r) => wdHold(b, boxOf(r))); if (!has.length) return !scan; if (scan) return false; if (b.img || prose > 300 || tables.some((t) => wdHold(b, t))) { back = b; return false; } return true; });
   if (prose < 1 && runs.length < 80 && pics.length && !back && frames.some((f) => f.page)) return shot(runs.length);
   { const whole = pics.find((b) => b.w * b.h > 0.8 * W * H); if (whole && !back) { back = { ...whole, front: true }; pics = []; frames.length = 0; } }
   const inTable = (b) => tables.find((t) => wdHold({ x: t.x - 2, y: t.y - 2, w: t.w + 4, h: t.h + 4 }, b)), cellPics = [];
   pics = pics.filter((b) => { const t = inTable(b); if (!t) return true; if (b.w * b.h > 0.6 * t.w * t.h) { tables.splice(tables.indexOf(t), 1); return true; } const c = t.rows.flat().find((c) => c?.top !== undefined && inRect({ x: c.left, y: c.top, w: c.right - c.left, h: c.bot - c.top }, b.x + b.w / 2, b.y + b.h / 2)); if (c) { (c.pics ||= []).push(b); cellPics.push(b); } return false; });
-  { const ticks = [...boxes, ...tables.flatMap((t) => t.rows.flat().flatMap((c) => (c?.ws || []).filter((w) => w.box || /^[\u2610-\u2612]$/.test(w.t))))].map((q) => ({ x: q.x - 2, y: q.base - 1.1 * q.size - 2, w: q.w + 4, h: 1.4 * q.size + 4 })), isTick = (p) => p.w < 24 && p.h < 24 && ticks.some((q) => inRect(q, p.x + p.w / 2, p.y + p.h / 2)); pics = pics.filter((p) => !isTick(p)); for (const c of tables.flatMap((t) => t.rows.flat())) if (c?.pics) c.pics = c.pics.filter((p) => !isTick(p)); }
+  { const ticks = [...boxes, ...tables.flatMap((t) => t.rows.flat().flatMap((c) => (c?.ws || []).filter((w) => w.box || /^[\u2610-\u2612]$/.test(w.t))))].map((q) => ({ x: q.x - 2, y: q.base - 1.1 * q.size - 2, w: q.w + 4, h: 1.4 * q.size + 4 })), isTick = (p) => p.w < 24 && p.h < 24 && ticks.some((q) => inRect(q, p.x + p.w / 2, p.y + p.h / 2)); pics = pics.filter((p) => !isTick(p)); for (let n = overs.length; n--;) if (isTick(overs[n])) overs.splice(n, 1); for (const c of tables.flatMap((t) => t.rows.flat())) if (c?.pics) c.pics = c.pics.filter((p) => !isTick(p)); }
   // what the lines are for: a line under words underlines them, one through them crosses them out, one beside them is to write on
   const free = back?.front ? [] : runs.filter((r) => !inTable(boxOf(r)) && !pics.some((p) => wdHold(p, boxOf(r)))), marks = [], links = [];
   let rules = lines.hs.filter((l) => l.x2 - l.x1 >= 8 && !frames.some((f) => (Math.abs(l.y - f.y) < 3 || Math.abs(l.y - f.y - f.h) < 3) && l.x1 > f.x - 4 && l.x2 < f.x + f.w + 4) && !inTable({ x: l.x1, y: l.y, w: l.x2 - l.x1, h: 0 }) && !pics.some((p) => wdHold(p, { x: l.x1, y: l.y, w: l.x2 - l.x1, h: 0 })) && !tables.some((t) => l.y > t.y - 3 && l.y < t.y + t.h + 3 && l.x1 < t.x + t.w && l.x2 > t.x));
   rules = rules.filter((l) => { const on = runs.filter((r) => r.x < l.x2 && r.x + r.w > l.x1 && l.y > r.base - 0.5 * r.size && l.y < r.base + 0.3 * r.size), cov = on.reduce((n, r) => n + Math.min(r.x + r.w, l.x2) - Math.max(r.x, l.x1), 0); if (cov < 0.75 * (l.x2 - l.x1)) return true; marks.push({ x: l.x1, x2: l.x2, y: l.y - 3, y2: l.y + 1, k: on[0].base - l.y > 0.12 * on[0].size ? 's' : 'u', at: l.y }); return false; });
-  for (const w of FORM.on ? [] : S.fields.get(i) || []) if ((w.type === 'text' || w.type === 'combobox') && !String(fieldValue(w) ?? '').trim()) { const a = apply6(pg.transform, w.rect[0], w.rect[1]), b = apply6(pg.transform, w.rect[2], w.rect[3]), l = { x1: Math.min(a[0], b[0]), x2: Math.max(a[0], b[0]), y: Math.max(a[1], b[1]) - 1, lw: 0.5 }, by = free.find((r) => r.base < l.y + 2 && r.base > Math.min(a[1], b[1]) && r.x + r.w < l.x1 + 4); if (by) l.y = Math.min(l.y, by.base + 1.5); if (!inTable({ x: l.x1, y: l.y, w: l.x2 - l.x1, h: 0 }) && !rules.some((q) => Math.abs(q.y - l.y) < 6 && q.x1 < l.x2 - 4 && q.x2 > l.x1 + 4)) rules.push(l); }
+  for (const w of FORM.on ? [] : S.fields.get(i) || []) if ((w.type === 'text' || w.type === 'combobox') && !String(fieldValue(w) ?? '').trim()) { const a = apply6(pg.transform, w.rect[0], w.rect[1]), b = apply6(pg.transform, w.rect[2], w.rect[3]), l = { x1: Math.min(a[0], b[0]), x2: Math.max(a[0], b[0]), y: Math.max(a[1], b[1]) - 1, lw: 0.5 }, by = free.find((r) => r.base < l.y + 2 && r.base > Math.min(a[1], b[1]) && r.x + r.w < l.x1 + 4); if (by) l.y = Math.min(l.y, by.base + 1.5); if (!runs.some((r) => r.x < l.x2 - 2 && r.x + r.w > l.x1 + 2 && r.base > Math.min(a[1], b[1]) - 2 && r.top < Math.max(a[1], b[1]) - 3) && !inTable({ x: l.x1, y: l.y, w: l.x2 - l.x1, h: 0 }) && !rules.some((q) => Math.abs(q.y - l.y) < 6 && q.x1 < l.x2 - 4 && q.x2 > l.x1 + 4)) rules.push(l); }
   for (const q of items) if (['highlight', 'underline', 'strike', 'squiggly'].includes(q.kind)) { const b = bbox(q); marks.push({ x: b.x, x2: b.x + b.w, y: b.y, y2: b.y + b.h, k: { highlight: 'h', strike: 's' }[q.kind] || 'u', c: q.color, mid: b.y + b.h / 2 }); }
   for (const a of await pg.proxy.getAnnotations().catch(() => [])) if (a.subtype === 'Link' && /^(https?|mailto|tel):/i.test(a.url || a.unsafeUrl || '')) { const p = apply6(pg.transform, a.rect[0], a.rect[1]), q = apply6(pg.transform, a.rect[2], a.rect[3]); links.push({ x: Math.min(p[0], q[0]), x2: Math.max(p[0], q[0]), y: Math.min(p[1], q[1]), y2: Math.max(p[1], q[1]), k: 'l', url: a.url || a.unsafeUrl }); }
   const inks = [], ink = (c) => { const n = [1, 3, 5].map((k) => parseInt(c.slice(k, k + 2), 16)), o = inks.find((q) => q.n.every((v, k) => Math.abs(v - n[k]) < 22)); if (o) return o.c; inks.push({ n, c }); return c; }, near = (r, m) => m.x < r.x + r.w && m.x2 > r.x && (m.at !== undefined ? Math.abs(m.at - r.base + (m.k === 's' ? 0.3 * r.size : 0)) < 0.35 * r.size : m.y < r.base - 0.1 * r.size && m.y2 > r.base - 0.5 * r.size || (m.mid > r.top && m.mid < r.bottom + 2));
@@ -13071,19 +13100,20 @@ async function wdPage(i, B, ask) {
     const end = els.find((e) => e.k === 'text' && e.lines.length > 1 && !e.tail && Math.abs(l.y - e.lines.at(-1).base) < 0.45 * e.size && l.x1 >= e.lines.at(-1).right - 2 && l.x1 - e.lines.at(-1).right < 3 * e.size); if (end) { end.tail = l; end.w = Math.max(end.w, l.x2 - end.x); continue; }
     els.push({ k: 'rule', x: l.x1, y: l.y - 1.5, w: l.x2 - l.x1, h: 2, line: l.y, lw: l.lw, ink: dark((l.x1 + l.x2) / 2, l.y, 1, 1.5) });
   }
-  els.push(...pics.map((p) => ({ k: 'pic', x: p.x, y: p.y, w: p.w, h: p.h })));
+  els.push(...pics.map((p) => ({ k: 'pic', x: p.x, y: p.y, w: p.w, h: p.h, its: p.its })));
   if (back?.front) { els.length = 0; tables.length = 0; }
   for (const t of tables) { for (const c of t.rows.flat()) if (c?.ws) for (const w of c.ws) Object.assign(w, await look({ fontName: w.f || '', mark: w.box })); els.push({ k: 'table', x: t.x, y: t.y, w: t.w, h: t.h, t }); }
-  for (const f of frames.filter((q) => !q.page && !pics.some((p) => wdOver(p, q, 1))).sort((a, b) => a.w * a.h - b.w * b.h)) { const held = els.filter((e) => wdHold({ x: f.x - 2, y: f.y - 3, w: f.w + 4, h: f.h + 6 }, e)); if (els.some((e) => !held.includes(e) && e.k !== 'rule' && wdOver({ x: f.x + 2, y: f.y + 2, w: f.w - 4, h: f.h - 4 }, e))) continue; for (const e of held) els.splice(els.indexOf(e), 1); els.push({ k: 'box', x: f.x, y: f.y, w: f.w, h: f.h, line: f.line, bg: f.bg, els: held }); }
+  for (const f of frames.filter((q) => !q.page && !pics.some((p) => wdOver(p, q, 1))).sort((a, b) => a.w * a.h - b.w * b.h)) { const held = els.filter((e) => wdHold({ x: f.x - 2, y: f.y - 3, w: f.w + 4, h: f.h + 6 }, e)); if (els.some((e) => !held.includes(e) && e.k !== 'rule' && wdOver({ x: f.x + 2, y: f.y + 2, w: f.w - 4, h: f.h - 4 }, e))) continue; for (const e of held) els.splice(els.indexOf(e), 1); els.push({ k: 'box', x: f.x, y: f.y, w: f.w, h: f.h, line: f.line, bar: f.bar, bg: f.bg, els: held }); }
   const every = (l) => l.flatMap((e) => (e.k === 'box' ? [e, ...every(e.els)] : [e]));
   // the pictures themselves, sharp enough to print
   const need = [...pics, ...cellPics, ...(back ? [back] : [])]; if (need.length) {
-    const c = pics.length + cellPics.length ? await wdFull(view, W, H) : null; for (const e of every(els)) if (e.k === 'pic') e.img = await wdCut(c, e, W); for (const b of cellPics) b.cut = await wdCut(c, b, W); if (back) back.cut = await wdCut(await wdFull(view, W, H, runs.length > 0), back, W);
+    const c = pics.length + cellPics.length ? await wdFull(view, W, H) : null; for (const e of every(els)) if (e.k === 'pic') e.img = e.its ? await inkCut(e) : await wdCut(c, e, W); for (const b of cellPics) b.cut = await wdCut(c, b, W); if (back) back.cut = await wdCut(await wdFull(view, W, H, runs.length > 0), back, W);
   }
+  if (back && (back.front || !runs.length)) overs.length = 0; for (const b of overs) b.cut = await inkCut(b);      // (a page that is one picture has them in it)
   for (const e of every(els)) if (e.k === 'text') { for (const l of [...e.lines, ...(e.mark ? [e.mark] : [])]) l.out = l.runs.map((r) => ({ x: r.x, w: r.w, size: r.size, lift: r.lift, text: r.text, bits: pieces(r) })); }
-  else if (e.k === 'table') for (const c of e.t.rows.flat()) if (c) { const b = c.top !== undefined ? { x: c.left + 1.5, y: c.top + 1.5, w: c.right - c.left - 3, h: c.bot - c.top - 3 } : c.ws?.length ? wdAround(c.ws.map((w) => ({ x: w.x - 1, y: w.base - w.size, w: w.w + 2, h: 1.3 * w.size }))) : null; c.bg = b && !scan ? sampleColours(seen, b).bg : '#ffffff'; for (const w of c.ws || []) w.c = scan || w.box ? '#000000' : ink(sampleColours(seen, { x: w.x, y: w.base - 0.8 * w.size, w: w.w, h: w.size }).fg); }
+  else if (e.k === 'table') for (const c of e.t.rows.flat()) if (c) { const b = c.top !== undefined ? { x: c.left + 1.5, y: c.top + 1.5, w: c.right - c.left - 3, h: c.bot - c.top - 3 } : c.ws?.length ? wdAround(c.ws.map((w) => ({ x: w.x - 1, y: w.base - w.size, w: w.w + 2, h: 1.3 * w.size }))) : null; c.bg = b && !scan ? sampleColours(seen, b).tint || '#ffffff' : '#ffffff'; for (const w of c.ws || []) w.c = scan || w.box ? '#000000' : ink(sampleColours(seen, { x: w.x, y: w.base - 0.8 * w.size, w: w.w, h: w.size }).fg); }
   for (const t of tables) if (!t.lines) t.rowBg = t.rows.map((r) => { const B = r.filter((q) => q?.ws?.length).map((q) => q.bg); return B.length && B.every((b) => b === B[0]) ? B[0] : ''; });
-  cv.width = cv.height = 0; return { i, w: W, h: H, els, back, words: runs.length, scan };
+  cv.width = cv.height = 0; return { i, w: W, h: H, els, back, overs, words: runs.length, scan };
 }
 // What stands beside what: one thing under the other, things on one line (kept with tabs), or columns
 function wdLayout(els, top = false) {
@@ -13140,8 +13170,9 @@ function docxFile(pages) {                       // → the bytes of a Word file
   const drawing = (img, w, h, part, at = null) => {
     media.push(img); const n = media.length, id = 'rId' + (part.rels.length + 1); part.rels.push({ id, type: 'image', url: `media/image${n}.${img.ext}`, own: true }); pid++;
     const g = `<wp:docPr id="${pid}" name="Picture ${pid}"/><wp:cNvGraphicFramePr/><a:graphic xmlns:a="${NS}drawingml/2006/main"><a:graphicData uri="${NS}drawingml/2006/picture"><pic:pic xmlns:pic="${NS}drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${pid}" name="Picture ${pid}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${emu(w)}" cy="${emu(h)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>`;
-    return `<w:r><w:drawing>${at ? `<wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="1" behindDoc="${at.front ? 0 : 1}" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>${emu(at.x)}</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>${emu(at.y)}</wp:posOffset></wp:positionV><wp:extent cx="${emu(w)}" cy="${emu(h)}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/>${g}</wp:anchor>` : `<wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${emu(w)}" cy="${emu(h)}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>${g}</wp:inline>`}</w:drawing></w:r>`;
+    return `<w:r><w:drawing>${at ? `<wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="${at.front ? pid : 1}" behindDoc="${at.front ? 0 : 1}" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>${emu(at.x)}</wp:posOffset></wp:positionH><wp:positionV relativeFrom="${at.line ? 'line' : 'page'}"><wp:posOffset>${emu(at.y)}</wp:posOffset></wp:positionV><wp:extent cx="${emu(w)}" cy="${emu(h)}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/>${g}</wp:anchor>` : `<wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${emu(w)}" cy="${emu(h)}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>${g}</wp:inline>`}</w:drawing></w:r>`;
   };
+  const floats = (e, t, lh) => (e.overs || []).map((b) => drawing(b.cut, b.w, b.h, main, { front: true, line: true, x: b.x, y: b.y - (t ? t.lines[0].base - 0.8 * lh : e.y) })).join('');      // what lies over the words near a line moves with that line
   const lineRuns = (l, tab) => { const out = []; let p = null; for (const r of l.out) { if (p && tab && r.x - p.x - p.w > 1.1 * r.size) out.push({ ...r.bits[0], t: tab(p.x + p.w, r.x), u: false, s: false, bg: '', url: '', lift: '' }); else if (p && r.x - p.x - p.w > 0.14 * r.size && !/\s$/.test(p.text) && !/^\s/.test(r.text)) out.push({ ...r.bits[0], t: ' ', u: p.bits.at(-1).u && r.bits[0].u, s: false, bg: p.bits.at(-1).bg === r.bits[0].bg ? r.bits[0].bg : '', url: p.bits.at(-1).url === r.bits[0].url ? r.bits[0].url : '', lift: '' }); out.push(...r.bits.map((b) => ({ ...b, size: r.lift ? l.size : b.size, lift: r.lift }))); p = r; } return out; };
   const close = (a, b) => a && b && [1, 3, 5].every((k) => Math.abs(parseInt(a.slice(k, k + 2), 16) - parseInt(b.slice(k, k + 2), 16)) < 10);
   const allBg = (list, on) => { if (on) for (const o of list) if (close(o.bg, on)) o.bg = ''; const t = list.filter((o) => o.t?.trim()); return t.length && t[0].bg && t.every((o) => o.bg === t[0].bg) ? t[0].bg : ''; };
@@ -13152,12 +13183,12 @@ function docxFile(pages) {                       // → the bytes of a Word file
     else if (!e.mark && !e.tail && !wraps && (L.length > 1 && (e.al === 'r' || (L.every((l) => Math.abs(l.right - right) < 1.2) && L.some((l) => l.x > left + 4))) || (Math.abs(right - c.x1) < 3 && left - c.x0 > 0.35 * W))) { al = 'right'; ind = 0; rt = Math.max(0, c.x1 - right); first = 0; }
     else if (wraps) { const s = L.filter((l, n) => l.soft && L[n + 1]); if (s.length > 1 && s.every((l) => Math.abs(l.right - right) < 0.15 * e.size)) al = 'both'; rt = c.x1 - right - (al ? 0 : 0.5 * e.size); if (rt < 0 && rt > -0.6 * e.size) rt = 0; } else rt = Math.min(0, c.x1 - right - 1.5 * e.size);
     if (e.mark) { const g = e.mark.text, x = e.mark.x; first = Math.min(-4, x - L[0].x); ind = L[0].x - c.x0; if (ind + first < 0) ind = -first; if (/^[•·●▪■◦○▫□❖➢✓✔*]$/.test(g)) { const k = g === '·' || g === '*' ? '•' : g; if (!bullets.has(k)) bullets.set(k, bullets.size + 1); o.num = bullets.get(k); } else list.push(...lineRuns(e.mark), { ...look, t: '\t', u: false, bg: '' }); tabs.push({ at: ind }); }
-    if (e.toc) { const r = L[0].out[0], m = /^(.*?)[\s.\u2026]*(?:\.\s?){2,}[\s.]*(\S+)$/.exec(r.text); if (m) { const s = r.bits[0]; tabs.push({ at: right - c.x0, right: true, lead: 'dot' }); return para({ before, line: e.lh, left: ind, tabs, ...o }, runs([{ ...s, t: m[1].trimEnd() + '\t' + m[2] }], c.part, e)); } }
+    if (e.toc) { const r = L[0].out[0], m = /^(.*?)[\s.\u2026]*(?:\.\s?){2,}[\s.]*(\S+)$/.exec(r.text); if (m) { const s = r.bits[0]; tabs.push({ at: right - c.x0, right: true, lead: 'dot' }); return para({ before, line: e.lh, left: ind, tabs, ...o }, (o.lead || '') + floats(e, e, e.lh) + runs([{ ...s, t: m[1].trimEnd() + '\t' + m[2] }], c.part, e)); } }
     const stops = [], jump = (from, to) => '\t'.repeat(Math.max(1, stops.filter((x) => x > from + 1 && x < to + 1).length)); if (!wraps && !al) { for (const l of L) { if (l !== L[0] && l.x > left + 2) stops.push(l.x); l.out.forEach((p, k) => { const q = l.out[k - 1]; if (q && p.x - q.x - q.w > 1.1 * p.size) stops.push(p.x); }); } stops.sort((a, b) => a - b); for (let k = stops.length - 1; k > 0; k--) if (stops[k] - stops[k - 1] < 2) stops.splice(k, 1); tabs.push(...stops.map((x) => ({ at: x - c.x0 }))); }
     L.forEach((l, n) => { const q = lineRuns(l, stops.length ? jump : null); if (stops.length && n && l.x > left + 2) q.unshift({ ...q[0], t: jump(left, l.x), u: false, s: false, bg: '', url: '' }); const z = q.at(-1); if (l.soft && L[n + 1]) { if (/\u00ad$/.test(z.t)) { /* a broken word: joined, and broken again only where Word ends a line */ } else if (/\p{Ll}-$/u.test(z.t) && /^\p{Ll}/u.test(L[n + 1].text)) { if (broken) z.t = z.t.slice(0, -1) + '\u00ad'; } else q.push({ ...z, t: ' ', s: false, lift: '' }); } else if (L[n + 1]) q.push({ x: '<w:r><w:br/></w:r>' }); list.push(...q); });
     if (e.tail) { tabs.push({ at: e.tail.x2 - c.x0, lead: 'underscore' }); list.push({ ...look, t: ' \t', u: false }); }
     const shd = allBg(list, c.bg); if (shd) for (const q of list) q.bg = '';
-    return para({ before, line: e.lh, left: ind, right: rt, first, al, tabs, shd, head: o.cell ? 0 : level(e), ...o }, (o.lead || '') + runs(list, c.part, e));
+    return para({ before, line: e.lh, left: ind, right: rt, first, al, tabs, shd, head: o.cell ? 0 : level(e), ...o }, (o.lead || '') + floats(e, e, e.lh) + runs(list, c.part, e));
   };
   const rowPara = (b, c, before, o = {}) => {     // things on one line, each at its place with a tab; a line to write on is a tab that draws
     const T = b.els.filter((e) => e.k !== 'rule').sort((p, q) => p.x - q.x), R = b.els.filter((e) => e.k === 'rule').sort((p, q) => p.x - q.x), list = [], tabs = [], done = new Set(), t0 = T.find((e) => e.k === 'text'), look = { font: 'Arial', like: 'Arial', size: t0?.size || 10, ...(t0 ? t0.lines[0].out[0].bits[0] : {}), b: false, i: false, u: false, bg: '', url: '' }, all = [...T, ...R].sort((p, q) => p.x - q.x || (p.k === 'rule' ? -1 : 1)), x0 = all[0].x; let at = x0; const H = Math.max(...T.filter((e) => e.k === 'pic').map((e) => e.h), 0);
@@ -13165,7 +13196,7 @@ function docxFile(pages) {                       // → the bytes of a Word file
     for (const e of all) { if (done.has(e)) continue;
       if (e.k === 'rule') { if (e.x - at > 5) tab(e.x); for (const t of T) if (!done.has(t) && t.x + t.w / 2 > e.x && t.x + t.w / 2 < e.x + e.w && t.k === 'text') { if (t.x - at > 3) tab(t.x, { lead: 'underscore' }); put(t, true); } if (e.x + e.w - at > 2) tab(e.x + e.w, { lead: 'underscore' }); done.add(e); continue; }
       const last = e === all.at(-1) && Math.abs(e.x + e.w - c.x1) < 4; if (e.x - at > 0.9 * look.size) tab(last ? e.x + e.w : e.x, { right: last }); else if (list.length && e.x - at > 0.12 * look.size) list.push({ ...look, t: ' ' }); put(e); }
-    const line = t0 ? t0.lh : 12, shd = allBg(list, c.bg); if (shd) for (const q of list) q.bg = ''; return para({ before, line: Math.max(line, H), least: H > line, left: x0 - c.x0, right: Math.min(0, c.x1 - at - 10), tabs, shd, ...o }, runs(list, c.part, t0));
+    const line = t0 ? t0.lh : 12, shd = allBg(list, c.bg); if (shd) for (const q of list) q.bg = ''; return para({ before, line: Math.max(line, H), least: H > line, left: x0 - c.x0, right: Math.min(0, c.x1 - at - 10), tabs, shd, ...o }, (o.lead || '') + floats(b, t0, Math.max(line, H)) + runs(list, c.part, t0));
   };
   const standing = (q) => { if (q.top === undefined || !q.ws?.length) return ['', 0]; const a = Math.min(...q.ws.map((w) => w.base - 0.85 * w.size)) - q.top, b = q.bot - Math.max(...q.ws.map((w) => w.base + 0.25 * w.size)); return Math.abs(a - b) < Math.max(4, 0.25 * (a + b)) ? ['center', 0] : a < b ? ['', Math.max(0, a - 1)] : ['bottom', 0]; };      // where the words are in a cell taller than they are
   const cellText = (q, c, t) => {                 // the words in a cell of a table
@@ -13177,7 +13208,7 @@ function docxFile(pages) {                       // → the bytes of a Word file
     return para({ before: t.before || 0, line: 1.1 * Math.min(...ws.map((w) => w.size)), least: true, al, tabs, left: al ? 0 : Math.max(0, lo - t.pad), right: al === 'right' ? Math.max(0, hi - t.pad) : 0, ...(al === 'center' && Math.abs(lo - hi) > 3 ? { left: Math.max(0, lo - hi), right: Math.max(0, hi - lo) } : {}), ...(over ? { left: al === 'right' ? -over : al ? -over / 2 : Math.max(0, lo - t.pad), right: al === 'right' ? Math.max(0, hi - t.pad) : al ? -over / 2 : -over } : {}) }, runs(list, c.part)) + pics.join('');
   };
   const tcPr = (w, o = {}) => `<w:tcPr><w:tcW w:w="${tw(w)}" w:type="dxa"/>${o.cs > 1 ? `<w:gridSpan w:val="${o.cs}"/>` : ''}${o.merge ? `<w:vMerge${o.merge === 1 ? ' w:val="restart"' : ''}/>` : ''}${o.hem?.t || o.hem?.b ? `<w:tcBorders>${[['top', o.hem.t], ['bottom', o.hem.b]].map(([s, l]) => (l === 'nil' ? `<w:${s} w:val="nil"/>` : l ? `<w:${s} w:val="single" w:sz="${clamp(Math.round((l.lw || 0.5) * 8), 2, 48)}" w:space="0" w:color="${l.ink.slice(1).toUpperCase()}"/>` : '')).join('')}</w:tcBorders>` : ''}${o.bg && o.bg !== '#ffffff' ? `<w:shd w:val="clear" w:color="auto" w:fill="${o.bg.slice(1).toUpperCase()}"/>` : ''}${o.stand ? `<w:vAlign w:val="${o.stand}"/>` : ''}</w:tcPr>`;
-  const tbl = (left, widths, rows, o) => `<w:tbl><w:tblPr><w:tblW w:w="${tw(widths.reduce((a, b) => a + b, 0))}" w:type="dxa"/><w:tblInd w:w="${tw(left)}" w:type="dxa"/>${o.lines ? `<w:tblBorders>${['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map((s) => `<w:${s} w:val="single" w:sz="4" w:space="0" w:color="${(o.ink || '#000000').slice(1).toUpperCase()}"/>`).join('')}</w:tblBorders>` : ''}<w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="${tw(o.pad)}" w:type="dxa"/><w:right w:w="${tw(o.pad)}" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${widths.map((w) => `<w:gridCol w:w="${tw(w)}"/>`).join('')}</w:tblGrid>${rows.join('')}</w:tbl>`;
+  const tbl = (left, widths, rows, o) => `<w:tbl><w:tblPr><w:tblW w:w="${tw(widths.reduce((a, b) => a + b, 0))}" w:type="dxa"/><w:tblInd w:w="${tw(left)}" w:type="dxa"/>${o.lines ? `<w:tblBorders>${['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map((s) => `<w:${s} w:val="single" w:sz="4" w:space="0" w:color="${(o.ink || '#000000').slice(1).toUpperCase()}"/>`).join('')}</w:tblBorders>` : o.bar ? `<w:tblBorders><w:left w:val="single" w:sz="${clamp(Math.round(o.bar.w * 8), 2, 96)}" w:space="0" w:color="${o.bar.ink.slice(1).toUpperCase()}"/></w:tblBorders>` : ''}<w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="${tw(o.pad)}" w:type="dxa"/><w:right w:w="${tw(o.pad)}" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${widths.map((w) => `<w:gridCol w:w="${tw(w)}"/>`).join('')}</w:tblGrid>${rows.join('')}</w:tbl>`;
   const lined = (t) => t.cols.map((_, k) => { const B = t.rows.flatMap((r) => { const q = r[k]; return q?.ws?.length && (q.cs || 1) === 1 ? textRows(q.ws).map(({ parts }) => [parts[0].x, parts.at(-1).x + parts.at(-1).w]) : []; }); if (B.length < 2) return null; const same = (f) => { const v = B.map(f), m = median(v); return v.filter((x) => Math.abs(x - m) < 1.5).length > 0.7 * v.length; }; return same((b) => b[0]) ? 'left' : same((b) => b[1]) ? 'right' : same((b) => (b[0] + b[1]) / 2) ? 'center' : null; });
   const tableXml = (t, c) => {
     const how = lined(t), under = t.under || {}, loose = t.rows.map((r) => t.lines && r.some((q) => q?.ws?.length) && r.every((q) => !q || q.top === undefined)), hem = (n) => (loose[n] ? { b: loose[n + 1] ? 'nil' : null, t: loose[n - 1] ? 'nil' : null } : { b: under[n], t: n ? null : under[-1] });      // loose: rows with no line between them
@@ -13195,7 +13226,7 @@ function docxFile(pages) {                       // → the bytes of a Word file
       else if (e.k === 'rule') { if (gap > 12 && e.w > 0.6 * (c.x1 - c.x0)) { const q = use(); h += para({ line: gap - 1, ...q }, q.lead || ''); gap = 1; } h += e.w > 0.6 * (c.x1 - c.x0) ? para({ before: Math.max(0, gap - 1), line: 2, left: e.x - c.x0, right: c.x1 - e.x - e.w, border: e, ...use() }) : rowPara({ els: [e] }, c, Math.max(0, gap - 9), use()); }
       else if (e.k === 'pic') { const mid = Math.abs(e.x + e.w / 2 - (c.x0 + c.x1) / 2) < 4; h += para({ before: gap, left: mid ? 0 : e.x - c.x0, al: mid ? 'center' : '', ...use() }, drawing(e.img, e.w, e.h, c.part)); }
       else if (e.k === 'table' || e.k === 'cols' || e.k === 'box') {
-        if (gap > 2 || wasTable || o.newPage || o.lead) { const q = use(); h += para({ line: Math.max(1, gap), ...q }, q.lead || ''); } if (e.k === 'table') h += tableXml(e.t, c); else if (e.k === 'box') h += tbl(e.x - c.x0, [e.w], [`<w:tr><w:trPr><w:trHeight w:val="${tw(e.h)}" w:hRule="atLeast"/></w:trPr><w:tc>${tcPr(e.w, { bg: e.bg })}${flow(wdLayout(e.els), { ...c, page: 0, tight: null, bg: e.bg || c.bg, x0: e.x, x1: e.x + e.w }, e.y)}</w:tc></w:tr>`], { lines: !!e.line, ink: e.line, pad: 0 });
+        if (gap > 2 || wasTable || o.newPage || o.lead) { const q = use(); h += para({ line: Math.max(1, gap), ...q }, q.lead || ''); } if (e.k === 'table') h += tableXml(e.t, c); else if (e.k === 'box') h += tbl(e.x - c.x0, [e.w], [`<w:tr><w:trPr><w:trHeight w:val="${tw(e.h)}" w:hRule="atLeast"/></w:trPr><w:tc>${tcPr(e.w, { bg: e.bg })}${flow(wdLayout(e.els), { ...c, page: 0, tight: null, bg: e.bg || c.bg, x0: e.x, x1: e.x + e.w }, e.y)}</w:tc></w:tr>`], { lines: !!e.line, ink: e.line, bar: e.bar, pad: 0 });
         else { const E = e.cols.map((q) => q.x - 1); E.push(Math.max(c.x1, e.cols.at(-1).x1 + 2)); h += tbl(E[0] - c.x0, E.slice(1).map((x, k) => x - E[k]), [`<w:tr>${e.cols.map((q, k) => `<w:tc>${tcPr(E[k + 1] - E[k])}${flow(q.nodes, { ...c, page: 0, tight: null, x0: E[k], x1: k < e.cols.length - 1 ? Math.min(E[k + 1] - 1, Math.max(q.x1 + 4, E[k + 1] - 8)) : E[k + 1] }, e.y, { cell: true })}</w:tc>`).join('')}</w:tr>`], { pad: 0 }); }
       }
       wasTable = e.k === 'table' || e.k === 'cols' || e.k === 'box'; y = Math.max(y, e.y + e.h);
@@ -13212,6 +13243,8 @@ function docxFile(pages) {                       // → the bytes of a Word file
     let now = { type: 'nextPage', used: false }; const shut = (type) => { doc += gapPara(1, { sect: sect(now) }); now = { type, used: true }; };
     g.pages.forEach((p, n) => {
       c.tight = { need: Math.max(0, 26 - (g.h - B - Math.max(0, ...p.els.map((e) => e.y + e.h)))) }; let first = n ? { newPage: true } : {}, y = T, pile = []; const nodes = wdLayout(p.els, true), done = () => { if (pile.length || first.newPage) doc += flow(pile, c, y, first).replace(/<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"\/><w:ind w:left="0" w:right="0"\/><\/w:pPr><\/w:p>$/, (m) => (pile.length && !['table', 'cols', 'box'].includes(pile.at(-1).k) ? '' : m)); if (pile.length) y = Math.max(y, ...pile.map((e) => e.y + e.h)); pile = []; };
+      const far = []; for (const b of p.overs || []) { const far1 = (e) => Math.max(0, e.y - b.y - b.h, b.y - e.y - e.h), to = nodes.filter((e) => e.k === 'text' || e.k === 'row').sort((a, z) => far1(a) - far1(z) || Math.abs(a.y - b.y) - Math.abs(z.y - b.y))[0]; if (to && far1(to) < 200) (to.overs ||= []).push(b); else far.push(b); }
+      if (far.length) doc += para({ line: 1, newPage: first.newPage }, far.map((b) => drawing(b.cut, b.w, b.h, main, { x: b.x, y: b.y, front: true })).join('')), first = {};
       if (p.back?.cut) { const d = drawing(p.back.cut, p.back.w, p.back.h, main, p.back); first.lead = d; if (!nodes.length || nodes[0].k !== 'text') { doc += para({ line: 1, newPage: first.newPage }, d); first = {}; } }
       for (const e of nodes) {
         if (!e.news) { pile.push(e); continue; } if (pile.length) { done(); first = {}; shut('continuous'); } else if (doc && (n || now.used)) { shut(first.newPage ? 'nextPage' : 'continuous'); first = {}; } now.cols = e.cols;
@@ -13274,20 +13307,19 @@ function showPics(t) {                            // the pictures of a whole pag
   const tr = tb.insertRow(0), W = t.rows[0].length; tr.className = 'tb-cols'; for (let c = 0; c < W; c++) tr.insertCell();
   for (const p of t.pics) if (p.cell) for (let i = 0; i < p.n; i++) { const q = tb.rows[p.r + i + 1]; if (q) q.style.height = `${Math.max(25, (p.h * 1.1 + 6) / p.n)}px`; }
   const wide = [...tr.cells].map((c) => c.offsetWidth), left = [...tr.cells].map((c) => c.offsetLeft);
-  for (const p of t.pics) { const q = tb.rows[p.r + 1]; if (!q) continue; const z = picSize(t, p, (c) => wide[c], 1.1), u = URL.createObjectURL(new Blob([p.cut.bytes], { type: `image/${p.cut.ext}` })), m = new Image(); TB.urls.push(u); m.src = u; m.alt = ''; m.style.cssText = `left:${left[p.c] + p.dx * wide[p.c]}px;top:${q.offsetTop + 2}px;width:${z.w}px;height:${z.h}px`; box.append(m); }
+  for (const p of t.pics) { const q = tb.rows[p.r + 1]; if (!q) continue; const z = picSize(t, p, (c) => wide[c], 1.1), u = URL.createObjectURL(new Blob([p.cut.bytes], { type: `image/${p.cut.ext}` })), m = new Image(); TB.urls.push(u); m.src = u; m.alt = ''; m.style.cssText = `left:${left[p.c] + p.dx * wide[p.c]}px;top:${q.offsetTop + 2 + (p.dy || 0) * 25}px;width:${z.w}px;height:${z.h}px`; box.append(m); }
 }
 async function findTables(list) {
   const token = ++TB.token, pdf = S.pdf, found = []; let letters = 0;
   if (TB.kind === 'form') { TB.list = formSheet(list).map((t) => ({ ...t, on: true })); TB.cur = 0; TB.busy = false; $('#tb-read').hidden = true; showTables(); $('#tb-msg').textContent = `There are no form fields on ${list.length > 1 ? 'these pages' : 'this page'}.`; return; }
-  const page = TB.kind === 'page'; TB.busy = true; $('#tb-read').hidden = true; showTables(); let B = S.pdf; const shut = () => { if (B !== pdf) closeDoc(B); };
-  if (page && TB.pics && (S.items.some((q) => q.kind !== 'note') || S.hf || S.bg)) { try { B = await S.pdfjs.getDocument(docParams(await buildPdf({ notes: false }))).promise; } catch (e) { console.warn('pictures', e); } if (token !== TB.token || pdf !== S.pdf || !$('#dlg-tables').open) { shut(); return; } }
+  const page = TB.kind === 'page'; TB.busy = true; $('#tb-read').hidden = true; showTables();
   for (const [k, i] of list.entries()) {
     if (list.length > 3 && k % 3 === 0) { $('#tb-busy').textContent = `Page ${k + 1} of ${list.length}…`; await sleep(0); }
     const pg = S.pages[i];
-    try { const t = page ? [await pageSheet(pg, TB.pics ? B : null)].filter(Boolean) : await pageTables(pg); found.push(...t); if (!t.length && letters < OCR_MIN_CHARS) letters += (await tableWords(pg)).reduce((n, w) => n + w.t.length, 0); else letters = OCR_MIN_CHARS; } catch (e) { console.warn('tables', i, e); letters = OCR_MIN_CHARS; }
-    if (token !== TB.token || pdf !== S.pdf || !$('#dlg-tables').open) { shut(); return; }
+    try { const t = page ? [await pageSheet(pg, TB.pics)].filter(Boolean) : await pageTables(pg); found.push(...t); if (!t.length && letters < OCR_MIN_CHARS) letters += (await tableWords(pg)).reduce((n, w) => n + w.t.length, 0); else letters = OCR_MIN_CHARS; } catch (e) { console.warn('tables', i, e); letters = OCR_MIN_CHARS; }
+    if (token !== TB.token || pdf !== S.pdf || !$('#dlg-tables').open) return;
   }
-  shut(); const own = page ? [] : TB.drawn.filter((t) => list.includes(t.page)), hit = (a, b) => a.page === b.page && a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+  const own = page ? [] : TB.drawn.filter((t) => list.includes(t.page)), hit = (a, b) => a.page === b.page && a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
   TB.list = [...(page ? (l) => l : joinTables)(found.filter((t) => !own.some((o) => hit(o, t)))), ...own].sort((a, b) => a.page - b.page || a.y - b.y).map((t) => ({ ...t, on: true })); TB.cur = Math.max(0, TB.list.findIndex((t) => t.new)); for (const t of TB.drawn) delete t.new;
   TB.busy = false; showTables();
   const scan = letters < OCR_MIN_CHARS && !list.every((i) => TB.read.has(S.pages[i].proxy)); $('#tb-read').hidden = !scan || !!TB.list.length;
@@ -15678,7 +15710,7 @@ function addedText(pi) {
   }
   for (const w of FORM.on ? [] : S.fields.get(pi) || []) {
     const v = w.type === 'text' && !w.password ? String(fieldState(w.id).formatted ?? S.pdf.annotationStorage.getRawValue(w.id)?.formattedValue ?? fieldValue(w)) : w.type === 'combobox' ? String((w.items || []).find((o) => o.exportValue === fieldValue(w))?.displayValue ?? fieldValue(w)) : '';
-    if (v.trim()) out.push({ it: w.id, lines: [{ t: v, box: () => { const [x, y, X, Y] = w.rect; return [[x, y], [X, y], [X, Y], [x, Y]].map(([a, b]) => apply6(pg.transform, a, b)); } }] });
+    if (v.trim() && !out.some((o) => o.at && o.v === v && o.at.every((n, k) => Math.abs(n - w.rect[k]) < 0.5))) out.push({ it: w.id, v, at: w.rect, lines: [{ t: v, box: () => { const [x, y, X, Y] = w.rect; return [[x, y], [X, y], [X, Y], [x, Y]].map(([a, b]) => apply6(pg.transform, a, b)); } }] });
   }
   return out;
 }
@@ -16874,7 +16906,7 @@ async function finishNewField(it) {
 // examples, so it works on forms it has never seen; the fields it adds are ordinary ones, to check and change.
 const AD_BOX_GLYPHS = /[☐□❏❑▢]/g;
 // the page's straight lines (strokes, and hairline filled rectangles, as Word draws table borders), in page coordinates
-async function pageLines(pg) {
+async function pageLines(pg, some = false) {      // some: also boxes with a border on one or a few sides only (a heading with a line under it)
   const O = S.pdfjs.OPS, U = S.pdfjs.Util, ol = await pg.proxy.getOperatorList({ annotationMode: S.pdfjs.AnnotationMode.DISABLE });
   const hs = [], vs = [], stack = [];
   let g = { ctm: pg.transform.slice(), lw: 1, fill: '#000000', stroke: '#000000' };
@@ -16938,6 +16970,11 @@ async function pageLines(pg) {
         // a filled ring (a box drawn as a square with a smaller one cut out of it): its outline
         for (const o of rects) for (const i of rects) {
           const m = Math.min(i.x1 - o.x1, o.x2 - i.x2, i.y1 - o.y1, o.y2 - i.y2);
+          if (some && o !== i && m > -0.05 && m < 0.05) {      // a border on some sides only
+            if (i.y1 - o.y1 > 0.2 && i.y1 - o.y1 <= 3) hs.push({ x1: o.x1, x2: o.x2, y: (o.y1 + i.y1) / 2, lw: i.y1 - o.y1 }); if (o.y2 - i.y2 > 0.2 && o.y2 - i.y2 <= 3) hs.push({ x1: o.x1, x2: o.x2, y: (o.y2 + i.y2) / 2, lw: o.y2 - i.y2 });
+            if (i.x1 - o.x1 > 0.2 && i.x1 - o.x1 <= 2) vs.push({ y1: o.y1, y2: o.y2, x: (o.x1 + i.x1) / 2, lw: i.x1 - o.x1 }); if (o.x2 - i.x2 > 0.2 && o.x2 - i.x2 <= 2) vs.push({ y1: o.y1, y2: o.y2, x: (o.x2 + i.x2) / 2, lw: o.x2 - i.x2 });
+            continue;
+          }
           if (o === i || m <= 0 || Math.max(i.x1 - o.x1, o.x2 - i.x2, i.y1 - o.y1, o.y2 - i.y2) > 3) continue;
           const cx1 = (o.x1 + i.x1) / 2, cx2 = (o.x2 + i.x2) / 2, cy1 = (o.y1 + i.y1) / 2, cy2 = (o.y2 + i.y2) / 2;
           hs.push({ x1: cx1, x2: cx2, y: cy1, lw: m }, { x1: cx1, x2: cx2, y: cy2, lw: m });
@@ -17758,7 +17795,7 @@ async function enterFormMode(restore = null) {
     Object.assign(FORM, { on: true, bytes: S.baseBytes, orig: imp.orig, drFonts: scan.drFonts, allNames: scan.allNames, pick: false, undoLen: S.undo.length, redoBefore: S.redo, lastRadio: null,
                           itemsBefore: JSON.stringify(S.items.filter((i) => !isField(i))), panelKey: null });
     S.redo = [];
-    S.items.push(...imp.items);
+    S.items.push(...imp.items.filter((f, k, l) => !l.slice(0, k).some((o) => o.src && o.src === f.src && o.page === f.page && o.ftype === f.ftype && (o.opt ?? '') === (f.opt ?? '') && ['x', 'y', 'w', 'h'].every((q) => Math.abs(o[q] - f[q]) < 0.3))));      // (earlier versions could save a field twice in one spot)
     FORM.tabSig = restore?.tabSig ?? tabSigOf(S.items.filter(isField));
     if (!restore) FORM.side = [sideTab(), thumbsShown()]; document.body.classList.add('form-mode'); setSideTab('fields');
     setTool('select');
@@ -17842,7 +17879,7 @@ async function applyFormMode() {
   const others = S.items.filter((i) => !isField(i));
   if (fields.every((f) => f.src) && FORM.orig.every((o) => fieldSig(fields.filter((f) => f.src === o.name)) === o.sig) && tabSigOf(fields) === FORM.tabSig) {
     S.undo.length = Math.min(S.undo.length, FORM.undoLen); S.redo = FORM.redoBefore || [];
-    leaveFormMode(); renderAllAnnots(); cleanAgain(); status('Form unchanged.', 3000); return true;
+    S.items = others; S.selected.clear(); leaveFormMode(); renderAllAnnots(); cleanAgain(); status('Form unchanged.', 3000); return true;
   }
   busy(true, 'Writing the form…');
   try {
