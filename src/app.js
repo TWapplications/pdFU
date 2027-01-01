@@ -15375,9 +15375,18 @@ function renderFields(force) {
       `<span class="ff-t">${edit ? x.name : `<b>${esc(r.label)}</b>`}<span>${esc(r.value.slice(0, 160))}</span></span>${r.empty ? '<i class="ff-dot"></i>' : r.counts ? '<svg class="ff-ok" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 5"/></svg>' : ''}${edit ? x.end : ''}</${tag}>`;
   }
   html ||= '<div class="nl-empty">Everything is filled in.</div>'; if (edit) html += formHow(true);
-  if (force === true || html !== FF.html || !list.firstChild) { FF.html = html; const y = list.scrollTop, had = document.activeElement?.closest?.('#ff-list [data-id]')?.dataset.id; list.innerHTML = html; list.scrollTop = y; if (had) list.querySelector(`button[data-id="${CSS.escape(had)}"]`)?.focus({ preventScroll: true }); }
+  if (force === true || html !== FF.html || !list.firstChild) { FF.html = html; const y = list.scrollTop, had = document.activeElement?.closest?.('#ff-list [data-id]')?.dataset.id; list.innerHTML = html; list.scrollTop = y; if (had) list.querySelector(`button[data-id="${CSS.escape(had)}"]`)?.focus({ preventScroll: true }); litFields(null); litFields(list.querySelector('.ff:hover')); }
   markField(cur);
 }
+let ffLit = '';
+function litFields(row) {                        // the row under the pointer: its field (or all that share its name) lights up on the page, filling in and changing alike. The page doesn't move: a click goes there
+  const ids = row && !rowDrag ? row.dataset.ids : ''; if (ids === ffLit) return; ffLit = ids; document.querySelectorAll('.ff-spot').forEach((x) => x.remove());
+  for (const id of ids ? ids.split(' ') : []) {
+    const f = FORM.on ? itemById(+id) : S.fieldById.get(id) || S.sigFields.find((q) => q.id === id), pg = f && S.pages[f.page]; if (!pg?.el) continue; const b = FORM.on ? f : fieldBox(f), el = document.createElement('div'); el.className = 'ff-spot';
+    Object.assign(el.style, { left: (b.x / pg.w) * 100 + '%', top: (b.y / pg.h) * 100 + '%', width: (b.w / pg.w) * 100 + '%', height: (b.h / pg.h) * 100 + '%' }); pg.el.append(el);
+  }
+}
+for (const t of ['pointerover', 'pointerleave', 'dragstart']) $('#ff-list').addEventListener(t, (e) => { if (e.pointerType !== 'touch') litFields(t === 'pointerover' ? e.target.closest('.ff') : null); });
 function markField(id) {                          // the field you're in, in the list too
   let on = null; for (const b of $('#ff-list').querySelectorAll('.ff')) { const is = !!id && b.dataset.ids.split(' ').includes(id); b.classList.toggle('on', is); if (is) on = b; }
   on?.scrollIntoView({ block: 'nearest' });
