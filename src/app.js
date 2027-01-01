@@ -4581,7 +4581,8 @@ const EASY_KEY = 'quickpdf.easyForms.v1', easySet = () => { const v = loadJson(E
 const easyInMenu = () => { const v = easySet(); return v.on && (v.menu || (v.bar && $('#b-easy').offsetParent === null)); };      // (also when the bar has no room for it)
 function easyButtons() { const v = easySet(); $('#b-easy').hidden = !v.on || !v.bar; $('#b-easy2').hidden = !v.on || !v.start; }
 function applyEasy() { easyButtons(); fitToolbar(); }
-function renderEasySetting() { const v = easySet(); $('#set-easy-on').checked = v.on; $('#set-easy-row').classList.toggle('off', !v.on); for (const i of $('#set-easy-row').querySelectorAll('input')) { i.checked = v[i.value]; i.disabled = !v.on; } }
+function renderEasySetting() { const v = easySet(); $('#set-easy-on').checked = v.on; $('#set-easy-row').classList.toggle('off', !v.on); if (!v.on && $('#set-easy-row').contains(document.activeElement)) $('#set-easy-on').focus({ preventScroll: true });      // (from a box that is switched off, Esc would reach nothing)
+  for (const i of $('#set-easy-row').querySelectorAll('input')) { i.checked = v[i.value]; i.disabled = !v.on; } }
 easyButtons();                                     // at the start, before the bar is fitted
 $('#b-easy2').onclick = () => openEasy();
 $('#set-easy-on').onchange = (e) => { saveJson(EASY_KEY, { ...easySet(), on: e.target.checked }); renderEasySetting(); applyEasy(); };
@@ -14892,7 +14893,7 @@ function toggleMoreMenu() {
   let folded = 0;                                // File buttons hidden for want of room show at the top
   for (const b of m.querySelectorAll('[data-fold]')) {
     const src = $('#' + b.dataset.fold), hide = b.dataset.fold === 'b-easy' ? !easyInMenu() : !src || src.offsetParent !== null;
-    b.hidden = hide; b.disabled = !!src?.disabled; if (!hide) folded++;
+    b.hidden = hide; b.disabled = !!src?.disabled; if (b.dataset.fold === 'b-easy') $('#more-apps').classList.toggle('on', !hide); else if (!hide) folded++;
   }
   $('#more-fold').classList.toggle('on', folded > 0); m.querySelector('.cols').inert = !S.pdf;
   m.classList.add('open'); $('#b-more').classList.add('menu-open'); m.style.left = Math.max(6, Math.min(r.left, innerWidth - m.offsetWidth - 6)) + 'px';

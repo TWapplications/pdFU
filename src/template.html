@@ -196,7 +196,7 @@ html.dark :is(.tb-row span, #tb-busy) { color: #9aa1ab; } html.dark #tb-view { b
 :is(#more-menu, #file-menu) button:hover { background: #3a404a; }
 :is(#more-menu, #file-menu) .sep { height: 1px; background: #3c424c; margin: 4px 2px; }
 :is(#more-menu, #file-menu) .ico { flex: none; width: 16px; color: #cfd6e0; text-align: center; }
-#more-fold { display: none; flex-direction: column; gap: 2px; } #more-fold.on { display: flex; } #more-fold button[hidden] { display: none; }
+:is(#more-fold, #more-apps) { display: none; flex-direction: column; gap: 2px; } :is(#more-fold, #more-apps).on { display: flex; } #more-fold button[hidden] { display: none; }
 :is(#more-menu, #file-menu) button:disabled { opacity: .45; cursor: default; } :is(#more-menu, #file-menu) button:disabled:hover { background: transparent; }
 #b-toolmore { display: none; } .bar1.tfold1 #b-toolmore { display: inline-flex; }
 .bar1.tfold1 #tools [data-tool=hand], .bar1.tfold1 #tools [data-tool=pen], .bar1.tfold2 #tools [data-tool=edittext] { display: none; }   /* very narrow: into the ⋯ */
@@ -2379,10 +2379,9 @@ Number</span><input class="num" id="i-num" type="number" min="0" max="99999" ste
   <button data-go="b-print"><span class="ico"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 9V4h10v5"/><path d="M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2"/><rect x="7" y="14" width="10" height="6.5"/></svg></span><span class="name">Print…</span><span class="key">Ctrl+P</span></button>
 </div>
 <div id="more-menu" role="menu">
-  <div id="more-fold">   <!-- File buttons that don't fit on the bar of a very narrow window (fitToolbar), and Easy forms when Settings puts it here -->
+  <div id="more-fold">   <!-- File buttons that don't fit on the bar of a very narrow window (fitToolbar) -->
     <button title="Put pages in order, add, turn or remove" data-fold="b-pages"><span class="ico"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><rect x="1.5" y="2" width="5.5" height="7" rx=".8"/><rect x="9" y="2" width="5.5" height="7" rx=".8"/><path d="M1.5 12.5h13M1.5 14.5h9"/></svg></span><span class="name">Pages</span></button>
     <button title="Add fill-in fields, or let pdFU find them" data-fold="b-form"><span class="ico"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><rect x="1.5" y="1.5" width="13" height="13" rx="1.5"/><path d="M4.5 8.2l2.3 2.3 4.7-5"/></svg></span><span class="name">Make form</span></button>
-    <button title="Fill in the forms you use over and over from a clean page" data-fold="b-easy"><span class="ico"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><rect x="1.5" y="2.5" width="13" height="11" rx="1"/><path d="M1.5 6.200h13M5.800 6.200v7.300M8.500 9.800h3.300"/></svg></span><span class="name">Easy forms</span></button>
     <button title="Read the words on scanned pages" data-fold="b-ocr"><span class="ico"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><path d="M1.5 5V2.5a1 1 0 0 1 1-1H5M11 1.5h2.5a1 1 0 0 1 1 1V5M14.5 11v2.5a1 1 0 0 1-1 1H11M5 14.5H2.5a1 1 0 0 1-1-1V11M5 6h6M5 8h6M5 10h4"/></svg></span><span class="name">OCR</span></button>
     <div class="sep"></div>
   </div>
@@ -2411,6 +2410,10 @@ Number</span><input class="num" id="i-num" type="number" min="0" max="99999" ste
     <button title="Tables, a whole page or the answers of a form into a spreadsheet" data-act="tables"><span class="ico"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><rect x="1.8" y="2.5" width="12.4" height="11" rx="1.4"/><path d="M1.8 6.2h12.4M1.8 9.9h12.4M6.2 6.2v7.3"/></svg></span><span class="name">PDF to Excel…</span></button>
     <button title="Saves or copies pages as PNG or JPG pictures, or just their words" data-act="export"><span class="ico"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><path d="M8 1.800v8.400M4.800 7.200L8 10.400l3.200-3.200"/><path d="M2 11v2a1.200 1.200 0 0 0 1.200 1.200h9.600A1.200 1.200 0 0 0 14 13v-2"/></svg></span><span class="name">Pictures or text…</span></button>
   </div>
+  </div>
+  <div id="more-apps">   <!-- what stands on its own, apart from the PDF tools above: Easy forms when Settings puts it here, or when the bar has no room for it -->
+    <div class="sep"></div>
+    <button title="Fill in the forms you use over and over from a clean page" data-fold="b-easy"><span class="ico"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><rect x="1.5" y="2.5" width="13" height="11" rx="1"/><path d="M1.5 6.200h13M5.800 6.200v7.300M8.500 9.800h3.300"/></svg></span><span class="name">Easy forms</span></button>
   </div>
 </div>
 <div id="cmp">
