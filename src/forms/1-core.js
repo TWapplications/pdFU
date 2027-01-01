@@ -253,7 +253,7 @@ function printed(f, job, E = null) {
       if (b && !b.area && t && bestSize(b, t) < MIN_SIZE && !small.includes(x)) small.push(x); m.set(name, t);
     };
     for (const x of fieldsOf(f)) for (const p of x.at || []) {
-      if (x.type === 'sign') { const v = job.vals[x.k]; if (v?.sig && p && showing(f, job, x) && !(x.sheet === 'first' && n) && !(x.sheet === 'last' && n < need - 1)) m.signs.push([p, v.sig]); continue; }
+      if (x.type === 'sign') { const v = job.vals[x.k]; if (v?.sig && p && showing(f, job, x) && !(x.sheet === 'first' && n) && !(x.sheet === 'last' && n < need - 1)) m.signs.push([p, v.sig, v.fit || null, x.k]); continue; }
       let t = text.get(x.k); const last = x.sheet === 'last' || (x.type === 'calc' && x.sheet !== 'all' && /\b(sum|count|avg|min|max)\s*\(/i.test(x.sum || ''));
       if (x.type === 'page') t = need > 1 || x.zero ? `${n + 1} of ${need}` : ''; else if (need > 1 && last && n < need - 1 && t) t = `See page ${need}`; else if (x.sheet === 'first' && n) t = '';
       if (x.type === 'tick' && p.v === undefined) { const on = showing(f, job, x) && job.vals[x.k] === true; const b = box(p); m.set(spotName(p), b && b.kind === 'text' ? (on ? 'X' : '') : on ? p.x ?? true : false); } else put(p, t || '', x);

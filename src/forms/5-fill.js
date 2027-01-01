@@ -4,9 +4,14 @@ const nextText = (f, x) => {                       // an unfinished form holds o
   const key = serie(f, x), n = nums()[key]; if (!n) return ''; const say = (i) => `${n.pre || ''}${String(i).padStart(n.digits || 0, '0')}${n.post || ''}`, held = new Set(EF.drafts.filter((d) => d !== EF.job && d.id !== EF.job?.id).flatMap((d) => { const g = formBy(d.form); return g ? fieldsOf(g).filter((q) => q.type === 'next' && serie(g, q) === key).map((q) => d.vals[q.k]) : []; }));
   let i = n.next; while (held.has(say(i))) i++; return say(i);
 };
+// the last value entered: from the newest one of this form that was printed or saved, whatever kind the box was then
+function lastVal(f, x) {
+  const v = EF.past.find((q) => q.fid === f.id && q.id !== EF.job?.id)?.vals?.[x.k] ?? lastOf(f)[x.k]; if (v === undefined || v === null || (typeof v === 'object' && !Array.isArray(v))) return x.def;
+  return x.type === 'tick' ? !!v : typeof v === 'boolean' ? x.def : x.multi ? [].concat(v) : Array.isArray(v) ? v.filter(Boolean).join(', ') : v;
+}
 function startValue(f, x) {
-  const v = x.auto === 'today' ? isoDay() : x.auto === 'plus' ? isoDay(+x.plus || 0, !!x.work) : x.auto === 'now' ? nowTime() : x.auto === 'text' ? x.def : x.auto === 'last' ? lastOf(f)[x.k] ?? x.def : undefined;
-  return x.type === 'next' ? nextText(f, x) : x.type === 'sign' ? (x.auto === 'sign' ? signWith(sigById(S.sigs.fav) || mySig()) : '') : v === undefined ? (x.type === 'tick' ? false : x.multi ? [''] : '') : clone(v);
+  const v = x.auto === 'today' ? isoDay() : x.auto === 'plus' ? isoDay(+x.plus || 0, !!x.work) : x.auto === 'now' ? nowTime() : x.auto === 'text' ? x.def : x.auto === 'last' ? lastVal(f, x) : undefined;
+  return x.type === 'next' ? nextText(f, x) : x.type === 'sign' ? (x.auto === 'sign' ? signFor(x, sigById(S.sigs.fav) || mySig()) : '') : v === undefined ? (x.type === 'tick' ? false : x.multi ? [''] : '') : clone(v);
 }
 function newJob(f, { row = '', vals = null } = {}) {
   const job = { id: uid(), form: f.id, vals: {}, picks: {}, items: {}, to: {}, began: Date.now(), changed: 0 };
@@ -28,7 +33,7 @@ function addSet(job, s, t, at = -1) {
 async function startForm(f, o = {}) { if (!f) return; await openJob(f, newJob(f, o)); }
 async function startAs(s) { if (!s) return; const f = formBy(s.form); s.used = (s.used || 0) + 1; keep('starts', s); const j = newJob(f); for (const [k, v] of Object.entries(s.vals)) if (fieldBy(f, k)) j.vals[k] = clone(v); Object.assign(j.picks, s.picks); for (const b of bodies(f)) if (s.items?.[b.id]?.length) j.items[b.id] = clone(s.items[b.id]).map((i) => ({ ...i, id: uid() })); for (const q of f.secs) if (q.list && j.picks[q.id]) { const r = rowBy(listBy(q.list), j.picks[q.id]); if (r) fillFrom(f, j, q, r); } for (const [k, v] of Object.entries(s.vals)) if (fieldBy(f, k) && !fieldBy(f, k).tpl) j.vals[k] = clone(v); await openJob(f, j, { name: s.name }); }
 async function openJob(f, job, o = {}) {
-  if (!f) return; await keepNow(); EF.form = f; EF.job = job; EF.view = 'fill'; EF.undo = []; EF.redo = []; EF.fold = {}; EF.from = o.from || null; EF.sheets = null; EF.el.classList.remove('see'); EF.engine = null; noNote();
+  if (!f) return; await keepNow(); EF.form = f; EF.job = job; EF.view = 'fill'; EF.undo = []; EF.redo = []; EF.fold = {}; EF.fitK = ''; EF.from = o.from || null; EF.sheets = null; EF.el.classList.remove('see'); EF.engine = null; noNote();
   f.secs.forEach((s) => { EF.fold[s.id] = !!s.shut && !job.done && !(s.start === 'last' && listBy(s.list) && nameField(s) && !filled(f, job, nameField(s))); }); drawFill(); focusFirst();
   try { const E = await engineOf(f); if (EF.form !== f) return; EF.engine = E; if (tallCols(f, E)) { keep('forms', f); if (!pop.on) drawFill(); } drawPaper(); refresh(); } catch (e) { console.error(e); $e('.ef-right').innerHTML = `<p class="ef-warn">${html(e.message || 'The PDF could not be shown')}</p>`; }
 }
@@ -65,10 +70,11 @@ function secHtml(f, job, s) {
 }
 const sameChoices = (s) => { const c = (s.f || []).filter((x) => x.type === 'choice' && !x.list && x.opts?.length > 1), o = c[0]?.opts[0]; return c.length >= 3 && c.every((x) => x.opts[0] === o) ? o : ''; };
 A.allsame = (b) => { const s = secBy(EF.form, b.dataset.id), o = sameChoices(s); mark('all'); s.f.forEach((x) => { if (x.type === 'choice' && x.opts?.[0] === o && !textOf(EF.form, EF.job, x)) EF.job.vals[x.k] = o; }); changedJob(); drawFill(); };
+const arrowDn = `<button type="button" class="i dn" data-a="drop" tabindex="-1" aria-label="Show the list" title="Show the list">${I.down}</button>`, picker = (h, on) => (on ? `<span class="pk">${h}${arrowDn}</span>` : h);
 function fieldHtml(f, job, s, x) {
   const v = job.vals[x.k], id = `data-f="${x.k}"`, l = listBy(s.list), own = nameField(s) === x, src = x.src || s.id, r = x.tpl && rowBy(listBy(secBy(f, src)?.list), job.picks[src]), blank = r && !own && !filled(f, job, x) && !['tick', 'calc', 'sign'].includes(x.type);
-  const need = blank || (x.req && !filled(f, job, x)), ph = blank ? 'Not in the list yet' : x.hint || (x.side ? x.label : ''), can = x.type === 'choice' || own || choices(x).length; let body = '', extra = '', cls = '';
-  const dn = can ? `<button type="button" class="i dn" data-a="drop" tabindex="-1" aria-label="Show the list" title="Show the list">${I.down}</button>` : '';
+  const need = blank || (x.req && !filled(f, job, x)), ph = blank ? 'Not in the list yet' : x.hint || (x.side ? x.label : x.type === 'choice' ? 'Choose' : x.combo && !own ? 'Choose or type' : ''), can = x.type === 'choice' || x.combo || own || choices(x).length; let body = '', extra = '', cls = '';
+  const dn = can ? arrowDn : '';
   if (x.type === 'sign') return signHtml(f, job, x, need);
   if (x.type === 'calc' || x.type === 'made') body = `<div class="out" data-out="${x.k}">${html(textOf(f, job, x)) || '&nbsp;'}</div>`; else if (x.type === 'fixed') body = `<div class="out">${html(x.text)}</div>`; else if (x.type === 'page') body = '<div class="out">Page number</div>';
   else if (x.type === 'tick') return `<div class="f tick w${x.w || 3} ${need ? 'need' : ''} ${x.req ? 'must' : ''}" data-x="${x.k}"><label class="ck tk"><input type="checkbox" ${id} ${v ? 'checked' : ''}><span>${html(x.label)}</span></label></div>`;
@@ -76,7 +82,7 @@ function fieldHtml(f, job, s, x) {
   else if (x.type === 'time') { extra = `<label class="ck"><input type="checkbox" data-now="${x.k}">Now</label>`; body = `<input type="time" ${id} value="${html(v)}">`; }
   else if (x.type === 'choice' && x.look !== 'drop' && !x.list) { const o = choices(x); body = `<span class="seg fill wrap" role="group" aria-label="${html(x.label)}">${o.map((t) => `<button type="button" data-a="choose" data-k="${x.k}" data-v="${html(t)}" class="${low(v) === low(t) ? 'on' : ''}" aria-pressed="${low(v) === low(t)}">${html(t)}</button>`).join('')}</span>`; }
   else if (x.type === 'area') body = `<textarea ${id} rows="${x.rows || 2}" placeholder="${html(ph)}">${html(v)}</textarea>`;
-  else if (x.multi) { const list = Array.isArray(v) && v.length ? v : [v || '']; cls = 'stack'; body = list.map((t, i) => `<div><input type="text" ${id} data-i="${i}" value="${html(t)}" placeholder="${html(i ? '' : ph)}" autocomplete="off">${i === list.length - 1 ? `<button type="button" class="b s" style="height:36px" data-a="onemore" data-k="${x.k}" title="Add another (Enter)">${I.plus}</button>` : `<button type="button" class="i x" style="height:36px" data-a="oneless" data-k="${x.k}" data-i="${i}" aria-label="Remove">${I.x}</button>`}</div>`).join(''); }
+  else if (x.multi) { const list = Array.isArray(v) && v.length ? v : [v || '']; cls = 'stack'; body = list.map((t, i) => `<div>${picker(`<input type="text" ${id} data-i="${i}" value="${html(t)}" placeholder="${html(i ? '' : ph)}" autocomplete="off">`, can)}${i === list.length - 1 ? `<button type="button" class="b s" style="height:36px" data-a="onemore" data-k="${x.k}" title="Add another (Enter)">${I.plus}</button>` : `<button type="button" class="i x" style="height:36px" data-a="oneless" data-k="${x.k}" data-i="${i}" aria-label="Remove">${I.x}</button>`}</div>`).join(''); }
   else body = `<input type="text" ${id} value="${html(v)}" placeholder="${html(own && !v ? `Choose or type ${/^[aeiou]/i.test(l.cols[0][1]) ? 'an' : 'a'} ${l.cols[0][1].toLowerCase()}` : ph)}" autocomplete="off" spellcheck="${x.type === 'text' && !own}" ${x.type === 'number' ? 'inputmode="decimal"' : ''} ${can ? 'role="combobox" aria-expanded="false"' : ''}>${dn}`;
   const over = x.over?.to && fieldBy(f, x.over.to), hints = `${x.type === 'next' && !nums()[serie(f, x)] && !v ? '<span class="hint">Type the first number; pdFU counts on from there</span>' : ''}${over ? `<label class="ck hint"><input type="checkbox" data-over="${x.k}" ${job.to?.[x.k] ? 'checked' : ''}>Put in ${html(over.label.toLowerCase())}</label>` : ''}<span class="hint w" data-hint="${x.k}"></span>`;
   return `<div class="f w${x.w || 3} ${x.side ? 'side' : ''} ${own ? 'name' : ''} ${need ? 'need' : ''} ${x.req ? 'must' : ''}" data-x="${x.k}"><div class="lb"><span title="${html(x.label)}">${html(x.label)}</span>${extra}</div><div class="in ${cls}">${body}</div>${hints}</div>`;
@@ -111,7 +117,7 @@ function bodyHtml(f, job, s) {
 }
 function cellHtml(s, it, c) {
   const at = `data-sec="${s.id}" data-it="${it.id}" data-c="${c.k}" aria-label="${html(c.label)}"`; if (c.sum) return `<span class="out" data-cell="${it.id}:${c.k}">${html(boxText(s, it, c))}</span>`;
-  return c.type === 'tick' ? `<span class="tickc"><input type="checkbox" ${at} ${it.v[c.k] ? 'checked' : ''}></span>` : c.area && c.type !== 'number' ? `<textarea rows="1" ${at}>${html(it.v[c.k])}</textarea>` : `<input type="text" ${at} value="${html(it.v[c.k])}" autocomplete="off" ${c.type === 'number' ? 'inputmode="decimal" style="text-align:right"' : ''}>`;
+  return c.type === 'tick' ? `<span class="tickc"><input type="checkbox" ${at} ${it.v[c.k] ? 'checked' : ''}></span>` : picker(c.area && c.type !== 'number' && c.type !== 'choice' ? `<textarea rows="1" ${at}>${html(it.v[c.k])}</textarea>` : `<input type="text" ${at} value="${html(it.v[c.k])}" autocomplete="off" ${c.type === 'number' ? 'inputmode="decimal" style="text-align:right"' : ''}>`, c.type === 'choice' || c.combo || c.list || c.opts?.length);
 }
 function lastLines(f, job, s) {                   // what went to this customer last time
   if (s.body.kind === 'table' ? filledRows(s, job).length : jobItems(job, s).length) return null; const m = mainSec(f), r = m && job.picks[m.id], p = EF.past.find((q) => q.fid === f.id && q.id !== job.id && (q.items?.[s.id] || []).some((i) => Object.values(i.v || {}).some((v) => v !== '' && v !== false)) && (!r || q.picks?.[m.id] === r));
@@ -148,8 +154,13 @@ function fillInput(t) {
   const s = secOf(f, x.k); if (nameField(s) === x) { const r = rowSaid(s, t.value); job.picks[s.id] = r?.id || ''; if (!r && s.f.some((q) => q !== x && q.tpl && job.vals[q.k] && EF.auto?.[s.id])) { /* what came with the last one goes with it */ for (const q of fieldsOf(f)) if (q !== x && q.tpl && (q.src || secOf(f, q.k).id) === s.id && EF.auto[s.id][q.k] === job.vals[q.k]) { job.vals[q.k] = q.type === 'tick' ? false : q.multi ? [''] : ''; $$e(`[data-f="${q.k}"]`).forEach((i) => { if (i.type !== 'checkbox') { i.value = ''; i.placeholder = ''; } else i.checked = false; }); } EF.auto[s.id] = null; } }
   if (x.type === 'date') { const d = $e(`[data-today="${x.k}"]`); if (d) d.checked = t.value === isoDay(); } changedJob(); if (t.matches(TYPED)) suggest(t);
 }
+function onlyOptions(t) {                          // a drop-down list takes its own options only: what was typed becomes the one it is, or goes
+  const f = EF.form, it = t.dataset.it && jobItems(EF.job, secBy(f, t.dataset.sec)).find((q) => q.id === t.dataset.it), x = it ? secBy(f, t.dataset.sec).body.cols?.find((c) => c.k === t.dataset.c) : fieldOf(t); if (x?.type !== 'choice' || !t.matches('input[type=text]')) return;
+  const l = choices(x), v = t.value.trim(); if (!v || !l.length || l.includes(t.value)) return; const near = l.filter((o) => low(o).startsWith(low(v))), to = l.find((o) => low(o) === low(v)) || (near.length === 1 ? near[0] : '');
+  t.value = to; if (it) it.v[x.k] = to; else EF.job.vals[x.k] = to; changedJob(); if (!to) note(`“${v}” isn't one of the options of ${x.label}`, true);
+}
 function fillChange(t) {
-  const f = EF.form, job = EF.job; if (t.dataset.today) { mark('today'); job.vals[t.dataset.today] = t.checked ? isoDay() : ''; changedJob(); drawFill(); } else if (t.dataset.now) { mark('now'); job.vals[t.dataset.now] = nowTime(); changedJob(); drawFill(); } else if (t.dataset.over) { mark('over'); (job.to ||= {})[t.dataset.over] = t.checked; changedJob(); }
+  const f = EF.form, job = EF.job; if (t.dataset.it || t.dataset.f) onlyOptions(t); if (t.dataset.today) { mark('today'); job.vals[t.dataset.today] = t.checked ? isoDay() : ''; changedJob(); drawFill(); } else if (t.dataset.now) { mark('now'); job.vals[t.dataset.now] = nowTime(); changedJob(); drawFill(); } else if (t.dataset.over) { mark('over'); (job.to ||= {})[t.dataset.over] = t.checked; changedJob(); }
   else if (t.matches('input[type=text][data-f]')) { const x = fieldOf(t), c = x && !x.multi && cased(x, t.value.trim()); if (x && !x.multi && c !== t.value && t.value.trim()) { job.vals[x.k] = c; t.value = c; changedJob(); } }
 }
 A.choose = (b) => { const k = b.dataset.k, x = fieldBy(EF.form, k); mark(k); EF.job.vals[k] = low(EF.job.vals[k]) === low(b.dataset.v) && !x.req ? '' : b.dataset.v; b.parentNode.querySelectorAll('button').forEach((o) => { const on = low(EF.job.vals[k]) === low(o.dataset.v); o.classList.toggle('on', on); o.setAttribute('aria-pressed', on); }); changedJob(); };
@@ -157,20 +168,21 @@ A.onemore = (b) => { mark('multi'); const k = b.dataset.k; if (!Array.isArray(EF
 A.oneless = (b) => { mark('multi'); EF.job.vals[b.dataset.k].splice(+b.dataset.i, 1); changedJob(); drawFill(); };
 // the list under a box: its choices, the companies, or words used before
 const wordsOf = (label) => (EF.kv.words?.[low(label)] || []);
+const NONE = 'No matches found. Try rewording your search.', withWords = (o, label) => { const l = (o || []).filter(Boolean), has = new Set(l.map(low)); return [...l, ...wordsOf(label).filter((w) => !has.has(low(w)))]; };
 function optionsFor(t, all = false) {
   const f = EF.form, job = EF.job, q = all ? '' : t.value;
   if (t.dataset.it) {
     const s = secBy(f, t.dataset.sec), c = s.body.kind === 'table' ? s.body.cols.find((k) => k.k === t.dataset.c) : { k: t.dataset.c, label: t.dataset.c }, it = jobItems(job, s).find((i) => i.id === t.dataset.it), l = listBy(c?.list);
-    if (l) return { o: matches(l.rows.filter((r) => rowName(l, r)), q, (r) => l.cols.map((k) => r[k[0]]).join(' ')).map((r) => ({ t: rowName(l, r), sub: l.cols.slice(1, 3).map((k) => r[k[0]]).filter(Boolean).join(', '), go: () => { mark('cell'); it.v[c.k] = rowName(l, r); for (const o of s.body.cols) if (o !== c && colBy(l, o.label) && r[colBy(l, o.label)[0]]) it.v[o.k] = r[colBy(l, o.label)[0]]; changedJob(); drawFill(); focusRow(it); } })), pick: true };
-    return { o: matches([...new Set([...(c?.opts || []), ...wordsOf(c?.label)])], q, undefined, 8).filter((w) => w !== t.value).map((w) => ({ t: w, go: () => { t.value = w; fillInput(t); pop.close(); stepOn(t); } })) };
+    if (l) return { o: matches(l.rows.filter((r) => rowName(l, r)), q, (r) => l.cols.map((k) => r[k[0]]).join(' ')).map((r) => ({ t: rowName(l, r), sub: l.cols.slice(1, 3).map((k) => r[k[0]]).filter(Boolean).join(', '), go: () => { mark('cell'); it.v[c.k] = rowName(l, r); for (const o of s.body.cols) if (o !== c && colBy(l, o.label) && r[colBy(l, o.label)[0]]) it.v[o.k] = r[colBy(l, o.label)[0]]; changedJob(); drawFill(); focusRow(it); } })), pick: !c.combo, none: c.combo ? '' : NONE };
+    const only = c?.type === 'choice'; return { pick: only, none: only ? NONE : '', o: matches(only ? c.opts || [] : withWords(c?.opts, c?.label), q, undefined, all ? 60 : 8).filter((w) => all || w !== t.value).map((w) => ({ t: w, go: () => { t.value = w; fillInput(t); pop.close(); stepOn(t); } })) };
   }
   const x = fieldOf(t); if (!x) return { o: [] }; const s = secOf(f, x.k);
   if (nameField(s) === x) { const l = listBy(s.list); return { o: matches(usable(s, l), q, (r) => l.cols.map((c) => r[c[0]]).join(' ')).map((r) => ({ t: rowName(l, r), sub: l.cols.slice(1, 4).map((c) => r[c[0]]).filter(Boolean).join(', '), go: () => pickRow(s, r) })), pick: true, none: all || q ? `No matches found. Try rewording your search${q ? ', or keep what you typed' : ''}.` : '' }; }
-  const own = choices(x), list = own.length ? own : x.type === 'text' || x.type === 'number' ? wordsOf(x.label) : [];
-  return { o: matches(list, q, undefined, own.length ? 60 : 7).filter((w) => all || w !== t.value).map((w) => ({ t: w, go: () => { mark(x.k); if (x.multi) { EF.job.vals[x.k][+t.dataset.i] = w; } else EF.job.vals[x.k] = w; t.value = w; changedJob(); stepOn(t); } })), pick: own.length > 0, none: own.length ? 'No matches found. Try rewording your search.' : '' };
+  const own = choices(x), list = x.combo ? withWords(own, x.forget ? '' : x.label) : own.length ? own : x.type === 'text' || x.type === 'number' ? wordsOf(x.label) : [];
+  return { o: matches(list, q, undefined, own.length ? 60 : 7).filter((w) => all || w !== t.value).map((w) => ({ t: w, go: () => { mark(x.k); if (x.multi) { EF.job.vals[x.k][+t.dataset.i] = w; } else EF.job.vals[x.k] = w; t.value = w; changedJob(); stepOn(t); } })), pick: own.length > 0 && !x.combo, none: own.length && !x.combo ? NONE : '' };
 }
 function suggest(t, all = false) { const r = optionsFor(t, all); if (!all && !t.value) return pop.close(); pop.show(t, r.o, null, { at: r.pick && r.o.length && t.value && !all ? 0 : -1, none: all ? r.none || 'The list is empty' : r.pick ? r.none : '' }); if (!r.pick && !all && !r.o.length) pop.close(); }
-A.drop = (b) => { const t = b.parentNode.querySelector('input'); if (pop.on && pop.for === t) return pop.close(); t.focus(); suggest(t, true); };
+A.drop = (b) => { const t = b.parentNode.querySelector('input, textarea'); if (pop.on && pop.for === t) return pop.close(); t.focus(); suggest(t, true); };
 const TYPED = 'input[type=text], textarea[data-it]';
 const boxes = () => $$e('.ef-left :is(input, textarea)').filter((i) => i.offsetParent && !i.closest('.hint') && i.type !== 'checkbox');
 function stepOn(t, back = false) { const l = boxes(), i = l.indexOf(t), n = l[i + (back ? -1 : 1)]; n?.focus(); n?.select?.(); return !!n; }
@@ -184,6 +196,7 @@ function splitTyped(x) {
 function fillBlur(t) { if (t.dataset?.f && t.type !== 'checkbox') { const x = fieldOf(t); if (x && !x.multi && splitTyped(x)) return; } if (t.dataset?.it && t.type !== 'checkbox') { const s = secBy(EF.form, t.dataset.sec), n = s?.body.kind === 'table' ? filledRows(s, EF.job).length : 0; if (n !== EF.rowsSeen) { EF.rowsSeen = n; later(() => { if (EF.view === 'fill' && !pop.on) redrawBody(s); }); } } }
 function redrawBody(s) { const w = $e(`.ef-sec[data-sec="${s.id}"]`), now = bodyCount(s, EF.job) + (filledRows(s, EF.job).length > bodyRoom(s, EF.engine)); if (!w || w.dataset.n === now) return; w.dataset.n = now; drawFill(); }
 function fillKey(e, k, ctrl) {
+  if (signKey(e, k, ctrl)) return;
   const t = e.target, x = t.dataset && fieldOf(t); if (e.altKey && k === 'n') { e.preventDefault(); e.stopPropagation(); A.next(); return; }
   if (k === 'escape') { e.stopPropagation(); if (t.matches?.('input, textarea')) t.blur(); return; }
   if (k === 'arrowdown' && t.matches?.(TYPED)) { const r = optionsFor(t, !t.value); if (r.o.length) { e.preventDefault(); suggest(t, !t.value); pop.step(1); return; } }
@@ -199,8 +212,8 @@ function fillPaste(e) {                            // rows copied in Excel land 
   const rows = txt.replace(/\r/g, '').split('\n').filter((l) => l.trim()).map((l) => l.split('\t').map((c) => c.trim())), cs = s.body.cols.filter((c) => !c.sum), names = rows[0].map((h) => cs.find((c) => canon(c.label) === canon(h))), headed = names.filter(Boolean).length >= Math.min(2, rows[0].length), from = cs.findIndex((c) => c.k === t.dataset.c), l = jobItems(EF.job, s); let at = l.findIndex((i) => i.id === t.dataset.it);
   for (const r of headed ? rows.slice(1) : rows) { if (!l[at]) l[at] = { id: uid(), v: {} }; r.forEach((v, i) => { const c = headed ? names[i] : cs[from + i]; if (c) l[at].v[c.k] = c.type === 'tick' ? /^(y|yes|x|true|1)$/i.test(v) : v; }); at++; } changedJob(); drawFill(); note(`${plural(rows.length - headed, 'line')} pasted`);
 }
-function fillDown(e) {                             // dragging a line by its number
-  const g = e.target.closest('[data-grip]'); if (!g || e.button) return; e.preventDefault(); const sec = g.closest('[data-sec]').dataset.sec, s = secBy(EF.form, sec), l = jobItems(EF.job, s), id = g.dataset.grip; let moved = false; mark('drag' + Date.now());
+function fillDown(e) {                             // dragging a line by its number, or the signature on the form
+  if (signDown(e)) return; const g = e.target.closest('[data-grip]'); if (!g || e.button) return; e.preventDefault(); const sec = g.closest('[data-sec]').dataset.sec, s = secBy(EF.form, sec), l = jobItems(EF.job, s), id = g.dataset.grip; let moved = false; mark('drag' + Date.now());
   const move = (ev) => { const all = $$e(`[data-sec="${sec}"] [data-grip]`), over = all.find((n) => { const r = n.getBoundingClientRect(); return ev.clientY < r.bottom + 4; }) || all.at(-1); if (over && over.dataset.grip !== id) { const a = l.findIndex((q) => q.id === id), b = l.findIndex((q) => q.id === over.dataset.grip); l.splice(b, 0, l.splice(a, 1)[0]); moved = true; drawFill(); refresh(); } };
   const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); if (moved) changedJob(); else { EF.undo.pop(); EF.mark = null; } }; addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up);
 }
@@ -208,6 +221,7 @@ function fillDown(e) {                             // dragging a line by its num
 /* ---------- the real form beside it ---------- */
 let paperT = 0;
 const drawSoon = (ms = 60) => { clearTimeout(paperT); paperT = setTimeout(drawPaper, ms); };
+const copyOf = (c) => { const n = document.createElement('canvas'); n.width = c.width; n.height = c.height; n.getContext('2d').drawImage(c, 0, 0); return n; }, signReady = (E, m, i) => Promise.all(signsOn(E, m, i).filter((q) => q[1].img).map((q) => sigPic(q[1])));
 async function drawPaper() {
   const E = EF.engine, f = EF.form, w = $e('.ef-right'); if (!E || !w || !EF.on || !w.offsetWidth || !['fill', 'arrange'].includes(EF.view)) return; if (E.drawing) { E.again = true; return; }
   let done; E.drawing = new Promise((ok) => { done = ok; });
@@ -215,7 +229,10 @@ async function drawPaper() {
     const arr = EF.view === 'arrange', p = arr ? { sheets: [sampleOn(f)], small: [], moved: [] } : printed(f, EF.job, E), n = E.pages.length, need = p.sheets.length * n; EF.sheets = p;
     if (w.dataset.n !== `${E.key}|${need}|${arr}`) { w.dataset.n = `${E.key}|${need}|${arr}`; w.innerHTML = (arr ? '<div class="ef-tip"></div>' : '') + p.sheets.map((m, s) => E.pages.map((pg, i) => `${need > 1 ? `<p class="ef-shno">${p.sheets.length > 1 ? `Sheet ${s + 1} of ${p.sheets.length}${n > 1 ? `, page ${i + 1}` : ''}` : `Page ${i + 1} of ${n}`}</p>` : ''}<div class="ef-sheet" data-s="${s}" data-p="${i}" style="aspect-ratio:${pg.w}/${pg.h}"></div>`).join('')).join(''); if (arr) { EF.tipNow = null; spotsTip(); } }
     if (arr) drawSpots(); else if (w.dataset.k !== w.dataset.n) { w.dataset.k = w.dataset.n; fillSpots(w, E, f); }
-    for (const [s, m] of p.sheets.entries()) { let set = false; for (const [i, pg] of E.pages.entries()) { const d = w.querySelector(`.ef-sheet[data-s="${s}"][data-p="${i}"]`); if (!d) continue; const wide = d.clientWidth, sc = Math.min((wide * Math.min(devicePixelRatio || 1, 2.5)) / pg.w, Math.sqrt(9e6 / (pg.w * pg.h))), sig = JSON.stringify([[...m], m.signs]) + sc.toFixed(3); if (!wide || d.sig === sig) continue; if (!set) { setValues(E, m); set = true; } const c = await drawPage(E, i, sc); await signCanvas(c, E, m, i, sc); if (EF.engine !== E) return; d.sig = sig; d.querySelector('canvas')?.remove(); d.prepend(c); } }
+    for (const [s, m] of p.sheets.entries()) { let set = false; for (const [i, pg] of E.pages.entries()) { const d = w.querySelector(`.ef-sheet[data-s="${s}"][data-p="${i}"]`); if (!d) continue; const wide = d.clientWidth, sc = Math.min((wide * Math.min(devicePixelRatio || 1, 2.5)) / pg.w, Math.sqrt(9e6 / (pg.w * pg.h))), sig = JSON.stringify([...m]) + sc.toFixed(3), sg = JSON.stringify(m.signs); if (!wide || (d.sig === sig && d.sg === sg)) continue;
+      if (d.sig === sig) { /* only the signature moved: the page under it is there already */ const c = d.querySelector('canvas'); d.base ||= copyOf(c); const g = c.getContext('2d'); await signReady(E, m, i); g.clearRect(0, 0, c.width, c.height); g.drawImage(d.base, 0, 0); await signCanvas(c, E, m, i, sc); d.sg = sg; continue; }
+      if (!set) { setValues(E, m); set = true; } const c = await drawPage(E, i, sc); d.base = signsOn(E, m, i).length ? copyOf(c) : null; await signCanvas(c, E, m, i, sc); if (EF.engine !== E) return; d.sig = sig; d.sg = sg; d.querySelector('canvas')?.remove(); d.prepend(c); } }
+    if (!arr) signFrames(E, p);
     if (!arr && EF.view === 'fill') hintsNow(p);
   } catch (e) { console.error(e); } finally { E.drawing = null; done(); if (E.again) { E.again = false; drawSoon(0); } }
 }
@@ -269,7 +286,7 @@ A.copy = async () => {
 };
 async function finish(how) {                       // kept as it was made; the number goes up; what the customer usually has is remembered
   const f = EF.form, job = EF.job; if (EF.tryit) return note('This was only a try-out: nothing is kept'); const first = !job.done; await keepNow(); clearTimeout(soon.get('drafts' + job.id)?.t); soon.delete('drafts' + job.id);
-  const def = { ...clone(f), thumb: undefined }, dk = await hashOf(new TextEncoder().encode(JSON.stringify(def))); await keep('defs', def, dk); job.done = { how, when: job.done?.when || `${isoDay()}T${nowTime()}` }; job.touched = false; const m = mainSec(f);
+  const def = { ...clone(f), thumb: undefined }, dk = await hashOf(new TextEncoder().encode(JSON.stringify(def))); await keep('defs', def, dk); job.done = { how, when: job.done?.when || `${isoDay()}T${nowTime()}` }; job.touched = false; const m = mainSec(f); if (formBy(f.id) === f && keepFits(f, job)) await keep('forms', f);
   const p = { id: job.id, fid: f.id, title: f.name, hash: f.hash, def: dk, when: job.done.when, name: jobName(f, job), no: numberOf(f, job), vals: clone(job.vals), picks: clone(job.picks), items: clone(job.items), to: clone(job.to || {}), text: [...printed(f, job).text.values(), ...bodies(f).flatMap((s) => jobItems(job, s).flatMap((i) => Object.values(i.v)))].filter((t) => typeof t === 'string' && t).join(' ').slice(0, 4000) };
   EF.past = [p, ...EF.past.filter((q) => q.id !== p.id)].sort((a, b) => b.when.localeCompare(a.when)); await keep('past', p); EF.drafts = EF.drafts.filter((d) => d.id !== job.id); await drop('drafts', job.id);
   if (first) {
