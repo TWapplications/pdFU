@@ -2373,12 +2373,12 @@ function selectionSvg(it, z, one = S.selected.size === 1 && (S.tool === 'select'
 // Most office printers can't reach the outer quarter inch of the sheet: while something is being moved, resized or placed
 // past that line, the line shows on the sides it crosses. Only a hint: it stops nothing, and is never saved or printed
 // (its size: Settings → General; View → Print margins shows it on every page all the time)
-const EDGE_KEY = 'quickpdf.printMargin.v1', EDGE_ON_KEY = 'quickpdf.showMargins.v1', printEdge = () => { const v = loadJson(EDGE_KEY, 0.25); return (v >= 0 && v <= 3 ? v : 0.25) * 72; };      // (kept in inches)
+const EDGE_KEY = 'quickpdf.printMargin.v1', EDGE_ON_KEY = 'quickpdf.showMargins.v1', EDGE_UNIT_KEY = 'quickpdf.marginUnit.v1', edgeMm = () => { const u = loadJson(EDGE_UNIT_KEY, ''); return u ? u === 'mm' : ['mm', 'm'].includes(msUnit()); }, printEdge = () => { const v = loadJson(EDGE_KEY, 0.25); return (v >= 0 && v <= 3 ? v : 0.25) * 72; };      // (kept in inches)
 let edgesOn = loadJson(EDGE_ON_KEY, false) === true;
-const edgeWords = () => { const v = printEdge() / 72; return ['mm', 'm'].includes(msUnit()) ? +(v * 25.4).toFixed(2) + ' mm' : (Math.abs(v * 16 - Math.round(v * 16)) < 1e-6 ? msFrac(v) : +v.toFixed(3)) + '"'; };
+const edgeWords = () => { const v = printEdge() / 72; return edgeMm() ? +(v * 25.4).toFixed(2) + ' mm' : (Math.abs(v * 16 - Math.round(v * 16)) < 1e-6 ? msFrac(v) : +v.toFixed(3)) + '"'; };
 const edgeSvg = (pg) => { const e = printEdge(); return edgesOn && e && pg.w > 3 * e && pg.h > 3 * e ? `<rect class="print-edge" x="${e}" y="${e}" width="${pg.w - 2 * e}" height="${pg.h - 2 * e}" fill="none" stroke="#f08c00" stroke-opacity="0.75" stroke-width="1" stroke-dasharray="6 4" vector-effect="non-scaling-stroke" pointer-events="none"/>` : ''; };
 function setPrintEdge(text) {                     // what was typed: 1/4, 0.5", 6 mm; false when it can't be read
-  const v = msParse(text, ['mm', 'm'].includes(msUnit()) ? 'mm' : 'in'); if (!(v >= 0 && v <= 3)) return false;
+  const v = msParse(text, edgeMm() ? 'mm' : 'in'); if (!(v >= 0 && v <= 3)) return false;
   saveJson(EDGE_KEY, v); renderAllAnnots(); return true;
 }
 function toggleEdges() {
@@ -9453,7 +9453,7 @@ async function openSettings() {
   $('#set-keep-leave').checked = !!loadJson(KEEP_ON_LEAVE_KEY, false);
   const n = (await loadFolders().catch(() => [])).length;
   $('#set-folders-info').textContent = n ? `${n} folder${n === 1 ? '' : 's'} save without asking` : `No folders yet: ${br} asks before each save`;
-  $('#set-unit').value = msUnit(); $('#set-edge').value = edgeWords(); $('#set-edge-bad').hidden = true; renderRecentSetting(); renderBackupSetting(); $('#set-qs-more').open = $('#set-dt-more').open = false; renderQuickSetting(); renderDetails(); await renderSplashSetting();
+  $(`#set-unit [value=${edgeMm() ? 'mm' : 'in'}]`).checked = true; $('#set-edge').value = edgeWords(); $('#set-edge-bad').hidden = true; renderRecentSetting(); renderBackupSetting(); $('#set-qs-more').open = $('#set-dt-more').open = false; renderQuickSetting(); renderDetails(); await renderSplashSetting();
   $('#dlg-settings').showModal();
 }
 $('#b-settings').onclick = openSettings;
@@ -9469,7 +9469,7 @@ showSetPane('general'); localStorage.removeItem('quickpdf.settingsPane.v1');    
 // the X at the top of a long dialog does what its Close button at the bottom does
 for (const x of document.querySelectorAll('.dlg-x[data-same]')) x.onclick = () => document.getElementById(x.dataset.same)?.click();
 $('#set-author').addEventListener('input', (e) => { saveJson(AUTHOR_KEY, e.target.value.trim()); saveJson(AUTHOR_ASKED_KEY, true); });
-$('#set-unit').onchange = (e) => { setMsUnit(e.target.value); $('#set-edge').value = edgeWords(); };
+$('#set-unit').onchange = (e) => { saveJson(EDGE_UNIT_KEY, e.target.value); $('#set-edge').value = edgeWords(); $('#set-edge-bad').hidden = true; };
 $('#set-edge').onchange = (e) => { if (e.target.value === edgeWords()) { $('#set-edge-bad').hidden = true; return; } const ok = setPrintEdge(e.target.value || '0.25"'); $('#set-edge-bad').hidden = ok; if (ok) e.target.value = edgeWords(); };
 $('#set-edge').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.dispatchEvent(new Event('change')); e.target.select(); } };
 $('#set-print-notes').onchange = (e) => saveJson(PRINT_NOTES_KEY, e.target.checked);
@@ -19057,7 +19057,7 @@ function wireHelp() {
 }
 // Every button and setting Help can point at, read from the real ones, so new ones are found by themselves
 const HELP_FEAT = { Share: 'email send outlook', 'Text and bold words': 'font size add type italic underline', 'Style bar': 'font size colour thickness', Passwords: 'unlock', 'Signed PDFs': 'digital digitally certificate certified signature', 'Full screen': 'presentation', Shapes: 'balloon', Edit: 'typo' };
-const HELP_MORE = { 'mm-share': 'email send',  'set-theme': 'dark light black white mode night colour', 'b-save': 'store', 'nav-find': 'search words', 'org-fit': 'crop trim size letter a4 margins edges', 'b-shrink': 'smaller reduce', 'b-noedit': 'flatten final lock', 'b-props': 'password author title size metadata', 'nav-rl': 'rotate', 'nav-rr': 'rotate', 'org-rl': 'rotate', 'org-rr': 'rotate', hf: 'page numbers numbering bates date', export: 'png jpg jpeg image convert', 'b-open': 'browse', 'set-unit': 'mm metric imperial units inches', 'zoom-label': 'bigger smaller enlarge percent' };
+const HELP_MORE = { 'mm-share': 'email send',  'set-theme': 'dark light black white mode night colour', 'b-save': 'store', 'nav-find': 'search words', 'org-fit': 'crop trim size letter a4 margins edges', 'b-shrink': 'smaller reduce', 'b-noedit': 'flatten final lock', 'b-props': 'password author title size metadata', 'nav-rl': 'rotate', 'nav-rr': 'rotate', 'org-rl': 'rotate', 'org-rr': 'rotate', hf: 'page numbers numbering bates date', export: 'png jpg jpeg image convert', 'b-open': 'browse', 'set-unit': 'mm millimetres inches printer border', 'zoom-label': 'bigger smaller enlarge percent' };
 function helpButtons() {
   const out = [], seen = new Set(), clean = (t) => (t || '').replace(/\{[^}]*\}/g, '').replace(/\s+/g, ' ').trim();
   const there = (el, top) => { for (let e = el; e && e !== top; e = e.parentElement) if (e.hidden || getComputedStyle(e).display === 'none') return false; return true; };
@@ -19080,7 +19080,7 @@ function helpButtons() {
       if (getComputedStyle(sec).display === 'none' || (sec.id === 'set-qs-forms' && !(qsOn() && $('#set-qs li')))) continue;
       const h = sec.querySelector('.set-h'), id = (el) => '#' + (el.id ||= 'hs-' + pane + '-' + [...S_.querySelectorAll('.set-h, .set-check, .set-recent-n')].indexOf(el)), info = [...sec.querySelectorAll('.set-info')].find((x) => x.textContent && there(x, sec) && !x.closest('details'));
       if (sec.querySelector('#set-theme')) add('Theme: light or dark', where, 'Automatic follows your computer, or always the one you choose', HELP_MORE['set-theme'], { in: 'settings', pane, at: '#set-theme' });
-      else add(h.textContent, where, info?.textContent.split(/(?<=\.) /)[0], h.textContent === 'Measurements and margins' ? HELP_MORE['set-unit'] : '', { in: 'settings', pane, at: getComputedStyle(h).display === 'none' ? '#' + (sec.id ||= 'hs-' + pane) : id(h) });
+      else add(h.textContent, where, info?.textContent.split(/(?<=\.) /)[0], h.textContent === 'Print margins' ? HELP_MORE['set-unit'] : '', { in: 'settings', pane, at: getComputedStyle(h).display === 'none' ? '#' + (sec.id ||= 'hs-' + pane) : id(h) });
       for (const l of sec.querySelectorAll('.set-check, .set-recent-n')) {
         if (l.closest('details, #clr-list, #set-qs-forms li') || !there(l, sec) || l.querySelector('#clr-all')) continue;
         const c = l.cloneNode(true); c.querySelectorAll('.dim, select, input').forEach((x) => x.remove()); c.querySelectorAll(SHELL ? '.in-browser' : '.in-app').forEach((x) => x.remove());

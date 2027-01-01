@@ -92,6 +92,6 @@ const fails = [], check = (ok, what, d = '') => { console.log((ok ? '  ok   ' : 
   await p.keyboard.press('Escape'); check(await p.evaluate(() => !MS.on && S.tool === 'select'), 'Esc with nothing started puts it away'); await p.keyboard.press('3'); await p.waitForTimeout(200); check(await p.evaluate(() => MS.on), 'its key is 3'); await p.click('#side-close'); check(await p.evaluate(() => !MS.on), 'closing the panel puts it away, too');
 
   // General settings
-  await p.evaluate(() => openSettings()); await p.waitForTimeout(200); check(await p.inputValue('#set-unit') === 'ftin', 'the same unit in Settings'); await p.selectOption('#set-unit', 'mm'); await p.keyboard.press('Escape'); await measure(); check(await p.inputValue('#ms-unit') === 'mm' && (await vals()).startsWith('2,413 mm'), 'changed there, changed here', await vals());
+  await p.evaluate(() => openSettings()); await p.waitForTimeout(200); await p.click('#set-unit label:last-child'); await p.keyboard.press('Escape'); await measure(); check(await p.inputValue('#ms-unit') === 'ftin', 'the print margin has its own unit'); await p.selectOption('#ms-unit', 'mm'); check((await vals()).startsWith('2,413 mm'), 'millimetres', await vals());
   check(!errs.length, 'no errors', errs.join(' | ')); console.log(fails.length ? `\n${fails.length} FAILED` : '\nall ok'); await b.close(); process.exit(fails.length ? 1 : 0);
 })().catch((e) => { console.log('  FAIL crashed ' + e.stack); process.exit(1); });
