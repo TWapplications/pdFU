@@ -17,12 +17,17 @@ let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' :
       return h;
     };
     const say = (data, additionalObjects = []) => hear.forEach((f) => f({ data, additionalObjects }));
+    // folders on "disk": Windows knows each by a key, here its path
+    const dirs = {}, dirAt = async (path) => { let d = await navigator.storage.getDirectory(); for (const n of path.split('/')) d = await d.getDirectoryHandle(n, { create: true }); return d; };
+    Object.assign(window, { places: [], nextFolder: 'Documents', dirAt, dirs });
     const got = async (m, hs) => {
       asked.push(m.what);
       if (m.what === 'ready') return say({ event: 'files' }, [await file('A.pdf'), await file('B.pdf')]);
+      if (m.what === 'open') places.push(m.keys[0] || 'wherever it was last');
       if (m.what === 'open') return next === 'cancel' ? say({ id: m.id, error: 'AbortError', message: 'cancelled' }) : say({ id: m.id }, [await file('C.pdf')]);
       if (m.what === 'save' || m.what === 'mailfile') { lastName = m.name; return say({ id: m.id }, [await file('out.pdf', true)]); }
-      if (m.what === 'folder') return say({ id: m.id }, [await (await navigator.storage.getDirectory()).getDirectoryHandle('Documents', { create: true })]);
+      if (m.what === 'folder') { dirs[nextFolder] = 1; return say({ id: m.id, keys: [nextFolder] }, [await dirAt(nextFolder)]); }
+      if (m.what === 'grant') { const l = m.keys[0] ? [m.keys[0]] : Object.keys(dirs).filter((d) => m.names.includes(d.split('/').pop())); return say({ id: m.id, keys: l }, await Promise.all(l.map(dirAt))); }
       if (m.what === 'where') return hs[0].name === 'B.pdf' ? null : say({ id: m.id, path: 'S:\\Quality\\' + hs[0].name });      // (one goes unanswered)
       if (m.what === 'mail') { mailed = { subject: m.subject, size: (await hs[0].getFile()).size }; return say(next === 'nomail' ? { id: m.id, result: 2, said: 2, copied: true } : { id: m.id, result: 0 }); }
       if (m.what === 'copy') { copied = (await hs[0].getFile()).size; return say({ id: m.id, copied: true }); }
@@ -85,6 +90,13 @@ let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' :
   check(await p.evaluate(() => /Documents/.test(document.querySelector('#set-splash').textContent) && /Open from a folder.*Documents/.test(document.querySelector('#recent').textContent)), 'Folders on the start screen: Documents can be added');
   if (process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/shell_set.png` });
   { const h = await p.evaluate(() => [...document.querySelectorAll('#set-splash .sf-row button')].map((x) => x.offsetHeight + '/' + getComputedStyle(x).fontSize)); check(h.length === 2 && h[0] === h[1], 'Nickname and Remove are the same size', h.join(' ')); }
+  // each button opens its own folder, also after a restart (a folder from pdFU's own storage has lost its key), and with two of the same name
+  for (const f of ['Office/Certs', 'Shop/Certs']) { await p.evaluate((f) => { nextFolder = f; }, f); await p.click('#sf-add'); await p.waitForTimeout(300); }
+  await p.keyboard.press('Escape'); await p.evaluate(() => { next = 'cancel'; }); const each = async () => { await p.evaluate(() => { places.length = 0; }); for (const i of [0, 1, 2]) { await p.evaluate((i) => document.querySelectorAll('#recent [data-rcf]')[i].click(), i); await p.waitForTimeout(200); } return p.evaluate(() => places.join()); };
+  check(await each() === 'Documents,Office/Certs,Shop/Certs', 'each folder button opens its own folder', await p.evaluate(() => places.join()));
+  await p.evaluate(async () => { foldersCache = await Promise.all(['Documents', 'Office/Certs', 'Shop/Certs'].map(dirAt)); }); check(await each() === 'Documents,Office/Certs,Shop/Certs', 'after a restart too', await p.evaluate(() => places.join()));
+  await p.evaluate(() => { delete dirs.Documents; places.length = 0; document.querySelector('#recent [data-rcf]').click(); }); await p.waitForTimeout(300); check(await p.evaluate(() => !places.length && /can't be found/.test(document.querySelector('#dlg-msg').textContent)), 'a folder that is gone: says so, opens nothing'); await p.keyboard.press('Escape');
+  await p.evaluate(async () => { next = ''; await saveFolders([foldersCache[0]]); }); await p.click('#b-settings'); await p.waitForTimeout(300); await p.click('#dlg-settings .set-tab[data-pane=general]');
   await p.click('#set-splash [data-sfx]', { timeout: 3000 }); await p.waitForTimeout(300); check(await p.evaluate(() => !document.querySelector('.rc-folder')), 'and taken off'); await p.keyboard.press('Escape'); await p.waitForTimeout(200);
   // nothing about quick saving folders, or a browser, anywhere in the Windows app
   const text = await p.evaluate(() => { document.querySelector('#set-folders-sec').remove(); return [...document.querySelectorAll('#dlg-settings, #help, #dlg-backup, #recent')].map((d) => d.textContent).join(' ').replace(/\s+/g, ' '); });

@@ -3191,6 +3191,13 @@ $('#ctx-menu').onclick = (e) => {
     changed();
   } else if (a === 'del') deleteSelected();
 };
+// A folder kept from an earlier day has lost the key Windows knows it by, and Windows would open wherever it was last:
+// Windows' side looks it up among the folders chosen before, and hands it over with its key
+async function shellPlace(h) {
+  const { handles } = await SHELL.call('grant', { names: [h.name] }, [h]).catch(() => ({ handles: [] })), dirs = handles.filter((x) => x.kind === 'directory');
+  for (const x of dirs) if (await x.isSameEntry(h).catch(() => false)) return x;
+  return dirs.length === 1 ? dirs[0] : null;
+}
 async function editFolders() { await openSettings(); $('#dlg-settings .set-tab[data-pane=general]').click(); $('#set-splash').scrollIntoView({ block: 'center' }); }
 async function reorderFolders(on) { foldersMove = on; await renderRecent(); $('#recent [data-rcmove], #recent [data-rcgear]')?.focus({ preventScroll: true }); }
 function duplicateSelected() {
@@ -9168,8 +9175,10 @@ $('#recent')?.addEventListener('click', async (e) => {
   if (e.target.closest('.rc-clear')) { await recentSave([]); if (SHELL?.version >= 6) SHELL.call('forgetfiles').catch(() => {}); renderRecent(); return; }
   if (x) { const l = await recentList(); l.splice(+x.dataset.rcx, 1); await recentSave(l); renderRecent(); return; }
   if (fo) {
-    const dir = (await loadFolders())[+fo.dataset.rcf];
-    if (!dir || !window.showOpenFilePicker) return;
+    const kept = (await loadFolders())[+fo.dataset.rcf];
+    if (!kept || !window.showOpenFilePicker) return;
+    const dir = SHELL ? await shellPlace(kept) : kept;
+    if (!dir) { alert(`"${folderName(kept)}" can't be found\n\nIt may have been moved or renamed, or its drive isn't connected.\n\nIf it is still there, remove it in Settings → General → Folders on the start screen and add it again.`); return; }
     try { const hs = await window.showOpenFilePicker({ startIn: dir, multiple: true, types: OPEN_TYPES }); openFiles(hs.map((h) => ({ handle: h, name: h.name }))); }
     catch (err) { if (err.name !== 'AbortError') console.warn(err); }
     return;
