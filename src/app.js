@@ -12520,7 +12520,7 @@ async function exportText(list, copy) {
 // file made here: nothing is sent anywhere. The words are read as the page shows them: with changed text and form answers,
 // without what is covered. A table: { page, x, y, w, h, cols: [[x, right]], rows: [[cell]], lines }, a cell: { t, b, cs, rs } or null
 // (null: part of a merged cell)
-const TB = { list: [], cur: 0, token: 0, drawn: [], pick: false, busy: false, read: new WeakMap(), kind: 'table' };
+const TB = { list: [], cur: 0, token: 0, drawn: [], pick: false, busy: false, read: new WeakMap(), kind: 'table', pics: false, urls: [] };
 const median = (l) => (l.length ? [...l].sort((a, b) => a - b)[l.length >> 1] : 0);
 async function tableWords(pg, own = true) {                 // [{ t, x, w, base, size, b }], in page coordinates
   const tc = await pg.proxy.getTextContent(), U = S.pdfjs.Util, out = [], bold = new Map(), items = own ? S.items.filter((i) => i.page === pg.index) : [];
@@ -12792,8 +12792,9 @@ async function pageTables(pg, box = null, free = null) {     // (free: gets the 
 }
 // A whole page as one sheet: its tables, and the words round them in the cells they stand over. The biggest table gives the
 // columns, so its numbers stay in one piece; without a table, the lines with more than one part do. → a table of its own, or null
-async function pageSheet(pg) {
-  const words = [], tables = await pageTables(pg, null, words), lines = [], N = Math.round; if (!words.length && !tables.length) return null;
+async function pageSheet(pg, B = null) {             // (B: the PDF as it would be saved, to take the pictures from)
+  let words = []; const tables = await pageTables(pg, null, words), lines = []; if (!words.length && !tables.length) return null;
+  const pics = B ? await sheetPics(pg, B, words, tables) : []; words = words.filter((w) => !pics.some((p) => p.own && inRect(p, w.x + w.w / 2, w.base - w.size * 0.3)));      // (words in a drawing stay in it)
   for (const w of words.sort((a, b) => a.base - b.base || a.x - b.x)) { const l = lines.findLast((q) => Math.abs(q.base - w.base) < 0.35 * Math.min(q.size, w.size)); if (l) l.words.push(w); else lines.push({ base: w.base, size: w.size, words: [w] }); }
   for (const l of lines) {
     l.parts = []; for (const w of l.words.sort((a, b) => a.x - b.x)) { const p = l.parts.at(-1), gap = p ? w.x - p.x - p.w : 0; if (p && gap < 0.95 * w.size) { p.t += (gap > 0.1 * w.size ? ' ' : '') + w.t; p.w = w.x + w.w - p.x; p.b &&= w.b; } else l.parts.push({ t: w.t, x: w.x, w: w.w, b: w.b }); }
@@ -12805,14 +12806,25 @@ async function pageSheet(pg) {
   const edge = [main ? main.x - 3 : Infinity, main ? main.x + main.w - 3 : -Infinity], more = [];
   for (const p of many) if (!main || p.x + p.w < edge[0] + 8 || p.x > edge[1]) { const m = more.at(-1); if (m && p.x - m.a < 14 && (p.x > edge[1]) === (m.a > edge[1])) { m.b = Math.max(m.b, p.x + p.w); } else more.push({ a: p.x, b: p.x + p.w }); }
   cols.push(...more.map((m) => [m.a, m.b])); if (!cols.length) cols.push([Math.min(...lines.map((l) => l.parts[0]?.x ?? 0)), pg.w]); cols.sort((a, b) => a[0] - b[0]);
+  for (const p of pics) if (p.x > cols.at(-1)[1] - 2) cols.push([p.x, p.x + p.w]);
   const rows = [], placed = [], at = (r, c) => rows[r]?.[c], put = (r, c, v) => { (rows[r] ||= [])[c] = v; }, spots = (list) => { let last = -1; return list.map(([x, w]) => (last = Math.max(last + 1, near(x, w), 0))); };
   for (const l of lines) { const t = tables.find((t) => l.parts.length && inRect(t, l.parts[0].x + l.parts[0].w / 2, l.base - 0.3 * l.size)); if (t) { l.y = l.base < t.y + t.h / 2 ? t.y - 1 : t.y + t.h; l.h = 1; } }      // in no cell of the table it is in: above or under it
-  const blocks = [...tables.map((t) => ({ t, y: t.y, h: t.h })), ...lines.filter((l) => l.parts.length).map((l) => ({ l, y: l.y, h: l.h }))].sort((a, b) => a.y - b.y || (a.t ? -1 : 1)); let end = 0;
+  const blocks = [...tables.map((t) => ({ t, y: t.y, h: t.h })), ...lines.filter((l) => l.parts.length).map((l) => ({ l, y: l.y, h: l.h })), ...pics.map((p) => ({ p, y: p.y, h: p.h }))].sort((a, b) => a.y - b.y || (a.t ? -1 : 1)); let end = 0; const kept = [], bottom = () => Math.max(...placed.map((p) => p.y + p.h));
+  const colAt = (x) => Math.max(0, cols.findLastIndex((c) => x + 4 >= c[0])), level = (by, y) => { const k = (y - by.y) / by.h * by.sum.at(-1), i = by.sum.findIndex((q) => q > k); return by.r + (i < 0 ? by.sum.length - 1 : i); };
   for (const b of blocks) {
-    const mid = b.y + Math.min(b.h, 10) / 2, by = placed.find((p) => p.t && mid > p.y && mid < p.y + p.h), to = spots(b.t ? b.t.cols.map(([x, X]) => [x, X - x]) : b.l.parts.map((p) => [p.x, p.w])), n = b.t ? b.t.rows.length : 1;
-    const beside = by && (() => { const k = (mid - by.y) / by.h * by.sum.at(-1); return by.r + Math.max(0, by.sum.findIndex((q) => q > k)); })();      // beside a table: on the row it is level with
-    const fits = (r) => { for (let i = 0; i < n; i++) if (to.some((c) => at(r + i, c))) return false; return true; }; let r = beside != null && beside !== false && fits(beside) ? beside : end + (end && b.y - Math.max(...placed.map((p) => p.y + p.h)) > 0.9 * Math.min(b.t ? 12 : b.h, 14) ? 1 : 0);
-    if (b.l) b.l.parts.forEach((p, i) => put(r, to[i], { t: p.t, b: p.b, cs: 1, rs: 1, free: true }));
+    if (b.p) {                                     // a picture: over cells nothing else goes in, or in the cell of the table it is in
+      const p = b.p, c = colAt(p.x), last = Math.max(c, cols.findLastIndex((q) => q[0] < p.x + p.w - 4)), dx = clamp((p.x - cols[c][0]) / (cols[c][1] - cols[c][0]), 0, 0.6), t = placed.find((q) => q.t && inRect(q.t, p.x + p.w / 2, p.y + p.h / 2));
+      if (t) { const a = level(t, p.y + 2), z = Math.max(a, level(t, p.y + p.h - 2)); Object.assign(p, { r: a, n: z - a + 1, c, last, dx, cell: true }); continue; }
+      const n = clamp(Math.ceil(p.h / 15 + 0.1), 1, 60), side = placed.filter((q) => q.y + q.h > p.y + 2); let r = side.length ? Math.min(...side.map((q) => (q.t ? level(q, p.y) : q.r))) : end + (end && p.y - bottom() > 12 ? 1 : 0);
+      const free = () => { for (let i = 0; i < n; i++) for (let k = c; k <= last; k++) if (at(r + i, k) || kept[r + i]?.[k]) return false; return true; }; while (!free()) r++;
+      for (let i = 0; i < n; i++) for (let k = c; k <= last; k++) (kept[r + i] ||= [])[k] = true; Object.assign(p, { r, n, c, last, dx }); placed.push({ ...b, r, sum: Array.from({ length: n }, (v, i) => i + 1) }); end = Math.max(end, r + n); continue;
+    }
+    const mid = b.y + Math.min(b.h, 10) / 2, by = placed.find((p) => (p.t || p.p) && mid > p.y && mid < p.y + p.h), to = spots(b.t ? b.t.cols.map(([x, X]) => [x, X - x]) : b.l.parts.map((p) => [p.x, p.w])), n = b.t ? b.t.rows.length : 1;
+    const beside = by ? level(by, mid) : -1;      // beside a table or a picture: on the row it is level with
+    const fits = (r) => { for (let i = 0; i < n; i++) if (to.some((c) => at(r + i, c) || kept[r + i]?.[c])) return false; return true; }; let r = beside >= 0 && (by.p || fits(beside)) ? beside : end + (end && b.y - bottom() > 0.9 * Math.min(b.t ? 12 : b.h, 14) ? 1 : 0);
+    const up = placed.at(-1); if (b.l && beside < 0 && up?.l && b.y < up.y + 0.7 * up.h && fits(up.r)) r = up.r;      // next to a line that is a little higher
+    while (!fits(r)) r++;
+    if (b.l) b.l.parts.forEach((p, i) => put(r, to[i], { t: wdText(p.t), b: p.b, cs: 1, rs: 1, free: true }));
     else b.t.rows.forEach((row, ri) => row.forEach((c, ci) => {
       if (!c) { if (!at(r + ri, to[ci])) put(r + ri, to[ci], { under: true, line: b.t.lines }); return; }
       const cs = to[Math.min(ci + c.cs, to.length) - 1] - to[ci] + 1, rs = Math.min(c.rs, n - ri); for (let y = 0; y < rs; y++) for (let x = 0; x < cs; x++) put(r + ri + y, to[ci] + x, { under: true, line: b.t.lines }); put(r + ri, to[ci], { ...c, cs, rs, line: b.t.lines, free: !b.t.lines && b.t !== main && cs === 1 && rs === 1 && (ci === to.length - 1 || to[ci + 1] > to[ci] + 1) });
@@ -12820,8 +12832,22 @@ async function pageSheet(pg) {
     let sum = 0; placed.push({ ...b, r, sum: b.t ? b.t.rows.map((row) => (sum += Math.max(1, ...row.map((c) => (c && c.rs === 1 ? c.t.split('\n').length : 1))))) : [1] }); end = Math.max(end, r + n);
   }
   let W = Math.max(...Array.from(rows, (r) => r?.length || 0)); for (let r = 0; r < end; r++) { rows[r] ||= []; for (let c = 0; c < W; c++) rows[r][c] ||= { t: '', cs: 1, rs: 1 }; }
-  for (let c = W - 1; c >= 0; c--) if (rows.every((r) => !r[c].under && !r[c].t && r[c].cs === 1)) { rows.forEach((r) => r.splice(c, 1)); W--; }      // (a column nothing is in)
-  return { x: 0, y: 0, w: pg.w, h: pg.h, rows, cols: Array(W).fill(0), lines: false, page: pg.index, last: pg.index };
+  for (let c = W - 1; c >= 0; c--) if (W > 1 && rows.every((r) => !r[c].under && !r[c].t && r[c].cs === 1) && !pics.some((p) => p.c === c)) { rows.forEach((r) => r.splice(c, 1)); W--; for (const p of pics) { if (p.c > c) p.c--; if (p.last >= c) p.last--; } }      // (a column nothing is in)
+  return { x: 0, y: 0, w: pg.w, h: pg.h, rows, cols: Array(W).fill(0), lines: false, page: pg.index, last: pg.index, pics };
+}
+// The pictures of a page for its sheet: logos, photos, drawings, stamps, signatures. Not the picture a scan is, nor tick boxes
+const PIC_KINDS = new Set(['image', 'signature', 'stamp', 'pen', 'rect', 'ellipse', 'line', 'arrow', 'bubble', 'marker', 'measure', 'polygon', 'polyline', 'cloud']);
+async function sheetPics(pg, B, words, tables) {
+  const W = pg.w, H = pg.h, all = await tableWords(pg), draw = await wdDrawings(pg.proxy, pg.transform, W, H, all.map((w) => ({ x: w.x, y: w.base - w.size, w: w.w, h: 1.2 * w.size }))), items = S.items.filter((q) => q.page === pg.index), hide = items.filter((q) => q.kind === 'redact' || q.kind === 'whiteout').map(bbox), ticks = words.concat(tables.flatMap((t) => t.rows.flat().filter((c) => c?.ws).flatMap((c) => c.ws))).filter((w) => w.box);
+  let pics = [...draw.pics, ...items.filter((q) => PIC_KINDS.has(q.kind)).map((q) => { const b = bbox(q), p = (q.width || 1) / 2 + 1, x = Math.max(0, b.x - p), y = Math.max(0, b.y - p); return { x, y, w: Math.min(W, b.x + b.w + p) - x, h: Math.min(H, b.y + b.h + p) - y, img: true }; })].filter((b) => b.w > 4 && b.h > 4 && !hide.some((h) => h.x <= b.x + 1 && h.y <= b.y + 1 && h.x + h.w >= b.x + b.w - 1 && h.y + h.h >= b.y + b.h - 1));
+  for (let n = 0; n < pics.length; n++) for (let j = n + 1; j < pics.length; j++) if (wdOver(pics[n], pics[j], 1)) { pics[n] = { ...wdAround([pics[n], pics[j]]), img: pics[n].img || pics[j].img }; pics.splice(j, 1); j = n; }
+  pics = pics.filter((b) => { const a = b.w * b.h; return a < 0.45 * W * H && !(b.w < 24 && b.h < 24 && ticks.some((q) => inRect({ x: q.x - 2, y: q.base - 1.1 * q.size - 2, w: q.w + 4, h: 1.4 * q.size + 4 }, b.x + b.w / 2, b.y + b.h / 2))) && !tables.some((t) => wdHold(b, t) || (wdHold(t, b) && a > 0.6 * t.w * t.h)); }).slice(0, 60); if (!pics.length) return [];
+  const c = await wdFull(B === S.pdf ? pg.proxy : await B.getPage(pg.index + 1), W, H); for (const p of pics) { p.own = !p.img && !tables.some((t) => wdOver(t, p)); p.cut = await wdCut(c, p, W); } return pics;
+}
+// How big a picture of a sheet is shown: as on the page, or smaller where a column with words is in the way. wide(c): a column's width
+function picSize(t, p, wide, k = 1) {
+  let room = -p.dx * wide(p.c); for (let c = p.c; ; c++) { if (c >= t.rows[0].length) { room = Infinity; break; } if (c > p.c && (p.cell ? c > p.last : t.rows.slice(p.r, p.r + p.n).some((r) => r[c] && (r[c].t || r[c].under)))) break; room += wide(c); }
+  const f = clamp((room - 3) / (p.w * k), 0.35, 1); return { w: p.w * k * f, h: p.h * k * f };
 }
 function formSheet(list) {                       // the answers of a form: its fields down the side
   const rows = fieldRows().filter((r) => !r.again && list.includes(r.page)), cell = (t, b = false) => ({ t, b, cs: 1, rs: 1 }); if (!rows.length) return [];
@@ -12871,12 +12897,18 @@ function xlsxFile(sheets) {                       // [{ name, tables }] → the 
   const style = (o) => { const k = `${o.b ? 1 : 0}|${o.line ? 1 : 0}|${o.wrap ? 1 : 0}|${o.mid ? 1 : 0}|${o.f || ''}`; if (k === '0|0|0|0|') return 0; if (o.f && !fmts.has(o.f)) fmts.set(o.f, 164 + fmts.size); if (!styles.has(k)) styles.set(k, styles.size); return styles.get(k); };
   const col = (c) => { let s = ''; for (c++; c; c = ((c - 1) / 26) | 0) s = String.fromCharCode(65 + ((c - 1) % 26)) + s; return s; };
   const add = (name, xml) => files.push({ name, bytes: enc.encode(head + xml) });
+  let drawn = 0, shots = 0; const drawing = (list, wide) => {       // the pictures of a sheet, each held by the cell it starts in
+    const E = (v) => Math.round(v * 12700), A = 'http://schemas.openxmlformats.org/drawingml/2006/', rels = [], id = ++drawn;
+    const one = list.map(({ t, p, at }, i) => { const { w, h } = picSize(t, p, wide), m = `image${++shots}.${p.cut.ext}`; files.push({ name: `xl/media/${m}`, bytes: p.cut.bytes }); rels.push(`<Relationship Id="rId${i + 1}" Type="${NS}officeDocument/2006/relationships/image" Target="../media/${m}"/>`);
+      return `<xdr:oneCellAnchor><xdr:from><xdr:col>${p.c}</xdr:col><xdr:colOff>${E(p.dx * wide(p.c))}</xdr:colOff><xdr:row>${at + p.r}</xdr:row><xdr:rowOff>${E(1)}</xdr:rowOff></xdr:from><xdr:ext cx="${E(w)}" cy="${E(h)}"/><xdr:pic><xdr:nvPicPr><xdr:cNvPr id="${i + 2}" name="Picture ${i + 1}"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr><xdr:blipFill><a:blip r:embed="rId${i + 1}"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${E(w)}" cy="${E(h)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:oneCellAnchor>`; }).join('');
+    add(`xl/drawings/drawing${id}.xml`, `<xdr:wsDr xmlns:xdr="${A}spreadsheetDrawing" xmlns:a="${A}main" xmlns:r="${NS}officeDocument/2006/relationships">${one}</xdr:wsDr>`); add(`xl/drawings/_rels/drawing${id}.xml.rels`, `<Relationships xmlns="${NS}package/2006/relationships">${rels.join('')}</Relationships>`); return id;
+  };
   sheets.forEach((sh, si) => {
-    const rows = [], merges = [], wide = []; let at = 0;
+    const rows = [], merges = [], wide = [], pics = []; let at = 0;
     sh.tables.forEach((t, ti) => {
       if (ti) at++;                              // an empty row between two tables
       t.rows.forEach((r, ri) => {
-        let x = '', tall = 1; const n = at + ri + 1;
+        let x = '', tall = 1; const n = at + ri + 1; for (const p of t.pics || []) if (p.cell && ri >= p.r && ri < p.r + p.n) tall = Math.max(tall, Math.ceil((p.h + 4) / p.n / 15));
         r.forEach((c, ci) => {
           const ref = col(ci) + n; if (!c || c.under) { if (c ? c.line : t.lines) x += `<c r="${ref}" s="${style({ line: true })}"/>`; return; }
           if (c.cs > 1 || c.rs > 1) merges.push(`${ref}:${col(ci + c.cs - 1)}${n + c.rs - 1}`);
@@ -12887,10 +12919,11 @@ function xlsxFile(sheets) {                       // [{ name, tables }] → the 
         });
         rows.push(`<row r="${n}"${tall > 1 ? ` ht="${15 * tall}" customHeight="1"` : ''}>${x}</row>`);
       });
-      at += t.rows.length;
+      pics.push(...(t.pics || []).map((p) => ({ t, p, at }))); at += t.rows.length;
     });
+    const rel = pics.length ? drawing(pics, (c) => ((Math.max(wide[c] || 0, 6) * 1.08 + 2) * 7 + 5) * 0.75) : 0; if (rel) add(`xl/worksheets/_rels/sheet${si + 1}.xml.rels`, `<Relationships xmlns="${NS}package/2006/relationships"><Relationship Id="rId1" Type="${NS}officeDocument/2006/relationships/drawing" Target="../drawings/drawing${rel}.xml"/></Relationships>`);
     const cols = Array.from(wide, (w, i) => `<col min="${i + 1}" max="${i + 1}" width="${(Math.max(w || 0, 6) * 1.08 + 2).toFixed(1)}" customWidth="1"/>`).join('');
-    add(`xl/worksheets/sheet${si + 1}.xml`, `<worksheet xmlns="${NS}spreadsheetml/2006/main">${sh.fit ? '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>' : ''}<sheetFormatPr defaultRowHeight="15"/>${cols ? `<cols>${cols}</cols>` : ''}<sheetData>${rows.join('')}</sheetData>${merges.length ? `<mergeCells count="${merges.length}">${merges.map((m) => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>` : ''}${sh.fit ? `<pageSetup orientation="${sh.fit}" fitToWidth="1" fitToHeight="0"/>` : ''}</worksheet>`);
+    add(`xl/worksheets/sheet${si + 1}.xml`, `<worksheet xmlns="${NS}spreadsheetml/2006/main" xmlns:r="${NS}officeDocument/2006/relationships">${sh.fit ? '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>' : ''}<sheetFormatPr defaultRowHeight="15"/>${cols ? `<cols>${cols}</cols>` : ''}<sheetData>${rows.join('')}</sheetData>${merges.length ? `<mergeCells count="${merges.length}">${merges.map((m) => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>` : ''}${sh.fit ? `<pageSetup orientation="${sh.fit}" fitToWidth="1" fitToHeight="0"/>` : ''}${rel ? '<drawing r:id="rId1"/>' : ''}</worksheet>`);
   });
   const side = (n) => `<${n} style="thin"><color rgb="FFBFBFBF"/></${n}>`, xf = (k) => { if (!k) return '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'; const [b, line, wrap, mid, ...f] = k.split('|'), fmt = f.join('|'); return `<xf numFmtId="${fmt ? fmts.get(fmt) : 0}" fontId="${b}" fillId="0" borderId="${line}" xfId="0" applyFont="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment vertical="top"${mid === '1' ? ' horizontal="center"' : ''}${wrap === '1' ? ' wrapText="1"' : ''}/></xf>`; };
   add('xl/styles.xml', `<styleSheet xmlns="${NS}spreadsheetml/2006/main">${fmts.size ? `<numFmts count="${fmts.size}">${[...fmts].map(([f, i]) => `<numFmt numFmtId="${i}" formatCode="${X(f)}"/>`).join('')}</numFmts>` : ''}<fonts count="2"><font><sz val="11"/><name val="Calibri"/><family val="2"/></font><font><b/><sz val="11"/><name val="Calibri"/><family val="2"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border>${['left', 'right', 'top', 'bottom'].map(side).join('')}<diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${styles.size}">${[...styles.keys()].map(xf).join('')}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`);
@@ -12899,7 +12932,7 @@ function xlsxFile(sheets) {                       // [{ name, tables }] → the 
   add('xl/_rels/workbook.xml.rels', `<Relationships xmlns="${NS}package/2006/relationships">${sheets.map((s, i) => `<Relationship Id="rId${i + 1}" Type="${REL}worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}<Relationship Id="rId${sheets.length + 1}" Type="${REL}styles" Target="styles.xml"/></Relationships>`);
   add('_rels/.rels', `<Relationships xmlns="${NS}package/2006/relationships"><Relationship Id="rId1" Type="${REL}officeDocument" Target="xl/workbook.xml"/></Relationships>`);
   const CT = 'application/vnd.openxmlformats-officedocument.spreadsheetml.';
-  add('[Content_Types].xml', `<Types xmlns="${NS}package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="${CT}sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="${CT}styles+xml"/>${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="${CT}worksheet+xml"/>`).join('')}</Types>`);
+  add('[Content_Types].xml', `<Types xmlns="${NS}package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${shots ? '<Default Extension="png" ContentType="image/png"/><Default Extension="jpeg" ContentType="image/jpeg"/>' : ''}${Array.from({ length: drawn }, (v, i) => `<Override PartName="/xl/drawings/drawing${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>`).join('')}<Override PartName="/xl/workbook.xml" ContentType="${CT}sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="${CT}styles+xml"/>${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="${CT}worksheet+xml"/>`).join('')}</Types>`);
   return zipFiles(files.reverse());
 }
 /* ============================== PDF to Word ============================== */
@@ -13231,22 +13264,30 @@ async function readScans(list, say) {              // the words of scanned pages
 function showTables() {
   const d = $('#dlg-tables'), l = TB.list, on = l.filter((t) => t.on), t = l[TB.cur];
   $('#tb-body').hidden = !l.length && !TB.busy; $('#tb-body').classList.toggle('busy', TB.busy); $('#tb-msg').hidden = TB.busy || !!l.length; if (!TB.busy) $('#tb-busy').textContent = ''; $('#tb-one').hidden = on.length < 2;
-  $('#tb-list').innerHTML = l.map((t, i) => `<div class="tb-row${i === TB.cur ? ' on' : ''}" data-i="${i}"><input type="checkbox"${t.on ? ' checked' : ''} aria-label="Include this table"><button type="button"><b>${tableName(t)}</b><span>${t.cols.length} column${t.cols.length === 1 ? '' : 's'}, ${t.rows.length} row${t.rows.length === 1 ? '' : 's'}</span></button></div>`).join('');
-  $('#tb-view').innerHTML = t ? tableHtml(t, 80) + (t.rows.length > 80 ? `<p>and ${t.rows.length - 80} more rows</p>` : '') : '';
+  $('#tb-list').innerHTML = l.map((t, i) => `<div class="tb-row${i === TB.cur ? ' on' : ''}" data-i="${i}"><input type="checkbox"${t.on ? ' checked' : ''} aria-label="Include this table"><button type="button"><b>${tableName(t)}</b><span>${t.cols.length} column${t.cols.length === 1 ? '' : 's'}, ${t.rows.length} row${t.rows.length === 1 ? '' : 's'}${t.pics?.length ? `<br>${t.pics.length} picture${t.pics.length === 1 ? '' : 's'}` : ''}</span></button></div>`).join('');
+  $('#tb-view').innerHTML = t ? tableHtml(t, 80) + (t.rows.length > 80 ? `<p>and ${t.rows.length - 80} more rows</p>` : '') : ''; showPics(t); $('#tb-copy').title = t?.pics?.length ? 'To paste into Excel with Ctrl+V, without the pictures' : 'To paste into Excel with Ctrl+V';
   $('#tb-ok').disabled = $('#tb-copy').disabled = !on.length || TB.busy; $('#tb-ok').textContent = on.length > 1 ? `Save ${on.length} ${TB.kind === 'page' ? 'pages' : 'tables'}…` : 'Save as Excel…'; d.dataset.kind = TB.kind; d.querySelector('[name="tb-one"][value="each"] + span').textContent = TB.kind === 'page' ? 'A sheet for each page' : 'A sheet for each table';
   d.classList.toggle('has', !!l.length || TB.busy);
+}
+function showPics(t) {                            // the pictures of a whole page, over the cells they will stand on
+  TB.urls.splice(0).forEach((u) => URL.revokeObjectURL(u)); const box = $('#tb-view'), tb = box.querySelector('table'); if (!t?.pics?.length || !tb) return;
+  const tr = tb.insertRow(0), W = t.rows[0].length; tr.className = 'tb-cols'; for (let c = 0; c < W; c++) tr.insertCell();
+  for (const p of t.pics) if (p.cell) for (let i = 0; i < p.n; i++) { const q = tb.rows[p.r + i + 1]; if (q) q.style.height = `${Math.max(25, (p.h * 1.1 + 6) / p.n)}px`; }
+  const wide = [...tr.cells].map((c) => c.offsetWidth), left = [...tr.cells].map((c) => c.offsetLeft);
+  for (const p of t.pics) { const q = tb.rows[p.r + 1]; if (!q) continue; const z = picSize(t, p, (c) => wide[c], 1.1), u = URL.createObjectURL(new Blob([p.cut.bytes], { type: `image/${p.cut.ext}` })), m = new Image(); TB.urls.push(u); m.src = u; m.alt = ''; m.style.cssText = `left:${left[p.c] + p.dx * wide[p.c]}px;top:${q.offsetTop + 2}px;width:${z.w}px;height:${z.h}px`; box.append(m); }
 }
 async function findTables(list) {
   const token = ++TB.token, pdf = S.pdf, found = []; let letters = 0;
   if (TB.kind === 'form') { TB.list = formSheet(list).map((t) => ({ ...t, on: true })); TB.cur = 0; TB.busy = false; $('#tb-read').hidden = true; showTables(); $('#tb-msg').textContent = `There are no form fields on ${list.length > 1 ? 'these pages' : 'this page'}.`; return; }
-  const page = TB.kind === 'page'; TB.busy = true; $('#tb-read').hidden = true; showTables();
+  const page = TB.kind === 'page'; TB.busy = true; $('#tb-read').hidden = true; showTables(); let B = S.pdf; const shut = () => { if (B !== pdf) closeDoc(B); };
+  if (page && TB.pics && (S.items.some((q) => q.kind !== 'note') || S.hf || S.bg)) { try { B = await S.pdfjs.getDocument(docParams(await buildPdf({ notes: false }))).promise; } catch (e) { console.warn('pictures', e); } if (token !== TB.token || pdf !== S.pdf || !$('#dlg-tables').open) { shut(); return; } }
   for (const [k, i] of list.entries()) {
     if (list.length > 3 && k % 3 === 0) { $('#tb-busy').textContent = `Page ${k + 1} of ${list.length}…`; await sleep(0); }
     const pg = S.pages[i];
-    try { const t = page ? [await pageSheet(pg)].filter(Boolean) : await pageTables(pg); found.push(...t); if (!t.length && letters < OCR_MIN_CHARS) letters += (await tableWords(pg)).reduce((n, w) => n + w.t.length, 0); else letters = OCR_MIN_CHARS; } catch (e) { console.warn('tables', i, e); letters = OCR_MIN_CHARS; }
-    if (token !== TB.token || pdf !== S.pdf || !$('#dlg-tables').open) return;
+    try { const t = page ? [await pageSheet(pg, TB.pics ? B : null)].filter(Boolean) : await pageTables(pg); found.push(...t); if (!t.length && letters < OCR_MIN_CHARS) letters += (await tableWords(pg)).reduce((n, w) => n + w.t.length, 0); else letters = OCR_MIN_CHARS; } catch (e) { console.warn('tables', i, e); letters = OCR_MIN_CHARS; }
+    if (token !== TB.token || pdf !== S.pdf || !$('#dlg-tables').open) { shut(); return; }
   }
-  const own = page ? [] : TB.drawn.filter((t) => list.includes(t.page)), hit = (a, b) => a.page === b.page && a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+  shut(); const own = page ? [] : TB.drawn.filter((t) => list.includes(t.page)), hit = (a, b) => a.page === b.page && a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
   TB.list = [...(page ? (l) => l : joinTables)(found.filter((t) => !own.some((o) => hit(o, t)))), ...own].sort((a, b) => a.page - b.page || a.y - b.y).map((t) => ({ ...t, on: true })); TB.cur = Math.max(0, TB.list.findIndex((t) => t.new)); for (const t of TB.drawn) delete t.new;
   TB.busy = false; showTables();
   const scan = letters < OCR_MIN_CHARS && !list.every((i) => TB.read.has(S.pages[i].proxy)); $('#tb-read').hidden = !scan || !!TB.list.length;
@@ -13259,7 +13300,7 @@ function openTables() {
   const d = $('#dlg-tables'), n = S.pages.length, cur = currentPage(), back = TB.pick; TB.pick = false; if (!back || TB.pdf !== S.pdf) { TB.drawn = []; TB.list = []; TB.cur = 0; TB.pdf = S.pdf; d.querySelector('[name="tb-pages"][value="this"]').checked = true; $('#tb-pg').value = ''; TB.page = cur; }
   $('#tb-this').textContent = `This page (${TB.page + 1})`; $('#tb-all').textContent = `All ${n} pages`; $('#tb-pages').classList.toggle('single', n < 2);
   const form = S.fieldById.size > 0 || (S.sigFields || []).length > 0; $('#tb-form').hidden = !form; if (!back) TB.kind = 'table'; d.querySelector(`[name="tb-kind"][value="${TB.kind}"]`).checked = true;
-  $('#tb-kind').onchange = (e) => { TB.kind = e.target.value; TB.list = []; TB.cur = 0; look(); };
+  $('#tb-pics').checked = TB.pics; $('#tb-kind').onchange = (e) => { if (e.target.id === 'tb-pics') TB.pics = e.target.checked; else TB.kind = e.target.value; TB.list = []; TB.cur = 0; look(); };
   const pages = () => { const w = d.querySelector('[name="tb-pages"]:checked').value; if (w === 'this') return [TB.page]; if (w === 'all') return S.pages.map((p, i) => i); const r = parsePages($('#tb-pg').value, n); return r instanceof Set ? [...r].sort((a, b) => a - b) : []; };
   const look = () => { const l = pages(); if (l.length) findTables(l); else { TB.token++; TB.list = []; TB.busy = false; showTables(); $('#tb-msg').textContent = 'Type the pages, e.g. 1-3, 5'; } };
   let wait = 0;
