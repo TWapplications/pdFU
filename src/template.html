@@ -698,7 +698,7 @@ body:not(.tool-select):not(.tool-hidesel) .textLayer, body:not(.tool-select):not
 .page .num-badge { position: absolute; right: 6px; bottom: 4px; font-size: 11px; color: #9aa; pointer-events: none; }
 body.tool-hand #viewer, body.panning #viewer { cursor: grab; }
 body.panning #viewer { cursor: grabbing; }
-body.tool-select .page { cursor: default; }
+body.tool-select:not(.over-item) .page { cursor: default; }
 body.tool-text .page, body.tool-edittext .page { cursor: text; }
 body.tool-draw .page { cursor: crosshair; }
 .editor { position: absolute; z-index: 5; border: 1px dashed var(--accent); background: rgba(255,255,255,.35);

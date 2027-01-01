@@ -2595,6 +2595,12 @@ function handlesOf(it) {
   if (LINE_KINDS.has(it.kind)) return [[it.x1, it.y1], [it.x2, it.y2]];
   return [];
 }
+function handleCursor({ it, i }) {               // the arrow that says which way a handle goes
+  const ways = ['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'], h = handlesOf(it)[i];
+  if (h[2] === 'rot') return 'grab'; if (h[2] || it.kind === 'measure') return 'move';                      // the turn handle; the end of a marker's or comment's line
+  if (LINE_KINDS.has(it.kind)) return ways[(Math.round(Math.atan2(it.y2 - it.y1, it.x2 - it.x1) / (Math.PI / 4)) + 8) % 4];
+  return ways[((i % 2 ? 3 : 1) + Math.round((it.rot || 0) / 45) + 8) % 4];
+}
 function hitHandle(pi, x, y) {
   if (S.editor || S.selected.size !== 1 || (S.tool !== 'select' && S.tool !== 'edittext')) return null;
   const it = itemById([...S.selected][0]);
@@ -3245,7 +3251,7 @@ function hover(e) {
     if (pg) {
       const [x, y] = toPage(pg, e);
       const h = hitHandle(pg.index, x, y);
-      if (h) cur = h.it.kind === 'text' && h.i % 2 ? 'nesw-resize' : 'nwse-resize';
+      if (h) cur = handleCursor(h);
       else if (hitItem(pg.index, x, y)) cur = 'move';
     }
     if (linkHover(pg, e) && !cur) cur = 'pointer';
@@ -10662,7 +10668,10 @@ window.addEventListener('beforeunload', (e) => { if (anyUnsaved() && !S.restarti
 // over a picture, and a PDF page is one to them. A plain key pressed on the page itself that never got to mainKey
 // is acted on anyway: seen at its start (KEYS.down) but stopped on the way, or only seen when let go.
 // Never while typing, in a menu or in a window: there pdFU itself may have used the key up.
-const KEYS = { got: new WeakSet(), down: new Set(), since: 0 };
+// Print Screen is Win+Shift+S to Windows: all that reaches pdFU of it can be an S let go. So a key only seen when let go waits
+// a moment, and counts only if no Win, Shift, Ctrl, Alt or Print Screen was near it and pdFU is still in front
+const KEYS = { got: new WeakSet(), down: new Set(), since: 0, combo: -1e9, win: -1e9 };
+for (const t of ['keydown', 'keyup']) window.addEventListener(t, (e) => { const now = performance.now(); if (/^(Meta|OS|Shift|Control|Alt|AltGraph|PrintScreen)$/.test(e.key) || e.metaKey || e.shiftKey || e.ctrlKey || e.altKey) KEYS.combo = now; if (/^(Meta|OS|PrintScreen)$/.test(e.key) || e.metaKey) KEYS.win = now; }, true);
 const plainKey = (e) => e.isTrusted && !e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing && (/^[a-z0-9?]$/i.test(e.key) || e.key === 'Escape');
 const onPage = () => { const a = document.activeElement; return S.pdf && (!a || a === document.body || a === viewer) && !S.editor && !NOTE && !selOpen && !openMenu() && !$('#ctx-menu').classList.contains('open') && !document.querySelector('dialog[open]'); };
 window.addEventListener('keydown', (e) => {
@@ -10671,7 +10680,7 @@ window.addEventListener('keydown', (e) => {
 }, true);
 window.addEventListener('keyup', (e) => {
   if (KEYS.down.delete(e.code) || !plainKey(e) || !onPage() || performance.now() - KEYS.since < 600) return;      // (just back from another window: its key, not ours)
-  mainKey(e);
+  const t = performance.now(); setTimeout(() => { if (KEYS.combo < t - 1000 && KEYS.since !== Infinity && document.hasFocus() && onPage()) mainKey(e); }, 250);
 }, true);
 // A button the keyboard went to (Tab, arrows) is pressed with Space or Enter, as everywhere. One that was only clicked
 // keeps the focus too, but there Space is still your signature and Enter still Done
@@ -10759,6 +10768,7 @@ function mainKey(e) {
   if (e.key === 'PageDown') { e.preventDefault(); turnTo(currentPage(), 1); return; }
   if (e.key === 'PageUp') { e.preventDefault(); turnTo(currentPage(), -1); return; }
   if (e.key === '?') { e.preventDefault(); openHelp(); return; }
+  if (e.shiftKey || performance.now() - KEYS.win < 1000) return;      // (Win+Shift+S, or Print Screen: not ours)
   const solo = SOLO.find((o) => soloKey(o.id).toLowerCase() === k);
   if (solo && S.pdf) { e.preventDefault(); closeShapesMenu(); if (solo.id === 'signature') useLastSig(); else if (solo.id === 'quicksign') quickSign(); else setTool(solo.id); }
 }
