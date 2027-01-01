@@ -18962,16 +18962,25 @@ const helpWords = (t) => t.toLowerCase().replace(/non-editable/g, 'noneditable')
 const helpStem = (w) => w.length < 4 ? w : (w.length > 5 && /ing$/.test(w) ? w.slice(0, -3) : w.length > 4 && /ed$/.test(w) ? w.slice(0, -2) : w.length > 3 && /s$/.test(w) && !/ss$/.test(w) ? w.slice(0, -1) : w).replace(/([^aeiouls])\1$/, '$1').replace(/(..[^aeiou])e$/, '$1');
 function wireHelp() {
   const dlg = $('#help'), box = $('#help-q'), res = $('#h-res'), hows = $('#help .h-hows'), all = $('#h-all');
-  const cards = [...hows.children], COMMON = 12;
+  const cards = [...hows.children], COMMON = 12, CATS = { sign: 'Sign and fill in', edit: 'Edit and mark up', pages: 'Pages', draw: 'Drawings', safe: 'Privacy and passwords', send: 'Save, print and send', find: 'Find, read and convert', own: 'Settings and backup' };
   // the titles in rows; the open one's steps come after its whole row, so no title moves sideways
-  const rows = (grid) => { const cols = getComputedStyle(grid).gridTemplateColumns.split(' ').length; let i = 0; for (const c of grid.children) { if (c.matches('.h-rest') || getComputedStyle(c).display === 'none') continue; const at = Math.floor(i++ / cols) * 10; c.firstElementChild.style.order = at; c.lastElementChild.style.order = at + 5; } };
-  const openHow = (card, on) => { const grid = card.parentElement; for (const c of grid.children) { const yes = c === card && on; c.classList.toggle('on', yes); c.querySelector('.h-t').setAttribute('aria-expanded', yes); } rows(grid); };
+  const rows = (grid) => {
+    const cols = getComputedStyle(grid).gridTemplateColumns.split(' ').length; let row = 0, col = 0;
+    for (const c of grid.children) {
+      if (c.matches('.h-cat')) { if (col) row++; col = 0; c.style.order = row++ * 10; continue; }
+      if (c.matches('.h-rest') || getComputedStyle(c).display === 'none') continue;
+      c.firstElementChild.style.order = row * 10; c.lastElementChild.style.order = row * 10 + 5; if (++col === cols) { col = 0; row++; }
+    }
+  };
+  const openHow = (card, on) => { const grid = card.parentElement; for (const c of grid.querySelectorAll('.h-how')) { const yes = c === card && on; c.classList.toggle('on', yes); c.querySelector('.h-t').setAttribute('aria-expanded', yes); } rows(grid); };
   const showAll = (on) => {
     const here = cards.filter((c) => getComputedStyle(c).display !== 'none' || c.matches('.h-rest')).filter((c) => !c.matches(SHELL ? '.in-browser' : '.in-app'));
     cards.forEach((c) => c.classList.toggle('h-rest', !on && here.indexOf(c) >= COMMON)); if (!on) { const o = cards.find((c) => c.matches('.on.h-rest')); if (o) openHow(o, false); }
-    all.textContent = on ? 'Show fewer' : `Show all ${here.length}`; all.setAttribute('aria-expanded', on); $('#h-common').textContent = on ? 'All' : 'Common'; rows(hows);
+    all.textContent = on ? 'Show fewer' : `Show all ${here.length}`; all.setAttribute('aria-expanded', on); $('#h-common').hidden = on; hows.querySelectorAll('.h-cat').forEach((h) => h.remove());
+    if (on) for (const k in CATS) { const h = document.createElement('h4'); h.className = 'h-sub h-cat'; h.textContent = CATS[k]; hows.append(h, ...cards.filter((c) => c.dataset.c === k)); } else hows.append(...cards);
+    rows(hows);
   };
-  all.onclick = () => showAll(all.getAttribute('aria-expanded') !== 'true');
+  all.onclick = () => { showAll(all.getAttribute('aria-expanded') !== 'true'); $('#help .set-main').scrollTop = 0; };
   new ResizeObserver(() => { for (const g of dlg.querySelectorAll('.h-hows')) if (g.getClientRects().length) rows(g); }).observe($('#help .set-main'));
   const pane = (k) => {
     for (const el of document.querySelectorAll('#help [data-pane]')) el.classList.toggle('on', el.dataset.pane === k);
@@ -19029,7 +19038,7 @@ function wireHelp() {
     const main = $('#help .set-main'); main.scrollTop += t.getBoundingClientRect().top - y;      // what was open above it closes: the title you clicked stays under the mouse
     if (on) { const r = c.lastElementChild.getBoundingClientRect(), m = main.getBoundingClientRect(); if (r.bottom > m.bottom - 12) main.scrollTop += Math.min(r.bottom - m.bottom + 12, t.getBoundingClientRect().top - m.top - 12); }
   });
-  $('#help .h-try').innerHTML = ['Sign a PDF', 'Combine PDFs', 'Rotate or delete pages', 'Hide private information for good'].map((t) => `<button type="button">${t}</button>`).join('');
+  $('#help .h-try').innerHTML = ['Sign a PDF', 'Combine PDFs', 'Rotate or delete pages', 'Fill in a form'].map((t) => `<button type="button">${t}</button>`).join('');
   $('#help .h-try').onclick = (e) => { const b = e.target.closest('button'); if (b) { box.value = b.textContent; search(); box.focus(); } };
   $('#help .set-nav').addEventListener('click', (e) => { const t = e.target.closest('.set-tab'); if (t) { clear(); pane(t.dataset.pane); } });
   box.addEventListener('input', search);
@@ -19160,6 +19169,9 @@ const SHOW = {
   pages: { at: '#b-pages', where: 'Toolbar, on the left', pdf: 1 }, form: { at: '#b-form', where: 'Toolbar, on the left', pdf: 1 }, ocr: { at: '#b-ocr', where: 'Toolbar, on the left', pdf: 1 },
   edittext: { at: '#tools [data-tool=edittext]', where: 'Toolbar, among the tools', pdf: 1 },
   sign: { at: '#b-sign', where: 'Toolbar, towards the right', pdf: 1 }, shapes: { at: '#b-shapes', where: 'Toolbar, among the tools', pdf: 1 }, hl: { at: '#b-hl', where: 'Toolbar, among the tools', name: 'Highlight', pdf: 1 }, view: { at: '#b-view', where: 'At the bottom', name: 'View', pdf: 1 },
+  text: { at: '#tools [data-tool=text]', where: 'Toolbar, among the tools', pdf: 1 }, pen: { at: '#tools [data-tool=pen]', where: 'Toolbar, among the tools', pdf: 1 }, stamp: { at: '#b-stamp', where: 'Toolbar, towards the right', pdf: 1 }, print: { at: '#b-print', where: 'At the top, beside Save', pdf: 1 }, find: { at: '#nav-find', where: 'Top right: the magnifying glass', pdf: 1 },
+  hf: { in: 'more', at: '#more-menu [data-act=hf]', pdf: 1 }, wm: { in: 'more', at: '#more-menu [data-act=wm]', pdf: 1 }, export: { in: 'more', at: '#more-menu [data-act=export]', pdf: 1 }, pagesize: { in: 'pages', at: '#org-fit', pdf: 1 },
+  setcomments: { in: 'settings', at: '#dlg-settings .set-tab[data-pane=comments]', name: 'Comments', pane: 'comments' }, theme: { in: 'settings', at: '#set-theme', pane: 'general', name: 'Light or dark' },
   marker: { in: 'shapes', at: '#shapes-menu [data-shape=marker]', pdf: 1 }, turnl: { in: 'pages', at: '#org-rl', pdf: 1 }, turnr: { in: 'pages', at: '#org-rr', pdf: 1 }, hide: { at: '#b-hide', where: 'Toolbar, last of the tools', pdf: 1 },
   save: { at: '#b-save', where: 'Top left: the disk', pdf: 1 }, settings: { at: '#b-settings', where: 'Bottom right: the gear' }, password: { at: '#b-props', where: 'At the very bottom of the window', pdf: 1 },
   blank: { in: 'file', at: '#b-blank' }, saveas: { in: 'file', at: '#b-saveas', pdf: 1 },

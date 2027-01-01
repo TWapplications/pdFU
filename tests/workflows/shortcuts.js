@@ -14,7 +14,7 @@ const fails = [], check = (ok, what, d = '') => { console.log((ok ? '  ok   ' : 
   const strays = (letter) => p.evaluate((L) => { const re = new RegExp(`\\(${L}\\)|(?<!\\+)\\b${L} (=|or|draws|brings|highlights)|[Pp]ress ${L}\\b`), bad = [];
     for (const el of document.querySelectorAll('[title]')) if (re.test(el.title)) bad.push(el.id + ': ' + el.title.slice(0, 80));
     for (const el of document.querySelectorAll('#help li, #help p, #dlg-sigs p, #dlg-settings p')) { const t = [...el.childNodes].map(function txt(n) { return n.nodeType === 3 ? n.data : n.hidden ? '' : [...n.childNodes].map(txt).join(''); }).join(''); if (re.test(t)) bad.push(t.slice(0, 80)); }
-    for (const k of document.querySelectorAll('#help kbd, .key, .btn .k')) if (k.textContent === L && !k.hidden && !k.closest('#keys-custom') && !/Ctrl|Alt/.test(k.parentElement.textContent)) bad.push('kbd ' + k.parentElement.parentElement.textContent.slice(0, 40)); return bad; }, letter);
+    for (const k of document.querySelectorAll('#help kbd, .key, .btn .k')) if (k.textContent === L && !k.hidden && !k.closest('#keys-custom') && !/Ctrl|Alt|Win/.test(k.parentElement.textContent)) bad.push('kbd ' + k.parentElement.parentElement.textContent.slice(0, 40)); return bad; }, letter);
   const row = (id) => `#keys-rows [data-id="${id}"]`;
 
   const defs = await p.evaluate(() => SOLO.map((o) => [o.id, o.def])); let bad = [];
