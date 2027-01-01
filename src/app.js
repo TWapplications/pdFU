@@ -19963,6 +19963,7 @@ let showOff = () => {};
 function showSteps(k) {
   const t = SHOW[k], top = (key, open) => {
     const b = $(SHOW[key].at); if (b?.getClientRects().length) return [{ el: () => b, open }];
+    if (b?.id === 'b-easy') return [{ el: () => $('#b-file'), open: () => { if (!$('#file-menu').classList.contains('open')) toggleFileMenu(); } }, { el: () => $('#fm-easy') }];      // always in File ▾
     const fold = () => $(`#more-menu [data-fold=${b?.id}]`);        // no room for it on the bar: it is in Actions ▾
     return [{ el: () => $('#b-more'), open: () => { if (!$('#more-menu').classList.contains('open')) toggleMoreMenu(); } }, { el: fold, open: async () => { closeMoreMenu(); await open?.(); } }];
   }, last = { el: () => $(t.at) };

@@ -202,7 +202,7 @@ function printed(f, job, E = null) {
     }
     for (const s of bodies(f)) {
       const on = ruleOk(f, job, s.show), N = bodyRoom(s, E);
-      if (s.body.kind === 'table') { const l = on ? filledRows(s, job).slice(n * N, (n + 1) * N) : []; for (const c of s.body.cols) (c.at || []).forEach((p, r) => { if (!p) return; const it = l[r], t = it ? boxText(s, it, c) : ''; if (c.type === 'tick') m.set(spotName(p), t ? p.x ?? true : false); else put(p, c.as ? cased({ as: c.as, type: 'text' }, t) : t, { label: c.label, k: s.id }); }); }
+      if (s.body.kind === 'table') { const l = on ? filledRows(s, job).slice(n * N, (n + 1) * N) : []; for (const c of s.body.cols) (c.at || []).forEach((p, r) => { if (!p) return; const it = l[r], t = it ? boxText(s, it, c) : ''; if (c.type === 'tick') m.set(spotName(p), t ? p.x ?? true : false); else put(p, c.as ? cased({ as: c.as, type: 'text' }, t) : c.type === 'number' && /^[1-9]\d{3,8}(\.\d+)?$/.test(t) && !box(p)?.max ? t.replace(/^\d+/, (n) => n.replace(/\B(?=(\d{3})+$)/g, ',')) : t, { label: c.label, k: s.id }); }); }
       else if (s.body.at) m.set(spotName(s.body.at), on ? bodyLines(s, job).slice(n * N, (n + 1) * N).map(([t]) => t).join('\n') : '');
     }
     sheets.push(m);
