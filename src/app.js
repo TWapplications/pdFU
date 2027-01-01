@@ -13538,7 +13538,7 @@ function msClick(pg, x, y, e) {
 function msFinish() {
   const p = MS.pts, pg = MS.pg; MS.pts = []; MS.pg = null; if (p.length < (MS.m === 'area' ? 3 : 2)) { msPreview(pg); msHint(); return; }
   snapshot(); const it = msNew(pg, p); S.nextId++; const same = S.items.filter((i) => i.kind === 'measure' && i.m === it.m).map((i) => +(/(\d+)$/.exec(i.name) || [0, 0])[1]); it.name = `${MS_NAMES[it.m]} ${Math.max(0, ...same) + 1}`;
-  S.items.push(it); S.selected = new Set([it.id]); msPreview(pg); changed(); msHint();
+  S.items.push(it); S.selected = new Set([it.id]); FOLDS.shut.delete(foldKey('ms', 'p' + pg.index)); msPreview(pg); changed(); msHint(); $('#ms-list .ms-row.on')?.scrollIntoView({ block: 'nearest' });
 }
 function msEnd() { const pg = MS.pg; MS.pts = []; MS.pg = null; MS.cal = false; MS.cur = null; msPreview(pg || MS.shown); renderMeasures(); msHint(); }      // what was started is dropped
 function msBack() { if (!MS.pts.length) return false; MS.pts.pop(); if (!MS.pts.length) MS.pg = null; msPreview(MS.shown); msHint(); return true; }      // one point back
@@ -13546,8 +13546,11 @@ function msHint() {
   const n = MS.pts.length, area = MS.m === 'area', what = MS.cal ? (n ? 'Now click the other end of that length.' : 'Click one end of a length you know, such as one the drawing gives in numbers. Zoom in to be exact.')
     : !msScale(currentPage()) ? 'Click the page to set its scale first.' : !n ? { dist: 'Click two points to measure between them.', path: 'Click where the path starts.', area: 'Click the first corner.' }[MS.m] + (msPicked() ? ' To fine-tune the last one, drag its end; hold Alt for no snapping.' : '')
     : MS.m === 'dist' ? 'Click the other end. Hold Alt to place it exactly, without snapping or straightening. Esc cancels.' : `Click each corner. ${area && n > 2 ? 'Click the first one again, or double-click, to close it.' : 'Double-click or Enter ends it.'} Hold Alt to place one exactly, without snapping.`;
-  status(what, 60000); const el = $('#ms-hint'); if (el) el.textContent = what;
+  status(what, 60000); MS.tip = [what, MS.cal ? '' : !msScale(currentPage()) ? 'Click the page to set its scale' : !n ? { dist: 'Click two points, or drag an end to adjust', path: 'Click where the path starts', area: 'Click the first corner' }[MS.m]
+    : MS.m === 'dist' ? 'Click the other end (Alt: no snapping)' : area && n > 2 ? 'Click the first corner again to close it' : area ? 'Click each corner (Alt: no snapping)' : 'Double-click ends it (Alt: no snapping)']; msTip();
 }
+// the panel's own line: in full until something is measured, then one short line, always as tall, so the list under it stays put (the bar at the bottom still says it all)
+function msTip() { const el = $('#ms-hint'), [full, short] = MS.tip || ['', ''], s = !!short && S.items.some((i) => i.kind === 'measure'); el.classList.toggle('short', s); el.textContent = s ? short : full; }
 async function msEnter() {
   if (MS.on || !S.pdf || FORM.on || ORG.on) return; const pdf = S.pdf;
   Object.assign(MS, { on: true, ready: false, pts: [], pg: null, cur: null, cal: false, shown: null, side: null, redo: S.redo, then: JSON.stringify(S.items.filter((i) => i.kind !== 'measure')), from: S.undo.length }); document.body.classList.add('measuring');
@@ -13676,15 +13679,25 @@ $('#ms-to').onclick = (e) => { const b = e.target.closest('[data-v]'); if (!b) r
 $('#ms-pages').oninput = () => msToSay();
 $('#ms-cancel').onclick = () => $('#dlg-ms').close();
 /* ---- the panel ---- */
+// The list: page by page with headings, or the whole PDF in any order (asked only once more than one page has measurements)
+const MS_BY_KEY = 'quickpdf.measureBy.v1'; let msByPage = loadJson(MS_BY_KEY, 'page') !== 'all';
+const msAll = () => S.items.filter((i) => i.kind === 'measure'), msMany = () => new Set(msAll().map((i) => i.page)).size > 1, msPaged = () => msByPage && msMany();
+const msList = () => (msPaged() ? msAll().sort((a, b) => a.page - b.page) : msAll());
 function renderMeasures() {
   $('#side-tabs [data-side=ms]').hidden = !S.pdf || !(MS.on || S.ms?.list.length || S.items.some((i) => i.kind === 'measure')); if (!MS.on || sideTab() !== 'ms') return; const pi = currentPage(), k = msScale(pi), unit = msUnit();
   for (const b of $('#ms-kind').children) { const on = b.dataset.m === MS.m; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
   $('#ms-scale b').textContent = k ? k.by : MS.cal ? 'Click both ends…' : 'Not set'; $('#ms-scale').classList.toggle('none', !k); $('#ms-unit').value = unit; $('#ms-col i').style.background = S.colors.measure; $('#ms-keep').checked = MS.keep;
-  $('#ms-note').textContent = MS.keep ? 'Saved in the PDF and printed, like your other markups.' : 'Done takes them off the page. They are back the next time you measure on this PDF.';
+  $('#ms-note').textContent = MS.keep ? 'Saved in the PDF and printed, like your other markups.' : 'Done takes them off the page. They are back the next time you measure on this PDF.'; $('#ms-done').title = innerHeight <= 700 ? $('#ms-note').textContent : '';      // (a short window has no room for the line itself)
   if (rowDrag) return;
-  const l = S.items.filter((i) => i.kind === 'measure'), many = S.pages.length > 1, box = $('#ms-list'); let html = '';
-  for (const it of l) html += `<div class="nl-item ms-row${S.selected.has(it.id) ? ' on' : ''}${l.length > 1 ? ' row-can' : ''}" data-id="${it.id}" draggable="${l.length > 1}">${l.length > 1 ? `${ROW_GRIP}<input type="checkbox" title="Count it in the total" aria-label="Count ${esc(it.name)} in the total"${it.off ? '' : ' checked'}>` : ''}` +
-    `<button type="button" class="ms-dot" title="Change its colour" aria-label="Colour of ${esc(it.name || MS_NAMES[it.m])}" aria-haspopup="true"><i style="background:${esc(it.color)}"></i></button><input type="text" value="${esc(it.name || MS_NAMES[it.m])}" maxlength="80" spellcheck="false" aria-label="Name">${many ? `<span class="ms-p" title="Page ${it.page + 1}">p. ${it.page + 1}</span>` : ''}<b>${esc(msText(it))}</b><button type="button" class="x-red" title="Delete" aria-label="Delete ${esc(it.name)}">${ROW_X}</button></div>`;
+  const l = msList(), many = S.pages.length > 1, box = $('#ms-list'), by = msPaged(), n = (pg) => l.filter((i) => i.page === pg).length; let html = '', last = -1;
+  $('#ms-by').hidden = !msMany(); for (const b of $('#ms-by').querySelectorAll('button')) { const on = (b.dataset.v === 'page') === msByPage; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); } msTip();
+  for (const it of l) {
+    if (by && it.page !== last) { last = it.page; html += foldHead('ms', 'p' + last, `Page ${last + 1}`, n(last)); } if (by && folded('ms', 'p' + it.page)) continue;
+    const name = esc(it.name || MS_NAMES[it.m]), can = (by ? n(it.page) : l.length) > 1;
+    html += `<div class="nl-item ms-row${S.selected.has(it.id) ? ' on' : ''}${can ? ' row-can' : ''}" data-id="${it.id}" draggable="${can}">${l.length > 1 ? (can ? ROW_GRIP : '<span class="row-grip" style="cursor:default"></span>') : ''}<span class="ms-tk">${l.length > 1 ? `<label title="Count it in the total"><input type="checkbox" aria-label="Count ${name} in the total"${it.off ? '' : ' checked'}></label>` : ''}` +
+      `<button type="button" class="ms-dot" title="Change its colour" aria-label="Colour of ${name}" aria-haspopup="true"><i style="background:${esc(it.color)}"></i></button></span><span class="ms-two"><input type="text" value="${name}" maxlength="80" spellcheck="false" aria-label="Name"><b title="${esc(msText(it))}">${esc(msText(it))}</b></span>` +
+      `<span class="bl-end">${many && !by ? `<span class="ms-p">p. ${it.page + 1}</span>` : ''}<button type="button" class="bl-x x-red" title="Delete" aria-label="Delete ${name}">${ROW_X}</button></span></div>`;
+  }
   html ||= '<div class="nl-empty">Nothing measured yet.</div>';
   if (box.dataset.h !== html && !(box.contains(document.activeElement) && document.activeElement.tagName === 'INPUT' && MS.typing)) { box.dataset.h = html; box.innerHTML = html; }
   const inn = l.filter((i) => !i.off), add = (area) => { const q = inn.filter((i) => (i.m === 'area') === area); return q.length ? `<b>${esc((area ? msArea : msLen)(q.reduce((t, i) => t + msReal(i), 0), unit))}</b>` : ''; }, tick = $('#ms-sum input');
@@ -13698,12 +13711,14 @@ $('#ms-done').onclick = () => setTool('select');
 const msCount = (l, on) => { for (const it of l) if (on) delete it.off; else it.off = true; if (MS.keep) { S.dirty = true; cleanAgain(); updateTitle(); } msStoreSoon(); renderMeasures(); };      // which ones the total adds up
 $('#ms-sum input').onchange = (e) => msCount(S.items.filter((i) => i.kind === 'measure'), e.target.checked);
 $('#ms-list').onchange = (e) => { const it = itemById(+e.target.closest('[data-id]')?.dataset.id); if (it && e.target.type === 'checkbox') msCount([it], e.target.checked); };
-setTimeout(() => dragRows($('#ms-list'), '.ms-row', () => true, (el, rows) => {
-  const l = rows.map((r) => itemById(+r.dataset.id)); snapshot(); let n = 0; S.items = S.items.map((i) => (i.kind === 'measure' ? l[n++] : i)); $('#ms-list').dataset.h = ''; changed();
+setTimeout(() => dragRows($('#ms-list'), '.ms-row', (a, b) => !msPaged() || itemById(+a.dataset.id)?.page === itemById(+b.dataset.id)?.page, (el, rows) => {
+  const pg = msPaged() ? itemById(+el.dataset.id).page : -1, mine = (i) => i.kind === 'measure' && (pg < 0 || i.page === pg), l = rows.map((r) => itemById(+r.dataset.id)).filter(mine); snapshot(); let n = 0; S.items = S.items.map((i) => (mine(i) ? l[n++] : i)); $('#ms-list').dataset.h = ''; changed();
 }));
+foldClicks('ms', $('#ms-list'), () => { $('#ms-list').dataset.h = ''; renderMeasures(); });
+$('#ms-by').onclick = (e) => { const b = e.target.closest('button'); if (!b || (b.dataset.v === 'page') === msByPage) return; msByPage = !msByPage; saveJson(MS_BY_KEY, b.dataset.v); msPopOff(); renderMeasures(); };
 $('#ms-list').onclick = (e) => {
   const dot = e.target.closest('.ms-dot'); if (dot) { const was = MS.pop?.id === +dot.closest('[data-id]').dataset.id; msPopOff(); if (!was) msPop(dot); return; }
-  const it = itemById(+e.target.closest('[data-id]')?.dataset.id); if (!it || e.target.type === 'checkbox') return;
+  const it = itemById(+e.target.closest('[data-id]')?.dataset.id); if (!it || e.target.closest('label')) return;
   if (e.target.closest('button')) { snapshot(); S.items = S.items.filter((i) => i !== it); S.selected.delete(it.id); changed(); return; }
   if (S.selected.has(it.id)) return; S.selected = new Set([it.id]); const b = bbox(it), a = S.pages[it.page].el.getBoundingClientRect(), v = viewer.getBoundingClientRect(), z = S.zoom;
   if (a.top + b.y * z < v.top || a.top + (b.y + b.h) * z > v.bottom || a.left + b.x * z < v.left || a.left + (b.x + b.w) * z > v.right) scrollToSpot(it.page, b.x, b.y);
@@ -13712,7 +13727,7 @@ $('#ms-list').onclick = (e) => {
 $('#ms-list').addEventListener('keydown', (e) => { if (e.target.type === 'text' && !e.altKey) { e.stopPropagation(); MS.typing = true; if (e.key === 'Enter' || e.key === 'Escape') { if (e.key === 'Escape') e.target.value = e.target.defaultValue; e.target.blur(); viewer.focus({ preventScroll: true }); } } });
 $('#ms-list').addEventListener('focusout', (e) => { MS.typing = false; const it = itemById(+e.target.closest?.('[data-id]')?.dataset.id), v = e.target.value?.trim(); if (it && v && v !== it.name && e.target.type === 'text') { snapshot(); it.name = v.slice(0, 80); changed(); } });
 $('#ms-copy').onclick = async () => {            // rows for Excel: the number by itself, too, so it can be added up
-  const l = S.items.filter((i) => i.kind === 'measure'), safe = (t) => (/^[=+\-@]/.test(t) ? "'" + t : t).replace(/[\t\r\n]+/g, ' ');
+  const l = msList(), safe = (t) => (/^[=+\-@]/.test(t) ? "'" + t : t).replace(/[\t\r\n]+/g, ' ');
   const num = (it) => { const v = msReal(it), a = it.m === 'area'; return { in: [v, a ? 'sq in' : 'in'], ftin: a ? [v / 144, 'sq ft'] : [v / 12, 'ft'], mm: a ? [v * 645.16, 'mm²'] : [v * 25.4, 'mm'], m: a ? [v * 0.00064516, 'm²'] : [v * 0.0254, 'm'] }[it.unit]; };
   const rows = [['Name', 'Measured', 'Number', 'Unit', 'Page'], ...l.map((it) => { const [v, u] = num(it); return [safe(it.name), msText(it), +v.toFixed(u === 'm' || u === 'm²' ? 4 : 3), u, it.page + 1]; })];
   try { await navigator.clipboard.writeText(rows.map((r) => r.join('\t')).join('\r\n')); toast('✓ Copied', 'click a cell in Excel and press Ctrl+V', 3000); } catch (e) { toast('Could not copy', 'click the page once and try again', 4000, true); }
