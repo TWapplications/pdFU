@@ -79,7 +79,7 @@ const listBy = (id) => EF.lists.find((l) => l.id === id), nameCol = (l) => l.col
 const rowName = (l, r) => r?.[nameCol(l)] || '';
 const rowBy = (l, id) => l?.rows.find((r) => r.id === id), rowNamed = (l, name) => (low(name) ? l?.rows.find((r) => low(rowName(l, r)) === low(name)) : undefined);
 const tags = (t) => [...String(t || '').matchAll(/\{([^{}]+)\}/g)].map((m) => m[1].trim());
-const tidy = (t) => t.replace(/[ \t]*,(?=\s*(,|$))/gm, '').replace(/^[\s,–-]+|[\s,–-]+$/g, '').replace(/,\s*,/g, ',').replace(/ {3,}/g, '  ');
+const tidy = (t) => t.replace(/, {3,}(?=\S)/g, '  ').replace(/[ \t]*,(?=\s*(,|$))/gm, '').replace(/^[\s,–-]+|[\s,–-]+$/g, '').replace(/,\s*,/g, ',').replace(/ {3,}/g, '  ');
 const made = (l, row, t, apart = null) => (apart?.has('line') && tags(t).length > 1 && tags(t).every((n) => AD_PARTS.includes(kindOf(n))) && oneLine(l, row, apart) ? cityLine(oneLine(l, row, apart)) : tags(t).length ? tidy(t.replace(/\{([^{}]+)\}/g, (m, n) => detailOf(l, row, n.trim(), apart))) : t);
 // an address kept on one line, for a form that asks for the street, the city, the province and the postal code apart
 const AD_PARTS = ['city', 'prov', 'postal'], kindCol = (l, k) => l?.cols.find((c) => kindOf(c[1]) === k);
@@ -179,7 +179,9 @@ function colFor(s, k) { const l = s.body.cols || [], by = (q) => l.find((c) => c
 const setBy = (id) => EF.sets.find((t) => t.id === id);
 
 /* ---------- what each box says ---------- */
-function ruleOk(f, job, r, deep = 0) {
+// soft: a section that is there all the time, and only collapsed while its rule isn't met
+const ruleOk = (f, job, r, deep = 0) => !!r?.soft || ruleSays(f, job, r, deep);
+function ruleSays(f, job, r, deep = 0) {
   if (!r?.k || deep > 8) return true; const x = fieldBy(f, r.k); if (!x) return true;
   const v = showing(f, job, x, deep + 1) ? x.type === 'tick' ? (job.vals[x.k] === true ? 'yes' : 'no') : low(textOf(f, job, x, deep + 1)) : '', hit = r.op === 'any' ? !!v && v !== 'no' : (r.is || []).some((t) => low(t) === v);
   return r.op === 'isnt' ? !hit : hit;

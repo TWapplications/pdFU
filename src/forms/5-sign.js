@@ -99,7 +99,7 @@ function signKey(e, k, ctrl) {                     // with the frame on: the arr
 // "Sign it" on a form that has no place for a signature yet: it is drawn once, and is there from then on
 const signFields = (f) => fieldsOf(f).filter((x) => x.type === 'sign');
 function signIt() {
-  const f = EF.form, job = EF.job, x = signFields(f).find((q) => showing(f, EF.job, q) && !filled(f, EF.job, q)) || signFields(f)[0]; if (x) { const s = secOf(f, x.k); EF.fold[s.id] = false; drawFill(); const b = $e(`.sgb[data-k="${x.k}"]`); b?.scrollIntoView({ block: 'center' }); if (b) A.sign(b); return; }
+  const f = EF.form, job = EF.job, x = signFields(f).find((q) => showing(f, EF.job, q) && !filled(f, EF.job, q)) || signFields(f)[0]; if (x) { const s = secOf(f, x.k); openSec(s.id); drawFill(); const b = $e(`.sgb[data-k="${x.k}"]`); b?.scrollIntoView({ block: 'center' }); if (b) A.sign(b); return; }
   const s = [...f.secs].reverse().find((q) => /sign/i.test(q.t)), k = uid(); arrange(f); EF.signFor = { f, job, k }; arr('', (g) => { let t = s && secBy(g, s.id); if (!t) g.secs.push((t = { id: uid(), t: 'Signatures', f: [] })); delete t.shut; (t.f ||= []).push({ k, label: 'Signature', type: 'sign', w: 3, at: [] }); EF.open.f = k; EF.open.tab = 'box'; }); EF.linkTo = k; EF.drawing = true; drawArr(); drawSpots(); $e(`[data-af="${k}"]`)?.scrollIntoView({ block: 'center' });
 }
 function signBack(drawn) {                        // back to the form that was being filled in: signed, or as it was
