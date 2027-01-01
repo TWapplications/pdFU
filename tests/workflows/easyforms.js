@@ -4,7 +4,7 @@ const { chromium } = require('playwright');
 const fs = require('fs'), os = require('os'), path = require('path');
 const BASE = process.env.QP_URL || 'http://127.0.0.1:8125', DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'ef-'));
 const fails = [], check = (ok, what, d = '') => { console.log((ok ? '  ok   ' : '  FAIL ') + what + (!ok && d !== '' ? '  [' + d + ']' : '')); if (!ok) fails.push(what); };
-const sections = process.env.EF ? process.env.EF.split(',') : ['fill', 'arrange', 'flat'];
+const sections = process.env.EF ? process.env.EF.split(',') : ['fill', 'arrange', 'flat', 'places'];
 
 async function drawForms(p) {                     // a bill of lading with fields, and a time sheet that is only lines and words
   return p.evaluate(async () => {
@@ -66,6 +66,12 @@ async function drawForms(p) {                     // a bill of lading with field
       await p.click('[data-a=home]'); await p.click('[data-a=homemenu]'); await p.click('#ef-pop >> text=Lock the layout'); await p.click('.ef-dlg [data-w=ok]'); await p.waitForTimeout(200); await p.click('[data-a=formmenu]'); check(await p.locator('[data-a=addform]').count() === 0 && await p.locator('#ef-pop >> text=Arrange').count() === 0, 'locked: it can be filled in, not changed');
       await p.keyboard.press('Escape'); await p.click('[data-a=tab][data-k=lists]'); await p.click('.ef-side [data-a=list] >> nth=0'); await p.click('[data-a=rowimport]'); await p.fill('.ef-dlg textarea', 'Customer\tStreet address\tCity\tProv\nPrairie Pipe\t1200 Winnipeg Street\tRegina\tSK\nBlue Heron\t45 Marsh Lane\tRed Deer\tAB'); await p.click('.ef-dlg [data-w=ok]'); await p.waitForSelector('.ef-dlg .ef-cols'); await p.click('.ef-dlg [data-w=ok]'); await p.waitForTimeout(300);
       const rows = await J(() => { const l = EasyForms.EF.lists[0], c = Object.fromEntries(l.cols.map(([k, t]) => [t, k])); return l.rows.map((r) => `${r[l.cols[0][0]]}|${r[c.City]}|${r[c.Province]}`).join(); }); check(rows === 'Prairie Pipe|Regina|SK,Blue Heron|Red Deer|AB', 'rows from Excel find their places', rows); await p.context().close();
+    },
+    places: async () => {                        // Settings: in the toolbar, in Actions, on the start screen, or nowhere
+      const p = await open(), seen = () => p.evaluate(() => ['#b-easy', '#b-easy2'].map((q) => (document.querySelector(q).offsetParent ? 1 : 0)).join('') + (document.querySelector('#b-more').disabled ? 0 : 1)), set = async (...l) => { await p.click('#b-settings'); await p.click('#dlg-settings .set-tab[data-pane=forms]'); for (const q of l) await p.click(q); await p.keyboard.press('Escape'); }, at = (k) => `#set-easy-row [value=${k}]`;
+      check(await seen() === '100', 'at first only in the toolbar', await seen()); await set(at('start')); check(await seen() === '110', 'on the start screen too', await seen()); await p.click('#b-easy2'); await p.waitForSelector('#ef .ef-drop'); await p.click('[data-a=close]');
+      await set(at('menu'), at('start'), at('bar')); check(await seen() === '001', 'only in Actions: that works without a PDF', await seen()); await p.click('#b-more'); check(await p.evaluate(() => document.querySelector('#more-menu .cols').inert), 'what needs a PDF is off there'); await p.click('#more-menu [data-fold=b-easy]'); await p.waitForSelector('#ef .ef-drop'); await p.click('[data-a=close]');
+      await p.reload(); await p.waitForFunction(() => window.QuickPDF && window.PDFLib); check(await seen() === '001', 'remembered', await seen()); await set(at('menu')); check(await seen() === '000' && await p.evaluate(() => !easySet().on && easySet().menu), 'the last place unticked turns it off'); await set('#set-easy-on', at('bar')); check(await seen() === '101', 'on again, where it was', await seen()); await p.context().close();
     },
     flat: async () => {
       const q = await open(); await q.click('#b-easy'); await add(q, BOL); await q.click('[data-a=arrdone]'); await q.click('[data-a=home]'); await q.click('[data-a=formmenu]'); const plain = await q.evaluate(async (t) => { const d = await PDFLib.PDFDocument.load(Uint8Array.from(atob(t), (c) => c.charCodeAt(0))); d.getForm().flatten(); return d.saveAsBase64(); }, made.bol); fs.writeFileSync(path.join(DIR, 'new.pdf'), Buffer.from(plain, 'base64'));

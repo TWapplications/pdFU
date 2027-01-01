@@ -15,7 +15,7 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
     await p.goto(BASE + '/'); await p.waitForFunction(() => window.QuickPDF?.S.stamps && document.querySelector('#b-sign')); await p.waitForTimeout(300);
     return p;
   };
-  const pane = async (p) => { if (!(await p.isVisible('#dlg-settings'))) await p.click('#b-settings'); await p.click('#dlg-settings .set-tab[data-pane="backup"]'); };
+  const pane = async (p) => { if (!(await p.isVisible('#dlg-settings'))) await p.click('#b-settings'); await p.click('#dlg-settings .set-tab[data-pane="saving"]'); };
   const back = async (p, pw) => { await pane(p); await p.click('#set-backup'); if (pw) { await p.check('#bk-on'); await p.fill('#bk-pw', pw); await p.fill('#bk-pw2', pw); }
     const [d] = await Promise.all([p.waitForEvent('download'), p.click('#bk-ok')]); await p.waitForFunction(() => !document.querySelector('#dlg-backup').open); return { name: d.suggestedFilename(), buf: fs.readFileSync(await d.path()) }; };
   const restore = async (p, buf, name = 'x.pdfu') => { await pane(p); await p.setInputFiles('#restore-input', { name, mimeType: 'application/octet-stream', buffer: buf }); };

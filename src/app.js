@@ -2489,10 +2489,11 @@ for (const id of ['#b-save', '#b-saveas', '#b-saveas2', '#b-print']) {
     if (await applyOrganizer()) $(id).click();
   }, true);
 }
+const moreUsable = () => { $('#b-more').disabled = !S.pdf && !easyInMenu(); };      // Easy forms works without a PDF open
 function updateButtons() {
   $('#b-undo').disabled = !S.undo.length; $('#b-redo').disabled = !S.redo.length;
   const has = !!S.pdf;
-  ['#b-save', '#b-saveas', '#b-saveas2', '#b-noedit', '#b-print', '#b-quickprint', '#b-redacted', '#b-pages', '#b-form', '#b-ocr', '#b-more', '#b-loupe', '#nav-find'].forEach((s) => ($(s).disabled = !has));
+  ['#b-save', '#b-saveas', '#b-saveas2', '#b-noedit', '#b-print', '#b-quickprint', '#b-redacted', '#b-pages', '#b-form', '#b-ocr', '#b-loupe', '#nav-find'].forEach((s) => ($(s).disabled = !has)); moreUsable();
   document.querySelectorAll('#side-tabs button').forEach((b) => { b.disabled = !has; });
   document.body.classList.toggle('nofile', !has);     // the tools and style bar look switched off (still hover cards, and a click says to open a PDF)
 }
@@ -4574,7 +4575,20 @@ function easyFrom(url) {                         // pdfu/?forms, ?form=… and ?
   const q = new URL(url, location.href).searchParams;
   if (['forms', 'form', 'start'].some((k) => q.has(k))) { if (Date.now() - (easyFrom.at || 0) < 4000) return true; easyFrom.at = Date.now(); openEasy({ form: q.get('form'), start: q.get('start') }); return true; } return false;
 }
-$('#b-easy').onclick = $('#fm-easy').onclick = () => openEasy();
+$('#b-easy').onclick = () => openEasy();
+// Settings: where its button is, in the toolbar, in Actions ▾ and on the start screen, or not at all
+const EASY_KEY = 'quickpdf.easyForms.v1', easySet = () => { const v = loadJson(EASY_KEY, null) || {}; return { on: v.on !== false, bar: v.bar !== false, menu: v.menu === true, start: v.start === true }; };
+const easyInMenu = () => { const v = easySet(); return v.on && (v.menu || (v.bar && $('#b-easy').offsetParent === null)); };      // (also when the bar has no room for it)
+function easyButtons() { const v = easySet(); $('#b-easy').hidden = !v.on || !v.bar; $('#b-easy2').hidden = !v.on || !v.start; }
+function applyEasy() { easyButtons(); fitToolbar(); }
+function renderEasySetting() { const v = easySet(); $('#set-easy-on').checked = v.on; $('#set-easy-row').classList.toggle('off', !v.on); for (const i of $('#set-easy-row').querySelectorAll('input')) { i.checked = v[i.value]; i.disabled = !v.on; } }
+easyButtons();                                     // at the start, before the bar is fitted
+$('#b-easy2').onclick = () => openEasy();
+$('#set-easy-on').onchange = (e) => { saveJson(EASY_KEY, { ...easySet(), on: e.target.checked }); renderEasySetting(); applyEasy(); };
+$('#set-easy-row').onchange = (e) => {             // the last place unticked: that turns it off, and it is back there when it is turned on again
+  const v = easySet(), next = { ...v, [e.target.value]: e.target.checked }; saveJson(EASY_KEY, next.bar || next.menu || next.start ? next : { ...v, on: false }); renderEasySetting(); applyEasy();
+};
+window.addEventListener('storage', (e) => { if (e.key === EASY_KEY || e.key === null) applyEasy(); });      // changed in another window
 // The tabs stay usable above it: picking one, or opening a file, goes back to the PDFs
 $('#titlebar').addEventListener('click', (e) => { if (window.EasyForms?.on && e.target.closest('.tab, #tab-add')) window.EasyForms.hide(); }, true);
 
@@ -9574,7 +9588,7 @@ async function openSettings() {
   $('#set-keep-leave').checked = !!loadJson(KEEP_ON_LEAVE_KEY, false);
   const n = (await loadFolders().catch(() => [])).length;
   $('#set-folders-info').textContent = n ? `${n} folder${n === 1 ? '' : 's'} save without asking` : `No folders yet: ${br} asks before each save`;
-  $(`#set-unit [value=${edgeMm() ? 'mm' : 'in'}]`).checked = true; $('#set-edge').value = edgeWords(); $('#set-edge-bad').hidden = true; renderRecentSetting(); renderBackupSetting(); $('#set-qs-more').open = $('#set-dt-more').open = false; renderQuickSetting(); renderDetails(); await renderSplashSetting();
+  $(`#set-unit [value=${edgeMm() ? 'mm' : 'in'}]`).checked = true; $('#set-edge').value = edgeWords(); $('#set-edge-bad').hidden = true; renderRecentSetting(); renderBackupSetting(); renderEasySetting(); $('#set-qs-more').open = $('#set-dt-more').open = false; renderQuickSetting(); renderDetails(); await renderSplashSetting();
   $('#dlg-settings').showModal();
 }
 $('#b-settings').onclick = openSettings;
@@ -14877,10 +14891,10 @@ function toggleMoreMenu() {
   m.style.top = r.bottom + 6 + 'px';
   let folded = 0;                                // File buttons hidden for want of room show at the top
   for (const b of m.querySelectorAll('[data-fold]')) {
-    const src = $('#' + b.dataset.fold), hide = !src || src.offsetParent !== null;
+    const src = $('#' + b.dataset.fold), hide = b.dataset.fold === 'b-easy' ? !easyInMenu() : !src || src.offsetParent !== null;
     b.hidden = hide; b.disabled = !!src?.disabled; if (!hide) folded++;
   }
-  $('#more-fold').classList.toggle('on', folded > 0);
+  $('#more-fold').classList.toggle('on', folded > 0); m.querySelector('.cols').inert = !S.pdf;
   m.classList.add('open'); $('#b-more').classList.add('menu-open'); m.style.left = Math.max(6, Math.min(r.left, innerWidth - m.offsetWidth - 6)) + 'px';
 }
 function closeMoreMenu() { $('#more-menu').classList.remove('open'); $('#b-more')?.classList.remove('menu-open'); }
@@ -19374,7 +19388,8 @@ function fitOrgBar() {                           // the bar of the Pages view: o
   const bar = $('#org-bar'), F = ['f1', 'f2', 'f3', 'f4', 'f5']; if (!ORG.on) return; bar.classList.remove(...F);
   for (const f of F) { if (bar.lastElementChild.getBoundingClientRect().top < bar.firstElementChild.getBoundingClientRect().bottom) return; bar.classList.add(f); }
 }
-function fitToolbar() {
+function fitToolbar() { fitBar(); moreUsable(); }
+function fitBar() {
   const bar = $('.bar1');
   if (!bar || !$('#nav-find')) return;
   bar.classList.remove('snug', 'words', 'compact', 'tiny', 'fold0', 'fold1', 'fold2', 'tfold1', 'tfold2', 'two');
@@ -19385,7 +19400,7 @@ function fitToolbar() {
   if (wrapped()) { bar.classList.remove('words'); bar.classList.add('compact'); }
   if (wrapped()) bar.classList.add('tiny');
   if (!wrapped()) return;
-  // still more than one row: buttons move into menus a step at a time, Easy forms first (File ▾ has it), File's into Actions ▾ (Form and OCR,
+  // still more than one row: buttons move into menus a step at a time, File's into Actions ▾ (Easy forms, Form and OCR,
   // then Pages), then the less-used tools into the Tools ▾ at the end of Tools (Hand,
   // then Pen and Edit text). The fewest steps that give the fewest rows win: nothing is hidden for no gain.
   const rows = () => [...bar.querySelectorAll(':scope > .grp, :scope > #corner')].map((g) => g.getBoundingClientRect().top)
@@ -19770,7 +19785,7 @@ function helpButtons() {
   const tip = (el) => { const t = el.dataset.ktitle || el.title || '', i = t.indexOf(': '); return i > 0 && i < 34 ? [t.slice(0, i), t.slice(i + 2)] : ['', t]; };
   const one = (el, where, show, label) => { const [n, d] = tip(el), name = label || el.querySelector('.name')?.textContent || [...el.childNodes].filter((c) => !c.matches?.('.k, .sh-k, .s, kbd, .caret, svg, .ico, i')).map((c) => c.textContent).join(' ').trim(); add(/[\p{L}]{2}/u.test(name) ? name : n || clean(d).replace(/ ?\(.*$/, ''), where, d.split('\n')[0], HELP_MORE[el.id] || HELP_MORE[el.dataset.act], show); };
   for (const [sel, where] of [['#b-open, #b-save, #b-print, #b-undo, #b-redo', 'At the top'], ['#b-pages, #b-form, #b-easy, #b-ocr, #tools [data-tool], #b-hl, #b-shapes, #b-sign, #b-stamp, #b-hide', 'Toolbar'], ['#nav-find, #b-loupe', 'Top right'], ['#side-tabs [data-side]', 'Right side'], ['#b-props, #b-view, #zoom-label, #nav-rl, #nav-rr', 'At the bottom'], ['#b-settings', 'Right side']])
-    for (const el of document.querySelectorAll(sel)) if (!el.matches('#side-tabs [data-side]') || !el.hidden) one(el, where, { at: el.id ? '#' + el.id : el.dataset.side ? `#side-tabs [data-side=${el.dataset.side}]` : `#tools [data-tool=${el.dataset.tool}]`, where, pdf: el.matches('#b-open, #b-settings') ? 0 : 1 }, el.id === 'zoom-label' ? 'Zoom' : '');
+    for (const el of document.querySelectorAll(sel)) if (el.id === 'b-easy') { const v = easySet(); if (v.on) one(el, v.bar ? where : v.menu ? 'Actions menu' : 'Start screen', { ...SHOW.easy }); } else if (!el.matches('#side-tabs [data-side]') || !el.hidden) one(el, where, { at: el.id ? '#' + el.id : el.dataset.side ? `#side-tabs [data-side=${el.dataset.side}]` : `#tools [data-tool=${el.dataset.tool}]`, where, pdf: el.matches('#b-open, #b-settings') ? 0 : 1 }, el.id === 'zoom-label' ? 'Zoom' : '');
   for (const [up, menu, where] of [['file', '#file-menu', 'File menu'], ['more', '#more-menu', 'Actions menu'], ['hl', '#hl-menu', 'Highlight menu'], ['shapes', '#shapes-menu', 'Shapes menu'], ['hide', '#hide-menu', 'Hide menu'], ['view', '#view-menu', 'View menu, at the bottom']])
     for (const el of $(menu).querySelectorAll('button')) {
       const d = ['act', 't', 'shape', 'hide', 'view'].find((x) => el.dataset[x]); if (el.dataset.go || el.dataset.fold || (!el.id && !d) || !there(el, $(menu))) continue;
@@ -19880,12 +19895,12 @@ function wireShortcuts(show) {
 // The blue names in the How to steps. in: the button whose menu or view it is in; pdf: needs an open PDF
 const SHOW = {
   file: { at: '#b-file', where: 'Toolbar, first on the left' }, more: { at: '#b-more', where: 'Toolbar, on the left', pdf: 1 },
-  pages: { at: '#b-pages', where: 'Toolbar, on the left', pdf: 1 }, form: { at: '#b-form', where: 'Toolbar, on the left', pdf: 1 }, easy: { at: '#b-easy', where: 'Toolbar, on the left' }, ocr: { at: '#b-ocr', where: 'Toolbar, on the left', pdf: 1 },
+  pages: { at: '#b-pages', where: 'Toolbar, on the left', pdf: 1 }, form: { at: '#b-form', where: 'Toolbar, on the left', pdf: 1 }, get easy() { const v = easySet(); return v.on && v.bar ? { at: '#b-easy', where: 'Toolbar, on the left' } : v.on && v.menu ? { in: 'more', at: '#more-menu [data-fold=b-easy]', name: 'Easy forms' } : v.on && !S.pdf ? { at: '#b-easy2', where: 'On the start screen' } : { in: 'settings', at: '#set-easy-on', name: 'Easy forms', pane: 'forms' }; }, ocr: { at: '#b-ocr', where: 'Toolbar, on the left', pdf: 1 },
   edittext: { at: '#tools [data-tool=edittext]', where: 'Toolbar, among the tools', pdf: 1 },
   sign: { at: '#b-sign', where: 'Toolbar, towards the right', pdf: 1 }, shapes: { at: '#b-shapes', where: 'Toolbar, among the tools', pdf: 1 }, hl: { at: '#b-hl', where: 'Toolbar, among the tools', name: 'Highlight', pdf: 1 }, view: { at: '#b-view', where: 'At the bottom', name: 'View', pdf: 1 },
   text: { at: '#tools [data-tool=text]', where: 'Toolbar, among the tools', pdf: 1 }, pen: { at: '#tools [data-tool=pen]', where: 'Toolbar, among the tools', pdf: 1 }, stamp: { at: '#b-stamp', where: 'Toolbar, towards the right', pdf: 1 }, print: { at: '#b-print', where: 'At the top, beside Save', pdf: 1 }, find: { at: '#nav-find', where: 'Top right: the magnifying glass', pdf: 1 },
   hf: { in: 'more', at: '#more-menu [data-act=hf]', pdf: 1 }, wm: { in: 'more', at: '#more-menu [data-act=wm]', pdf: 1 }, export: { in: 'more', at: '#more-menu [data-act=export]', pdf: 1 }, pagesize: { in: 'pages', at: '#org-fit', pdf: 1 },
-  setcomments: { in: 'settings', at: '#dlg-settings .set-tab[data-pane=comments]', name: 'Comments', pane: 'comments' }, theme: { in: 'settings', at: '#set-theme', pane: 'general', name: 'Light or dark' },
+  theme: { in: 'settings', at: '#set-theme', pane: 'general', name: 'Light or dark' },
   marker: { in: 'shapes', at: '#shapes-menu [data-shape=marker]', pdf: 1 }, turnl: { in: 'pages', at: '#org-rl', pdf: 1 }, turnr: { in: 'pages', at: '#org-rr', pdf: 1 }, hide: { at: '#b-hide', where: 'Toolbar, last of the tools', pdf: 1 },
   save: { at: '#b-save', where: 'Top left: the disk', pdf: 1 }, settings: { at: '#b-settings', where: 'Bottom right: the gear' }, password: { at: '#b-props', where: 'At the very bottom of the window', pdf: 1 },
   blank: { in: 'file', at: '#b-blank' }, saveas: { in: 'file', at: '#b-saveas', pdf: 1 },
@@ -19895,9 +19910,9 @@ const SHOW = {
   link: { in: 'more', at: '#more-menu [data-act=link]', name: 'Link', pdf: 1 },
   bookmarks: { at: '#side-tabs [data-side=bm]', where: 'Down the right side: the ribbon', name: 'Bookmarks', pdf: 1 }, bmadd: { in: 'bookmarks', at: '#bm-add', name: '+ Add', pdf: 1 },
   comments: { at: '#side-tabs [data-side=notes]', where: 'Down the right side: the ribbon', name: 'Comments', pdf: 1 }, noteadd: { in: 'comments', at: '#note-add', name: '+ Add a comment', pdf: 1 },
-  setforms: { in: 'settings', at: '#dlg-settings .set-tab[data-pane=forms]', name: 'Forms & signing', pane: 'forms' }, quicksign: { in: 'settings', at: '#set-qs-h', pane: 'forms' },
-  setsaving: { in: 'settings', at: '#dlg-settings .set-tab[data-pane=saving]', pane: 'saving' }, folders: { in: 'settings', at: '#set-folders', pane: 'saving' },
-  setbackup: { in: 'settings', at: '#dlg-settings .set-tab[data-pane=backup]', pane: 'backup' }, backup: { in: 'settings', at: '#set-backup', pane: 'backup' }, restore: { in: 'settings', at: '#set-restore', pane: 'backup' },
+  setforms: { in: 'settings', at: '#dlg-settings .set-tab[data-pane=forms]', name: 'Forms & comments', pane: 'forms' }, quicksign: { in: 'settings', at: '#set-qs-h', pane: 'forms' },
+  setsaving: { in: 'settings', at: '#dlg-settings .set-tab[data-pane=saving]', name: 'Saving & backup', pane: 'saving' }, folders: { in: 'settings', at: '#set-folders', pane: 'saving' },
+  backup: { in: 'settings', at: '#set-backup', pane: 'saving' }, restore: { in: 'settings', at: '#set-restore', pane: 'saving' },
 };
 const SHOW_MENUS = { file: ['#file-menu', toggleFileMenu, closeFileMenu], more: ['#more-menu', toggleMoreMenu, closeMoreMenu], sign: ['#sig-menu', toggleSigMenu, closeSigMenu], hide: ['#hide-menu', toggleHideMenu, closeHideMenu],
   shapes: ['#shapes-menu', toggleShapesMenu, closeShapesMenu], hl: ['#hl-menu', () => { const t = S.tool; toggleDropMenu('hl'); if (S.tool !== t) setTool(t); $('#hl-menu').classList.add('open'); }, closeHlMenu], view: ['#view-menu', () => $('#b-view').click(), closeViewMenu],
@@ -19963,7 +19978,6 @@ let showOff = () => {};
 function showSteps(k) {
   const t = SHOW[k], top = (key, open) => {
     const b = $(SHOW[key].at); if (b?.getClientRects().length) return [{ el: () => b, open }];
-    if (b?.id === 'b-easy') return [{ el: () => $('#b-file'), open: () => { if (!$('#file-menu').classList.contains('open')) toggleFileMenu(); } }, { el: () => $('#fm-easy') }];      // always in File ▾
     const fold = () => $(`#more-menu [data-fold=${b?.id}]`);        // no room for it on the bar: it is in Actions ▾
     return [{ el: () => $('#b-more'), open: () => { if (!$('#more-menu').classList.contains('open')) toggleMoreMenu(); } }, { el: fold, open: async () => { closeMoreMenu(); await open?.(); } }];
   }, last = { el: () => $(t.at) };
@@ -20410,7 +20424,7 @@ const MENU_KEYS = [['#file-menu', '#b-file', () => closeFileMenu()], ['#more-men
   ['#hide-menu', '#b-hide', () => closeHideMenu()], ['#sig-menu', '#b-sign', () => closeSigMenu()], ['#stamp-menu', '#b-stamp', () => closeStampMenu()],
   ['#toolmore-menu', '#b-toolmore', () => closeToolMore()], ['#zoom-menu', '#zoom-label', () => closeZoomMenu()], ['#view-menu', '#b-view', () => closeViewMenu()], ['#ctx-menu', '#recent [data-rcgear]', () => closeCtx()], ['#org-ins-menu', '.org-ins.open, #org-insert.open, #org-fit.open, #org-extract.open', () => closeOrgIns()]];
 const openMenu = () => MENU_KEYS.find(([m]) => $(m).classList.contains('open'));
-const menuItems = (m) => [...$(m).querySelectorAll('button, input')].filter((b) => !b.disabled && b.offsetParent !== null);
+const menuItems = (m) => [...$(m).querySelectorAll('button, input')].filter((b) => !b.disabled && b.offsetParent !== null && !b.closest('[inert]'));
 function menuStep(list, cur, key) {              // the item the arrow leads to
   if (key === 'Home') return list[0];
   if (key === 'End') return list[list.length - 1];
@@ -20545,7 +20559,7 @@ if (justCleared) setTimeout(() => toast('✓ Cleared', 'pdFU no longer has it on
 // user keeps; with a password its contents are AES-256 encrypted. Not in it: what belongs to this browser alone
 // (recent files, quick saving folders, drafts, window layout).
 const BACKUP_KEY = 'quickpdf.backup.v1', BACKUP_REMIND_KEY = 'quickpdf.backupRemind.v1', BACKUP_APP = 'pdFU backup', BACKUP_ROUNDS = 600000;
-const BACKUP_KEYS = [PAPER_KEY, QS_KEY, QS_ON_KEY, DT_KEY, QS_TELL_KEY, SIG_KEY, STAMPS_KEY, STAMP_CUR_KEY, STAMP_SIZE_KEY, STAMP_SCOPE_KEY, HF_KEY, HF_PRESETS_KEY, WM_KEY, TEXT_STYLE_KEY, RADIUS_KEY, MARK_SIZE_KEY, HLW_KEY, FINDCOL_KEY,
+const BACKUP_KEYS = [PAPER_KEY, EASY_KEY, QS_KEY, QS_ON_KEY, DT_KEY, QS_TELL_KEY, SIG_KEY, STAMPS_KEY, STAMP_CUR_KEY, STAMP_SIZE_KEY, STAMP_SCOPE_KEY, HF_KEY, HF_PRESETS_KEY, WM_KEY, TEXT_STYLE_KEY, RADIUS_KEY, MARK_SIZE_KEY, HLW_KEY, FINDCOL_KEY,
   THEME_KEY, SOLO_KEY, RECENT_PREF_KEY, KEEP_ON_LEAVE_KEY, FOLDERS_NEVER_KEY, REDACT_OCR_KEY, SCRIPTS_KEY, DATE_FMT_KEY, AUTHOR_KEY, AUTHOR_ASKED_KEY, PRINT_NOTES_KEY, BACKUP_REMIND_KEY, STAMP_STATE_KEY];
 const BACKUP_PLAIN = new Set([STAMP_CUR_KEY, STAMP_SIZE_KEY, THEME_KEY]);       // kept as plain text, the rest as JSON
 const b64 = (u) => { let s = ''; for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode(...u.subarray(i, i + 8192)); return btoa(s); };
@@ -21196,7 +21210,7 @@ function hideSplash() { $('#empty').classList.remove('show'); }
     await libsReady;
     status('Ready. Open a PDF (Ctrl+O) or drag one onto the window.');
     setupInstalledApp();
-    if (!easyFrom(location.href) && !LAUNCH.wait.length && !S.pdf && !S.launching && !WINS.forTab) { let first = null; try { first = localStorage.getItem('pdfu.forms.first'); } catch (e) { /* not kept */ } if (first) openEasy(); }
+    if (!easyFrom(location.href) && !LAUNCH.wait.length && !S.pdf && !S.launching && !WINS.forTab) { let first = null; try { first = localStorage.getItem('pdfu.forms.first'); } catch (e) { /* not kept */ } if (first && easySet().on) openEasy(); }
     setTimeout(() => { if (!WINS.forTab) offerRecovery(); }, 400);
   } catch (e) {
     console.error(e);
