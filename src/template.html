@@ -202,7 +202,7 @@ html.dark :is(.tb-row span, #tb-busy) { color: #9aa1ab; } html.dark #tb-view { b
 .bar1.tfold1 #tools [data-tool=hand], .bar1.tfold1 #tools [data-tool=pen], .bar1.tfold2 #tools [data-tool=edittext] { display: none; }   /* very narrow: into the ⋯ */
 .bar1.fold1, .bar1.two { gap: 3px; } :is(.bar1.fold1, .bar1.two) .grp { padding: 3px 1px; } .bar1.two :is(.grp.file, .grp.act) .btn { padding: 0 3px; }     /* very narrow: every pixel counts */
 .bar1.two #corner { order: 1; } .bar1.two .grp.tools { order: 2; }
-.bar1.fold1 #b-form, .bar1.fold1 #b-ocr, .bar1.fold2 #b-pages { display: none; }   /* very narrow: into Actions ▾ */
+.bar1.fold1 #b-form, .bar1.fold1 #b-easy, .bar1.fold1 #b-ocr, .bar1.fold2 #b-pages { display: none; }   /* very narrow: into Actions ▾ */
 #more-menu .cols { display: grid; grid-template-columns: repeat(3, max-content); gap: 0 14px; } #more-menu .cols > div, #fm-send { display: flex; flex-direction: column; gap: 2px; } #more-menu .cols .mh:not(:first-child) { margin-top: 8px; } #more-menu button { align-items: center; } #more-menu .cols button { padding-right: 16px; } #more-menu .mh { color: var(--bar-dim); font-size: 12px; font-weight: 600; padding: 5px 9px 3px; } #fm-send[hidden] { display: none; }
 @media (max-width: 640px) { #more-menu .cols { grid-template-columns: max-content max-content; } #more-menu .cols > div:nth-child(3) { margin-top: 8px; } } @media (max-width: 420px) { #more-menu .cols { grid-template-columns: 1fr; } }
 :is(#more-menu, #file-menu) .sub { display: block; font-size: 12px; color: var(--bar-dim); margin-top: 1px; }
@@ -598,7 +598,7 @@ body.form-miss #viewer, body.form-miss #viewer * { cursor: crosshair !important;
 #form-panel .fp-calcmsg { margin-top: 4px; }
 #form-panel > textarea { display: block; width: 100%; box-sizing: border-box; }
 body.form-mode .forms { display: none; }
-body.form-mode :is(#tools, #b-open, #b-pages, #b-ocr, #b-more, #nav-rl, #nav-rr) { pointer-events: none; opacity: .35; }
+body.form-mode :is(#tools, #b-open, #b-pages, #b-easy, #b-ocr, #b-more, #nav-rl, #nav-rr) { pointer-events: none; opacity: .35; }
 body.form-mode #b-form { background: var(--accent-fill) !important; color: var(--ton); }
 #dlg-recover { width: min(560px, 94vw); }
 #dlg-recover h2 { margin: 0 0 6px; font-size: 18px; }
@@ -1004,6 +1004,7 @@ body.orgdrop .org-ins { opacity: 0; transition: none; } body.orgdrop.tabspot #ta
 #org-ghost img { width: 90px; box-shadow: 0 6px 18px #000a; border: 2px solid var(--accent); transform: rotate(-3deg); }
 #org-ghost span { position: absolute; right: -10px; top: -10px; background: var(--accent-fill); color: #fff; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 10px; }
 body.organizing .grp.tools, body.organizing #tb-edit :is(#b-undo, #b-redo, #b-open), body.organizing #tabs { opacity: .35; pointer-events: none; }
+body.ef-on #tb-edit { opacity: .35; pointer-events: none; }
 body.organizing #b-pages { background: var(--accent-fill) !important; color: var(--ton); }
 
 /* ---------- dialogs ---------- */
@@ -1655,6 +1656,7 @@ html:not(.light) #g-style.side #i-dash { background-image: url("data:image/svg+x
   <div class="grp act">
     <button class="btn" id="b-pages" title="Pages: put pages in order, add blank pages or pages from other PDFs, turn or remove pages">Pages</button>
     <button class="btn" id="b-form" title="Make form: add fill-in fields (text boxes, tick boxes, lists, dates, signature boxes) or change the ones there">Make form</button>
+    <button class="btn" id="b-easy" title="Easy forms: fill in the forms you use over and over from a clean page, with customers, lines and totals filled in for you">Easy forms</button>
     <button class="btn" id="b-ocr" title="OCR, recognize text: read the words on scanned pages so you can find, select and copy them (the pages look the same)">OCR</button>
     <button class="btn" id="b-more" title="Actions: header &amp; footer, watermark, background, links, a contents page, compare, measure, split, tables to Excel, pages to pictures or text">Actions <span class="caret">▾</span></button>
   </div>
@@ -2353,6 +2355,7 @@ Number</span><input class="num" id="i-num" type="number" min="0" max="99999" ste
 <div id="file-menu" role="menu">
   <button data-go="b-open"><span class="ico"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.5 19H5a2 2 0 0 1-2-2V6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h7.5A1.5 1.5 0 0 1 20 9v2"/><path d="M17 21v-7M13.8 17l3.2-3.2 3.2 3.2"/></svg></span><span class="name">Open…</span><span class="key">Ctrl+O</span></button>
   <button id="b-blank" title="A new PDF with one empty page. Paste pictures onto it with Ctrl+V, move and resize them, and add text"><span class="ico"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h8l5 5v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M12 11v6M9 14h6"/></svg></span><span class="name">New blank PDF</span></button>
+  <button id="fm-easy" title="Fill in the forms you use over and over from a clean page"><span class="ico"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v14H4zM4 10h16M10 10v9"/><path d="M13 14.5h4"/></svg></span><span class="name">Easy forms</span></button>
   <div class="sep"></div>
   <button data-go="b-save"><span class="ico"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h11l4 4v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"/><path d="M8 4v5h7V4M7.5 20v-6h9v6"/></svg></span><span class="name">Save</span><span class="key">Ctrl+S</span></button>
   <button id="b-saveas"><span class="ico"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 10.500V8l-4-4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h5.500"/><path d="M8 4v5h7V4M7.500 20v-6h5"/><path d="M14 21l.7-3 5.300-5.300a1.400 1.400 0 0 1 2 0l.3.300a1.400 1.400 0 0 1 0 2L17 20.300z"/></svg></span><span class="name">Save as…</span><span class="key">Ctrl+Shift+S</span></button>

@@ -4557,6 +4557,27 @@ function loadFontkit() {
   })));
 }
 
+/* ---------- Easy forms (src/forms): its code stays packed until it is asked for ---------- */
+let easyLoad = null;
+function loadForms() {
+  return (easyLoad ||= (async () => {
+    await libsReady; const css = document.createElement('style'); css.textContent = new TextDecoder().decode(await resource('forms.css')); document.head.append(css);
+    const url = await blobUrl('forms.js', 'text/javascript');
+    await new Promise((ok, fail) => { const s = document.createElement('script'); s.src = url; s.onload = ok; s.onerror = () => fail(new Error('Easy forms could not be read')); document.head.append(s); });
+  })().catch((e) => { easyLoad = null; throw e; }));
+}
+async function openEasy(to = null) {
+  if (FORM.on || ORG.on) { toast(FORM.on ? 'Finish the form first' : 'Finish with the pages first', 'Done or Cancel at the top right', 4000); return; }
+  try { await loadForms(); await window.EasyForms.open(to); } catch (e) { console.error(e); say(`Easy forms could not be opened\n\n${e.message || e}`); }
+}
+function easyFrom(url) {                         // pdfu/?forms, ?form=… and ?start=…: from a desktop icon or the app's own menu
+  const q = new URL(url, location.href).searchParams;
+  if (['forms', 'form', 'start'].some((k) => q.has(k))) { if (Date.now() - (easyFrom.at || 0) < 4000) return true; easyFrom.at = Date.now(); openEasy({ form: q.get('form'), start: q.get('start') }); return true; } return false;
+}
+$('#b-easy').onclick = $('#fm-easy').onclick = () => openEasy();
+// The tabs stay usable above it: picking one, or opening a file, goes back to the PDFs
+$('#titlebar').addEventListener('click', (e) => { if (window.EasyForms?.on && e.target.closest('.tab, #tab-add')) window.EasyForms.hide(); }, true);
+
 /* ============================== style bar: font, size, B I U S, thickness, line style ============================== */
 const TEXT_STYLE_KEY = 'quickpdf.textStyle.v1';
 const LINE_STYLE_KINDS = new Set(['rect', 'rrect', 'cloud', 'ellipse', 'line', 'arrow', 'underline', 'strike', 'pen', 'bubble']);
@@ -19748,7 +19769,7 @@ function helpButtons() {
   const add = (name, where, desc, more, show) => { name = clean(name).replace(/ ?[▾]$/, ''); const k = 'x' + [name, where].join(' ').toLowerCase().replace(/[^a-z0-9]+/g, '-'); if (!name || seen.has(k)) return; seen.add(k); SHOW[k] = { name, ...show }; out.push({ name, where, desc: clean(desc), more: more || '', key: k }); };
   const tip = (el) => { const t = el.dataset.ktitle || el.title || '', i = t.indexOf(': '); return i > 0 && i < 34 ? [t.slice(0, i), t.slice(i + 2)] : ['', t]; };
   const one = (el, where, show, label) => { const [n, d] = tip(el), name = label || el.querySelector('.name')?.textContent || [...el.childNodes].filter((c) => !c.matches?.('.k, .sh-k, .s, kbd, .caret, svg, .ico, i')).map((c) => c.textContent).join(' ').trim(); add(/[\p{L}]{2}/u.test(name) ? name : n || clean(d).replace(/ ?\(.*$/, ''), where, d.split('\n')[0], HELP_MORE[el.id] || HELP_MORE[el.dataset.act], show); };
-  for (const [sel, where] of [['#b-open, #b-save, #b-print, #b-undo, #b-redo', 'At the top'], ['#b-pages, #b-form, #b-ocr, #tools [data-tool], #b-hl, #b-shapes, #b-sign, #b-stamp, #b-hide', 'Toolbar'], ['#nav-find, #b-loupe', 'Top right'], ['#side-tabs [data-side]', 'Right side'], ['#b-props, #b-view, #zoom-label, #nav-rl, #nav-rr', 'At the bottom'], ['#b-settings', 'Right side']])
+  for (const [sel, where] of [['#b-open, #b-save, #b-print, #b-undo, #b-redo', 'At the top'], ['#b-pages, #b-form, #b-easy, #b-ocr, #tools [data-tool], #b-hl, #b-shapes, #b-sign, #b-stamp, #b-hide', 'Toolbar'], ['#nav-find, #b-loupe', 'Top right'], ['#side-tabs [data-side]', 'Right side'], ['#b-props, #b-view, #zoom-label, #nav-rl, #nav-rr', 'At the bottom'], ['#b-settings', 'Right side']])
     for (const el of document.querySelectorAll(sel)) if (!el.matches('#side-tabs [data-side]') || !el.hidden) one(el, where, { at: el.id ? '#' + el.id : el.dataset.side ? `#side-tabs [data-side=${el.dataset.side}]` : `#tools [data-tool=${el.dataset.tool}]`, where, pdf: el.matches('#b-open, #b-settings') ? 0 : 1 }, el.id === 'zoom-label' ? 'Zoom' : '');
   for (const [up, menu, where] of [['file', '#file-menu', 'File menu'], ['more', '#more-menu', 'Actions menu'], ['hl', '#hl-menu', 'Highlight menu'], ['shapes', '#shapes-menu', 'Shapes menu'], ['hide', '#hide-menu', 'Hide menu'], ['view', '#view-menu', 'View menu, at the bottom']])
     for (const el of $(menu).querySelectorAll('button')) {
@@ -20746,7 +20767,7 @@ function listenForLaunchFiles() {
   if (!('launchQueue' in window)) return;
   const take = (params) => {
     const files = (params.files || []).filter((h) => h.kind === 'file');
-    if (files.length) { LAUNCH.wait.push(...files); countLaunch(files); takeLaunched(); }
+    if (files.length) { LAUNCH.wait.push(...files); countLaunch(files); takeLaunched(); } else if (params.targetURL) easyFrom(params.targetURL);
   };
   window.launchQueue.setConsumer(take);
   (window.__launched || []).splice(0).forEach(take);      // those that came before the app was read (top of the page)
@@ -20774,7 +20795,7 @@ function countLaunch(files) {
 async function takeLaunched() {
   if (LAUNCH.busy) return;
   LAUNCH.busy = S.launching = true;
-  hideSplash();
+  window.EasyForms?.hide(); hideSplash();
   try {
     if (!S.pdf) busy(true, 'Opening…');
     try { await libsReady; } finally { if (!S.pdf) busy(false); }
@@ -21173,6 +21194,7 @@ function hideSplash() { $('#empty').classList.remove('show'); }
     await libsReady;
     status('Ready. Open a PDF (Ctrl+O) or drag one onto the window.');
     setupInstalledApp();
+    if (!easyFrom(location.href) && !LAUNCH.wait.length && !S.pdf && !S.launching && !WINS.forTab) { let first = null; try { first = localStorage.getItem('pdfu.forms.first'); } catch (e) { /* not kept */ } if (first) openEasy(); }
     setTimeout(() => { if (!WINS.forTab) offerRecovery(); }, 400);
   } catch (e) {
     console.error(e);

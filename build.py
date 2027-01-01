@@ -120,6 +120,10 @@ resources = {
     "ocr.wasm": (LIBS / "tesseract" / "package" / "tesseract-core-simd-lstm.wasm").read_bytes(),
     "eng.traineddata": gzip.decompress((LIBS / "tessdata" / "package" / "4.0.0_best_int" / "eng.traineddata.gz").read_bytes()),
 }
+# Easy forms: a part of its own, only unpacked when its button is clicked
+forms_src = HERE / "src" / "forms"
+resources["forms.js"] = ("(() => { 'use strict';\n" + "\n".join(p.read_text() for p in sorted(forms_src.glob("*.js"))) + "\n})();\n").encode()
+resources["forms.css"] = (forms_src / "forms.css").read_bytes()
 for f in sorted((PDFJS / "standard_fonts").iterdir()):
     if f.suffix.lower() in (".pfb", ".ttf"):
         resources["fonts/" + f.name] = f.read_bytes()
