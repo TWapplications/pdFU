@@ -428,8 +428,8 @@ html.dark .ms-opt { border-color: #454c56; } html.dark .ms-opt span { color: #9a
 .bm-row.cur { background: #2c3a50; }
 .bm-row.sel { background: #2f5ca8; color: #fff; }
 #bm-tree:focus-visible .bm-row.sel { outline: 2px solid #8cb4ff; outline-offset: -2px; }
-.bm-tw { width: 16px; flex: none; text-align: center; color: #98a1ad; font-size: 11px; line-height: 18px; }
-.bm-row.sel .bm-tw { color: inherit; opacity: .85; }
+#bm-edit .caret { font-size: 0; display: inline-block; box-sizing: border-box; width: 6.5px; height: 6.5px; margin: 0 1px 3px 5px; border: solid currentColor; border-width: 0 1.7px 1.7px 0; border-radius: 1px; transform: rotate(45deg); } .bm-tw { position: relative; top: -1px; display: grid; place-items: center; width: 20px; height: 20px; flex: none; color: #c3cad4; border-radius: 5px; } .bm-tw .shut { transform: rotate(-90deg); } .bm-tw:has(svg) { cursor: pointer; } .bm-tw:has(svg):hover { background: #8b94a138; } html.light .bm-tw { color: #4b5563; }
+.bm-row.sel .bm-tw { color: inherit; }
 .bm-t { flex: 1; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; word-break: break-word; }
 .bm-p { flex: none; color: #8e97a4; font-size: 11.5px; padding-left: 6px; line-height: 18px; }
 .bm-row.sel .bm-p { color: inherit; opacity: .85; }
@@ -1761,7 +1761,7 @@ Number</span><input class="num" id="i-num" type="number" min="0" max="99999" ste
   <div id="att-panel"><button type="button" id="att-add" title="Put a file inside this PDF: a spreadsheet, a drawing, anything">+ Attach a file</button><div id="att-drop"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7.500 10.500L12 15l4.500-4.500M4 15.500v2.500a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2.500"/></svg><span>Or drop files here to attach them</span></div><input type="file" id="att-file" multiple hidden><div id="att-list"></div></div>
   <div id="bm-panel">
     <div id="bm-bar"><button id="bm-add" title="Click this, then the spot on the page. On a heading, its words become the name. Works on scans too (Ctrl+B)">+ Add</button>
-      <button id="bm-edit" title="Rename the chosen bookmark, give it another spot on the page, or put it inside another">Edit ▾</button><button id="bm-del" title="Delete the chosen bookmark (Del)">Delete</button>
+      <button id="bm-edit" title="Rename the chosen bookmark, give it another spot on the page, or put it inside another">Edit <span class="caret">▾</span></button><button id="bm-del" title="Delete the chosen bookmark (Del)">Delete</button>
       <span class="grow"></span><button id="bm-fold" title="Open or close all">⇕</button></div>
     <div id="bm-tree" tabindex="0" aria-label="Bookmarks"></div>
     <button id="bm-toc" title="A page with these bookmarks and their page numbers. Click a line on it to go there" hidden>Contents page…</button>

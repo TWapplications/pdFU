@@ -12538,13 +12538,13 @@ function chunksOf(row, white = 0.75) {                        // the pieces of a
 }
 // The words in one cell. Lines that wrapped become one again; where a line ended early, the cell keeps the new line
 function cellOf(words, room) {
-  if (!words.length) return { t: '', b: false };
+  if (!words.length) return { t: '', b: false, ws: [] };
   let t = '', w = 0, per = 0.5;
   for (const [i, r] of textRows(words).entries()) {
     const line = joinParts(r.parts), first = r.parts[0].t.split(' ')[0];
     t += (i ? (w + per * roughWidth(' ' + first) > room - 0.15 * r.size ? ' ' : '\n') : '') + line; w = Math.max(...r.parts.map((p) => p.x + p.w)) - r.parts[0].x; per = w / (roughWidth(line) || 1);
   }
-  return { t, b: words.every((w) => w.b) };
+  return { t, b: words.every((w) => w.b), ws: words };
 }
 function gridTables({ hs, vs }) {                 // tables drawn with lines: [{ xs, ys, lines(...) }]
   const H = hs.filter((h) => h.x2 - h.x1 >= 8), V = vs.filter((v) => v.y2 - v.y1 >= 5), all = [...H, ...V], up = all.map((l, i) => i), find = (i) => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; }, tol = 4;
@@ -12582,7 +12582,7 @@ function gridCells(g, words) {                   // the cells of such a table, w
   const by = new Map();
   for (const w of inside) { const c = idx(xs, w.x + w.w / 2 >= xs[C] ? xs[C] - 1 : w.x + w.w / 2), mid = w.base - w.size * 0.3, r = idx(ys, mid >= ys[R] ? ys[R] - 1 : mid), k = id[r * C + c]; if (!by.has(k)) by.set(k, []); by.get(k).push(w); }
   let rows = [];
-  for (let r = 0; r < R; r++) rows.push(Array.from({ length: C }, (_, c) => { const k = id[r * C + c], [r0, r1, c0, c1] = box(k); return r === r0 && c === c0 ? { words: by.get(k) || [], cs: c1 - c0 + 1, rs: r1 - r0 + 1, right: xs[c1 + 1], left: xs[c0] } : null; }));
+  for (let r = 0; r < R; r++) rows.push(Array.from({ length: C }, (_, c) => { const k = id[r * C + c], [r0, r1, c0, c1] = box(k); return r === r0 && c === c0 ? { words: by.get(k) || [], cs: c1 - c0 + 1, rs: r1 - r0 + 1, right: xs[c1 + 1], left: xs[c0], top: ys[r0], bot: ys[r1 + 1] } : null; }));
   // a tall row holding many lines (only lines between the columns, as on many invoices): a row for each line
   rows = rows.flatMap((row) => {
     if (row.some((c) => !c || c.rs > 1)) return [row];
@@ -12596,10 +12596,10 @@ function gridCells(g, words) {                   // the cells of such a table, w
     lines.forEach((l, k) => { if (own[k]) for (const q of l) if (!starts.some((s) => Math.abs(s - q.base) < 0.6 * q.size)) starts.push(q.base); }); starts.sort((a, b) => a - b);
     if (first < 0 || starts.length < 3) return [row];
     const top = (k) => (k ? starts[k] - 0.6 * median(row[first].words.map((w) => w.size)) : -1e9);
-    return starts.map((s, k) => row.map((c) => ({ ...c, words: c.words.filter((w) => w.base >= top(k) && w.base < (starts[k + 1] === undefined ? 1e9 : top(k + 1))) })));
+    return starts.map((s, k) => row.map((c) => ({ ...c, top: undefined, words: c.words.filter((w) => w.base >= top(k) && w.base < (starts[k + 1] === undefined ? 1e9 : top(k + 1))) })));
   });
   const used = new Set(found);
-  return { rows: rows.map((r) => r.map((c) => c && { ...cellOf(c.words, c.right - c.left - 2 * (c.words.length ? clamp(Math.min(...c.words.map((w) => w.x)) - c.left, 0, 8) : 0)), cs: c.cs, rs: c.rs })), used };
+  return { rows: rows.map((r) => r.map((c) => c && { ...cellOf(c.words, c.right - c.left - 2 * (c.words.length ? clamp(Math.min(...c.words.map((w) => w.x)) - c.left, 0, 8) : 0)), cs: c.cs, rs: c.rs, left: c.left, right: c.right, top: c.top, bot: c.bot })), used };
 }
 const gapsIn = (rows, white = 0.5) => {                       // the white columns that run through these lines: [[from, to]]
   const many = rows.filter((r) => r.chunks.length > 1), list = many.length ? many : rows, x0 = Math.min(...list.map((r) => r.chunks[0].x)), x1 = Math.max(...list.map((r) => r.chunks.at(-1).r)), ev = [];
@@ -18478,7 +18478,7 @@ $('#ed-list').addEventListener('click', (e) => {
   if (S.editor) commitEditor();
   if (!S.items.includes(it)) return;
   if (S.tool !== 'select') setTool('select');
-  if (e.ctrlKey || e.metaKey || e.shiftKey) { S.selected.has(it.id) ? S.selected.delete(it.id) : S.selected.add(it.id); }
+  if (e.ctrlKey || e.metaKey || e.shiftKey) { const on = S.selected.has(it.id); for (const i of markedWith(it)) on ? S.selected.delete(i.id) : S.selected.add(i.id); }
   else S.selected = new Set(markedWith(it).map((i) => i.id));
   const b = outerBox(it), a = S.pages[it.page].el.getBoundingClientRect(), v = viewer.getBoundingClientRect(), z = S.zoom;
   const seen = a.top + b.y * z > v.top + 10 && a.top + Math.min(b.y + b.h, b.y + v.height / z / 2) * z < v.bottom - 10 && a.left + b.x * z > v.left && a.left + b.x * z < v.right - 40;
@@ -18674,7 +18674,7 @@ function renderBookmarks() {
     const t = b.page != null ? b.page + 1 : b.url ? '↗' : '';
     return `<div class="bm-row${b.id === bmSel ? ' sel' : ''}${b.id === bmCur ? ' cur' : ''}" data-id="${b.id}" draggable="true" style="--d:${depth}"` +
       ` title="${esc(b.title)}${b.page != null ? ` (page ${b.page + 1})` : b.url ? ` (${esc(b.url)})` : ''}">` +
-      (many ? ROW_GRIP : '') + `<span class="bm-tw" data-tw="1">${b.kids.length ? (b.open ? '▾' : '▸') : ''}</span>` +
+      (many ? ROW_GRIP : '') + `<span class="bm-tw" data-tw="1">${b.kids.length ? `<svg viewBox="0 0 12 12" width="14" height="14"${b.open ? '' : ' class="shut"'} aria-hidden="true"><path d="M2.5 4.3L6 7.8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>` : ''}</span>` +
       `<span class="bm-t" style="${b.bold ? 'font-weight:700;' : ''}${b.italic ? 'font-style:italic;' : ''}">${esc(b.title)}</span><span class="bm-p">${t}</span></div>` +
       (b.open && b.kids.length ? rows(b.kids, depth + 1) : '');
   }).join('');
