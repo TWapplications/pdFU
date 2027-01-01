@@ -4594,6 +4594,20 @@ function loadForms() {
     await new Promise((ok, fail) => { const s = document.createElement('script'); s.src = url; s.onload = ok; s.onerror = () => fail(new Error('Easy forms could not be read')); document.head.append(s); });
   })().catch((e) => { easyLoad = null; throw e; }));
 }
+// The PDF being saved is one that Easy forms are made from: offer to bring the change there too. (S.disk knows its fingerprint; a form knows the first half of it)
+let easyDoc = { token: null, h: '' };
+async function easyOf() {
+  const all = loadJson('quickpdf.easyPdfs.v1', null); if (!Array.isArray(all) || !all.length || !easySet().on) return [];
+  if (easyDoc.token !== S.docToken) { const e = S.list[S.listIdx], file = e?.kept?.file || e?.file, h = ((await S.disk)?.print || (file ? await fingerprint(new Uint8Array(await file.arrayBuffer())).catch(() => '') : '')).slice(0, 32); if (!h || !all.some((f) => f[0] === h)) return []; easyDoc = { token: S.docToken, h }; }
+  return S.items.some((i) => i.kind !== 'signature') || S.undo.some((u) => u?.doc) ? all.filter((f) => f[0] === easyDoc.h).map((f) => f[1]) : [];
+}
+function easyOffer(names, read) {
+  const n = names.length; if (!n) return; const h = easyDoc.h;
+  toastDo(n === 1 ? `✓ Saved. Your form ${names[0]} is made from this PDF` : `✓ Saved. ${n} of your Easy forms are made from this PDF`, n === 1 ? 'Update the form' : `Update all ${n}`, 'They show the PDF as you saved it now', async () => {
+    busy(true, 'Updating…'); let r; try { await loadForms(); r = await window.EasyForms.fromPdf(h, await read()); } catch (e) { console.error(e); busy(false); say(`The forms were not updated\n\n${e.message || e}`); return; } busy(false);
+    if (r) { easyDoc = { token: easyDoc.h === h ? easyDoc.token : null, h: r.hash }; toastDo(r.says, 'Undo', 'Back to the PDF from before', r.undo); }
+  });
+}
 async function openEasy(to = null) {
   if (FORM.on || ORG.on) { toast(FORM.on ? 'Finish the form first' : 'Finish with the pages first', 'Done or Cancel at the top right', 4000); return; }
   try { await loadForms(); await window.EasyForms.open(to); } catch (e) { console.error(e); say(`Easy forms could not be opened\n\n${e.message || e}`); }
@@ -8043,15 +8057,15 @@ async function save() {
     try { const f = await handle.getFile(); S.disk = await diskMark(f, new Uint8Array(await f.arrayBuffer())); } catch (e) { /* gone meanwhile */ }
     return '';
   };
-  let stop = await clash();
-  if (!stop) await writeOut(async () => {
+  let stop = await clash(); const forms = stop ? [] : await easyOf();
+  if (!stop) { const ok = await writeOut(async () => {
     const bytes = await protect(await buildPdf());
     stop = await clash();                        // again: making a big file takes a while, and it can change meanwhile
     if (stop) return null;
     await writeFile(handle, bytes);
     S.disk = await diskMark(handle, bytes);
     return S.fileHandle.name;
-  });
+  }); if (ok && !stop) easyOffer(forms, () => handle.getFile()); }
   if (stop === 'copy') return saveAs();
 }
 // Which version of the file is open: its time and size, and a fingerprint of what is in it (a synced folder can give a file a
@@ -9900,7 +9914,7 @@ async function saveAs(redacted = false, startIn = null) {
   if (handle && S.signed && !S.signedOk && S.fileHandle && await handle.isSameEntry?.(S.fileHandle).catch(() => false)) {      // the signed file itself was picked: the same question as Save
     const c = await askSigned(); if (c === 'cancel') return; if (c === 'copy') return saveAs(redacted, startIn);
   }
-  const ok = await writeOut(async () => {
+  const forms = redacted ? [] : await easyOf(), ok = await writeOut(async () => {
     let bytes = await buildPdf({ redacted, editable, tell });
     if (ocr) {
       try {
@@ -9916,7 +9930,7 @@ async function saveAs(redacted = false, startIn = null) {
   }, !redacted, handle);
   // a download can't be read back: the tab keeps what was saved, so coming back to it doesn't show the file from before
   if (ok && sent && !redacted && S.list[S.listIdx]) S.list[S.listIdx].kept = { file: new File([sent], S.fileName || suggested, { type: 'application/pdf' }), disk: await S.disk };
-  if (ok && handle) rememberRecent(handle);
+  if (ok && handle) rememberRecent(handle); if (ok) easyOffer(forms, async () => (handle ? handle.getFile() : new File([sent], suggested, { type: 'application/pdf' })));
   if (ok && handle && !redacted) { S.disk = disk; S.fileHandle = handle; S.fileName = handle.name; S.signedOk = true; updateTitle(); markListSaved(); }   // the copy's signature is already broken: don't ask again
   if (ok && redacted) {
     const pg = flat.map((i) => i + 1), one = pg.length === 1;
@@ -16812,7 +16826,7 @@ const FIELD_DEFAULT = { text: [160, 18], multiline: [240, 56], check: [12, 12], 
 const FIELD_WORD = { text: 'Text', multiline: 'Text', check: 'Tick box', radio: 'Choice', dropdown: 'List', date: 'Date', signature: 'Signature' };
 const DATE_FORMATS = ['dd/mm/yyyy', 'mm/dd/yyyy', 'yyyy-mm-dd', 'd mmm yyyy'];
 const FIELD_PROPS = ['ftype', 'name', 'opt', 'options', 'value', 'fontSize', 'align', 'maxLen', 'dateFmt', 'required', 'readOnly', 'border',
-                     'font', 'color', 'bc', 'bw', 'bg', 'num', 'calc', 'aaJs', 'comb', 'fit'];
+                     'font', 'color', 'bc', 'bw', 'bg', 'num', 'calc', 'aaJs', 'comb', 'fit', 'wrap'];
 // the fonts every PDF reader has built in: [name shown, pdf-lib name, CSS for the preview, weight]
 const STD_FONTS = {
   Helv: ['Helvetica', 'Helvetica', 'Helvetica, Arial, sans-serif', 400], HeBo: ['Helvetica Bold', 'HelveticaBold', 'Helvetica, Arial, sans-serif', 700],
@@ -16856,6 +16870,15 @@ function fitFieldSize(text, family, weight, size, width) {
   const w = (fitCtx.measureText(text).width / 100) * size;
   return w > width && w > 0 ? Math.max(4, Math.floor(((size * width) / w) * 4) / 4) : size;
 }
+// a one-line answer on two lines or more, where the box is high enough for that to come out bigger than shrinking it does.
+// The same rules as _qpLines in build.py, which draws it
+function wrapField(it, text = it.value, size = it.fontSize || Math.min(12, (it.h - 2) / 1.35)) {
+  if (!it.wrap || !it.fit || it.ftype !== 'text' || it.comb || typeof text !== 'string' || !/\S\s+\S/.test(text)) return null;
+  const [ff, fw] = fieldFontCss(it.font), width = it.w - 4; fitCtx ??= document.createElement('canvas').getContext('2d'); fitCtx.font = `${fw} 100px ${ff}`; const W = (t) => fitCtx.measureText(t).width / 100, all = W(text); if (all * size <= width) return null;
+  const words = text.trim().split(/\s+/), most = Math.max(...words.map(W)), one = width / all;
+  for (let z = size; z >= 5 && z > 1.08 * one; z -= 0.25) { if (most * z > width) continue; const lines = ['']; for (const q of words) { const l = lines.at(-1), n = l ? l + ' ' + q : q; if (l && W(n) * z > width) lines.push(q); else lines[lines.length - 1] = n; } if (lines.length * 1.12 * z <= it.h - 1) return { z, lines }; }
+  return null;
+}
 function fieldSvg(it, z) {
   const sel = S.selected.has(it.id), c = '#2f6fdf', sw = `stroke-width="${sel ? 1.6 : 1}" vector-effect="non-scaling-stroke"`;
   const [ff, fw] = fieldFontCss(it.font), ink = it.color || '#222';
@@ -16875,6 +16898,7 @@ function fieldSvg(it, z) {
     if (it.value) out += txt(it.value, it.x + 2, 'start', ink);
   } else if (it.ftype === 'date') out += txt(it.value || it.dateFmt || 'dd/mm/yyyy', ax, an, it.value ? ink : '#8a96a8');
   else if (it.ftype === 'signature') out += txt('Sign here', it.x + 4, 'start', '#8a96a8', false);
+  else if (wrapField(it)) { const { z: s, lines } = wrapField(it); lines.forEach((l, i) => { out += `<text x="${ax}" y="${cy + (i - (lines.length - 1) / 2) * 1.12 * s}" dy="0.35em" font-size="${s}" font-family="${esc(ff)}" font-weight="${fw}" fill="${ink}" text-anchor="${an}">${esc(l)}</text>`; }); }
   else if ((it.ftype === 'text' || it.ftype === 'multiline') && it.value) out += txt(it.value, ax, an, ink);
   else if (it.calc) out += txt(calcSummary(it.calc), ax, an, '#8a96a8', false);
   if (FORM.pick && it.name === FORM.pickFor) out += `<rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" fill="none" stroke="#e8710a" stroke-width="2" stroke-dasharray="4 2" vector-effect="non-scaling-stroke"/>`;
@@ -16944,7 +16968,7 @@ async function nameNewField(it) {
 }
 function newFieldItem(type, pg, x, y, w = 0, h = 0) {
   return { id: S.nextId++, page: pg.index, kind: 'field', ftype: type, x, y, w, h, name: '', value: type === 'check' || type === 'radio' ? false : '',
-           fontSize: 0, align: 0, maxLen: 0, required: false, readOnly: false, border: type !== 'signature', ...FIELD_STYLE, fit: true,
+           fontSize: 0, align: 0, maxLen: 0, required: false, readOnly: false, border: type !== 'signature', ...FIELD_STYLE, fit: true, ...(type === 'text' ? { wrap: true } : {}),
            ...(type === 'dropdown' ? { options: ['Choice 1', 'Choice 2', 'Choice 3'] } : {}), ...(type === 'date' ? { dateFmt: defaultDateFmt() } : {}) };
 }
 // a new field looks like the fields already there: font, size and colour from the nearest text field,
@@ -17837,7 +17861,7 @@ async function importFormFields(bytes) {
                      border: !!bc && (bw ?? 1) > 0, bc: bc || FIELD_STYLE.bc, bw: Math.max(1, Math.min(3, bw || 1)), bg: pdfColorHex(mk?.getBackgroundColor()), value: '' };
         if (type === 'text' || type === 'multiline' || type === 'date') {
           Object.assign(it, { value: f.getText() || '', align: f.getAlignment?.() || 0, maxLen: f.getMaxLength?.() || 0, comb: !!f.isCombed?.(),
-                              fit: f.acroField.dict.get(PDFLib.PDFName.of('QPFit')) === PDFLib.PDFBool.True });
+                              fit: f.acroField.dict.get(PDFLib.PDFName.of('QPFit')) === PDFLib.PDFBool.True, ...(type === 'text' ? { wrap: f.acroField.dict.get(PDFLib.PDFName.of('QPWrap')) === PDFLib.PDFBool.True } : {}) });
           if (type === 'date') it.dateFmt = f.__date;
           const a = f.__aa, keep = {};                // number format and sums; scripts we don't know stay as they are
           it.num = type === 'date' ? null : numFromJs(a.F);
@@ -18066,7 +18090,7 @@ async function writeFormFields(srcBytes, fields) {
       if (f0.comb && f0.maxLen > 0 && type === 'text') fld.enableCombing();
       fld.setAlignment([P.TextAlignment.Left, P.TextAlignment.Center, P.TextAlignment.Right][f0.align || 0]);
       const val = its.find((i) => i.value)?.value || '';
-      const ts = await textStyle(f0, val);
+      const ts = await textStyle(f0, val); if (type === 'text' && f0.wrap && f0.fit) { fld.acroField.dict.set(N('QPWrap'), P.PDFBool.True); if (ts.draw && val && its.some((i) => wrapField(i, val))) { ts.draw = false; ts.wraps = true; } }
       if (val && ts.draw) { try { fld.setText(f0.maxLen > 0 ? val.slice(0, f0.maxLen) : val); } catch (e) { console.warn(e); } }
       common(fld, f0);
       for (const f of its) { const { page, lib } = place(f); fld.addToPage(page, { ...lib, font: ts.font }); lastWidget(fld, f); }
@@ -18086,7 +18110,7 @@ async function writeFormFields(srcBytes, fields) {
       if (size > 0) fld.setFontSize(size);                // first: its drawing otherwise guesses a size from the box's height
       fld.updateAppearances(ts.font);
       fld.acroField.setDefaultAppearance(ts.da);         // after: pdf-lib's drawing rewrites it (its own font name, Auto turned into a fixed size)
-      if (val && !ts.draw) { if (f0.fit && size > 0) fld.acroField.setDefaultAppearance(ts.da.replace(/[\d.]+ Tf/, size + ' Tf')); later.push([fld, f0.maxLen > 0 ? val.slice(0, f0.maxLen) : val]); }
+      if (val && !ts.draw) { if (f0.fit && size > 0 && !ts.wraps) fld.acroField.setDefaultAppearance(ts.da.replace(/[\d.]+ Tf/, size + ' Tf')); later.push([fld, f0.maxLen > 0 ? val.slice(0, f0.maxLen) : val]); }
       const acts = {};
       if (type === 'date') {
         const fmt = f0.dateFmt || defaultDateFmt();
@@ -18344,7 +18368,7 @@ function formPanel(force) {
     h += `<div class="fp-see" title="How typed answers will look"><span>Preview</span><div class="fp-sample">Aa Bb Cc 0123</div></div>`;
   }
   if (sameT && texty) {
-    if (t !== 'dropdown') h += chk('fit', 'Shrink long text to fit', 'Keeps the text size you set, but makes it smaller when the text is too long for the box, instead of cutting it off. (With Auto size, the text always fits.)');
+    if (t !== 'dropdown') h += chk('fit', 'Shrink long text to fit', 'Keeps the text size you set, but makes it smaller when the text is too long for the box, instead of cutting it off. (With Auto size, the text always fits.)') + (t === 'text' && sel.every((i) => i.fit) ? chk('wrap', 'Long text may take a second line', 'An answer stays on one line while it fits. When it is too long, it goes onto a second line if the box is high enough and that comes out bigger than shrinking it. Good for lists of PO or reference numbers.') : '');
     h += `<div class="fp-row"><label>Text size<select data-p="fontSize">${fieldOptions([[0, 'Auto'], ...[...new Set([7, 8, 9, 10, 11, 12, 14, 16, 18, ...sel.map((i) => i.fontSize || 0).filter((n) => n > 0)])].sort((a, b) => a - b).map((n) => [n, n + ' pt'])], f.fontSize || 0)}</select></label>`;
     h += t !== 'dropdown' ? `<label>Align<select data-p="align">${fieldOptions([[0, 'Left'], [1, 'Centre'], [2, 'Right']], f.align || 0)}</select></label></div>` : '</div>';
   }

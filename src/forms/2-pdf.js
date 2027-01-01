@@ -1,7 +1,7 @@
 /* ---------- the real form: pdFU's own copy, made ready, filled in and drawn ---------- */
 // Ready: words that are too long get smaller (never cut), the PDF's own scripts are off, and every place on the page that
 // had no field gets one, so all of them are filled in the same way
-async function readyPdf(bytes, spots) {
+async function readyPdf(bytes, spots, st = {}) {
   const P = PDFLib, N = P.PDFName.of, doc = await P.PDFDocument.load(bytes, { updateMetadata: false }), ctx = doc.context, form = doc.getForm(), acro = form.acroForm.dict;
   for (const k of ['XFA', 'CO', 'NeedAppearances']) acro.delete(N(k)); doc.catalog.delete(N('OpenAction')); doc.catalog.delete(N('AA'));
   const names = doc.catalog.lookup(N('Names')); if (names instanceof P.PDFDict) names.delete(N('JavaScript'));
@@ -14,12 +14,17 @@ async function readyPdf(bytes, spots) {
       w.delete(N('AA')); w.delete(N('A')); const up = w.lookup(N('Parent')); if (up instanceof P.PDFDict) up.delete(N('AA'));
       const [ff, at] = val(w, 'Ff'), n = ff?.asNumber?.() || 0; if (n & 1) at.set(N('Ff'), P.PDFNumber.of(n & ~1));
       if (val(w, 'FT')[0] !== N('Tx')) continue;
-      w.set(N('QPFit'), P.PDFBool.True); const [max, on] = val(w, 'MaxLen'); if (max && !(n & (1 << 24))) { on.delete(N('MaxLen')); w.set(N('EFMax'), max); }
+      w.set(N('QPFit'), P.PDFBool.True); w.set(N('QPWrap'), P.PDFBool.True); const [max, on] = val(w, 'MaxLen'); if (max && !(n & (1 << 24))) { on.delete(N('MaxLen')); w.set(N('EFMax'), max); }
     }
   });
-  if (spots.length) {
+  const styled = Object.keys(st).length;
+  if (spots.length || styled) {
     let dr = acro.lookup(N('DR')); if (!(dr instanceof P.PDFDict)) acro.set(N('DR'), (dr = ctx.obj({}))); let fonts = dr.lookup(N('Font')); if (!(fonts instanceof P.PDFDict)) dr.set(N('Font'), (fonts = ctx.obj({})));
     for (const [k, b] of [['EfR', 'Helvetica'], ['EfB', 'Helvetica-Bold']]) fonts.set(N(k), ctx.register(ctx.obj({ Type: 'Font', Subtype: 'Type1', BaseFont: b, Encoding: 'WinAnsiEncoding' })));
+    if (styled) {
+      for (const [q, l] of Object.entries(EF_FONTS)) l.forEach((b, i) => fonts.set(N('Ef' + q + 'RBIX'[i]), ctx.register(ctx.obj({ Type: 'Font', Subtype: 'Type1', BaseFont: b, Encoding: 'WinAnsiEncoding' }))));
+      for (const fl of form.getFields()) { const s = st[fl.getName()]; if (!s) continue; for (const { dict: w } of fl.acroField.getWidgets()) { const ft = val(w, 'FT')[0]; if (ft !== N('Tx') && ft !== N('Ch')) continue; w.set(N('DA'), P.PDFString.of(styleDa(val(w, 'DA')[0]?.decodeText?.() || acro.lookup(N('DA'))?.decodeText?.() || '', s))); if (s.one) w.set(N('QPWrap'), P.PDFBool.False); if (s.al !== undefined) w.set(N('Q'), P.PDFNumber.of(s.al)); } }
+    }
     for (const p of spots) {
       const pg = doc.getPages()[p.p]; if (!pg) continue; const [x0, y0, x1, y1] = p.r, w = x1 - x0, h = y1 - y0, turn = ((pg.getRotation().angle % 360) + 360) % 360, tick = p.kind === 'tick' || p.v !== undefined;
       const d = { Type: 'Annot', Subtype: 'Widget', FT: tick ? 'Btn' : 'Tx', T: P.PDFString.of(spotName(p)), Rect: [x0, y0, x1, y1], P: pg.ref, F: 4, ...(turn ? { MK: { R: turn } } : {}) };
@@ -27,7 +32,7 @@ async function readyPdf(bytes, spots) {
         const m = Math.min(w, h) * 0.18, cx = w / 2, cy = h / 2, r = Math.min(w, h) / 2 - m, n = (v) => v.toFixed(2);
         const ap = (c) => ctx.register(ctx.stream(c, { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, w, h] }));
         Object.assign(d, { AS: 'Off', V: 'Off', AP: { N: { Yes: ap(`q ${n(Math.max(0.9, r * 0.26))} w 1 J ${n(cx - r)} ${n(cy - r)} m ${n(cx + r)} ${n(cy + r)} l ${n(cx - r)} ${n(cy + r)} m ${n(cx + r)} ${n(cy - r)} l S Q`), Off: ap('') } } });
-      } else Object.assign(d, { DA: P.PDFString.of(`/${p.bold ? 'EfB' : 'EfR'} ${p.size || 0} Tf 0 g`), Q: p.align || 0, Ff: p.area ? 1 << 12 : 0, QPFit: true });
+      } else Object.assign(d, { DA: P.PDFString.of(styleDa(`/${p.bold ? 'EfB' : 'EfR'} ${p.size || 0} Tf 0 g`, st[spotName(p)] || {})), Q: st[spotName(p)]?.al ?? p.align ?? 0, Ff: p.area ? 1 << 12 : 0, QPFit: true, QPWrap: !st[spotName(p)]?.one });
       const ref = ctx.register(ctx.obj(d)); pg.node.addAnnot(ref); form.acroForm.addField(ref);
     }
   }
@@ -36,23 +41,23 @@ async function readyPdf(bytes, spots) {
 const ownSpots = (f) => [...fieldsOf(f).flatMap((x) => (x.at || []).map((p) => (x.type === 'tick' || x.type === 'sign' ? { ...p, kind: x.type } : p))), ...bodies(f).flatMap((s) => (s.body.kind === 'table' ? s.body.cols.flatMap((c) => (c.at || []).filter(Boolean).map((p) => ({ ...p, ...(c.align !== undefined && p.align === undefined ? { align: c.align } : {}), ...(c.type === 'tick' ? { kind: 'tick' } : {}) }))) : s.body.at ? [{ ...s.body.at, area: true }] : []))].filter((p) => p?.r);
 const ENGINES = [];
 async function engineOf(f) {                      // the form open and ready; the last few stay open, so going back to one is at once
-  const own = ownSpots(f), key = f.hash + JSON.stringify(own); let E = ENGINES.find((e) => e.key === key);
+  const own = ownSpots(f), st = stylesOf(f), key = f.hash + JSON.stringify(Object.keys(st).length ? [own, st] : own); let E = ENGINES.find((e) => e.key === key);
   if (!E) {
     const bytes = await get('pdfs', f.hash); if (!bytes) throw new Error("this form's PDF isn't on this computer any more");
-    E = await openEngine(await readyPdf(bytes, own)); E.key = key; ENGINES.unshift(E); while (ENGINES.length > 3) closeDoc(ENGINES.pop().pdf);
+    E = await openEngine(await readyPdf(bytes, own, st), st); E.key = key; ENGINES.unshift(E); while (ENGINES.length > 3) closeDoc(ENGINES.pop().pdf);
   }
   return E;
 }
 const mapAt = (m, x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
 const mapBack = (m, x, y) => { const d = m[0] * m[3] - m[1] * m[2], a = x - m[4], b = y - m[5]; return [(m[3] * a - m[2] * b) / d, (m[0] * b - m[1] * a) / d]; };
-async function openEngine(bytes) {
+async function openEngine(bytes, st = {}) {
   const E = { bytes, pdf: await S.pdfjs.getDocument(docParams(bytes.slice())).promise, pages: [], ann: new Map(), touched: new Set() };
   for (let i = 0; i < E.pdf.numPages; i++) {
     const proxy = await E.pdf.getPage(i + 1), vp = proxy.getViewport({ scale: 1 }); E.pages.push({ index: i, proxy, w: vp.width, h: vp.height, vp, transform: vp.transform.slice() });
     for (const a of await proxy.getAnnotations()) {
       if (a.subtype !== 'Widget' || !a.fieldName || a.pushButton || (a.fieldType === 'Sig' && a.fieldValue) || !a.rect) continue; if (!E.ann.has(a.fieldName)) E.ann.set(a.fieldName, []);
       const [x0, y0] = mapAt(vp.transform, a.rect[0], a.rect[1]), [x1, y1] = mapAt(vp.transform, a.rect[2], a.rect[3]), da = a.defaultAppearanceData || {};
-      E.ann.get(a.fieldName).push({ id: a.id, page: i, x: Math.min(x0, x1), y: Math.min(y0, y1), w: Math.abs(x1 - x0), h: Math.abs(y1 - y0), kind: a.fieldType === 'Sig' ? 'sig' : a.checkBox ? 'tick' : a.radioButton ? 'radio' : a.fieldType === 'Ch' ? 'choice' : 'text', on: a.exportValue ?? a.buttonValue, val: a.fieldValue, size: da.fontSize || 0, bold: /bold|hebo|efb/i.test(da.fontName || ''), area: !!a.multiLine, max: a.maxLen || 0, comb: !!a.comb, opts: a.options, raw: a });
+      E.ann.get(a.fieldName).push({ id: a.id, page: i, x: Math.min(x0, x1), y: Math.min(y0, y1), w: Math.abs(x1 - x0), h: Math.abs(y1 - y0), kind: a.fieldType === 'Sig' ? 'sig' : a.checkBox ? 'tick' : a.radioButton ? 'radio' : a.fieldType === 'Ch' ? 'choice' : 'text', on: a.exportValue ?? a.buttonValue, val: a.fieldValue, size: da.fontSize || 0, bold: boldOf(da.fontName || ''), italic: slantOf(da.fontName || ''), face: faceOf(da.fontName || ''), align: a.textAlignment || 0, ink: da.fontColor ? '#' + [...da.fontColor].map((v) => Math.round(v).toString(16).padStart(2, '0')).join('') : '', area: !!a.multiLine, one: !!st[a.fieldName]?.one, max: a.maxLen || 0, comb: !!a.comb, opts: a.options, raw: a });
     }
   }
   E.box = (name) => E.ann.get(name)?.[0];

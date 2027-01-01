@@ -93,7 +93,19 @@ async function baseOn(f) {                        // the whole setup of a form, 
   const g = clone(f); g.id = uid(); g.name = v.name.trim() || f.name; g.co = v.co.trim(); g.made = Date.now(); g.used = 0; if (v.pdf === 'new') return pickFile('.pdf', async ([file]) => { const ok = await working('Reading the form…', () => relink(g, file)); if (ok) { EF.forms.push(g); await keep('forms', g); arrange(g); note(ok); } });
   EF.forms.push(g); await keep('forms', g); arrange(g);
 }
-const newVersion = (f) => pickFile('.pdf', async ([file]) => { const g = clone(f), ok = await working('Reading the form…', () => relink(g, file)); if (!ok) return; const old = clone(f); Object.assign(f, g); await keep('forms', f); arrange(f); note(ok, false, async () => { Object.assign(f, old); await keep('forms', f); EF.view === 'arrange' && arrange(f); }); });
+const twinsOf = (f) => EF.forms.filter((g) => g !== f && g.hash === f.hash);      // the other forms made from the same PDF
+const newVersion = (f) => pickFile('.pdf', async ([file]) => {
+  const more = twinsOf(f), n = more.length; let list = [f];
+  if (n) { const r = await msgBox({ kind: 'ask', text: `Update ${n === 1 ? 'the other form' : `the ${n} other forms`} too?\n\n${n === 1 ? 'This one is' : 'These are'} made from the same PDF:\n\n${more.map((g) => `• ${g.name}`).join('\n')}`, ok: n === 1 ? 'Update both' : `Update all ${n + 1}`, cancel: 'Only this one' }); if (r.ok) list = [f, ...more]; }
+  const r = await working('Reading the form…', () => renew(list, file)); if (!r) return; arrange(f); note(r.says, false, async () => { await r.undo(); if (EF.view === 'arrange') arrange(f); });
+});
+// forms move to a new version of their PDF, all or none. → what to say, and how to take it back
+async function renew(list, file) {
+  const bytes = await cleanPdf(new Uint8Array(await file.arrayBuffer()), file.name); if (!bytes) return null; const same = new File([bytes], file.name), done = [], look = [];
+  for (const f of list) { const g = clone(f), says = await relink(g, same); if (!says) return null; done.push([f, g, says]); if (/again/.test(says)) look.push(f.name); }
+  const old = list.map(clone); for (const [f, g] of done) { Object.assign(f, g); await keep('forms', f); }
+  return { look, says: list.length === 1 ? done[0][2] : `${list.length} forms are on the new PDF${look.length ? `. Have a look at ${look.join(', ')}: not every box was found again` : ', with all their boxes linked'}`, undo: async () => { for (const [i, f] of list.entries()) { for (const k of Object.keys(f)) delete f[k]; Object.assign(f, old[i]); await keep('forms', f); } } };
+}
 async function relink(f, file) {                  // the page moves to another PDF: by the names of its fields first, then by what is printed there, then by place
   const bytes = await cleanPdf(new Uint8Array(await file.arrayBuffer()), file.name); if (!bytes) return null; const read = await readForm(bytes), names = new Set(read.fields.map((a) => a.name).filter(Boolean)), byLabel = new Map(), was = f.names || {}, old = await engineOf(f).catch(() => null), had = new Set(); let lost = 0, hit = 0, byPlace = 0;
   for (const a of read.fields) if (a.name) { const k = canon(a.label); byLabel.set(k, byLabel.has(k) ? null : a.name); } const taken = new Set([...names].filter((n) => was[n]));
@@ -112,9 +124,9 @@ async function relink(f, file) {                  // the page moves to another P
     const on = s.body.cols.map((c) => c.at?.find((p) => p?.f && names.has(p.f))?.f), g = grids.find((t) => t.some((c) => c.some((a) => a.name && on.includes(a.name)))); if (!g) return false; const used = new Set(), put = (c, l) => { c.at = l.map((a) => ({ f: a.name, ...(a.kind === 'tick' && a.on !== undefined ? { x: a.on } : {}) })); c.w = Math.round(l[0].w); if (l[0].area) c.area = true; else delete c.area; hit += l.length; used.add(l); };
     s.body.cols = s.body.cols.filter((c, i) => { if (c.sum && !c.at?.length) return true; const l = on[i] && g.find((q) => q.some((a) => a.name === on[i])); if (!l) { if (c.at?.length) gone.push(c.label); return !c.at?.length; } put(c, l); return true; });
     for (const [i, l] of g.entries()) if (!used.has(l) && l.every((a) => a.name)) { const t = sentence(l[0].col || l[0].label || 'Column'), c = { k: uid(), label: s.body.cols.some((q) => low(q.label) === low(t)) ? `${t} 2` : t, type: l[0].kind === 'tick' ? 'tick' : 'text' }; put(c, l); s.body.cols.splice(i, 0, c); more.push(c.label); }
-    s.body.rows = Math.min(...g.map((l) => l.length)); return true;
+    { const n = Math.min(...g.map((l) => l.length)); s.body.rows = s.body.set ? Math.min(n, s.body.rows) : n; } return true;
   };
-  for (const x of fieldsOf(f)) x.at = (x.at || []).map(placed).filter(Boolean); for (const s of bodies(f)) { if (s.body.kind === 'table') { if (follow(s)) continue; s.body.cols.forEach((c) => { c.at = (c.at || []).map(placed); }); s.body.rows = Math.max(1, ...s.body.cols.map((c) => c.at.filter(Boolean).length)); } else s.body.at = placed(s.body.at); }
+  for (const x of fieldsOf(f)) x.at = (x.at || []).map(placed).filter(Boolean); for (const s of bodies(f)) { if (s.body.kind === 'table') { if (follow(s)) continue; s.body.cols.forEach((c) => { c.at = (c.at || []).map(placed); }); { const n = Math.max(1, placesOf(s)); s.body.rows = s.body.set ? Math.min(n, s.body.rows) : n; } } else s.body.at = placed(s.body.at); }
   // a line to sign that this form had no place for yet
   if (!fieldsOf(f).some((x) => x.type === 'sign')) for (const a of read.fields.filter((q) => q.kind === 'sig' && q.name && !notOurs(`${nice(q.name)} ${q.label} ${q.head}`)).slice(0, 1)) { const x = { k: uid(), label: codeName(a.name) ? 'Signature' : sentence(nice(a.name)), type: 'sign', w: 3, at: [{ f: a.name }] }, s = [...f.secs].reverse().find((q) => /sign/i.test(q.t)); if (s) { const i = (s.f ||= []).findIndex((q) => q.w !== 6); s.f.splice(i < 0 ? s.f.length : i, 0, x); delete s.shut; } else f.secs.push({ id: uid(), t: 'Signatures', f: [x] }); more.push(x.label); }
   f.hash = await hashOf(bytes); f.sizes = read.sizes; f.names = Object.fromEntries(read.fields.filter((a) => a.name).map((a) => [a.name, a.label])); if (!(await keep('pdfs', bytes, f.hash))) return null; f.thumb = await thumbOf(f);

@@ -48,6 +48,15 @@ const LONG = '46 KSI minimum, tested twice at room temperature';
     const sizes = []; ol.fnArray.forEach((f, i) => { if (f === pj.OPS.setFont) sizes.push(ol.argsArray[i][1]); });
     return sizes; });
   check(drawn.some((s) => s < 4.5) && drawn.includes(7.5), 'filled in pdFU: long text shrinks, short text keeps its size', drawn.join(', '));
+  // "Long text may take a second line": one line while it fits, two when the box is high enough and that comes out bigger
+  const L = '450099812, 450099813, 450099814, 450099815, 450099816, 450099817';
+  await p.evaluate(() => { QuickPDF.S.dirty = false; }); const plain = await p.evaluate(async () => { const d = await PDFLib.PDFDocument.create(); d.addPage([612, 400]); return d.saveAsBase64(); });
+  await p.setInputFiles('#file-input', { name: 'po.pdf', mimeType: 'application/pdf', buffer: Buffer.from(plain, 'base64') }); await p.waitForFunction(() => QuickPDF.S.fileName === 'po.pdf' && QuickPDF.S.pages[0]?.base); await p.click('#b-form'); await p.waitForTimeout(600);
+  await p.evaluate((L) => { const pg = S.pages[0], mk = (name, y, value, o) => S.items.push(Object.assign(newFieldItem('text', pg, 40, y, 200, 28), { name, value, fontSize: 10 }, o)); mk('PO', 54, L); mk('One line', 114, L, { wrap: false }); mk('Short', 174, 'Pallet of flanges'); mk('Low box', 234, L, { h: 13 }); mk('Typed', 264, ''); changed(); }, L); await p.waitForTimeout(400);
+  const seen = await p.evaluate(() => [...document.querySelectorAll('svg text')].map((t) => t.textContent).filter((t) => /^4500998/.test(t)).map((t) => t.split(', ').length).join()); check(seen === '3,3,6,6', 'the form builder: two lines in the high box only, and not with the box off', seen);
+  await p.click('#fb-done'); await p.waitForTimeout(1000); await p.locator('.qp-field[title="Typed"]').fill('R-1001, R-1002, R-1003, R-1004, R-1005, R-1006, R-1007, R-terminal'); await p.keyboard.press('Tab'); await p.waitForTimeout(500);
+  const two = await p.evaluate(async () => { const d = await PDFLib.PDFDocument.load(await QuickPDF.buildPdf()), fm = d.getForm(), out = {}; for (const f of fm.getFields()) { let ap = f.acroField.getWidgets()[0].getNormalAppearance(); if (ap instanceof PDFLib.PDFRef) ap = d.context.lookup(ap); const s = new TextDecoder().decode(ap.getUnencodedContents ? ap.getUnencodedContents() : PDFLib.decodePDFRawStream(ap).decode()); out[f.getName()] = [(s.match(/Tj/g) || []).length, +(s.match(/([\d.]+) Tf/) || [])[1] >= 9, (f.getText() || '').includes('\n')].join(); } return JSON.stringify(out); });
+  check(two === JSON.stringify({ PO: '2,true,false', 'One line': '1,false,false', Short: '1,true,false', 'Low box': '1,false,false', Typed: '2,true,false' }), 'saved: two lines at a readable size, still one line of text', two);
   check(!errs.length, 'no page errors', errs.join(' | '));
   await b.close();
   console.log(fails.length ? 'FAILED: ' + fails.join('; ') : 'ALL PASSED');

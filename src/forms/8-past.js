@@ -78,10 +78,17 @@ async function foldersWin() {
 async function backupDue() { const d = EF.kv.backdir; if (!d || cfg().backed === isoDay()) return; try { if ((await d.queryPermission({ mode: 'readwrite' })) !== 'granted' && (await d.requestPermission({ mode: 'readwrite' })) !== 'granted') return; const b = await sealSetup(await packSetup({ past: true, all: true, nos: true }), ''); for (const n of ['Easy forms backup.pdfuforms', `Easy forms backup ${DAYS[new Date().getDay()]}.pdfuforms`]) await writeFile(await d.getFileHandle(n, { create: true }), b); await saveCfg({ backed: isoDay() }); } catch (e) { console.warn('backup', e); note('The backup could not be made: is its folder there?', true); } }
 
 /* ---------- opening it ---------- */
-async function openForms(to = null) {
+async function ready() {
   if (!EF.el) { shell(); await loadAll(); if ('BroadcastChannel' in window) { chan = new BroadcastChannel('pdfu-forms'); chan.onmessage = async () => { if (document.visibilityState === 'hidden' || !EF.on) { EF.stale = true; } else if (EF.view === 'home' && !soon.size) { await loadAll(); drawHome(true); } else EF.stale = true; }; } goHome('forms'); }
   else if (EF.stale && EF.view === 'home') { EF.stale = false; await loadAll(); drawHome(true); }
-  showForms(); if (to?.form) { const f = formBy(to.form); f ? await startForm(f) : note('That form isn\'t on this computer', true); } else if (to?.start) { const s = EF.starts.find((q) => q.id === to.start); s ? await startAs(s) : note('That start isn\'t on this computer', true); } else if (to?.add) await takeFiles(to.add);
+}
+// a PDF that forms are made from was changed and saved in pdFU: they move to what was saved
+async function fromPdf(hash, file) {
+  await ready(); const list = EF.forms.filter((f) => f.hash === hash); if (!list.length) return null; await keepNow(); const back = () => { if (EF.form && list.includes(EF.form)) { if (EF.view === 'arrange') arrange(EF.form); else if (EF.view === 'fill') openJob(EF.form, EF.job); } else if (EF.view === 'home') drawHome(true); };
+  const r = await renew(list, file); if (!r) return null; back(); return { hash: list[0].hash, says: list.length === 1 ? `${list[0].name} is up to date${r.look.length ? ', but not every box was found again: have a look at it' : ''}` : r.says, undo: async () => { await r.undo(); back(); } };
+}
+async function openForms(to = null) {
+  await ready(); showForms(); if (to?.form) { const f = formBy(to.form); f ? await startForm(f) : note('That form isn\'t on this computer', true); } else if (to?.start) { const s = EF.starts.find((q) => q.id === to.start); s ? await startAs(s) : note('That start isn\'t on this computer', true); } else if (to?.add) await takeFiles(to.add);
 }
 window.addEventListener('pagehide', () => { keepNow(); });
-window.EasyForms = { open: openForms, hide: hideForms, forget() { for (const s of soon.values()) clearTimeout(s.t); soon.clear(); EF.cleared = true; }, get on() { return EF.on; }, EF, readForm, firstPage, printed, makePdf, sumOf, engineOf, readXlsx, addressParts };
+window.EasyForms = { open: openForms, hide: hideForms, forget() { for (const s of soon.values()) clearTimeout(s.t); soon.clear(); EF.cleared = true; localStorage.removeItem('quickpdf.easyPdfs.v1'); }, fromPdf, get on() { return EF.on; }, EF, readForm, firstPage, printed, makePdf, sumOf, engineOf, readXlsx, addressParts };

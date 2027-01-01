@@ -49,11 +49,13 @@ async function tx(stores, mode, fn) {
   return new Promise((ok, fail) => { const t = d.transaction(stores, mode), out = {}; fn(t, out); t.oncomplete = () => ok(out); t.onerror = t.onabort = () => fail(t.error || new Error('not saved')); });
 }
 const wrote = () => { chan?.postMessage('changed'); };
+// which PDFs the forms are made from, for the PDF side of pdFU: when one of them is changed and saved there, it offers to update its forms
+const tellPdfs = () => { try { localStorage.setItem('quickpdf.easyPdfs.v1', JSON.stringify(EF.kv.cfg?.lock ? [] : EF.forms.map((f) => [f.hash, f.name]))); } catch (e) { /* only an offer less */ } };
 async function keep(store, v, key) {              // to the disk; when that fails it is said, and what is on the screen stays
-  try { await tx([store], 'readwrite', (t) => { key === undefined ? t.objectStore(store).put(clone(v)) : t.objectStore(store).put(v, key); }); wrote(); return true; }
+  try { await tx([store], 'readwrite', (t) => { key === undefined ? t.objectStore(store).put(clone(v)) : t.objectStore(store).put(v, key); }); wrote(); if (store === 'forms' || store === 'kv') setTimeout(tellPdfs); return true; }
   catch (e) { console.error(e); note(e.name === 'QuotaExceededError' ? 'Not saved: the disk is full' : 'Could not save that on this computer', true); return false; }
 }
-const drop = (store, id) => tx([store], 'readwrite', (t) => { t.objectStore(store).delete(id); }).then(wrote).catch((e) => console.error(e));
+const drop = (store, id) => tx([store], 'readwrite', (t) => { t.objectStore(store).delete(id); }).then(() => { wrote(); if (store === 'forms') setTimeout(tellPdfs); }).catch((e) => console.error(e));
 const get = async (store, key) => (await tx([store], 'readonly', (t, o) => { const r = t.objectStore(store).get(key); r.onsuccess = () => { o.v = r.result; }; })).v;
 const soon = new Map();
 function keepSoon(store, v) { const k = store + v.id; clearTimeout(soon.get(k)?.t); soon.set(k, { t: setTimeout(() => { soon.delete(k); keep(store, v); }, 400), go: () => keep(store, v) }); }
@@ -66,7 +68,7 @@ async function loadAll() {
   });
   for (const s of KEPT) EF[s] = o[s];
   EF.kv = Object.fromEntries(o.keys.map((k, i) => [k, o.vals[i]]));
-  EF.lists.sort((a, b) => (a.at || 0) - (b.at || 0)); EF.sets.sort((a, b) => (a.at || 0) - (b.at || 0)); EF.past.sort((a, b) => (b.when || '').localeCompare(a.when || '')); EF.drafts.sort((a, b) => (b.changed || 0) - (a.changed || 0)); tidySigs();
+  EF.lists.sort((a, b) => (a.at || 0) - (b.at || 0)); EF.sets.sort((a, b) => (a.at || 0) - (b.at || 0)); EF.past.sort((a, b) => (b.when || '').localeCompare(a.when || '')); EF.drafts.sort((a, b) => (b.changed || 0) - (a.changed || 0)); tidySigs(); tellPdfs();
 }
 const cfg = () => (EF.kv.cfg ||= {});
 const saveCfg = (o) => setKv('cfg', Object.assign(cfg(), o));
@@ -220,22 +222,27 @@ function partOf(t, part) {
   if (part === 'digits') return t.replace(/\D/g, ''); if ((m = /^(\d+)-(\d+)$/.exec(part))) return t.slice(m[1] - 1, +m[2]);
   return t;
 }
-const textWide = (t, size, bold) => { measureCtx.font = `${bold ? 'bold ' : ''}100px Arial, "Liberation Sans", Helvetica, sans-serif`; return measureCtx.measureText(t).width * size / 100; };
+const textWide = (t, size, bold, face) => { measureCtx.font = `${bold ? 'bold ' : ''}100px ${face === 'M' ? '"Courier New", "Liberation Mono", Courier, monospace' : face === 'T' ? '"Times New Roman", "Liberation Serif", Times, serif' : 'Arial, "Liberation Sans", Helvetica, sans-serif'}`; return measureCtx.measureText(t).width * size / 100; };
 const spotName = (p) => p.f || 'ef_' + p.id;
 // the size a text ends up at in a one-line box, which pdFU makes smaller rather than cut it off
-function sizeIn(box, t) { const s = box.size || Math.min(12, (box.h || 14) * 0.72), w = textWide(t, 1, box.bold); return w ? Math.min(s, Math.max(1, (box.w || 100) - 4) / w) : s; }
+function sizeIn(box, t) { const s = box.size || Math.min(12, (box.h || 14) * 0.72), w = textWide(t, 1, box.bold, box.face); return w ? Math.min(s, Math.max(1, (box.w || 100) - 4) / w) : s; }
+// and on two lines or more, where the box is high enough for that to print bigger
+function bestSize(box, t) {
+  const one = sizeIn(box, t), base = box.size || Math.min(12, (box.h || 14) * 0.72); if (box.one || box.comb || one >= base - 0.01 || !/\S\s+\S/.test(t)) return one; const words = t.trim().split(/\s+/), w = (box.w || 100) - 4, W = (q) => textWide(q, 1, box.bold, box.face), most = Math.max(...words.map(W));
+  for (let z = base; z >= 5 && z > 1.08 * one; z -= 0.25) { if (most * z > w) continue; let n = 1, l = ''; for (const q of words) { const next = l ? l + ' ' + q : q; if (l && W(next) * z > w) { n++; l = q; } else l = next; } if (n * 1.12 * z <= (box.h || 14) - 1) return z; } return one;
+}
 const MIN_SIZE = 5.6;
 function setLines(s, it) { const t = setBy(it.set); return (t?.text || '{Text}').split('\n').map((l) => tidy(l.replace(/\{([^{}]+)\}/g, (m, k) => it.v[k.trim()] ?? ''))).filter((l, i, a) => l || a.length === 1); }
 function bodyLines(s, job) { const o = []; jobItems(job, s).forEach((it, n) => { if (n && s.body.gap) o.push(['', n]); setLines(s, it).forEach((t) => o.push([t, n])); }); return o; }
 const filledRows = (s, job) => jobItems(job, s).filter((it) => s.body.cols.some((c) => c.k && !c.sum && String(it.v[c.k] ?? '').trim()));
-const bodyRoom = (s, E) => (s.body.kind === 'table' ? Math.max(1, s.body.rows || 1) : s.body.lines || (() => { const b = E && s.body.at && E.box(spotName(s.body.at)); return b ? Math.max(1, Math.floor((b.h - 4) / ((b.size || 10) * 1.16))) : 20; })());
+const bodyRoom = (s, E) => (s.body.kind === 'table' ? rowRoom(s) : s.body.lines || (() => { const b = E && s.body.at && E.box(spotName(s.body.at)); return b ? Math.max(1, Math.floor((b.h - 4) / ((b.size || 10) * 1.16))) : 20; })());
 // every sheet of paper, as what each field of the PDF says. With more lines than fit, the form goes on onto another sheet.
 function printed(f, job, E = null) {
   const sheets = [], small = [], moved = [], text = new Map(), notes = new Map(), box = (p) => E?.box(spotName(p));
   const need = Math.max(1, ...bodies(f).map((s) => { const n = s.body.kind === 'table' ? filledRows(s, job).length : bodyLines(s, job).length; return Math.ceil(n / bodyRoom(s, E)); }));
   for (const x of fieldsOf(f)) text.set(x.k, showing(f, job, x) ? textOf(f, job, x) : '');
   for (const x of fieldsOf(f)) if (x.over?.to && text.get(x.k) && fieldBy(f, x.over.to)) {
-    const t = text.get(x.k), b = x.at?.[0] && box(x.at[0]); if (!job.to?.[x.k] && (!b || b.area || sizeIn(b, t) >= 7)) continue;
+    const t = text.get(x.k), b = x.at?.[0] && box(x.at[0]); if (!job.to?.[x.k] && (!b || b.area || bestSize(b, t) >= 7)) continue;
     notes.set(x.over.to, [...(notes.get(x.over.to) || []), `${x.label}: ${t}`]); text.set(x.k, x.over.say || 'See instructions'); moved.push(x.k);
   }
   for (const [k, l] of notes) text.set(k, [text.get(k), ...l].filter(Boolean).join('\n'));
@@ -243,7 +250,7 @@ function printed(f, job, E = null) {
     const m = new Map(); m.signs = []; const put = (p, t, x) => {
       const name = spotName(p); if (p.v !== undefined) { const on = low(p.v) === low(t); if (on) m.set(name, p.x ?? true); else if (!m.has(name)) m.set(name, p.f && p.x !== undefined ? '' : false); return; }
       t = partOf(t, p.part); const b = box(p); if (b?.max && t.length > b.max) { const tight = t.replace(/[\s-]/g, ''); if (b.comb || tight.length <= b.max) t = tight; }
-      if (b && !b.area && t && sizeIn(b, t) < MIN_SIZE && !small.includes(x)) small.push(x); m.set(name, t);
+      if (b && !b.area && t && bestSize(b, t) < MIN_SIZE && !small.includes(x)) small.push(x); m.set(name, t);
     };
     for (const x of fieldsOf(f)) for (const p of x.at || []) {
       if (x.type === 'sign') { const v = job.vals[x.k]; if (v?.sig && p && showing(f, job, x) && !(x.sheet === 'first' && n) && !(x.sheet === 'last' && n < need - 1)) m.signs.push([p, v.sig]); continue; }
