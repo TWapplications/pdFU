@@ -71,10 +71,13 @@ def fit_text(src: str) -> str:
         "if(!this._qpFit||!m||!a)return res;let z=m;"
         "if(-1===s){const w=this._getTextWidth(a,n)*m;if(w>t&&w>0)z=Math.floor(t/w*m*100)/100}"
         "else{const L=a.split(/\\r\\n?|\\n/).map(x=>{const c=n.encodeString(x).join(\"\");return{line:c,glyphs:n.charsToGlyphs(c),positions:n.getCharPositions(c)}});"
-        "const big=f=>{let h=0;for(const c of L){h+=this._splitLine(null,n,f,t,r,c).length*f*1.35;if(h>e)return!0}return!1};"
+        "const big=f=>{let h=0;for(const c of L){h+=this._splitLine(null,n,f,t,r,c).length*f*1.35;if(h-.13*f>e+1)return!0}return!1};"
         "for(;z>4&&big(z);)z=Math.max(4,z-0.5)}"
         "if(z>=m)return res;z=Math.max(4,z);return[res[0].replace(/[\\d.]+(\\s+Tf)/,z+\"$1\"),z,-1===s?res[2]:1.35*z]}"
         "_qpComputeFontSize(e,t,a,n,s,r){")
+    old = 'if(" "===r.unicode)if(d+g>n){f.push(e.substring(m,a));m=a;d=g;c=-1;u=-1}'      # a line that breaks at a space: the next one doesn't start with it
+    assert src.count(old) == 1, "pdf.js worker changed: update fit_text()"
+    src = src.replace(old, old.replace("m=a;d=g;", "m=s;d=0;"))
     old = 'class TextWidgetAnnotation extends WidgetAnnotation{constructor(e){super(e);const{annotationGlobals:t,dict:a}=e;'
     assert src.count(old) == 1, "pdf.js worker changed: update fit_text()"
     src = src.replace(old, old + 'this._qpFit=(a.get("QPFit")??a.get("Parent")?.get?.("QPFit"))===!0;')

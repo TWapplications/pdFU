@@ -167,7 +167,7 @@ const canon = (t) => { const n = String(t || '').normalize('NFD').replace(/[\u03
 const acroDate = (a) => /AFDate_(?:Format|Keystroke)Ex\(\s*["']([^"']+)/.exec(JSON.stringify(a.raw?.actions || {}).replace(/\\"/g, '"'))?.[1] || '';
 const acroSum = (a) => { const js = JSON.stringify(a.raw?.actions?.Calculate || '').replace(/\\"/g, '"'), m = /AFSimple_Calculate\(\s*["'](\w+)["']\s*,\s*(?:new Array\s*\(|\[)([^)\]]*)/.exec(js); return m ? [m[1].toUpperCase(), [...m[2].matchAll(/["']([^"']+)["']/g)].map((q) => q[1])] : js.length > 4 ? ['?', []] : null; };
 function tablesIn(list) {                         // boxes that stand in rows and columns, like the goods on a bill of lading
-  const T = list.filter((a) => (a.kind === 'text' && !a.area) || a.kind === 'tick'), seen = new Set(), cols = [];
+  const T = list.filter((a) => (a.kind === 'text' && (!a.area || a.h < 45)) || a.kind === 'tick'), seen = new Set(), cols = [];
   for (const a of [...T].sort((p, q) => p.page - q.page || p.y - q.y)) {
     if (seen.has(a)) continue; const c = [a]; let pitch = 0;
     for (;;) {
@@ -191,7 +191,7 @@ function firstPage(read, name) {
   for (const t of tables) {
     const rows = Math.min(...t.map((c) => c.length)), s = sec('', { body: { kind: 'table', cols: [], rows, gap: false } }); s.raws = t; s.y = at(t[0][0]);
     for (const c of t) { c.slice(0, rows).forEach((a) => used.add(a)); const a = c[0], own = codeName(a.name) ? '' : nice(a.name.replace(/[\s_.]*\d+$/, '')), label = sentence(a.col || c[1]?.col || '') || sentence(own) || a.label; const words = (own && / /.test(a.name) && own) || (label.length > 30 && own) || label;
-      let l = sentence(words), n = 2; while (s.body.cols.some((q) => low(q.label) === low(l))) l = `${sentence(words)} ${n++}`; const k = canon(l); s.body.cols.push({ k: uid(), label: l, type: a.kind === 'tick' ? 'tick' : ['qty', 'weight', 'price', 'amount', 'hours', 'overtime', 'km', 'miles'].includes(k) ? 'number' : 'text', w: Math.round(a.w), at: c.slice(0, rows).map((q) => spot(q, a.kind === 'tick' && q.on !== undefined ? { x: q.on } : {})) }); }
+      let l = sentence(words), n = 2; while (s.body.cols.some((q) => low(q.label) === low(l))) l = `${sentence(words)} ${n++}`; const k = canon(l); s.body.cols.push({ k: uid(), label: l, type: a.kind === 'tick' ? 'tick' : ['qty', 'weight', 'price', 'amount', 'hours', 'overtime', 'km', 'miles'].includes(k) ? 'number' : 'text', w: Math.round(a.w), ...(a.area ? { area: true } : {}), at: c.slice(0, rows).map((q) => spot(q, a.kind === 'tick' && q.on !== undefined ? { x: q.on } : {})) }); }
     const ks = s.body.cols.map((c) => canon(c.label)); s.t = ks.some((k) => ['weight', 'package', 'desc', 'qty'].includes(k)) ? (ks.includes('weight') ? 'Goods' : 'Items') : 'Lines';
   }
   const rest = all.filter((a) => !used.has(a)).sort((a, b) => at(a) - at(b) || a.x - b.x), done = new Set(), parties = {}, byHead = new Map();

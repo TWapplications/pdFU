@@ -78,7 +78,28 @@ const rowName = (l, r) => r?.[nameCol(l)] || '';
 const rowBy = (l, id) => l?.rows.find((r) => r.id === id), rowNamed = (l, name) => (low(name) ? l?.rows.find((r) => low(rowName(l, r)) === low(name)) : undefined);
 const tags = (t) => [...String(t || '').matchAll(/\{([^{}]+)\}/g)].map((m) => m[1].trim());
 const tidy = (t) => t.replace(/[ \t]*,(?=\s*(,|$))/gm, '').replace(/^[\s,–-]+|[\s,–-]+$/g, '').replace(/,\s*,/g, ',').replace(/ {3,}/g, '  ');
-const made = (l, row, t) => (tags(t).length ? tidy(t.replace(/\{([^{}]+)\}/g, (m, n) => row?.[colBy(l, n.trim())?.[0]] ?? '')) : t);
+const made = (l, row, t, apart = null) => (tags(t).length ? tidy(t.replace(/\{([^{}]+)\}/g, (m, n) => detailOf(l, row, n.trim(), apart))) : t);
+// an address kept on one line, for a form that asks for the street, the city, the province and the postal code apart
+const AD_PARTS = ['city', 'prov', 'postal'], kindCol = (l, k) => l?.cols.find((c) => kindOf(c[1]) === k);
+const AD_PROV = 'AB|BC|MB|NB|NL|NF|NS|NT|NU|ON|PE|PEI|QC|PQ|SK|YT|Alberta|Alta|British Columbia|Manitoba|Man|New Brunswick|Newfoundland and Labrador|Newfoundland|Nova Scotia|Northwest Territories|Nunavut|Ontario|Ont|Prince Edward Island|Quebec|Québec|Que|Saskatchewan|Sask|Yukon', AD_STATE = 'AL|AK|AZ|AR|CA|CO|CT|DE|DC|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY';
+const AD_ROAD = /(?:\b(?:street|st|avenue|ave|road|rd|drive|dr|boulevard|blvd|way|crescent|cres|lane|ln|court|crt|ct|place|pl|trail|tr|close|gate|parkway|pkwy|circle|cir|row|square|sq|bay|loop|terrace|terr|heights|hts|green|grove|landing|link|mews|park|point|pt|rise|view|freeway|plaza|centre|center)\b\.?|\b(?:highway|hwy|range road|rge rd|rr|township road|twp rd|p\.? ?o\.? box|box|route|rte)\s*#?\d+\w?\b)(?:\s+(?:n\.?[ew]\.?|s\.?[ew]\.?|north|south|east|west|[nsew])(?=[\s,]|$))?/gi;
+function addressParts(t) {                        // "1800 Railway Ave, Regina, SK S4P 0C3" in its parts; null when it isn't clear
+  let s = String(t || '').replace(/\s*[\r\n;]+\s*/g, ', ').replace(/[ \t]+/g, ' ').replace(/(,\s*)+/g, ', ').replace(/^[,\s]+|[,\s]+$/g, ''), postal = '', prov = ''; if (!s) return null;
+  const cut = (q) => q.replace(/[\s,–-]+$/, ''); s = cut(s.replace(/[\s,]+(canada|u\.?s\.?a\.?|united states( of america)?)\.?$/i, ''));
+  const ca = /[\s,(]+([A-Z]\d[A-Z])[\s-]?(\d[A-Z]\d)\)?(?=[\s,]|$)/i.exec(s); if (ca) { postal = `${ca[1]} ${ca[2]}`.toUpperCase(); s = cut(s.slice(0, ca.index) + s.slice(ca.index + ca[0].length)); }
+  else { const us = new RegExp(`\\b(${AD_STATE})\\.?[\\s,]+(\\d{5}(?:-\\d{4})?)$`, 'i').exec(s); if (us) { postal = us[2]; s = cut(s.slice(0, us.index + us[1].length)); } }
+  s = cut(s.replace(/[\s,]+(canada)\.?$/i, '')); const p = new RegExp(`[\\s,(]+(${AD_PROV}${postal && !ca ? `|${AD_STATE}` : ''}|B\\.C|N\\.B|N\\.S|P\\.E\\.I|N\\.W\\.T)\\.?\\)?$`, 'i').exec(s);
+  if (p) { prov = p[1].replace(/\./g, ''); if (prov.length < 4 && !/^(man|ont|que)$/i.test(prov)) prov = prov.toUpperCase(); s = cut(s.slice(0, p.index)); }
+  let street = '', city = ''; const at = s.lastIndexOf(','), last = s.slice(at + 1).trim();
+  if (at > 0 && !/\d/.test(last) && !/^(unit|suite|ste|floor|bay|building|bldg)\b/i.test(last)) { street = cut(s.slice(0, at)); city = last; }
+  else { const all = [...s.matchAll(AD_ROAD)].filter((m) => m.index > 0 || /\d/.test(m[0])), ok = all.filter((m, i) => { const r = s.slice(m.index + m[0].length); return /^\s*\S/.test(r) && !/\d/.test(r) && !(i && /^st\b/i.test(m[0])); }), m = ok.at(-1); if (m) { street = cut(s.slice(0, m.index + m[0].length)); city = s.slice(m.index + m[0].length).replace(/^[\s,]+/, ''); } }
+  if (!street || !city || !(postal || prov || /\d/.test(street))) return null; return { address: street, city, prov, postal };
+}
+// apart: which of the city, the province and the postal code the form has places for
+const apartOf = (f, s) => { const has = new Set(); for (const x of fieldsOf(f)) if (x.tpl && (x.src || secOf(f, x.k).id) === s.id) for (const t of tags(x.tpl)) if (AD_PARTS.includes(kindOf(t))) has.add(kindOf(t)); return has.size ? has : null; };
+const oneLine = (l, row, apart) => { const c = apart && row && kindCol(l, 'address'); return c && row[c[0]] && !AD_PARTS.some((k) => row[kindCol(l, k)?.[0]]) ? addressParts(row[c[0]]) : null; };
+function spread(p, k, apart) { return k !== 'city' ? p[k] : tidy([p.city, apart.has('prov') ? '' : p.prov].filter(Boolean).join(', ') + (apart.has('postal') || !p.postal ? '' : `  ${p.postal}`)); }     // what has no box of its own goes along with the city
+function detailOf(l, row, n, apart) { const v = row?.[colBy(l, n)?.[0]] ?? '', k = apart && kindOf(n); if (k !== 'address' && !AD_PARTS.includes(k)) return v; const p = oneLine(l, row, apart); return p && (k !== 'address' || v) ? spread(p, k, apart) : v; }
 function unmade(t, v) {                           // the other way: "Regina, SK  S4P 0C3" back into its details
   const names = tags(t); if (!names.length) return {}; if (names.length === 1 && t.trim() === `{${names[0]}}`) return { [names[0]]: v };
   const re = new RegExp('^\\s*' + t.split(/\{[^{}]+\}/).map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+')).join('(.*?)') + '\\s*$'), m = re.exec(v) || (/^\s*(.*?)\s*,\s*([A-Za-z]{2})\.?\s+([A-Za-z]\d[A-Za-z] ?\d[A-Za-z]\d|\d{5}(?:-\d{4})?)\s*$/.exec(v));
@@ -123,7 +144,9 @@ const colNamed = (f, name) => { for (const s of bodies(f)) for (const c of boxes
 // what can be typed on one line of a lines section: the columns of a table, or the {words} of the line sets on free lines
 function boxesOf(s) { return s.body.kind === 'table' ? s.body.cols : [...new Set(setsFor(s).flatMap((t) => tags(t.text)))].map((w) => ({ k: w, label: w })); }
 const setsFor = (s) => EF.sets.filter((t) => (t.kind === 'row') === (s.body.kind === 'table') && (s.body.sets ? s.body.sets.includes(t.id) : t.kind !== 'row' || setFits(s, t)));
-const setFits = (s, t) => { const k = (t.rows || []).flatMap((r) => Object.keys(r).filter((c) => r[c])), c = new Set((s.body.cols || []).map((q) => canon(q.label))); return !k.length || k.filter((q) => c.has(q)).length > k.length / 2; };
+const setFits = (s, t) => { const k = (t.rows || []).flatMap((r) => Object.keys(r).filter((c) => r[c])); return !k.length || k.filter((q) => colFor(s, q)).length > k.length / 2; };
+// the column for a ready line's detail; a form with only a description takes the package there, and the other way round
+function colFor(s, k) { const l = s.body.cols || [], by = (q) => l.find((c) => canon(c.label) === q), n = canon(k); return l.find((c) => low(c.label) === low(k)) || by(k) || by(n) || (n === 'package' ? by('desc') : n === 'desc' ? by('package') : undefined); }
 const setBy = (id) => EF.sets.find((t) => t.id === id);
 
 /* ---------- what each box says ---------- */
