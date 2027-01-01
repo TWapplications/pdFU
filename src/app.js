@@ -3072,9 +3072,30 @@ function spacingRow() {
   const l = spaced(); if (!l.length) return ''; const now = l.map((i) => (i.para ? i.para.lh : LINE_H) / LINE_H), same = (v) => now.every((n) => Math.abs(n - v) < 0.02);
   return `<div class="sep"></div><div class="ls-row"><span id="ls-l">Line spacing</span><div class="seg" role="group" aria-labelledby="ls-l">${SPACINGS.map((v) => `<button type="button" data-ls="${v}" class="${same(v) ? 'on' : ''}" aria-pressed="${same(v)}">${v}</button>`).join('')}</div></div>`;
 }
-function setSpacing(v) {
-  const l = spaced(), lh = +(v * LINE_H).toFixed(4); if (!l.length || l.every((i) => Math.abs((i.para ? i.para.lh : LINE_H) - lh) < 0.001)) return;
-  snapshot(); for (const i of l) { i.para = i.para ? { ...i.para, lh } : { w: +(textSize(i).w + 0.5 * i.size).toFixed(2), lh, al: 'l' }; paraFlow(i); } changed();
+const setSpacing = (v) => setPara({ lh: +(v * LINE_H).toFixed(4) }, spaced());
+// how text stands in its box: al side, lh line pitch, ls room between the letters (both per point of text size). The text being typed, or what is picked
+const PARA_0 = { al: 'l', lh: LINE_H, ls: 0 }, paraTargets = () => styleTargets().filter((i) => i.kind === 'text' && !i.toc && !i.prot);
+const typedWidth = (ta) => { const r = document.createRange(); r.selectNodeContents(ta); return ta.textContent ? r.getBoundingClientRect().width / S.zoom : 0; };
+function setPara(change, l = paraTargets()) {
+  const ed = S.editor?.rich ? S.editor : null, [k, v] = Object.entries(change)[0]; l = l.filter((i) => Math.abs((i.para?.[k] ?? PARA_0[k]) - v) > 0.001 || (k === 'al' && (i.para?.al || 'l') !== v)); if (!l.length) return;
+  if (!ed) snapshot(); else if (S.items.includes(ed.item) && !ed.moveSnap) { snapshot(); ed.moveSnap = true; }
+  for (const i of l) {
+    const live = ed?.item === i, was = i.para, text = live ? ed.ta.textContent : i.text, free = !was || (live ? ed.ta.offsetHeight < (text.split('\n').length + 0.5) * was.lh * i.size * S.zoom : !was.br?.length);
+    i.para = was ? { ...was, ...change } : { w: +Math.max(3 * i.size, live ? typedWidth(ed.ta) + 0.1 * i.size : textSize(i).w + 0.5 * i.size).toFixed(2), lh: LINE_H, al: 'l', ...change };
+    if (k === 'ls' && free) i.para.w = +Math.max(3 * i.size, i.para.w + (v - (was?.ls || 0)) * i.size * Math.max(...text.split('\n').map((t) => t.length))).toFixed(2);      // (nothing wraps that didn't)
+    if (live) { if (!was) paraTools(ed); ed.styled = true; styleEditor(); } else paraFlow(i);
+  }
+  if (!ed) changed(); updateStyleBar();
+}
+function showSpace() {                           // the style bar's button for it, and what is on in its card
+  const l = paraTargets(), one = l[0], b = $('#f-space'); b.style.display = one ? '' : 'none'; if (!one) return closeSpace(); if ($('#sp-pop').hidden) return;
+  const ed = S.editor?.item === one ? S.editor : null, p = { ...PARA_0, ...one.para }, lines = ed ? Math.round(ed.ta.offsetHeight / (p.lh * one.size * S.zoom)) : textLayout(one, screenWidth(one)).length, room = lines > 1 || (one.para && one.para.w > (ed ? typedWidth(ed.ta) : textSize(one).w) + one.size);
+  for (const s of document.querySelectorAll('#sp-pop .seg')) for (const q of s.children) { const k = s.dataset.sp, v = q.dataset.v, on = k === 'al' ? p.al === v : k === 'lh' ? Math.abs(p.lh / LINE_H - v) < 0.02 : Math.abs(p.ls - v) < 0.015; q.classList.toggle('on', on); q.setAttribute('aria-pressed', on); q.disabled = (k === 'al' && !room) || (k === 'lh' && lines < 2); }
+}
+function closeSpace() { $('#sp-pop').hidden = true; $('#f-space').classList.remove('on'); $('#f-space').setAttribute('aria-expanded', false); }
+function openSpace() {
+  const w = $('#sp-pop'), b = $('#f-space'); if (!w.hidden) return closeSpace(); w.hidden = false; b.classList.add('on'); b.setAttribute('aria-expanded', true); showSpace(); const r = b.getBoundingClientRect(), at = besideStyle(b, w.offsetWidth, w.offsetHeight);
+  w.style.left = (at ? at.left : clamp(r.left - 8, 6, Math.max(6, innerWidth - w.offsetWidth - 6))) + 'px'; w.style.top = (at ? at.top : r.bottom + 8 + w.offsetHeight > innerHeight - 6 ? Math.max(6, r.top - 8 - w.offsetHeight) : r.bottom + 8) + 'px';
 }
 function itemMenu(it, cx, cy) {
   if (S.editor) commitEditor();
@@ -3396,7 +3417,7 @@ function openEditor(pg, item, x, y, noSnapshot = false) {
   styleEditor();
   ta.focus({ preventScroll: true });
   renderAnnots(pg.index);
-  ta.addEventListener('input', () => { styleEditor(); scheduleDraft(); });
+  ta.addEventListener('input', () => { styleEditor(); scheduleDraft(); if (!$('#sp-pop').hidden) showSpace(); });
   ta.addEventListener('keydown', (e) => {
     e.stopPropagation();
     if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); commitEditor(); viewer.focus(); return; }
@@ -4653,7 +4674,7 @@ function updateStyleBar() {
   const st = tx ? { fam: fontFam(tx), bold: all('b'), italic: all('i'), underline: all('u'), strike: all('s') } : S.textStyle;
   fillFontSelect(st.fam);
   for (const k of ['bold', 'italic', 'underline', 'strike']) $('#f-' + k).classList.toggle('on', !!st[k]);
-  richButtons();
+  richButtons(); showSpace();
   const sz = targets.find((i) => i.kind === 'text' || i.kind === 'bubble');
   $('#i-size').value = sz ? +sz.size.toFixed(1) : S.fontSize;
   const ln = targets.find((i) => LINE_STYLE_KINDS.has(i.kind));
@@ -4713,6 +4734,10 @@ for (const k of ['bold', 'italic', 'underline', 'strike']) {
   b.addEventListener('pointerdown', (e) => e.preventDefault());     // keep typing in the text box
   b.onclick = () => setTextStyle({ [k]: !b.classList.contains('on') });
 }
+$('#f-space').onclick = openSpace; for (const q of ['#f-space', '#sp-pop']) $(q).addEventListener('pointerdown', (e) => e.preventDefault());      // (the typing goes on)
+$('#sp-pop').onclick = (e) => { const b = e.target.closest('button'), k = b?.parentNode.dataset.sp; if (k) setPara({ [k]: k === 'al' ? b.dataset.v : k === 'lh' ? +(b.dataset.v * LINE_H).toFixed(4) : +b.dataset.v }); };
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#sp-pop, #f-space')) closeSpace(); }, true); window.addEventListener('resize', closeSpace);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#sp-pop').hidden) { e.preventDefault(); e.stopPropagation(); closeSpace(); } }, true);
 $('#sty-text').addEventListener('pointerdown', () => { if (S.editor) S.styleTarget = S.editor.item; }, true);
 $('#i-font').onchange = async (e) => {
   let v = e.target.value;

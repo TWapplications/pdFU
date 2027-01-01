@@ -18,6 +18,7 @@ function shell() {
   const files = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
   d.addEventListener('dragover', (e) => { if (files(e)) { e.preventDefault(); e.stopPropagation(); d.classList.add('drag'); } }); d.addEventListener('dragleave', (e) => { if (!d.contains(e.relatedTarget)) d.classList.remove('drag'); });
   d.addEventListener('drop', (e) => { if (!files(e)) return; e.preventDefault(); e.stopPropagation(); d.classList.remove('drag'); takeFiles([...e.dataTransfer.files]); });
+  d.addEventListener('scroll', wireSoon, true); addEventListener('resize', wireSoon);
   $e('.ef-main').addEventListener('scroll', () => { if (!pop.on) return; const r = pop.for.getBoundingClientRect(), v = $e('.ef-main').getBoundingClientRect(); if (pop.for.isConnected && r.bottom > v.top && r.top < v.bottom) pop.place(pop.for); else pop.close(); }, { passive: true }); new ResizeObserver(() => { const m = $e('.ef-main'); d.style.setProperty('--efh', m.clientHeight + 'px'); drawSoon(120); }).observe($e('.ef-main'));
   $e('#ef-file').onchange = (e) => { const f = [...e.target.files]; e.target.value = ''; if (f.length) (EF.onfile || takeFiles)(f); EF.onfile = null; };
 }
@@ -98,5 +99,5 @@ function onKey(e) {
 }
 A.close = () => hideForms();
 A.home = async () => { await keepNow(); if (EF.view === 'fill') await leaveJob(); goHome(); };
-const top = (h) => { $e('.ef-top').innerHTML = h; }, main = (h, keepAt = false) => { const m = $e('.ef-main'), y = m.scrollTop; m.innerHTML = h; m.scrollTop = keepAt ? y : 0; };
+const top = (h) => { $e('.ef-top').innerHTML = h; wireSoon(); }, main = (h, keepAt = false) => { const m = $e('.ef-main'), y = m.scrollTop; m.innerHTML = h; m.scrollTop = keepAt ? y : 0; };
 const head = (title, sub, more, back = true) => `${back ? `<button type="button" class="i" data-a="home" title="All forms" aria-label="All forms">${I.back}</button>` : ''}<div class="ttl"><h1>${html(title)}</h1>${sub ? `<small>${sub}</small>` : ''}</div>${more}<button type="button" class="i x" data-a="close" title="Close: back to your PDFs" aria-label="Close easy forms">${I.x}</button>`;
