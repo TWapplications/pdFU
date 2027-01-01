@@ -37,13 +37,13 @@ let fails = 0; const check = (ok, n, d = '') => { console.log(`${ok ? '  ok  ' :
   const msg = async () => (await p.innerText('#dlg-msg').catch(() => '')).replace(/\s+/g, ' '), open = (t = 8000) => p.waitForSelector('#dlg-msg[open]', { timeout: t }).then(() => true, () => false);
   const job = (what, names, make = '') => p.evaluate(async ([w, ns, mk]) => { const hs = []; for (const n of ns) hs.push(await file(n, mk === 'png' ? await png() : n === 'broken.pdf' ? new TextEncoder().encode('nothing') : five())); sayTo({ event: 'job', job: w }, hs); }, [what, names, make]);
   // Combine, with pdFU still closed: it is told before the page is there
-  await p.goto(URL); await wait(() => QuickPDF?.S?.pages?.length === 15); await sl(600);
+  const go = async (n) => { await wait((n) => document.querySelector('#dlg-join')?.open && JOIN.list.length === n && JOIN.list.every((q) => q.pages || q.bad), n); await p.click('#jn-go'); }; await p.goto(URL); await wait(() => window.QuickPDF); await go(3); await wait(() => QuickPDF?.S?.pages?.length === 15); await sl(600);
   let s = await S(() => ({ n: S.pages.length, name: S.fileName, dirty: S.dirty, org: ORG.on, h: !!S.fileHandle, undo: S.undo.length, tabs: S.list.length, toast: document.querySelector('#toast').innerText }));
   check(s.n === 15 && s.name === 'Combined.pdf' && s.dirty && !s.org && !s.h && !s.undo && s.tabs === 1 && /3 files combined: 15 pages/.test(s.toast), 'Combine in pdFU: three PDFs, one new unsaved one', JSON.stringify(s));
   await p.keyboard.press('Control+s'); await wait(() => S.fileName === 'Mine.pdf' && !S.dirty); s = await S(() => [starts.at(-1), S.fileName, S.dirty]);
   check(s[0] === 'PO 1.pdf' && s[1] === 'Mine.pdf' && !s[2], 'saving it asks where, starting in the folder of the files', s.join());
-  await job('combine', ['A.pdf', 'broken.pdf', 'B.pdf']); await open(); const br = await msg(); await p.click('#msg-ok').catch(() => {});
-  await wait(() => S.fileName === 'Combined.pdf' && S.pages.length === 10 && !ORG.on); check(/broken\.pdf/.test(br) && await S(() => S.pages.length === 10 && S.list.length === 2), 'one that is broken is named; the others are combined, in a new tab', br);
+  await job('combine', ['A.pdf', 'broken.pdf', 'B.pdf']); await wait(() => document.querySelector('.jn-row.bad')); const br = (await p.innerText('.jn-row.bad')).replace(/\s+/g, ' '); await go(3);
+  await wait(() => S.fileName === 'Combined.pdf' && S.pages.length === 10 && !ORG.on); check(/broken Can't be read/.test(br) && await S(() => S.pages.length === 10 && S.list.length === 2), 'one that is broken is named; the others are combined, in a new tab', br);
   await job('combine', ['Only.pdf']); await open(); check(/Only one PDF/.test(await msg()) && await S(() => S.fileName) === 'Only.pdf', 'one PDF: it opens, and says to select several'); await p.click('#msg-ok');
   // pictures
   await job('topdf', ['p1.png', 'p2.png'], 'png');
