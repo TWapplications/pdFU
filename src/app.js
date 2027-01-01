@@ -2070,7 +2070,7 @@ const SIDE_LOOKS = ['edits', 'att', 'fields', 'ms', 'mk'];       // panels opene
 function railState() {                         // which of the strip's icons is open
   const now = thumbsShown() ? sideTab() : '';
   for (const b of document.querySelectorAll('#side-tabs button')) { b.classList.toggle('on', b.dataset.side === now); b.setAttribute('aria-expanded', b.dataset.side === now); }
-  $('#side-name').textContent = $(`#side-tabs [data-side=${sideTab()}] .lbl`).textContent;
+  $('#side-name').textContent = $(`#side-tabs [data-side=${document.body.classList.contains('form-mode') ? 'fields' : sideTab()}] .lbl`).textContent; $(document.body.classList.contains('form-mode') ? '#ff-edit' : '#ff-fill').checked = true;
 }
 function setThumbsShown(on) {
   document.body.classList.toggle('thumbs-on', on);
@@ -12412,15 +12412,15 @@ async function pageText(pdf, i, hide = [], edits = []) {
   return s.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 const baseName = () => (S.fileName || 'document.pdf').replace(/\.pdf$/i, '');
-function openExport() {
+function openExport(word = false) {
   if (!S.pdf) return;
   if (ORG.on || FORM.on) { status(`Finish ${ORG.on ? 'arranging pages' : 'preparing the form'} first (Done or Cancel at the top right), then export.`, 6000); return; }
   const d = $('#dlg-export'), n = S.pages.length, cur = currentPage();
   $('#ex-this-lbl').textContent = `This page (page ${cur + 1})`;
   $('#ex-all-lbl').textContent = n === 1 ? 'The page' : `All ${n} pages`;
-  d.querySelector('input[name="ex-pages"][value="this"]').checked = true;
+  d.querySelector(`input[name="ex-pages"][value="${word ? 'all' : 'this'}"]`).checked = true; d.classList.toggle('word', word); d.classList.toggle('one', word && n === 1);
   $('#ex-list').value = ''; $('#ex-err').textContent = '';
-  const which = () => d.querySelector('input[name="ex-kind"]:checked').value;
+  const which = () => word ? 'docx' : d.querySelector('input[name="ex-kind"]:checked').value;
   const pages = () => {
     const w = d.querySelector('input[name="ex-pages"]:checked').value;
     if (w === 'this') return [cur];
@@ -12429,7 +12429,7 @@ function openExport() {
     return r instanceof Set ? [...r].sort((a, b) => a - b) : r;
   };
   const refresh = () => {
-    const pics = which() !== 'text', list = pages();
+    const pics = !word && which() !== 'text', list = pages();
     $('#ex-pic-opts').style.display = pics ? '' : 'none';
     $('#ex-copy').disabled = pics && (!Array.isArray(list) || list.length !== 1);
     $('#ex-copy').title = $('#ex-copy').disabled ? 'Copy works with one page at a time' : pics ? 'Copy the picture, to paste into an email or document (Ctrl+V)' : 'Copy the text, to paste anywhere (Ctrl+V)';
@@ -12444,12 +12444,20 @@ function openExport() {
     const kind = which(), opts = { dpi: +$('#ex-dpi').value, marks: $('#ex-marks').checked };
     d.close();
     if (!(await mayCopy())) return;
-    if (kind === 'text') exportText(list, copy); else exportPictures(list, kind, opts, copy);
+    if (word) exportWord(list); else if (kind === 'text') exportText(list, copy); else exportPictures(list, kind, opts, copy);
   };
   $('#ex-save').onclick = () => go(false);
   $('#ex-copy').onclick = () => go(true);
   $('#ex-cancel').onclick = () => d.close();
   d.showModal();
+}
+async function exportWord(list) {
+  const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'; let r = null, stop = false; const say = (t) => busy(true, t, list.length > 3 ? ['Stop', () => { stop = true; }] : null);
+  say('Making the Word document…');
+  try { r = await wordFile(list, (t) => { if (stop) throw new Error('stopped'); say(t); }); } catch (e) { busy(false); if (stop) { status('Stopped. Nothing was saved.', 4000); return; } console.error(e); alert('Could not make the Word document:\n' + e.message); return; }
+  busy(false);
+  const scans = r.bare.filter((i) => r.pages.find((p) => p.i === i)?.back), where = await saveBlob(new Blob([r.blob], { type: DOCX }), `${baseName()}${list.length === 1 && S.pages.length > 1 ? ` - page ${list[0] + 1}` : ''}.docx`, 'Word', DOCX, '.docx'); if (!where) return;
+  if (scans.length) toast('✓ Word document saved', `${scans.length === list.length ? (scans.length > 1 ? 'The pages are scans, so they are' : 'The page is a scan, so it is') : scans.length > 1 ? `${scans.length} pages are scans, so they are` : `Page ${scans[0] + 1} is a scan, so it is`} in it as ${scans.length > 1 ? 'pictures' : 'a picture'}. OCR (top bar) reads the words first`, 9000, true); else toast('✓ Word document saved', where, 4000);
 }
 async function exportText(list, copy) {
   busy(true, 'Getting the text…');
@@ -12546,7 +12554,7 @@ function cellOf(words, room) {
   }
   return { t, b: words.every((w) => w.b), ws: words };
 }
-function gridTables({ hs, vs }) {                 // tables drawn with lines: [{ xs, ys, lines(...) }]
+function gridTables({ hs, vs }, any = false) {                 // tables drawn with lines: [{ xs, ys, lines(...) }]
   const H = hs.filter((h) => h.x2 - h.x1 >= 8), V = vs.filter((v) => v.y2 - v.y1 >= 5), all = [...H, ...V], up = all.map((l, i) => i), find = (i) => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; }, tol = 4;
   if (H.length + V.length > 3000) return [];
   H.forEach((h, i) => V.forEach((v, k) => { if (v.x > h.x1 - tol && v.x < h.x2 + tol && h.y > v.y1 - tol && h.y < v.y2 + tol) up[find(i)] = find(H.length + k); }));
@@ -12557,13 +12565,13 @@ function gridTables({ hs, vs }) {                 // tables drawn with lines: [{
     if (!H.length || !V.length) continue;
     // sides that are not drawn (only lines between the columns) are where the other lines end
     const xs = group([...V.map((v) => v.x), ...[Math.min(...H.map((h) => h.x1)), Math.max(...H.map((h) => h.x2))]]), ys = group([...H.map((h) => h.y), ...[Math.min(...V.map((v) => v.y1)), Math.max(...V.map((v) => v.y2))]]);
-    if (xs.length < 3 || ys.length < 2 || (xs.length - 1) * (ys.length - 1) < 3) continue;
+    if (xs.length < (any ? 2 : 3) || ys.length < 2 || (!any && (xs.length - 1) * (ys.length - 1) < 3)) continue;
     const drawn = (l, a, b, from, to) => { let n = 0; for (const q of l) n += Math.max(0, Math.min(q[b], to) - Math.max(q[a], from)); return n > 0.55 * (to - from); };
     out.push({ xs, ys, v: (x, a, b) => drawn(V.filter((l) => Math.abs(l.x - x) < 4.5), 'y1', 'y2', a, b), h: (y, a, b) => drawn(H.filter((l) => Math.abs(l.y - y) < 4.5), 'x1', 'x2', a, b) });
   }
   return out;
 }
-function gridCells(g, words) {                   // the cells of such a table, with those that were merged
+function gridCells(g, words, whole = false) {                   // the cells of such a table, with those that were merged
   const { xs, ys } = g, C = xs.length - 1, R = ys.length - 1, id = Array.from({ length: R * C }, (_, i) => i), box = (k) => { let r0 = R, r1 = 0, c0 = C, c1 = 0; id.forEach((v, i) => { if (v === k) { const r = (i / C) | 0, c = i % C; r0 = Math.min(r0, r); r1 = Math.max(r1, r); c0 = Math.min(c0, c); c1 = Math.max(c1, c); } }); return [r0, r1, c0, c1]; };
   const join = (a, b) => { const from = id[b], to = id[a]; if (from !== to) id.forEach((v, i) => { if (v === from) id[i] = to; }); };
   const found = words.filter((w) => w.x + w.w / 2 > xs[0] - 2 && w.x + w.w / 2 < xs[C] + 2 && w.base - w.size * 0.3 > ys[0] - 1 && w.base - w.size * 0.3 < ys[R] + 1), idx = (l, v) => clamp(l.findIndex((e) => e > v) - 1, 0, l.length - 2);
@@ -12585,7 +12593,7 @@ function gridCells(g, words) {                   // the cells of such a table, w
   for (let r = 0; r < R; r++) rows.push(Array.from({ length: C }, (_, c) => { const k = id[r * C + c], [r0, r1, c0, c1] = box(k); return r === r0 && c === c0 ? { words: by.get(k) || [], cs: c1 - c0 + 1, rs: r1 - r0 + 1, right: xs[c1 + 1], left: xs[c0], top: ys[r0], bot: ys[r1 + 1] } : null; }));
   // a tall row holding many lines (only lines between the columns, as on many invoices): a row for each line
   rows = rows.flatMap((row) => {
-    if (row.some((c) => !c || c.rs > 1)) return [row];
+    if (whole || row.some((c) => !c || c.rs > 1)) return [row];
     const lines = row.map((c) => textRows(c.words)), own = lines.map((l, k) => {       // columns whose lines don't wrap say where the rows are
       if (l.length < 2) return false; const c = row[k]; let wraps = 0;
       l.forEach((q, i) => { const n = l[i + 1]; if (n && q.parts.at(-1).x + q.parts.at(-1).w + roughWidth(n.parts[0].t.split(' ')[0] + ' ') / 100 * q.size > c.right - 0.4 * q.size) wraps++; });
@@ -12826,6 +12834,313 @@ function xlsxFile(sheets) {                       // [{ name, tables }] → the 
   const CT = 'application/vnd.openxmlformats-officedocument.spreadsheetml.';
   add('[Content_Types].xml', `<Types xmlns="${NS}package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="${CT}sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="${CT}styles+xml"/>${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="${CT}worksheet+xml"/>`).join('')}</Types>`);
   return zipFiles(files.reverse());
+}
+/* ============================== PDF to Word ============================== */
+// A Word file that can be worked in: paragraphs that wrap, headings, lists, tables and pictures, where they stand on the page.
+// Made here, nothing is sent anywhere. Words are read as the page shows them: with changed and added text and form answers,
+// without what is covered. Drawings become pictures. Each PDF page starts a new page in Word.
+const WD_GLYPH = { ...TICK_FONT, '\uf0b7': '•', '\uf0a7': '▪', '\uf0d8': '➢', '\uf0e0': '→', '\uf0a8': '☐', '\uf076': '❖', '\uf02d': '-' };
+const wdText = (t) => t.replace(/[\uf000-\uf0ff]/g, (c) => WD_GLYPH[c] || '•').replace(/[\ufb00-\ufb04]/g, (c) => ['ff', 'fi', 'fl', 'ffi', 'ffl'][c.charCodeAt(0) - 0xfb00]);
+function wdFont(f) {                            // the name Word knows a font by, and the one to use where it isn't there
+  const like = { Helvetica: 'Arial', Times: 'Times New Roman', Courier: 'Courier New' }[f?.std || 'Helvetica'], raw = (f?.fam?.startsWith('local:') ? f.fam.slice(6) : f?.name || '').split(/[,+]/).at(f?.name?.includes('+') ? -1 : 0).replace(/[-_ ]?(Regular|Roman|Book|Medium|Light|Semi-?bold|Demi|Bold|Black|Heavy|Italic|Oblique|It)+$/gi, '').split('-')[0].replace(/(PSMT|PS|MT)$/, '').trim();
+  if (!raw || /^(unknown|cidfont|type3|tt\d|f\d|[a-z]{1,2}\d|g_d|std:|(cm|lm|sf)[a-z]{1,4}\d)/i.test(raw) || /^(helvetica|arial$|times|courier|nimbus|liberation|dejavu)/i.test(raw)) return [/narrow|cond/i.test(raw) ? 'Arial Narrow' : like, like];
+  return [raw.replace(/([a-z])([A-Z])/g, '$1 $2').slice(0, 31), like];
+}
+const wdOver = (a, b, pad = 0) => a.x < b.x + b.w + pad && a.x + a.w > b.x - pad && a.y < b.y + b.h + pad && a.y + a.h > b.y - pad;
+const wdHold = (a, b) => inRect(a, b.x + b.w / 2, b.y + b.h / 2);
+const wdAround = (l) => { const x = Math.min(...l.map((b) => b.x)), y = Math.min(...l.map((b) => b.y)); return { x, y, w: Math.max(...l.map((b) => b.x + b.w)) - x, h: Math.max(...l.map((b) => b.y + b.h)) - y }; };
+// The pictures and drawings of a page: what is drawn with curves or slanting lines, grouped where it touches. Straight lines
+// and plain frames belong to tables and forms. → { pics: [{ x, y, w, h, img }], dots: little circles, frames }
+async function wdDrawings(proxy, transform, W, H, words) {
+  const O = S.pdfjs.OPS, U = S.pdfjs.Util, ol = await proxy.getOperatorList({ annotationMode: S.pdfjs.AnnotationMode.DISABLE }), stack = [], seeds = [], dots = [], bars = [], fills = []; let m = transform.slice(), fill = '#000000', vis = true;
+  const pt = (x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]], boxOf = (l) => { const X = l.map((p) => p[0]), Y = l.map((p) => p[1]), x = Math.min(...X), y = Math.min(...Y); return { x, y, w: Math.max(...X) - x, h: Math.max(...Y) - y }; };
+  const white = (c) => { const q = /^#?([0-9a-f]{6})$/i.exec(c || ''); if (!q) return false; const n = parseInt(q[1], 16); return Math.min(n >> 16, (n >> 8) & 255, n & 255) > 244; };
+  const FILL = new Set([O.fill, O.eoFill, O.fillStroke, O.eoFillStroke, O.closeFillStroke, O.closeEOFillStroke]), DRAW = new Set([...FILL, O.stroke, O.closeStroke]), IMG = new Set([O.paintImageXObject, O.paintInlineImageXObject, O.paintImageMaskXObject, O.paintImageMaskXObjectGroup, O.paintInlineImageXObjectGroup, O.paintImageXObjectRepeat, O.paintSolidColorImageMask]);
+  ol.fnArray.forEach((fn, k) => {
+    const a = ol.argsArray[k] || [];
+    if (fn === O.save) stack.push([m, fill]); else if (fn === O.restore) [m, fill] = stack.pop() || [m, fill];
+    else if (fn === O.paintFormXObjectBegin) { stack.push([m, fill]); if (a[0]?.length === 6) m = U.transform(m, [...a[0]]); } else if (fn === O.paintFormXObjectEnd) [m, fill] = stack.pop() || [m, fill];
+    else if (fn === O.transform) m = U.transform(m, a); else if (fn === O.setFillRGBColor) fill = a[0]; else if (fn === O.shadingFill) return;
+    else if (IMG.has(fn)) { const b = boxOf([pt(0, 0), pt(1, 0), pt(0, 1), pt(1, 1)]); if (b.w > 3 && b.h > 3 && vis) seeds.push({ ...b, img: true }); }
+    else if (fn === O.constructPath && DRAW.has(a[0])) {
+      const d = a[1]?.[0]; if (!d || (FILL.has(a[0]) && a[0] !== O.fillStroke && white(fill))) return; let cur = null; const subs = [];
+      for (let i = 0; i < d.length;) { const c = d[i++]; if (c === 0) { subs.push(cur = { p: [pt(d[i++], d[i++])], curves: 0, slant: false }); } else if (c === 1) { const q = pt(d[i++], d[i++]); if (cur) { const z = cur.p.at(-1); if (Math.abs(q[0] - z[0]) > 1.5 && Math.abs(q[1] - z[1]) > 1.5) cur.slant = true; cur.p.push(q); } } else if (c === 2 || c === 3) { const n = c === 2 ? 6 : 4, q = pt(d[i + n - 2], d[i + n - 1]); i += n; if (cur) { cur.p.push(q); cur.curves++; } } else if (c !== 4) break; }
+      for (const s of subs) {
+        if (s.p.length < 2) continue; const b = boxOf(s.p); if (b.w > 0.97 * W && b.h > 0.97 * H) continue;
+        const flat = FILL.has(a[0]) && !s.slant && b.w > 20 && b.h > 7 && (!s.curves || s.p.length > 6) && !(b.w > 0.9 * W && b.h > 0.9 * H); if (flat) fills.push({ ...b, bg: fill });
+        if (!s.curves && !s.slant) { if (FILL.has(a[0]) && b.w > 3 && b.h > 3 && !words.some((w) => wdHold(b, w))) bars.push(b); continue; }
+        const rim = s.p.every(([x, y]) => { const ex = Math.min(x - b.x, b.x + b.w - x), ey = Math.min(y - b.y, b.y + b.h - y); return (ex < 0.6 || ey < 0.6) && Math.min(ex, 1e9) < 0.5 * b.w; });
+        if (rim && s.curves && !s.slant && s.p.length < 14) { if (flat && b.h > 14) continue; if (words.some((w) => wdHold(b, w)) || (b.w > 60 && b.h > 14 && s.curves >= 4 && s.p.length > 6)) continue; if (Math.abs(b.w - b.h) < 1.5 && b.w > 5 && b.w < 15) { dots.push(b); continue; } }
+        if (b.w > 0.5 || b.h > 0.5) seeds.push(b);
+      }
+    }
+  });
+  if (bars.length > 1) seeds.push(...bars.filter((b) => seeds.some((q) => wdOver(b, q, 3)) || (b.w > 6 && b.h > 6 && bars.filter((q) => Math.abs(q.y + q.h - b.y - b.h) < 1 && Math.abs(q.w - b.w) < 1).length > 2)));
+  // grouped on a grid of little squares, so that a drawing of thousands of lines is as quick as a logo
+  const k = 5, C = Math.ceil(W / k) + 1, R = Math.ceil(H / k) + 1, g = new Int32Array(C * R), cells = (b, f) => { for (let r = clamp(Math.floor(b.y / k), 0, R - 1); r <= clamp(Math.floor((b.y + b.h) / k), 0, R - 1); r++) for (let c = clamp(Math.floor(b.x / k), 0, C - 1); c <= clamp(Math.floor((b.x + b.w) / k), 0, C - 1); c++) f(r * C + c); };
+  for (const b of seeds) cells(b, (i) => { g[i] = -1; }); let n = 0;
+  for (let i = 0; i < g.length; i++) if (g[i] === -1) { const todo = [i]; g[i] = ++n; while (todo.length) { const j = todo.pop(), r = (j / C) | 0, c = j % C; for (let y = Math.max(0, r - 1); y <= Math.min(R - 1, r + 1); y++) for (let x = Math.max(0, c - 1); x <= Math.min(C - 1, c + 1); x++) if (g[y * C + x] === -1) { g[y * C + x] = n; todo.push(y * C + x); } } }
+  const by = new Map(); for (const b of seeds) { const i = g[clamp(Math.floor(b.y / k), 0, R - 1) * C + clamp(Math.floor(b.x / k), 0, C - 1)], o = by.get(i); if (!o) by.set(i, { ...b, img: !!b.img, n: 1 }); else by.set(i, { ...wdAround([o, b]), img: o.img && !!b.img, n: o.n + 1 }); }
+  const pics = [...by.values()]; for (let again = true; again;) { again = false; for (let i = 0; i < pics.length && !again; i++) for (let j = i + 1; j < pics.length; j++) if (wdOver(pics[i], pics[j])) { pics[i] = { ...wdAround([pics[i], pics[j]]), img: pics[i].img && pics[j].img, n: pics[i].n + pics[j].n }; pics.splice(j, 1); again = true; break; } }
+  return { pics: pics.filter((b) => (b.w > 5 && b.h > 5) || b.w + b.h > 24).map((b) => { const x = Math.max(0, b.x), y = Math.max(0, b.y); return { ...b, x, y, w: Math.min(W, b.x + b.w) - x, h: Math.min(H, b.y + b.h) - y }; }).filter((b) => b.w > 2 && b.h > 2), dots, fills };
+}
+// The page drawn sharp enough to print (bare: without its words), and a piece of it as a picture file
+async function wdFull(view, W, H, bare) {
+  const O = S.pdfjs.OPS, v = view.getViewport({ scale: Math.min(300 / 72, Math.sqrt(30e6 / (W * H))) }), c = document.createElement('canvas'), A = S.pdfjs.AnnotationMode; c.width = Math.round(v.width); c.height = Math.round(v.height);
+  const g = c.getContext('2d', { alpha: false }); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); let opt = { annotationMode: A.ENABLE_STORAGE }; if (bare) { const fn = (await view.getOperatorList({ annotationMode: A.DISABLE })).fnArray; opt = { annotationMode: A.DISABLE, operationsFilter: (n) => fn[n] !== O.showText }; }
+  await view.render({ canvasContext: g, viewport: v, intent: bare ? 'display' : 'print', ...opt }).promise; return c;
+}
+async function wdCut(c, b, W) {
+  const s = c.width / W, o = document.createElement('canvas'); o.width = Math.max(1, Math.round(b.w * s)); o.height = Math.max(1, Math.round(b.h * s)); o.getContext('2d', { alpha: false }).drawImage(c, -Math.round(b.x * s), -Math.round(b.y * s));
+  const as = (t) => new Promise((ok) => o.toBlob(ok, t, 0.9)); let p = await as('image/png'), j = false; if (p.size > 120e3) { const q = await as('image/jpeg'); if (q.size < 0.4 * p.size) { p = q; j = true; } } return { bytes: new Uint8Array(await p.arrayBuffer()), ext: j ? 'jpeg' : 'png' };
+}
+// One page: { w, h, els }: { k: 'text' (a block of lines), 'table', 'pic', 'rule', x, y, w, h }
+async function wdPage(i, B, ask) {
+  const pg = S.pages[i], items = S.items.filter((q) => q.page === i), view = B === S.pdf ? pg.proxy : await B.getPage(i + 1), W = pg.w, H = pg.h, looks = new Map();
+  const vp = view.getViewport({ scale: Math.min(2.5, Math.sqrt(16e6 / (W * H))) }), cv = document.createElement('canvas'); cv.width = Math.round(vp.width); cv.height = Math.round(vp.height); { const g = cv.getContext('2d', { alpha: false, willReadFrequently: true }); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); await view.render({ canvasContext: g, viewport: vp, intent: 'print', annotationMode: S.pdfjs.AnnotationMode.ENABLE_STORAGE }).promise; }
+  const seen = { base: cv, w: W, h: H }, look = async (r, p = pg) => { const k = (p === pg ? '' : 'b:') + r.fontName; if (!looks.has(k)) looks.set(k, r.item ? r.item : r.fontName ? await fontForRun(p, r, false) : { name: '', std: 'Helvetica' }); const f = looks.get(k), [font, like] = r.mark ? ['Segoe UI Symbol', 'Arial'] : wdFont(f); return { font, like, b: !!f.bold || /^(cmbx|sfbx|cmssbx)/i.test(f.name || ''), i: !!f.italic }; };
+  // a drawing with thousands of lines stays one picture; so does a page bigger than Word can have (22 inches)
+  const shot = async (words) => { cv.width = cv.height = 0; const k = Math.min(1, 1580 / Math.max(W, H)); return { i, w: W * k, h: H * k, els: [], back: { x: 0, y: 0, w: W * k, h: H * k, front: true, cut: await wdCut(await wdFull(view, W, H), { x: 0, y: 0, w: W, h: H }, W) }, words, drawing: true }; };
+  { const ops = (await pg.proxy.getOperatorList({ annotationMode: S.pdfjs.AnnotationMode.DISABLE })).fnArray.filter((f) => f === S.pdfjs.OPS.constructPath).length, big = Math.max(W, H) > 1583; if (ops > 6000 || big) { const words = (await pageRuns(pg)).reduce((n, q) => n + q.text.length, 0); if (big || words < ops) return shot(words); } }
+  // the words: the page's own, what was added, the little boxes to tick
+  const hide = items.filter((q) => q.kind === 'redact' || q.kind === 'whiteout').map(bbox), gone = items.filter((q) => q.kind === 'text' && q.cover).flatMap(coverRects), mine = new Map(items.map((q) => [q.id, q])); let runs = [];
+  for (const r of await pageRuns(pg)) {
+    if (gone.some((c) => inRect(c, ...runMid(r)))) continue; if (!hide.some((h) => wdOver(h, { x: r.x, y: r.top, w: r.w, h: r.bottom - r.top }))) { runs.push({ ...r, ...(await look(r)) }); continue; }
+    const all = roughWidth(r.text), at = (n) => r.x + r.w * roughWidth(r.text.slice(0, n) || '') / all, y = (r.top + r.bottom) / 2; let from = 0; const put = async (to) => { const t = r.text.slice(from, to); if (t.trim()) runs.push({ ...r, ...(await look(r)), text: t.trim(), x: at(from + t.length - t.trimStart().length), w: at(to) - at(from), parts: [] }); };
+    for (let n = 0; n <= r.text.length; n++) if (n === r.text.length || hide.some((h) => inRect(h, (at(n) + at(n + 1)) / 2, y))) { await put(n); from = n + 1; }
+  }
+  const read = TB.read.get(pg.proxy); if (read && !runs.length) for (const w of read) runs.push({ text: w.t, x: w.x, w: w.w, base: w.base, size: w.size, fontName: '', top: w.base - 0.8 * w.size, bottom: w.base + 0.2 * w.size, parts: [], scan: true, ...(await look({})) });
+  const scan = !!read || runs.some((r) => r.scan);
+  for (const a of addedText(i)) { const it = mine.get(a.it); if (it?.kind === 'bubble' || it?.prot) continue;
+    for (const l of a.lines) { if (!l.t.trim()) continue; const c = l.box(0, l.t.length), X = c.map((p) => p[0]), Y = c.map((p) => p[1]), x = Math.min(...X), y = Math.min(...Y), h = Math.max(...Y) - y, size = it ? it.size : clamp(h * 0.7, 6, 11), base = it ? y + size * BASELINE : y + h / 2 + size * 0.35, r = { text: l.t.trim(), x, w: it ? Math.max(...X) - x : Math.min(Math.max(...X) - x, roughWidth(l.t) / 100 * size * 1.05), base, size, top: base - 0.8 * size, bottom: base + 0.2 * size, parts: [], fg: it?.color, fontName: it ? 'it' + it.id : 'answer', item: it ? it.font || {} : { std: 'Helvetica', name: '' } }; runs.push({ ...r, ...(await look(r)) }); } }
+  if (S.hf && B !== S.pdf) { const p = { proxy: view, transform: view.getViewport({ scale: 1 }).transform, index: -1 }; for (const r of await pageRuns(p)) if ((r.base < 0.12 * H || r.base > 0.88 * H) && !runs.some((q) => Math.abs(q.base - r.base) < 2 && q.x < r.x + r.w && q.x + q.w > r.x)) runs.push({ ...r, ...(await look(r, p)) }); }
+  for (const r of runs) r.text = wdText(r.text);
+  const boxOf = (r) => ({ x: r.x, y: r.top, w: r.w, h: r.bottom - r.top }); let lines = await pageLines(pg).catch(() => ({ hs: [], vs: [] })); const busyPage = lines.hs.length > 500 && lines.hs[0].lw === 9; if (busyPage) lines = { hs: [], vs: [] };
+  const draw = await wdDrawings(pg.proxy, pg.transform, W, H, runs.map(boxOf)), tables = busyPage ? [] : await pageTables(pg).catch((e) => { console.warn(e); return []; });
+  let boxes = []; try { const t = await tickBoxes(pg, lines, [], null); boxes = t.words; lines = t.lines; } catch (e) { /* none */ }
+  for (const q of [...boxes, ...draw.dots.map((b) => ({ t: '○', x: b.x, w: b.w, size: b.h * 1.1, base: b.y + b.h }))]) if (q.t && !runs.some((r) => inRect(boxOf(r), q.x + q.w / 2, q.base - q.size * 0.4))) runs.push({ text: q.t, x: q.x, w: q.w, base: q.base - 0.08 * q.size, size: q.size, top: q.base - q.size, bottom: q.base + 0.1 * q.size, parts: [], fontName: 'box', mark: true, ...(await look({ mark: true, fontName: 'box' })) });
+  // small grids, and grids with little or nothing in them: to be filled in, so they are kept. One cell alone is a box around what is in it
+  const dark = (x, y, d = 2, up = 0) => { let best = [255, 255, 255]; try { const k = cv.width / W, w = Math.max(1, Math.round(2 * d * k)), px = cv.getContext('2d').getImageData(Math.max(0, Math.round((x - d) * k)), clamp(Math.round((y - up) * k), 0, cv.height - 1), w, Math.max(1, Math.round(2 * up * k))).data; for (let n = 0; n < px.length; n += 4) if (px[n] + px[n + 1] + px[n + 2] < best[0] + best[1] + best[2]) best = [px[n], px[n + 1], px[n + 2]]; } catch (e) { /* as black */ } return best[0] + best[1] + best[2] > 720 ? '#000000' : '#' + best.map((v) => v.toString(16).padStart(2, '0')).join(''); };
+  const frames = [], tw = busyPage ? [] : await tableWords(pg); for (const g of gridTables(lines, true)) {
+    const b = { x: g.xs[0], y: g.ys[0], w: g.xs.at(-1) - g.xs[0], h: g.ys.at(-1) - g.ys[0] }; for (const t of [...tables]) if (!t.lines && wdHold({ x: b.x - 2, y: b.y - 4, w: b.w + 4, h: b.h + 8 }, t)) tables.splice(tables.indexOf(t), 1);       // (taken for a table without lines: its lines are here)
+    const near = (q) => wdOver({ x: q.x + 2, y: q.y + 2, w: q.w - 4, h: q.h - 4 }, b); if (b.w < 12 || b.h < 7 || tables.some((t) => near(t)) || b.w * b.h > 0.7 * W * H) { if (!tables.some((t) => near(t)) && b.w > 0.7 * W) frames.push({ ...b, page: true }); continue; }
+    if (g.xs.length === 2 && g.ys.length === 2) frames.push({ ...b, line: dark(b.x, b.y + b.h / 2) }); else tables.push({ ...b, cols: g.xs.slice(1).map((x, n) => [g.xs[n], x]), rows: gridCells(g, tw, true).rows, lines: true }); }
+  for (const f of draw.fills) { if (tables.some((t) => wdHold({ x: t.x - 3, y: t.y - 3, w: t.w + 6, h: t.h + 6 }, f) || wdHold({ x: f.x - 1, y: f.y - 1, w: f.w + 2, h: f.h + 2 }, t)) || draw.pics.some((p) => wdOver(p, f, 1))) continue; const o = frames.find((q) => Math.abs(q.x - f.x) < 3 && Math.abs(q.y - f.y) < 3 && Math.abs(q.w - f.w) < 6 && Math.abs(q.h - f.h) < 6); if (o) o.bg = f.bg; else frames.push({ ...f }); }
+  for (const q of items) if (q.kind === 'redact') { const o = bbox(q); frames.push({ x: o.x, y: o.y, w: o.w, h: o.h, bg: q.color || '#000000' }); }
+  for (const t of tables) if (!t.lines) {       // a line under the headings, or above the total
+    const at = t.rows.map((r) => { const B = r.flatMap((q) => (q?.ws || []).map((w) => w.base)); return B.length ? [Math.min(...B), Math.max(...B)] : null; }); t.under = {}; for (const l of lines.hs) { if (tables.some((q) => q.lines && l.y > q.y - 3 && l.y < q.y + q.h + 3 && l.x1 < q.x + q.w && l.x2 > q.x) || Math.min(l.x2, t.x + t.w) - Math.max(l.x1, t.x) < 0.6 * t.w || l.y <= t.y - 3 || l.y >= t.y + t.h + 3) continue; let n = -1; at.forEach((b, k) => { if (b && b[1] < l.y + 1) n = k; }); t.under[n] = { x1: l.x1, x2: l.x2, lw: l.lw, ink: dark((l.x1 + l.x2) / 2, l.y, 1, 1.5) }; }
+  } else t.ink = dark(t.x, t.y + Math.min(t.h / 2, 5), 2.5);
+  // pictures and drawings. Words in a drawing stay in it; a picture behind a whole page of words goes behind them
+  const DRAWN = new Set(['image', 'signature', 'stamp', 'pen', 'rect', 'ellipse', 'line', 'arrow', 'bubble', 'marker', 'measure', 'polygon', 'polyline', 'cloud', 'tick', 'cross', 'dot']), turned = [];
+  for (const t of (await pg.proxy.getTextContent()).items) { if (!t.str?.trim()) continue; const m = S.pdfjs.Util.transform(pg.transform, t.transform); if (Math.abs(m[1]) < 1e-3 && Math.abs(m[2]) < 1e-3) continue; const s = Math.hypot(m[2], m[3]) || 1, u = Math.hypot(m[0], m[1]) || 1, ax = m[0] / u * t.width, ay = m[1] / u * t.width, ux = m[2] / s * s, uy = m[3] / s * s, X = [m[4], m[4] + ax, m[4] + ux, m[4] + ax + ux], Y = [m[5], m[5] + ay, m[5] + uy, m[5] + ay + uy], x = Math.min(...X) - 1, y = Math.min(...Y) - 1; turned.push({ x, y, w: Math.max(...X) + 1 - x, h: Math.max(...Y) + 1 - y }); }
+  let pics = [...draw.pics, ...turned, ...items.filter((q) => DRAWN.has(q.kind)).map((q) => { const b = bbox(q), p = (q.width || 1) / 2 + 1; return { x: b.x - p, y: b.y - p, w: b.w + 2 * p, h: b.h + 2 * p }; })].filter((b) => !hide.some((h) => h.x <= b.x + 1 && h.y <= b.y + 1 && h.x + h.w >= b.x + b.w - 1 && h.y + h.h >= b.y + b.h - 1));
+  for (let n = 0; n < pics.length; n++) for (let j = n + 1; j < pics.length; j++) if (wdOver(pics[n], pics[j], 1) && !(pics[n].img && pics[j].img)) { pics[n] = { ...wdAround([pics[n], pics[j]]) }; pics.splice(j, 1); j = n; }
+  let back = null; const prose = pageBlocks(runs).filter((b) => b.lines.filter((l) => l.soft).length > 1).reduce((n, b) => n + b.lines.reduce((k, l) => k + l.text.length, 0), 0);
+  pics = pics.filter((b) => { if (b.w * b.h < 0.45 * W * H) return true; const has = runs.filter((r) => wdHold(b, boxOf(r))); if (!has.length) return !scan; if (scan) return false; if (b.img || prose > 300 || tables.some((t) => wdHold(b, t))) { back = b; return false; } return true; });
+  if (prose < 1 && runs.length < 80 && pics.length && !back && frames.some((f) => f.page)) return shot(runs.length);
+  { const whole = pics.find((b) => b.w * b.h > 0.8 * W * H); if (whole && !back) { back = { ...whole, front: true }; pics = []; frames.length = 0; } }
+  const inTable = (b) => tables.find((t) => wdHold({ x: t.x - 2, y: t.y - 2, w: t.w + 4, h: t.h + 4 }, b)), cellPics = [];
+  pics = pics.filter((b) => { const t = inTable(b); if (!t) return true; if (b.w * b.h > 0.6 * t.w * t.h) { tables.splice(tables.indexOf(t), 1); return true; } const c = t.rows.flat().find((c) => c?.top !== undefined && inRect({ x: c.left, y: c.top, w: c.right - c.left, h: c.bot - c.top }, b.x + b.w / 2, b.y + b.h / 2)); if (c) { (c.pics ||= []).push(b); cellPics.push(b); } return false; });
+  { const ticks = [...boxes, ...tables.flatMap((t) => t.rows.flat().flatMap((c) => (c?.ws || []).filter((w) => w.box || /^[\u2610-\u2612]$/.test(w.t))))].map((q) => ({ x: q.x - 2, y: q.base - 1.1 * q.size - 2, w: q.w + 4, h: 1.4 * q.size + 4 })), isTick = (p) => p.w < 24 && p.h < 24 && ticks.some((q) => inRect(q, p.x + p.w / 2, p.y + p.h / 2)); pics = pics.filter((p) => !isTick(p)); for (const c of tables.flatMap((t) => t.rows.flat())) if (c?.pics) c.pics = c.pics.filter((p) => !isTick(p)); }
+  // what the lines are for: a line under words underlines them, one through them crosses them out, one beside them is to write on
+  const free = back?.front ? [] : runs.filter((r) => !inTable(boxOf(r)) && !pics.some((p) => wdHold(p, boxOf(r)))), marks = [], links = [];
+  let rules = lines.hs.filter((l) => l.x2 - l.x1 >= 8 && !frames.some((f) => (Math.abs(l.y - f.y) < 3 || Math.abs(l.y - f.y - f.h) < 3) && l.x1 > f.x - 4 && l.x2 < f.x + f.w + 4) && !inTable({ x: l.x1, y: l.y, w: l.x2 - l.x1, h: 0 }) && !pics.some((p) => wdHold(p, { x: l.x1, y: l.y, w: l.x2 - l.x1, h: 0 })) && !tables.some((t) => l.y > t.y - 3 && l.y < t.y + t.h + 3 && l.x1 < t.x + t.w && l.x2 > t.x));
+  rules = rules.filter((l) => { const on = runs.filter((r) => r.x < l.x2 && r.x + r.w > l.x1 && l.y > r.base - 0.5 * r.size && l.y < r.base + 0.3 * r.size), cov = on.reduce((n, r) => n + Math.min(r.x + r.w, l.x2) - Math.max(r.x, l.x1), 0); if (cov < 0.75 * (l.x2 - l.x1)) return true; marks.push({ x: l.x1, x2: l.x2, y: l.y - 3, y2: l.y + 1, k: on[0].base - l.y > 0.12 * on[0].size ? 's' : 'u', at: l.y }); return false; });
+  for (const w of FORM.on ? [] : S.fields.get(i) || []) if ((w.type === 'text' || w.type === 'combobox') && !String(fieldValue(w) ?? '').trim()) { const a = apply6(pg.transform, w.rect[0], w.rect[1]), b = apply6(pg.transform, w.rect[2], w.rect[3]), l = { x1: Math.min(a[0], b[0]), x2: Math.max(a[0], b[0]), y: Math.max(a[1], b[1]) - 1, lw: 0.5 }, by = free.find((r) => r.base < l.y + 2 && r.base > Math.min(a[1], b[1]) && r.x + r.w < l.x1 + 4); if (by) l.y = Math.min(l.y, by.base + 1.5); if (!inTable({ x: l.x1, y: l.y, w: l.x2 - l.x1, h: 0 }) && !rules.some((q) => Math.abs(q.y - l.y) < 6 && q.x1 < l.x2 - 4 && q.x2 > l.x1 + 4)) rules.push(l); }
+  for (const q of items) if (['highlight', 'underline', 'strike', 'squiggly'].includes(q.kind)) { const b = bbox(q); marks.push({ x: b.x, x2: b.x + b.w, y: b.y, y2: b.y + b.h, k: { highlight: 'h', strike: 's' }[q.kind] || 'u', c: q.color, mid: b.y + b.h / 2 }); }
+  for (const a of await pg.proxy.getAnnotations().catch(() => [])) if (a.subtype === 'Link' && /^(https?|mailto|tel):/i.test(a.url || a.unsafeUrl || '')) { const p = apply6(pg.transform, a.rect[0], a.rect[1]), q = apply6(pg.transform, a.rect[2], a.rect[3]); links.push({ x: Math.min(p[0], q[0]), x2: Math.max(p[0], q[0]), y: Math.min(p[1], q[1]), y2: Math.max(p[1], q[1]), k: 'l', url: a.url || a.unsafeUrl }); }
+  const inks = [], ink = (c) => { const n = [1, 3, 5].map((k) => parseInt(c.slice(k, k + 2), 16)), o = inks.find((q) => q.n.every((v, k) => Math.abs(v - n[k]) < 22)); if (o) return o.c; inks.push({ n, c }); return c; }, near = (r, m) => m.x < r.x + r.w && m.x2 > r.x && (m.at !== undefined ? Math.abs(m.at - r.base + (m.k === 's' ? 0.3 * r.size : 0)) < 0.35 * r.size : m.y < r.base - 0.1 * r.size && m.y2 > r.base - 0.5 * r.size || (m.mid > r.top && m.mid < r.bottom + 2));
+  const pieces = (r) => {                        // its words with their look, cut where an underline, a highlight or a link starts or ends
+    const c = r.scan || r.mark || r.fontName === 'answer' ? { fg: '#000000', bg: '#ffffff' } : sampleColours(seen, { x: r.x, y: r.top, w: r.w, h: r.bottom - r.top }), base = { font: r.font, like: r.like, b: r.b, i: r.i, size: r.size, c: r.fg || ink(c.fg), bg: c.bg === '#ffffff' ? '' : c.bg }, hit = [...marks, ...links].filter((m) => near(r, m)); if (!hit.length) return [{ ...base, t: r.text }];
+    const all = roughWidth(r.text), out = []; for (const q of r.text.matchAll(/\S+|\s+/g)) { const x = r.x + r.w * (q.index ? roughWidth(r.text.slice(0, q.index)) : 0) / all, x2 = r.x + r.w * roughWidth(r.text.slice(0, q.index + q[0].length)) / all, on = hit.filter((m) => Math.min(m.x2, x2) - Math.max(m.x, x) > 0.5 * (x2 - x)), h = on.find((m) => m.k === 'h'), o = { ...base, t: q[0], u: on.some((m) => m.k === 'u'), s: on.some((m) => m.k === 's'), bg: h ? h.c || '#ffff00' : base.bg, url: on.find((m) => m.k === 'l')?.url || '' }, z = out.at(-1); if (z && z.u === o.u && z.s === o.s && z.bg === o.bg && z.url === o.url) z.t += o.t; else out.push(o); }
+    return out;
+  };
+  for (const q of runs) if (!free.includes(q) && !back?.front) { const t = inTable(boxOf(q)); if (t && !t.rows.flat().some((c) => c?.ws?.some((w) => Math.abs(w.base - q.base) < 0.6 * q.size && w.x < q.x + q.w - 0.5 && w.x + w.w > q.x + 0.5))) free.push(q); }      // (words the table left out)
+  // the paragraphs. A small raised 2 goes back into its line; a bullet goes with its words
+  const flow = tocLines(free), blocks = pageBlocks(flow).map((b) => ({ ...b, lines: b.lines.map((l) => ({ ...l, runs: [...l.runs] })) })), have = new Set(blocks.flatMap((b) => b.lines.flatMap((l) => l.runs)));
+  for (const r of flow) if (!have.has(r)) { const l = blocks.flatMap((b) => b.lines).find((l) => r.size < 0.9 * l.size && Math.abs(r.base - l.base) < 0.8 * l.size && r.x > l.x - 1 && r.x < l.right + 0.4 * l.size); if (l) { l.runs = [...l.runs.flatMap((q) => (r.x > q.x + 0.3 * q.size && r.x < q.x + q.w - 0.5 * q.size && q.parts.length ? cutRun(q, r) : [q])), { ...r, lift: r.base < l.base - 0.12 * l.size ? 'superscript' : 'subscript', size: l.size }].sort((a, b) => a.x - b.x); l.right = Math.max(l.right, r.x + r.w); } else blocks.push({ al: 'l', lines: [{ runs: [r], x: r.x, right: r.x + r.w, base: r.base, size: r.size, text: r.text }] }); }
+  for (const b of [...blocks]) { const l = b.lines[0]; if (!l.label || b.lines.length > 1) continue; const t = blocks.filter((q) => q !== b && !q.mark && Math.abs(q.lines[0].base - l.base) < 0.35 * l.size && q.lines[0].x > l.right - 1 && q.lines[0].x - l.right < 4 * Math.max(l.size, q.lines[0].size)).sort((p, q) => p.lines[0].x - q.lines[0].x)[0]; if (t) { t.mark = l; blocks.splice(blocks.indexOf(b), 1); } }
+  for (const b of blocks) if (!b.mark && b.lines.length > 1) {          // "• words" in one piece whose next lines hang under the words
+    const l = b.lines[0], r = l.runs[0], m = MARKER.exec(r.text); if (!m || b.lines[1].x < l.x + 3) continue; const n = m[0].length, k = { ...r, text: m[0].trim(), w: r.w * roughWidth(m[0].trim()) / roughWidth(r.text) }; b.mark = { ...l, runs: [k], x: l.x, text: k.text }; l.runs = [{ ...r, text: r.text.slice(n).trimStart(), x: b.lines[1].x, w: r.x + r.w - b.lines[1].x }, ...l.runs.slice(1)]; l.x = b.lines[1].x; }
+  for (let n = 0; n < blocks.length; n++) { const b = blocks[n], k = b.lines.findIndex((l, m) => m && rules.some((q) => q.y > b.lines[m - 1].base && q.y < l.base - 0.5 * l.size && q.x1 < l.right && q.x2 > l.x)); if (k > 0) blocks.splice(n, 1, { ...b, lines: b.lines.slice(0, k) }, { ...b, mark: null, lines: b.lines.slice(k) }); }      // a line to sign on, its words above and below
+  const els = blocks.map((b) => {
+    const B2 = b.lines.map((l) => ({ ...l, size: Math.max(...l.runs.map((r) => r.size)) })), big = Math.max(...B2.map((l) => l.size)), pitch = B2.length > 1 ? median(B2.slice(1).map((l, n) => l.base - B2[n].base)) : 0, lh = pitch > 0.9 * big ? pitch : 1.2 * big, x = Math.min(b.mark?.x ?? 1e9, ...B2.map((l) => l.x));
+    return { k: 'text', x, y: B2[0].base - 0.8 * lh, w: Math.max(...B2.map((l) => l.right)) - x, h: B2.at(-1).base - B2[0].base + lh, lines: B2, mark: b.mark, al: b.al, lh, size: big, toc: B2[0].runs.length === 1 && B2[0].runs[0].toc };
+  });
+  for (const l of rules) {
+    const end = els.find((e) => e.k === 'text' && e.lines.length > 1 && !e.tail && Math.abs(l.y - e.lines.at(-1).base) < 0.45 * e.size && l.x1 >= e.lines.at(-1).right - 2 && l.x1 - e.lines.at(-1).right < 3 * e.size); if (end) { end.tail = l; end.w = Math.max(end.w, l.x2 - end.x); continue; }
+    els.push({ k: 'rule', x: l.x1, y: l.y - 1.5, w: l.x2 - l.x1, h: 2, line: l.y, lw: l.lw, ink: dark((l.x1 + l.x2) / 2, l.y, 1, 1.5) });
+  }
+  els.push(...pics.map((p) => ({ k: 'pic', x: p.x, y: p.y, w: p.w, h: p.h })));
+  if (back?.front) { els.length = 0; tables.length = 0; }
+  for (const t of tables) { for (const c of t.rows.flat()) if (c?.ws) for (const w of c.ws) Object.assign(w, await look({ fontName: w.f || '', mark: w.box })); els.push({ k: 'table', x: t.x, y: t.y, w: t.w, h: t.h, t }); }
+  for (const f of frames.filter((q) => !q.page && !pics.some((p) => wdOver(p, q, 1))).sort((a, b) => a.w * a.h - b.w * b.h)) { const held = els.filter((e) => wdHold({ x: f.x - 2, y: f.y - 3, w: f.w + 4, h: f.h + 6 }, e)); if (els.some((e) => !held.includes(e) && e.k !== 'rule' && wdOver({ x: f.x + 2, y: f.y + 2, w: f.w - 4, h: f.h - 4 }, e))) continue; for (const e of held) els.splice(els.indexOf(e), 1); els.push({ k: 'box', x: f.x, y: f.y, w: f.w, h: f.h, line: f.line, bg: f.bg, els: held }); }
+  const every = (l) => l.flatMap((e) => (e.k === 'box' ? [e, ...every(e.els)] : [e]));
+  // the pictures themselves, sharp enough to print
+  const need = [...pics, ...cellPics, ...(back ? [back] : [])]; if (need.length) {
+    const c = pics.length + cellPics.length ? await wdFull(view, W, H) : null; for (const e of every(els)) if (e.k === 'pic') e.img = await wdCut(c, e, W); for (const b of cellPics) b.cut = await wdCut(c, b, W); if (back) back.cut = await wdCut(await wdFull(view, W, H, runs.length > 0), back, W);
+  }
+  for (const e of every(els)) if (e.k === 'text') { for (const l of [...e.lines, ...(e.mark ? [e.mark] : [])]) l.out = l.runs.map((r) => ({ x: r.x, w: r.w, size: r.size, lift: r.lift, text: r.text, bits: pieces(r) })); }
+  else if (e.k === 'table') for (const c of e.t.rows.flat()) if (c) { const b = c.top !== undefined ? { x: c.left + 1.5, y: c.top + 1.5, w: c.right - c.left - 3, h: c.bot - c.top - 3 } : c.ws?.length ? wdAround(c.ws.map((w) => ({ x: w.x - 1, y: w.base - w.size, w: w.w + 2, h: 1.3 * w.size }))) : null; c.bg = b && !scan ? sampleColours(seen, b).bg : '#ffffff'; for (const w of c.ws || []) w.c = scan || w.box ? '#000000' : ink(sampleColours(seen, { x: w.x, y: w.base - 0.8 * w.size, w: w.w, h: w.size }).fg); }
+  for (const t of tables) if (!t.lines) t.rowBg = t.rows.map((r) => { const B = r.filter((q) => q?.ws?.length).map((q) => q.bg); return B.length && B.every((b) => b === B[0]) ? B[0] : ''; });
+  cv.width = cv.height = 0; return { i, w: W, h: H, els, back, words: runs.length, scan };
+}
+// What stands beside what: one thing under the other, things on one line (kept with tabs), or columns
+function wdLayout(els, top = false) {
+  const thin = (e) => (e.k === 'rule' ? 0.4 : e.k === 'text' ? 0.35 * e.size : 2), bands = [];
+  for (const e of [...els].sort((a, b) => a.y - b.y || a.x - b.x)) { const b = bands.at(-1); if (b && b.bot - e.y > Math.min(thin(e), b.thin)) { b.els.push(e); b.bot = Math.max(b.bot, e.y + e.h); b.thin = Math.max(b.thin, thin(e)); } else bands.push({ top: e.y, bot: e.y + e.h, thin: thin(e), els: [e] }); }
+  const colsOf = (l, gap = 7) => { const out = []; for (const e of [...l].sort((a, b) => a.x - b.x)) { const c = out.at(-1); if (c && e.x < c.x1 + gap) { c.els.push(e); c.x1 = Math.max(c.x1, e.x + e.w); } else out.push({ x: e.x, x1: e.x + e.w, els: [e] }); } return out; };
+  const base = (e) => (e.k === 'rule' ? e.line - 1.5 : e.k === 'text' ? e.lines[0].base : e.y + e.h), row = (l) => { const t = l.find((e) => e.k === 'text'), s = t?.size || 10, B = l.map(base); return l.every((e) => (e.k === 'text' && e.lines.length === 1) || e.k === 'rule' || (e.k === 'pic' && e.h < 2 * s)) && Math.max(...B) - Math.min(...B) < 0.5 * s; };
+  for (const b of bands) { b.cols = colsOf(b.els); b.kind = b.els.length === 1 || b.cols.length === 1 ? 'one' : row(b.els) ? 'row' : 'cols'; if (b.kind === 'one' && b.els.length > 1 && row(b.els)) b.kind = 'row'; }
+  const out = [];
+  for (let i = 0; i < bands.length; i++) {
+    const b = bands[i];
+    if (b.kind === 'one') { out.push(...[...b.els].sort((p, q) => p.y - q.y)); continue; } if (b.kind === 'row') { out.push({ k: 'row', y: b.top, h: b.bot - b.top, els: b.els }); continue; }
+    // columns go on downwards for as long as the white between them does
+    let all = b.els, last = i; for (let j = i + 1; j < bands.length; j++) { const n = [...b.els, ...bands.slice(i + 1, j + 1).flatMap((q) => q.els)]; if (bands[j].top - bands[j - 1].bot > 60 || colsOf(n).length < b.cols.length) break; if (bands[j].kind === 'cols' || (bands[j].cols.length > 1 && bands[j].els.every((e) => e.k === 'text'))) { all = n; last = j; } }
+    i = last; const cols = colsOf(all), y = Math.min(...all.map((e) => e.y)), h = Math.max(...all.map((e) => e.y + e.h)) - y, chars = (c) => c.els.reduce((n, e) => n + (e.k === 'text' ? e.lines.reduce((k, l) => k + l.text.length, 0) : 0), 0), W = cols.map((c) => c.x1 - c.x);
+    out.push({ k: 'cols', y, h, news: top && cols.length < 4 && cols.every((c) => chars(c) > 250 && !c.els.some((e) => e.k === 'table')) && Math.max(...W) < 1.25 * Math.min(...W), cols: cols.map((c) => ({ x: c.x, x1: c.x1, nodes: wdLayout(c.els) })) });
+  }
+  return out;
+}
+// What is at the top or bottom of most pages goes into Word's own header and footer, a page number as one that counts by itself
+function wdRepeats(pages) {
+  const out = { top: [], bot: [], start: 0, skip1: false }, full = pages.map((p, n) => n).filter((n) => pages[n].els.length), found = []; if (full.length < 2) return out;
+  for (const side of ['top', 'bot']) {
+    const by = new Map(), words = (e) => e.lines.map((l) => l.text).join('\n'); pages.forEach((p, n) => { for (const e of p.els) { if (side === 'top' ? e.y + e.h > 0.14 * p.h : e.y < 0.86 * p.h) continue; if (e.k === 'table' || (e.k === 'text' && e.lines.length > 4)) continue; const k = [e.k, Math.round(p.w / 20), e.k === 'text' ? words(e).replace(/\d+/g, '#') : Math.round(e.w / 4) + ':' + Math.round(e.h / 4), e.k === 'text' && !/\d/.test(words(e)) ? Math.round(e.x / 8) : ''].join('|'); const l = by.get(k) || []; if (!l.some((q) => q.n === n) && (!l.length || Math.abs(l[0].e.y - e.y) < 5)) l.push({ e, n }); by.set(k, l); } });
+    for (const l of by.values()) {
+      const from = l[0].n === full[0] ? 0 : 1; if (l.length < 2 || l.length < full.length - from) continue; const first = l[0].e;
+      if (first.k === 'text') { const N = l.map(({ e }) => (words(e).match(/\d+/g) || []).map(Number)); let ok = true; for (let s = 0; s < N[0].length; s++) { if (N.every((v) => v[s] === N[0][s])) continue; const d = N[0][s] - l[0].n; if (first.slot === undefined && l.every(({ n }, k) => N[k][s] - n === d)) { first.slot = s; out.start = d; } else ok = false; } if (!ok) { delete first.slot; continue; } }
+      found.push({ l, side, from });
+    }
+  }
+  out.skip1 = found.length > 0 && found.every((f) => f.from); for (const { l, side, from } of found) if (!!from === out.skip1) { for (const { e, n } of l) pages[n].els.splice(pages[n].els.indexOf(e), 1); out[side].push(l[0].e); }        // (a first page without them: a cover)
+  return out;
+}
+function docxFile(pages) {                       // → the bytes of a Word file
+  const X = (s) => s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const enc = new TextEncoder(), files = [], media = [], fonts = new Map(), bullets = new Map(), NS = 'http://schemas.openxmlformats.org/', REL = `${NS}officeDocument/2006/relationships/`, tw = (v) => Math.round(v * 20), emu = (v) => Math.round(v * 12700); let pid = 0;
+  const add = (name, xml) => files.push({ name, bytes: enc.encode('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' + xml) }), every = (l) => l.flatMap((e) => (e.k === 'box' ? every(e.els) : [e])), texts = every(pages.flatMap((p) => p.els)).filter((e) => e.k === 'text'), rep = wdRepeats(pages);
+  // the size most words have, the sizes of the headings, whether words are broken at the ends of lines
+  const many = new Map(), count = (s, n) => many.set(Math.round(s * 2) / 2, (many.get(Math.round(s * 2) / 2) || 0) + n); for (const e of texts) for (const l of e.lines) count(l.size, l.text.length); const body = [...many].sort((a, b) => b[1] - a[1])[0]?.[0] || 11;
+  const headed = (e) => !e.mark && !e.toc && e.lines.length < 4 && e.lines.reduce((n, l) => n + l.text.length, 0) < 150 && e.size >= 1.14 * body && /\p{L}{2}/u.test(e.lines[0].text), sizes = [...new Set(texts.filter(headed).map((e) => Math.round(e.size)))].sort((a, b) => b - a), level = (e) => (headed(e) ? Math.min(3, sizes.indexOf(Math.round(e.size)) + 1) : 0);
+  const soft = texts.flatMap((e) => e.lines.filter((l) => l.soft)), broken = soft.filter((l) => /\p{Ll}-$/u.test(l.text)).length > 0.05 * soft.length;
+  const rPr = (o) => { if (o.font) fonts.set(o.font, o.like); const f = X(o.font || 'Arial'); return `<w:rPr><w:rFonts w:ascii="${f}" w:hAnsi="${f}" w:eastAsia="${f}" w:cs="${f}"/>${o.b ? '<w:b/><w:bCs/>' : ''}${o.i ? '<w:i/><w:iCs/>' : ''}${o.s ? '<w:strike/>' : ''}${o.c && o.c !== '#000000' ? `<w:color w:val="${o.c.slice(1).toUpperCase()}"/>` : ''}<w:sz w:val="${Math.max(2, Math.round(o.size * 2))}"/><w:szCs w:val="${Math.max(2, Math.round(o.size * 2))}"/>${o.u ? '<w:u w:val="single"/>' : ''}${o.bg ? `<w:shd w:val="clear" w:color="auto" w:fill="${o.bg.slice(1).toUpperCase()}"/>` : ''}${o.lift ? `<w:vertAlign w:val="${o.lift}"/>` : ''}</w:rPr>`; };
+  const same = (a, b) => ['font', 'b', 'i', 's', 'u', 'c', 'bg', 'lift', 'url'].every((k) => (a[k] || '') === (b[k] || '')) && Math.abs(a.size - b.size) < 0.3;
+  const runs = (list, part, e) => {              // list: { t, …look } or { x: XML as it is }
+    const l = []; for (const o of list) { const z = l.at(-1); if (o.t === '') continue; if (z && z.t !== undefined && o.t !== undefined && (same(z, o) || (!o.t.trim() && !o.u && !z.u && !o.bg && !z.bg && !z.url))) z.t += o.t; else l.push({ ...o }); } let seen = -1;
+    const words = (t, pr) => { let h = ''; const text = (q) => q.split(/(\u00ad|\t)/).map((s) => (s === '\u00ad' ? '<w:softHyphen/>' : s === '\t' ? '<w:tab/>' : s ? `<w:t xml:space="preserve">${X(s)}</w:t>` : '')).join(''); if (e?.slot === undefined) return `<w:r>${pr}${text(t)}</w:r>`; for (const q of t.split(/(\d+)/)) { if (/^\d+$/.test(q) && ++seen === e.slot) h += `<w:r>${pr}<w:fldChar w:fldCharType="begin"/></w:r><w:r>${pr}<w:instrText xml:space="preserve"> PAGE </w:instrText></w:r><w:r>${pr}<w:fldChar w:fldCharType="separate"/></w:r><w:r>${pr}<w:t>${q}</w:t></w:r><w:r>${pr}<w:fldChar w:fldCharType="end"/></w:r>`; else if (q) h += `<w:r>${pr}${text(q)}</w:r>`; } return h; };
+    return l.map((o) => { if (o.x !== undefined) return o.x; const h = words(o.t, rPr(o)); if (!o.url) return h; let id = part.rels.find((r) => r.url === o.url)?.id; if (!id) part.rels.push({ id: id = 'rId' + (part.rels.length + 1), type: 'hyperlink', url: o.url }); return `<w:hyperlink r:id="${id}">${h}</w:hyperlink>`; }).join('');
+  };
+  const para = (o, inner) => {                   // o: before, line, left, first, right, al, tabs, shd, border, head, num, newPage
+    const tabs = (o.tabs || []).filter((t) => t.at > 1).sort((a, b) => a.at - b.at).filter((t, i, l) => !i || t.at - l[i - 1].at > 0.5);
+    return `<w:p><w:pPr>${o.head ? `<w:pStyle w:val="Heading${o.head}"/>` : ''}${o.newPage ? '<w:pageBreakBefore/>' : ''}${o.num ? `<w:numPr><w:ilvl w:val="0"/><w:numId w:val="${o.num}"/></w:numPr>` : ''}${o.border ? `<w:pBdr><w:bottom w:val="single" w:sz="${clamp(Math.round((o.border.lw || 0.5) * 8), 2, 48)}" w:space="0" w:color="${(o.border.ink || '#000000').slice(1).toUpperCase()}"/></w:pBdr>` : ''}${o.shd ? `<w:shd w:val="clear" w:color="auto" w:fill="${o.shd.slice(1).toUpperCase()}"/>` : ''}${tabs.length ? `<w:tabs>${tabs.map((t) => `<w:tab w:val="${t.right ? 'right' : 'left'}"${t.lead ? ` w:leader="${t.lead}"` : ''} w:pos="${tw(t.at)}"/>`).join('')}</w:tabs>` : ''}<w:spacing w:before="${clamp(tw(o.before || 0), 0, 31000)}" w:after="0"${o.line ? ` w:line="${Math.max(20, tw(o.line))}" w:lineRule="${o.least ? 'atLeast' : 'exact'}"` : ' w:line="240" w:lineRule="auto"'}/><w:ind w:left="${tw(o.left || 0)}" w:right="${tw(o.right || 0)}"${o.first ? (o.first > 0 ? ` w:firstLine="${tw(o.first)}"` : ` w:hanging="${tw(-o.first)}"`) : ''}/>${o.al ? `<w:jc w:val="${o.al}"/>` : ''}${o.sect || ''}</w:pPr>${inner || ''}</w:p>`;
+  };
+  const gapPara = (h, o = {}) => para({ line: Math.max(1, h), ...o }, '');
+  const drawing = (img, w, h, part, at = null) => {
+    media.push(img); const n = media.length, id = 'rId' + (part.rels.length + 1); part.rels.push({ id, type: 'image', url: `media/image${n}.${img.ext}`, own: true }); pid++;
+    const g = `<wp:docPr id="${pid}" name="Picture ${pid}"/><wp:cNvGraphicFramePr/><a:graphic xmlns:a="${NS}drawingml/2006/main"><a:graphicData uri="${NS}drawingml/2006/picture"><pic:pic xmlns:pic="${NS}drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${pid}" name="Picture ${pid}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${emu(w)}" cy="${emu(h)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>`;
+    return `<w:r><w:drawing>${at ? `<wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="1" behindDoc="${at.front ? 0 : 1}" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>${emu(at.x)}</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>${emu(at.y)}</wp:posOffset></wp:positionV><wp:extent cx="${emu(w)}" cy="${emu(h)}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/>${g}</wp:anchor>` : `<wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${emu(w)}" cy="${emu(h)}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>${g}</wp:inline>`}</w:drawing></w:r>`;
+  };
+  const lineRuns = (l, tab) => { const out = []; let p = null; for (const r of l.out) { if (p && tab && r.x - p.x - p.w > 1.1 * r.size) out.push({ ...r.bits[0], t: tab(p.x + p.w, r.x), u: false, s: false, bg: '', url: '', lift: '' }); else if (p && r.x - p.x - p.w > 0.14 * r.size && !/\s$/.test(p.text) && !/^\s/.test(r.text)) out.push({ ...r.bits[0], t: ' ', u: p.bits.at(-1).u && r.bits[0].u, s: false, bg: p.bits.at(-1).bg === r.bits[0].bg ? r.bits[0].bg : '', url: p.bits.at(-1).url === r.bits[0].url ? r.bits[0].url : '', lift: '' }); out.push(...r.bits.map((b) => ({ ...b, size: r.lift ? l.size : b.size, lift: r.lift }))); p = r; } return out; };
+  const close = (a, b) => a && b && [1, 3, 5].every((k) => Math.abs(parseInt(a.slice(k, k + 2), 16) - parseInt(b.slice(k, k + 2), 16)) < 10);
+  const allBg = (list, on) => { if (on) for (const o of list) if (close(o.bg, on)) o.bg = ''; const t = list.filter((o) => o.t?.trim()); return t.length && t[0].bg && t.every((o) => o.bg === t[0].bg) ? t[0].bg : ''; };
+  const textPara = (e, c, before, o = {}) => {
+    const L = e.lines, wraps = L.some((l, n) => l.soft && L[n + 1]), hang = e.al === 'l' && L.length > 1 && L[0].soft, left = Math.min(...(hang ? L.slice(1) : L).map((l) => l.x)), right = Math.max(...L.map((l) => l.right), e.tail?.x2 || 0), mid = (Math.min(...L.map((l) => l.x)) + right) / 2, W = c.x1 - c.x0, list = [], tabs = [], look = L[0].out[0].bits[0]; let al = '', ind = left - c.x0, rt = 0, first = hang ? L[0].x - left : 0;
+    const centred = (x0, x1) => Math.abs(mid - (x0 + x1) / 2) < 0.35 * e.size + 1 && L.every((l) => Math.abs((l.x + l.right) / 2 - (x0 + x1) / 2) < 0.5 * e.size + 1) && (L.length > 1 && e.al === 'c' ? true : left - x0 > 0.08 * (x1 - x0));
+    if (!e.mark && !e.tail && !e.toc && (e.al === 'c' && L.length > 1 || centred(c.x0, c.x1) || (c.page && centred(0, c.page)))) { al = 'center'; first = 0; const off = 2 * mid - c.x0 - c.x1; ind = Math.max(0, off); rt = Math.max(0, -off); if (wraps) { const room = (W - Math.abs(off) - (right - left)) / 2 - 0.5 * e.size; if (room > 0) { ind += room; rt += room; } } }
+    else if (!e.mark && !e.tail && !wraps && (L.length > 1 && (e.al === 'r' || (L.every((l) => Math.abs(l.right - right) < 1.2) && L.some((l) => l.x > left + 4))) || (Math.abs(right - c.x1) < 3 && left - c.x0 > 0.35 * W))) { al = 'right'; ind = 0; rt = Math.max(0, c.x1 - right); first = 0; }
+    else if (wraps) { const s = L.filter((l, n) => l.soft && L[n + 1]); if (s.length > 1 && s.every((l) => Math.abs(l.right - right) < 0.15 * e.size)) al = 'both'; rt = c.x1 - right - (al ? 0 : 0.5 * e.size); if (rt < 0 && rt > -0.6 * e.size) rt = 0; } else rt = Math.min(0, c.x1 - right - 1.5 * e.size);
+    if (e.mark) { const g = e.mark.text, x = e.mark.x; first = Math.min(-4, x - L[0].x); ind = L[0].x - c.x0; if (ind + first < 0) ind = -first; if (/^[•·●▪■◦○▫□❖➢✓✔*]$/.test(g)) { const k = g === '·' || g === '*' ? '•' : g; if (!bullets.has(k)) bullets.set(k, bullets.size + 1); o.num = bullets.get(k); } else list.push(...lineRuns(e.mark), { ...look, t: '\t', u: false, bg: '' }); tabs.push({ at: ind }); }
+    if (e.toc) { const r = L[0].out[0], m = /^(.*?)[\s.\u2026]*(?:\.\s?){2,}[\s.]*(\S+)$/.exec(r.text); if (m) { const s = r.bits[0]; tabs.push({ at: right - c.x0, right: true, lead: 'dot' }); return para({ before, line: e.lh, left: ind, tabs, ...o }, runs([{ ...s, t: m[1].trimEnd() + '\t' + m[2] }], c.part, e)); } }
+    const stops = [], jump = (from, to) => '\t'.repeat(Math.max(1, stops.filter((x) => x > from + 1 && x < to + 1).length)); if (!wraps && !al) { for (const l of L) { if (l !== L[0] && l.x > left + 2) stops.push(l.x); l.out.forEach((p, k) => { const q = l.out[k - 1]; if (q && p.x - q.x - q.w > 1.1 * p.size) stops.push(p.x); }); } stops.sort((a, b) => a - b); for (let k = stops.length - 1; k > 0; k--) if (stops[k] - stops[k - 1] < 2) stops.splice(k, 1); tabs.push(...stops.map((x) => ({ at: x - c.x0 }))); }
+    L.forEach((l, n) => { const q = lineRuns(l, stops.length ? jump : null); if (stops.length && n && l.x > left + 2) q.unshift({ ...q[0], t: jump(left, l.x), u: false, s: false, bg: '', url: '' }); const z = q.at(-1); if (l.soft && L[n + 1]) { if (/\u00ad$/.test(z.t)) { /* a broken word: joined, and broken again only where Word ends a line */ } else if (/\p{Ll}-$/u.test(z.t) && /^\p{Ll}/u.test(L[n + 1].text)) { if (broken) z.t = z.t.slice(0, -1) + '\u00ad'; } else q.push({ ...z, t: ' ', s: false, lift: '' }); } else if (L[n + 1]) q.push({ x: '<w:r><w:br/></w:r>' }); list.push(...q); });
+    if (e.tail) { tabs.push({ at: e.tail.x2 - c.x0, lead: 'underscore' }); list.push({ ...look, t: ' \t', u: false }); }
+    const shd = allBg(list, c.bg); if (shd) for (const q of list) q.bg = '';
+    return para({ before, line: e.lh, left: ind, right: rt, first, al, tabs, shd, head: o.cell ? 0 : level(e), ...o }, (o.lead || '') + runs(list, c.part, e));
+  };
+  const rowPara = (b, c, before, o = {}) => {     // things on one line, each at its place with a tab; a line to write on is a tab that draws
+    const T = b.els.filter((e) => e.k !== 'rule').sort((p, q) => p.x - q.x), R = b.els.filter((e) => e.k === 'rule').sort((p, q) => p.x - q.x), list = [], tabs = [], done = new Set(), t0 = T.find((e) => e.k === 'text'), look = { font: 'Arial', like: 'Arial', size: t0?.size || 10, ...(t0 ? t0.lines[0].out[0].bits[0] : {}), b: false, i: false, u: false, bg: '', url: '' }, all = [...T, ...R].sort((p, q) => p.x - q.x || (p.k === 'rule' ? -1 : 1)), x0 = all[0].x; let at = x0; const H = Math.max(...T.filter((e) => e.k === 'pic').map((e) => e.h), 0);
+    const tab = (x, t = {}) => { tabs.push({ at: x - c.x0, ...t }); list.push({ ...look, t: '\t' }); at = x; }, put = (e, u) => { if (e.k === 'pic') list.push({ x: drawing(e.img, e.w, e.h, c.part) }); else { if (e.mark) list.push(...lineRuns(e.mark), { ...look, t: ' ' }); const q = lineRuns(e.lines[0]); list.push(...(u ? q.map((r) => ({ ...r, u: true })) : q)); } at = e.x + e.w; done.add(e); };
+    for (const e of all) { if (done.has(e)) continue;
+      if (e.k === 'rule') { if (e.x - at > 5) tab(e.x); for (const t of T) if (!done.has(t) && t.x + t.w / 2 > e.x && t.x + t.w / 2 < e.x + e.w && t.k === 'text') { if (t.x - at > 3) tab(t.x, { lead: 'underscore' }); put(t, true); } if (e.x + e.w - at > 2) tab(e.x + e.w, { lead: 'underscore' }); done.add(e); continue; }
+      const last = e === all.at(-1) && Math.abs(e.x + e.w - c.x1) < 4; if (e.x - at > 0.9 * look.size) tab(last ? e.x + e.w : e.x, { right: last }); else if (list.length && e.x - at > 0.12 * look.size) list.push({ ...look, t: ' ' }); put(e); }
+    const line = t0 ? t0.lh : 12, shd = allBg(list, c.bg); if (shd) for (const q of list) q.bg = ''; return para({ before, line: Math.max(line, H), least: H > line, left: x0 - c.x0, right: Math.min(0, c.x1 - at - 10), tabs, shd, ...o }, runs(list, c.part, t0));
+  };
+  const standing = (q) => { if (q.top === undefined || !q.ws?.length) return ['', 0]; const a = Math.min(...q.ws.map((w) => w.base - 0.85 * w.size)) - q.top, b = q.bot - Math.max(...q.ws.map((w) => w.base + 0.25 * w.size)); return Math.abs(a - b) < Math.max(4, 0.25 * (a + b)) ? ['center', 0] : a < b ? ['', Math.max(0, a - 1)] : ['bottom', 0]; };      // where the words are in a cell taller than they are
+  const cellText = (q, c, t) => {                 // the words in a cell of a table
+    const room = (q.right ?? c.x1) - (q.left ?? c.x0), ws = q.ws || [], W = textRows(ws), pics = (q.pics || []).filter((p) => p.cut).map((p) => para({}, drawing(p.cut, p.w, p.h, c.part))); if (!ws.length) return pics.join('') || gapPara(6);
+    const size = Math.max(...ws.map((w) => w.size)), list = [], x0 = Math.min(...ws.map((w) => w.x)), x1 = Math.max(...ws.map((w) => w.x + w.w)), lo = x0 - c.x0, hi = c.x1 - x1, lo2 = x0 - c.a, hi2 = c.b - x1, own = lo2 > 4 && Math.abs(lo2 - hi2) < 3 ? 'center' : hi2 < 7 && lo2 > hi2 + 8 ? 'right' : '', al = t.how === 'left' ? (own === 'center' && Math.abs(lo2 - hi2) < 1 ? own : '') : t.how === 'center' && Math.abs(lo2 - hi2) > 8 ? own : t.how || own, lines = [], tabs = []; let wide = 0, per = 0.5;
+    W.forEach((r, n) => { const line = joinParts(r.parts), firstWord = r.parts[0].t.split(' ')[0], fits = n && wide + per * roughWidth(' ' + firstWord) <= room - 2 * Math.max(0, Math.min(lo, 8)) - 0.15 * r.size; if (n && fits) lines.push([]); else if (!n) lines.push([]); else lines.at(-1).push({ t: ' ', sp: true }); r.parts.forEach((w, k) => { const p = r.parts[k - 1]; if (!al && p && w.x - p.x - p.w > 1.5 * w.size) { lines.at(-1).push({ t: '\t', sp: true }); tabs.push({ at: w.x - c.x0 - t.pad }); } else if (p && w.x - p.x - p.w > 0.12 * w.size) lines.at(-1).push({ t: ' ', sp: true }); lines.at(-1).push(w); }); wide = Math.max(...r.parts.map((p) => p.x + p.w)) - r.parts[0].x; per = wide / (roughWidth(line) || 1); });
+    for (const [n, l] of lines.entries()) { if (n) list.push({ x: '<w:r><w:br/></w:r>' }); l.forEach((w, k) => { const s = w.sp ? l[k - 1] : w; list.push({ t: w.sp ? w.t : wdText(w.t), font: s.font, like: s.like, b: s.b, i: s.i, size: s.size, c: s.c }); }); }
+    const over = W.length === 1 ? Math.max(0, 1.06 * (x1 - x0) + 3 - (c.x1 - c.x0 - 2 * t.pad)) : 0;      // a number that just fits must not be broken in two
+    return para({ before: t.before || 0, line: 1.1 * Math.min(...ws.map((w) => w.size)), least: true, al, tabs, left: al ? 0 : Math.max(0, lo - t.pad), right: al === 'right' ? Math.max(0, hi - t.pad) : 0, ...(al === 'center' && Math.abs(lo - hi) > 3 ? { left: Math.max(0, lo - hi), right: Math.max(0, hi - lo) } : {}), ...(over ? { left: al === 'right' ? -over : al ? -over / 2 : Math.max(0, lo - t.pad), right: al === 'right' ? Math.max(0, hi - t.pad) : al ? -over / 2 : -over } : {}) }, runs(list, c.part)) + pics.join('');
+  };
+  const tcPr = (w, o = {}) => `<w:tcPr><w:tcW w:w="${tw(w)}" w:type="dxa"/>${o.cs > 1 ? `<w:gridSpan w:val="${o.cs}"/>` : ''}${o.merge ? `<w:vMerge${o.merge === 1 ? ' w:val="restart"' : ''}/>` : ''}${o.hem?.t || o.hem?.b ? `<w:tcBorders>${[['top', o.hem.t], ['bottom', o.hem.b]].map(([s, l]) => (l === 'nil' ? `<w:${s} w:val="nil"/>` : l ? `<w:${s} w:val="single" w:sz="${clamp(Math.round((l.lw || 0.5) * 8), 2, 48)}" w:space="0" w:color="${l.ink.slice(1).toUpperCase()}"/>` : '')).join('')}</w:tcBorders>` : ''}${o.bg && o.bg !== '#ffffff' ? `<w:shd w:val="clear" w:color="auto" w:fill="${o.bg.slice(1).toUpperCase()}"/>` : ''}${o.stand ? `<w:vAlign w:val="${o.stand}"/>` : ''}</w:tcPr>`;
+  const tbl = (left, widths, rows, o) => `<w:tbl><w:tblPr><w:tblW w:w="${tw(widths.reduce((a, b) => a + b, 0))}" w:type="dxa"/><w:tblInd w:w="${tw(left)}" w:type="dxa"/>${o.lines ? `<w:tblBorders>${['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map((s) => `<w:${s} w:val="single" w:sz="4" w:space="0" w:color="${(o.ink || '#000000').slice(1).toUpperCase()}"/>`).join('')}</w:tblBorders>` : ''}<w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="${tw(o.pad)}" w:type="dxa"/><w:right w:w="${tw(o.pad)}" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${widths.map((w) => `<w:gridCol w:w="${tw(w)}"/>`).join('')}</w:tblGrid>${rows.join('')}</w:tbl>`;
+  const lined = (t) => t.cols.map((_, k) => { const B = t.rows.flatMap((r) => { const q = r[k]; return q?.ws?.length && (q.cs || 1) === 1 ? textRows(q.ws).map(({ parts }) => [parts[0].x, parts.at(-1).x + parts.at(-1).w]) : []; }); if (B.length < 2) return null; const same = (f) => { const v = B.map(f), m = median(v); return v.filter((x) => Math.abs(x - m) < 1.5).length > 0.7 * v.length; }; return same((b) => b[0]) ? 'left' : same((b) => b[1]) ? 'right' : same((b) => (b[0] + b[1]) / 2) ? 'center' : null; });
+  const tableXml = (t, c) => {
+    const how = lined(t), under = t.under || {}, loose = t.rows.map((r) => t.lines && r.some((q) => q?.ws?.length) && r.every((q) => !q || q.top === undefined)), hem = (n) => (loose[n] ? { b: loose[n + 1] ? 'nil' : null, t: loose[n - 1] ? 'nil' : null } : { b: under[n], t: n ? null : under[-1] });      // loose: rows with no line between them
+    const N = t.cols.length, edge = [t.lines ? t.cols[0][0] : Math.min(t.x, t.cols[0][0]) - 2]; for (let k = 1; k < N; k++) edge.push(t.lines ? t.cols[k][0] : t.cols[k][0] - clamp((t.cols[k][0] - t.cols[k - 1][1]) / 2, 0, 4)); edge.push(t.lines ? t.cols[N - 1][1] : Math.max(t.x + t.w, t.cols[N - 1][1]) + 4); const hems = Object.values(t.under || {}); if (hems.length) { edge[0] = Math.max(0, Math.min(edge[0], ...hems.map((l) => l.x1))); edge[N] = Math.max(edge[N], ...hems.map((l) => l.x2)); } const W = edge.slice(1).map((x, k) => Math.max(4, x - edge[k])), pad = t.lines ? 3 : 1, open = Array(N).fill(null);
+    const rows = t.rows.map((r, n) => { let h = '', k = 0, tall = 0; while (k < N) { const q = r[k]; if (q) { const cs = Math.max(1, Math.min(q.cs || 1, N - k)), w = edge[k + cs] - edge[k], al = { x0: edge[k], x1: edge[k + cs], a: t.lines ? edge[k] : t.cols[k][0] - 2, b: t.lines ? edge[k + cs] : t.cols[k + cs - 1][1] + 2, part: c.part }; if (q.top !== undefined && (q.rs || 1) === 1) tall = Math.max(tall, q.bot - q.top); for (let j = 0; j < cs; j++) open[k + j] = q.rs > 1 ? { left: q.rs - 1, cs, bg: q.bg, lead: j === 0 } : null; h += `<w:tc>${tcPr(w, { cs, merge: q.rs > 1 ? 1 : 0, bg: q.ws?.length || t.lines ? q.bg : t.rowBg?.[n] || q.bg, stand: t.lines ? standing(q)[0] : '', hem: hem(n) })}${cellText(q, al, { pad, before: t.lines ? standing(q)[1] : 0, how: cs === 1 ? how[k] : null })}</w:tc>`; k += cs; } else if (open[k]?.lead) { const o = open[k]; h += `<w:tc>${tcPr(edge[k + o.cs] - edge[k], { cs: o.cs, merge: 2, bg: o.bg })}${gapPara(6)}</w:tc>`; for (let j = 0; j < o.cs; j++) { const z = open[k + j]; if (z && --z.left < 1) open[k + j] = null; } k += o.cs; } else { h += `<w:tc>${tcPr(W[k], { hem: hem(n), bg: t.rowBg?.[n] })}${gapPara(6)}</w:tc>`; k++; } }
+      const next = t.rows[n + 1], b0 = r.find((q) => q?.ws?.length)?.ws[0].base, b1 = next?.find((q) => q?.ws?.length)?.ws[0].base; if (!tall && b0) tall = b1 > b0 ? Math.min(b1 - b0, loose[n] && !loose[n + 1] ? 400 : 60) : loose[n] && !next ? t.y + t.h - b0 + 8 : 0; return `<w:tr><w:trPr>${tall > 2 ? `<w:trHeight w:val="${tw(tall)}" w:hRule="atLeast"/>` : ''}${!n && t.rows.length > 2 && r.every((q) => !q || q.b || !q.t) ? '<w:tblHeader/>' : ''}</w:trPr>${h}</w:tr>`; });
+    return tbl(edge[0] - c.x0, W, rows, { lines: t.lines, ink: t.ink, pad });
+  };
+  // one thing after the other, each as far under the last one as on the page
+  const flow = (nodes, c, y, first = {}) => {
+    let h = '', o = first, wasTable = false;
+    for (const e of nodes) {
+      let gap = Math.max(0, e.y - y); if (c.tight?.need > 0 && gap > 3) { const q = Math.min(0.35 * gap, c.tight.need); gap -= q; c.tight.need -= q; } const use = () => { const q = o; o = {}; return q; };
+      if (e.k === 'text') h += textPara(e, c, gap, use()); else if (e.k === 'row') h += rowPara(e, c, e.els.every((q) => q.k === 'rule') ? Math.max(0, gap - 9) : gap, use());
+      else if (e.k === 'rule') { if (gap > 12 && e.w > 0.6 * (c.x1 - c.x0)) { const q = use(); h += para({ line: gap - 1, ...q }, q.lead || ''); gap = 1; } h += e.w > 0.6 * (c.x1 - c.x0) ? para({ before: Math.max(0, gap - 1), line: 2, left: e.x - c.x0, right: c.x1 - e.x - e.w, border: e, ...use() }) : rowPara({ els: [e] }, c, Math.max(0, gap - 9), use()); }
+      else if (e.k === 'pic') { const mid = Math.abs(e.x + e.w / 2 - (c.x0 + c.x1) / 2) < 4; h += para({ before: gap, left: mid ? 0 : e.x - c.x0, al: mid ? 'center' : '', ...use() }, drawing(e.img, e.w, e.h, c.part)); }
+      else if (e.k === 'table' || e.k === 'cols' || e.k === 'box') {
+        if (gap > 2 || wasTable || o.newPage || o.lead) { const q = use(); h += para({ line: Math.max(1, gap), ...q }, q.lead || ''); } if (e.k === 'table') h += tableXml(e.t, c); else if (e.k === 'box') h += tbl(e.x - c.x0, [e.w], [`<w:tr><w:trPr><w:trHeight w:val="${tw(e.h)}" w:hRule="atLeast"/></w:trPr><w:tc>${tcPr(e.w, { bg: e.bg })}${flow(wdLayout(e.els), { ...c, page: 0, tight: null, bg: e.bg || c.bg, x0: e.x, x1: e.x + e.w }, e.y)}</w:tc></w:tr>`], { lines: !!e.line, ink: e.line, pad: 0 });
+        else { const E = e.cols.map((q) => q.x - 1); E.push(Math.max(c.x1, e.cols.at(-1).x1 + 2)); h += tbl(E[0] - c.x0, E.slice(1).map((x, k) => x - E[k]), [`<w:tr>${e.cols.map((q, k) => `<w:tc>${tcPr(E[k + 1] - E[k])}${flow(q.nodes, { ...c, page: 0, tight: null, x0: E[k], x1: k < e.cols.length - 1 ? Math.min(E[k + 1] - 1, Math.max(q.x1 + 4, E[k + 1] - 8)) : E[k + 1] }, e.y, { cell: true })}</w:tc>`).join('')}</w:tr>`], { pad: 0 }); }
+      }
+      wasTable = e.k === 'table' || e.k === 'cols' || e.k === 'box'; y = Math.max(y, e.y + e.h);
+    }
+    if (!h || wasTable) h += gapPara(1); return h;
+  };
+  // pages of the same size share their margins; another size starts a section
+  const groups = []; for (const p of pages) { const g = groups.at(-1); if (g && Math.abs(g.w - p.w) < 2 && Math.abs(g.h - p.h) < 2) g.pages.push(p); else groups.push({ w: p.w, h: p.h, pages: [p] }); }
+  const main = { rels: [] }, parts = { top: null, bot: null }; let doc = '';
+  for (const [gi, g] of groups.entries()) {
+    const E = g.pages.flatMap((p) => p.els), min = (l, d) => (l.length ? Math.min(...l) : d), L = clamp(min(E.map((e) => e.x), 72), 0, g.w / 3), R = clamp(g.w - Math.max(...E.map((e) => e.x + e.w), g.w / 2), 0, g.w / 3), T = clamp(min(E.map((e) => e.y), 72), rep.top.length ? 10 : 0, g.h / 2), low = Math.max(...E.map((e) => e.y + e.h), g.h / 2), B = clamp(g.h - low - 26, 8, 144), c = { x0: L, x1: g.w - R, page: g.w, part: main };
+    if (!gi) for (const s of ['top', 'bot']) if (rep[s].length) { const part = parts[s] = { rels: [], name: s === 'top' ? 'header1' : 'footer1', tag: s === 'top' ? 'hdr' : 'ftr' }, y = Math.min(...rep[s].map((e) => e.y)); part.at = s === 'top' ? y : Math.max(6, g.h - Math.max(...rep[s].map((e) => e.y + e.h))); part.xml = flow(wdLayout(rep[s]), { ...c, part }, y); }
+    const sect = (o) => `<w:sectPr>${!gi && !o.used ? ['top', 'bot'].map((s) => (parts[s] ? `<w:${s === 'top' ? 'header' : 'footer'}Reference w:type="default" r:id="${parts[s].id ||= (main.rels.push({ id: 'rId' + (main.rels.length + 1), type: s === 'top' ? 'header' : 'footer', url: parts[s].name + '.xml', own: true }), 'rId' + main.rels.length)}"/>` : '')).join('') : ''}<w:type w:val="${o.type}"/><w:pgSz w:w="${tw(g.w)}" w:h="${tw(g.h)}"${g.w > g.h ? ' w:orient="landscape"' : ''}/><w:pgMar w:top="${tw(T)}" w:right="${tw(R)}" w:bottom="${tw(B)}" w:left="${tw(L)}" w:header="${tw(parts.top?.at ?? 36)}" w:footer="${tw(parts.bot?.at ?? 36)}" w:gutter="0"/>${!gi && !o.used && rep.start > 1 ? `<w:pgNumType w:start="${rep.start}"/>` : ''}${o.cols ? `<w:cols w:num="${o.cols.length}" w:space="${tw(o.cols[1].x - o.cols[0].x1)}" w:equalWidth="0">${o.cols.map((q, k) => { const x1 = k < o.cols.length - 1 ? q.x1 + 1 : c.x1; return `<w:col w:w="${tw(x1 - (k ? q.x : L))}"${k < o.cols.length - 1 ? ` w:space="${tw(o.cols[k + 1].x - x1)}"` : ''}/>`; }).join('')}</w:cols>` : ''}${!gi && !o.used && rep.skip1 ? '<w:titlePg/>' : ''}</w:sectPr>`;
+    let now = { type: 'nextPage', used: false }; const shut = (type) => { doc += gapPara(1, { sect: sect(now) }); now = { type, used: true }; };
+    g.pages.forEach((p, n) => {
+      c.tight = { need: Math.max(0, 26 - (g.h - B - Math.max(0, ...p.els.map((e) => e.y + e.h)))) }; let first = n ? { newPage: true } : {}, y = T, pile = []; const nodes = wdLayout(p.els, true), done = () => { if (pile.length || first.newPage) doc += flow(pile, c, y, first).replace(/<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"\/><w:ind w:left="0" w:right="0"\/><\/w:pPr><\/w:p>$/, (m) => (pile.length && !['table', 'cols', 'box'].includes(pile.at(-1).k) ? '' : m)); if (pile.length) y = Math.max(y, ...pile.map((e) => e.y + e.h)); pile = []; };
+      if (p.back?.cut) { const d = drawing(p.back.cut, p.back.w, p.back.h, main, p.back); first.lead = d; if (!nodes.length || nodes[0].k !== 'text') { doc += para({ line: 1, newPage: first.newPage }, d); first = {}; } }
+      for (const e of nodes) {
+        if (!e.news) { pile.push(e); continue; } if (pile.length) { done(); first = {}; shut('continuous'); } else if (doc && (n || now.used)) { shut(first.newPage ? 'nextPage' : 'continuous'); first = {}; } now.cols = e.cols;
+        e.cols.forEach((q, k) => { const inner = flow(q.nodes, { ...c, page: 0, x0: k ? q.x : L, x1: k < e.cols.length - 1 ? q.x1 + 1 : c.x1 }, k ? e.y : Math.min(y, e.y), k ? { lead: '<w:r><w:br w:type="column"/></w:r>' } : first); doc += inner; first = {}; }); y = e.y + e.h; shut('continuous');
+      }
+      if (pile.length || (!nodes.length && n)) { done(); }
+    });
+    if (gi < groups.length - 1) { shut('nextPage'); } else { if (!/<\/w:p>$/.test(doc)) doc += gapPara(1); doc += sect(now); }
+  }
+  const ns = `xmlns:w="${NS}wordprocessingml/2006/main" xmlns:r="${NS}officeDocument/2006/relationships" xmlns:wp="${NS}drawingml/2006/wordprocessingDrawing"`, relsXml = (l) => `<Relationships xmlns="${NS}package/2006/relationships">${l.map((r) => `<Relationship Id="${r.id}" Type="${REL}${r.type}" Target="${X(r.url)}"${r.own ? '' : ' TargetMode="External"'}/>`).join('')}</Relationships>`;
+  for (const t of ['styles', 'numbering', 'settings', 'fontTable']) main.rels.push({ id: 'rId' + (main.rels.length + 1), type: t, url: t + '.xml', own: true });
+  add('word/document.xml', `<w:document ${ns}><w:body>${doc}</w:body></w:document>`); add('word/_rels/document.xml.rels', relsXml(main.rels)); const own = Object.values(parts).filter(Boolean);
+  for (const p of own) { add(`word/${p.name}.xml`, `<w:${p.tag} ${ns}>${p.xml}</w:${p.tag}>`); if (p.rels.length) add(`word/_rels/${p.name}.xml.rels`, relsXml(p.rels)); }
+  const face = X([...fonts.keys()][0] || 'Arial');
+  add('word/styles.xml', `<w:styles ${ns}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="${face}" w:hAnsi="${face}" w:eastAsia="${face}" w:cs="${face}"/><w:sz w:val="${Math.round(body * 2)}"/><w:szCs w:val="${Math.round(body * 2)}"/></w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>${[1, 2, 3].map((n) => `<w:style w:type="paragraph" w:styleId="Heading${n}"><w:name w:val="heading ${n}"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:uiPriority w:val="9"/><w:qFormat/><w:pPr><w:keepNext/><w:outlineLvl w:val="${n - 1}"/></w:pPr><w:rPr><w:sz w:val="${Math.round((sizes[n - 1] || body) * 2)}"/></w:rPr></w:style>`).join('')}</w:styles>`);
+  add('word/numbering.xml', `<w:numbering ${ns}>${[...bullets].map(([g, n]) => `<w:abstractNum w:abstractNumId="${n}"><w:multiLevelType w:val="hybridMultilevel"/><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val="${X(g)}"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr><w:rPr><w:rFonts w:ascii="${/[•◦]/.test(g) ? 'Arial' : 'Segoe UI Symbol'}" w:hAnsi="${/[•◦]/.test(g) ? 'Arial' : 'Segoe UI Symbol'}"/></w:rPr></w:lvl></w:abstractNum>`).join('')}${[...bullets.values()].map((n) => `<w:num w:numId="${n}"><w:abstractNumId w:val="${n}"/></w:num>`).join('')}</w:numbering>`);
+  add('word/settings.xml', `<w:settings ${ns}><w:zoom w:percent="100"/><w:defaultTabStop w:val="720"/><w:characterSpacingControl w:val="doNotCompress"/><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>`);
+  add('word/fontTable.xml', `<w:fonts ${ns}>${[...fonts].map(([f, like]) => `<w:font w:name="${X(f)}">${f !== like ? `<w:altName w:val="${like}"/>` : ''}<w:family w:val="${{ 'Times New Roman': 'roman', 'Courier New': 'modern' }[like] || 'swiss'}"/></w:font>`).join('')}</w:fonts>`);
+  add('_rels/.rels', relsXml([{ id: 'rId1', type: 'officeDocument', url: 'word/document.xml', own: true }])); const CT = 'application/vnd.openxmlformats-officedocument.wordprocessingml.';
+  add('[Content_Types].xml', `<Types xmlns="${NS}package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpeg" ContentType="image/jpeg"/><Override PartName="/word/document.xml" ContentType="${CT}document.main+xml"/>${['styles', 'numbering', 'settings', 'fontTable'].map((t) => `<Override PartName="/word/${t}.xml" ContentType="${CT}${t}+xml"/>`).join('')}${own.map((p) => `<Override PartName="/word/${p.name}.xml" ContentType="${CT}${p.tag === 'hdr' ? 'header' : 'footer'}+xml"/>`).join('')}</Types>`);
+  return zipFiles([...files.reverse(), ...media.map((m, n) => ({ name: `word/media/image${n + 1}.${m.ext}`, bytes: m.bytes }))]);
+}
+// The pages as a Word file's bytes, and how many of them are pictures without words. say: what to show meanwhile
+async function wordFile(list, say = () => {}) {
+  let B = S.pdf; const pages = []; try {
+    if (S.items.some((q) => q.kind !== 'note') || S.hf || S.bg) B = await S.pdfjs.getDocument(docParams(await buildPdf({ notes: false }))).promise;
+    for (const [k, i] of list.entries()) { say(`Page ${i + 1}${list.length > 1 ? ` (${k + 1} of ${list.length})` : ''}…`, k / list.length); await sleep(0); pages.push(await wdPage(i, B)); }
+  } finally { if (B !== S.pdf) closeDoc(B); }
+  return { blob: docxFile(pages), bare: pages.filter((p) => !p.words).map((p) => p.i), pages };
 }
 const tableName = (t) => (t.last > t.page ? `Pages ${t.page + 1}-${t.last + 1}` : `Page ${t.page + 1}`);
 function tableHtml(t, max = Infinity, copy = false) {      // copy: for Excel's Paste, which would turn 00123 into 123 and 3-4 into a date
@@ -14711,7 +15026,7 @@ function wireHeaderFooter() {
   $('#b-more').onclick = toggleMoreMenu;
   $('#toolmore-menu').onclick = (e) => { const b = e.target.closest('[data-t]'); if (!b) return; closeToolMore(); if (S.pdf) setTool(b.dataset.t); else status('Open a PDF first.', 3000); };
   $('#more-menu').addEventListener('click', (e) => { const b = e.target.closest('[data-fold]'); if (b && !b.disabled) { closeMoreMenu(); $('#' + b.dataset.fold).click(); } });
-  $('#more-menu').onclick = (e) => { const b = e.target.closest('[data-act]'); if (!b) return; closeMoreMenu(); ({ hf: openHeaderFooter, wm: openWatermark, bg: openBackground, link: addLinkTool, addresses: findAddresses, toc: openToc, measure: () => (S.pdf ? setTool('measure') : status('Open a PDF first.', 3000)), join: () => openJoin(), split: openSplit, tables: openTables, lock: saveLocked, compare: openCompare, export: openExport })[b.dataset.act](); };
+  $('#more-menu').onclick = (e) => { const b = e.target.closest('[data-act]'); if (!b) return; closeMoreMenu(); ({ hf: openHeaderFooter, wm: openWatermark, bg: openBackground, link: addLinkTool, addresses: findAddresses, toc: openToc, measure: () => (S.pdf ? setTool('measure') : status('Open a PDF first.', 3000)), join: () => openJoin(), split: openSplit, tables: openTables, word: () => openExport(true), lock: saveLocked, compare: openCompare, export: () => openExport() })[b.dataset.act](); };
   wireCompare();
   $('#hf-form').addEventListener('submit', (e) => e.preventDefault());
   $('#hf-form').addEventListener('input', hfRead);
@@ -14831,10 +15146,11 @@ function renderFields() {
   $('#ff-n').textContent = count.length ? `${count.length - left} of ${count.length} filled in` : `${rows.length} field${rows.length === 1 ? '' : 's'}`;
   $('#ff-bar').hidden = !count.length; $('#ff-bar i').style.width = (count.length ? (100 * (count.length - left)) / count.length : 0) + '%';
   const cur = document.activeElement?.closest?.('.qp-field')?.dataset.fid;
-  let html = '', last = -1;
+  let html = '', last = -1; const many = new Set(rows.map((r) => r.page)).size > 1;
   for (const r of rows) {
     if (FF.only && !r.empty && !r.ids.includes(cur)) continue;           // (the one being typed in stays until you leave it)
-    if (r.page !== last) { html += `<div class="nl-page">Page ${r.page + 1}</div>`; last = r.page; }
+    if (r.page !== last) { if (many) html += foldHead('fp', 'p' + r.page, `Page ${r.page + 1}`, rows.filter((q) => q.page === r.page).length); last = r.page; }
+    if (many && folded('fp', 'p' + r.page)) continue;
     html += `<button type="button" class="nl-item ff${r.empty ? ' none' : ''}" data-id="${esc(r.id)}" data-ids="${esc(r.ids.join(' '))}"${r.label.length > 34 ? ` title="${esc(r.label)}"` : ''}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${FF_ICONS[r.kind]}</svg>` +
       `<span class="ff-t"><b>${esc(r.label)}</b><span>${esc(r.value.slice(0, 160))}</span></span>${r.empty ? '<i class="ff-dot"></i>' : r.counts ? '<svg class="ff-ok" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 5"/></svg>' : ''}</button>`;
   }
@@ -14857,11 +15173,14 @@ function goToField(id) {
     status('Sign puts your signature here: click Sign ▾, pick one, then click this spot.', 6000);
   }
 }
+setTimeout(() => foldClicks('fp', $('#ff-list'), renderFields));
 $('#ff-list').onclick = (e) => { const b = e.target.closest('[data-id]'); if (b) goToField(b.dataset.id); };
 for (const id of ['#ff-all', '#ff-empty']) $(id).onchange = () => { FF.only = $('#ff-empty').checked; renderFields(); };
 pagesEl.addEventListener('focusin', (e) => { const el = e.target.closest('.qp-field'); if (el && sideTab() === 'fields') { if (FF.only) fieldsSoon(); markField(el.dataset.fid); } });
 pagesEl.addEventListener('focusout', (e) => { if (e.target.closest('.qp-field') && sideTab() === 'fields') { markField(null); if (FF.only) fieldsSoon(); } });
-$('#ff-change').onclick = $('#ff-place').onclick = () => enterFormMode();
+$('#ff-place').onclick = () => enterFormMode();
+$('#ff-edit').onchange = async () => { await enterFormMode(); railState(); };                    // one panel, two sides: the fields to fill in, or the same fields to change
+$('#ff-fill').onchange = async () => { await applyFormMode(); railState(); };
 $('#ff-find').onclick = async () => { const only = FORM.one && S.pages.length > 1 ? currentPage() : null; await enterFormMode(); if (FORM.on) autoDetectFields(only); };
 $('#ff-show').onclick = async () => { await enterFormMode(); if (FORM.on) showMe('form', () => 'Make form'); };      // opens it, and its button glows for a moment: next time you know where it is
 
@@ -17314,7 +17633,7 @@ async function enterFormMode(restore = null) {
     S.redo = [];
     S.items.push(...imp.items);
     FORM.tabSig = restore?.tabSig ?? tabSigOf(S.items.filter(isField));
-    document.body.classList.add('form-mode');
+    if (!restore) FORM.side = [sideTab(), thumbsShown()]; document.body.classList.add('form-mode'); setSideTab('fields');
     setTool('select');
     S.selected.clear();
     formRepaint();
@@ -17329,17 +17648,18 @@ async function enterFormMode(restore = null) {
 function leaveFormMode() {
   FORM.on = false;
   setTabView(false); FORM.pick = false; document.body.classList.remove('form-pick', 'form-miss'); FORM.miss = false; MISS.maps.clear(); MISS.like = [];
-  document.body.classList.remove('form-mode');
+  document.body.classList.remove('form-mode'); railState(); if (S.pdf) setThumbsShown(true);      // (the same panel: its list to fill in)
   setTool('select');
   formRepaint();
 }
+function formSide() { const [t, on] = FORM.side || []; FORM.side = null; if (t) { setSideTab(t); setThumbsShown(on); } }      // the panel as it was before
 function cancelFormMode() {
   if (!FORM.on) return;
   const now = JSON.stringify(S.items);
   S.items = JSON.parse(FORM.itemsBefore);
   S.undo.length = Math.min(S.undo.length, FORM.undoLen); S.redo = FORM.redoBefore || [];
   S.selected.clear();
-  leaveFormMode();
+  leaveFormMode(); formSide();
   renderAllAnnots(); cleanAgain();
   status(now === FORM.itemsBefore ? 'Form unchanged.' : 'Form changes thrown away.', 4000);
 }
@@ -17745,8 +18065,7 @@ function formPanel(force) {
   if (!sel.length) {
     if (FORM.miss) { el.innerHTML = ''; return; }
     const how = (h) => (all.length ? `<details class="fp-how"><summary>How it works</summary>${h}</details>` : h), hint = `<p class="fp-hint fp-autohint">Adds a field at each empty box, write-on line, ____ and ☐ <span class="fp-where">${findWhere()}</span>, and over the values of a filled-in report (keeping them).</p>`;
-    el.innerHTML = `<h3>Make form</h3>
-      <button type="button" id="fp-auto" class="fp-auto" title="Adds a field at each empty box, write-on line, ____ and ☐. On a filled-in report, also over each value (table values, underlined values, Label: value), keeping it, so next time you only change what's new. You can check and change them afterwards">${eico('spark')}Find the fields for me</button>${findScope('fp-scope')}
+    el.innerHTML = `<button type="button" id="fp-auto" class="fp-auto" title="Adds a field at each empty box, write-on line, ____ and ☐. On a filled-in report, also over each value (table values, underlined values, Label: value), keeping it, so next time you only change what's new. You can check and change them afterwards">${eico('spark')}Find the fields for me</button>${findScope('fp-scope')}
       ${all.length ? '' : hint}
       <button type="button" id="fp-miss" class="fp-miss" title="Click where a field should be: pdFU looks harder at that spot, sizes the field to it and names it">Missing one? Click it</button>
       ${all.length ? fieldList(all) : ''}${how(`${all.length ? hint : ''}<p class="fp-hint fp-autohint">Or place them yourself:</p>
@@ -19390,7 +19709,7 @@ const SHOW = {
   marker: { in: 'shapes', at: '#shapes-menu [data-shape=marker]', pdf: 1 }, turnl: { in: 'pages', at: '#org-rl', pdf: 1 }, turnr: { in: 'pages', at: '#org-rr', pdf: 1 }, hide: { at: '#b-hide', where: 'Toolbar, last of the tools', pdf: 1 },
   save: { at: '#b-save', where: 'Top left: the disk', pdf: 1 }, settings: { at: '#b-settings', where: 'Bottom right: the gear' }, password: { at: '#b-props', where: 'At the very bottom of the window', pdf: 1 },
   blank: { in: 'file', at: '#b-blank' }, saveas: { in: 'file', at: '#b-saveas', pdf: 1 },
-  compress: { in: 'file', at: '#b-shrink' }, join: { in: 'more', at: '#more-menu [data-act=join]', pdf: 1 }, split: { in: 'more', at: '#more-menu [data-act=split]', pdf: 1 }, measure: { in: 'more', at: '#more-menu [data-act=measure]', pdf: 1 }, tables: { in: 'more', at: '#more-menu [data-act=tables]', pdf: 1 }, noedit: { in: 'file', at: '#b-noedit', pdf: 1 }, compare: { in: 'more', at: '#more-menu [data-act=compare]', pdf: 1 },
+  compress: { in: 'file', at: '#b-shrink' }, join: { in: 'more', at: '#more-menu [data-act=join]', pdf: 1 }, split: { in: 'more', at: '#more-menu [data-act=split]', pdf: 1 }, measure: { in: 'more', at: '#more-menu [data-act=measure]', pdf: 1 }, word: { in: 'more', at: '#more-menu [data-act=word]', pdf: 1 }, tables: { in: 'more', at: '#more-menu [data-act=tables]', pdf: 1 }, noedit: { in: 'file', at: '#b-noedit', pdf: 1 }, compare: { in: 'more', at: '#more-menu [data-act=compare]', pdf: 1 },
   newsig: { in: 'sign', at: '#sig-menu [data-act=new]', name: '+ New signature…', pdf: 1 }, redacted: { in: 'hide', at: '#hide-menu [data-act=redacted]', name: 'Save redacted copy…', pdf: 1 },
   insert: { in: 'pages', at: '#org-insert', pdf: 1 }, remove: { in: 'pages', at: '#org-del', pdf: 1 }, extract: { in: 'pages', at: '#org-extract', pdf: 1 }, findfields: { in: 'form', at: '#fp-auto', name: 'Find the fields for me', pdf: 1 },
   link: { in: 'more', at: '#more-menu [data-act=link]', name: 'Link', pdf: 1 },
@@ -20547,7 +20866,7 @@ function closeDocument() {                    // the last tab was closed: back t
   if (S.pdf) closeDoc(S.pdf);
   if (NOTE) closeNote(true);
   closeFind();
-  if (FORM.on) { FORM.on = false; document.body.classList.remove('form-mode'); }
+  if (FORM.on) { FORM.on = false; document.body.classList.remove('form-mode'); formSide(); }
   bmSel = bmCur = null;
   Object.assign(S, { bm: [], bmTouched: false, lock: null, signed: null, fields: new Map(), fieldById: new Map(), formVals: {}, pdf: null, pages: [], baseBytes: null, fileName: null, fileHandle: null, disk: null, items: [], others: [], undo: [], redo: [], made: [], ms: null,
                      dirty: false, selected: new Set(), list: [], listIdx: -1 });
