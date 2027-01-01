@@ -18001,6 +18001,7 @@ async function writeFormFields(srcBytes, fields) {
         }
         fld.acroField.dict.set(N('QPFit'), P.PDFBool.True);    // pdFU shrinks it again as it's filled in
       } else if (f0.fit) fld.acroField.dict.set(N('QPFit'), P.PDFBool.True);
+      fld.acroField.setDefaultAppearance(ts.da);         // its drawing takes the colour from here
       if (size > 0) fld.setFontSize(size);                // first: its drawing otherwise guesses a size from the box's height
       fld.updateAppearances(ts.font);
       fld.acroField.setDefaultAppearance(ts.da);         // after: pdf-lib's drawing rewrites it (its own font name, Auto turned into a fixed size)
@@ -18034,6 +18035,7 @@ async function writeFormFields(srcBytes, fields) {
       if (val && ts.draw) fld.select(val);
       common(fld, f0);
       for (const f of its) { const { page, lib } = place(f); fld.addToPage(page, { ...lib, font: ts.font }); lastWidget(fld, f); }
+      fld.acroField.setDefaultAppearance(ts.da);
       fld.updateAppearances(ts.font);
       fld.acroField.setDefaultAppearance(ts.da);         // after: pdf-lib's drawing rewrites it (its own font name, Auto turned into a fixed size)
       if (val && !ts.draw) later.push([fld, val]);
