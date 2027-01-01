@@ -14696,6 +14696,10 @@ async function fieldNames(sigPages) {
   FF.names = names; S.sigFields = sigs; if (names.size || sigs.length) fieldsSoon(); dtFind();
 }
 const fieldLabel = (f) => (FF.names.get(f.id)?.replace(/\s*\([dmy]{1,4}([\/.\- ][dmy]{1,4}){1,2}\)\s*$/i, '') || f.name.split('.').pop().replace(/\[\d+\]/g, '').replace(/_+/g, ' ')).replace(/\s+/g, ' ').trim() || 'Field';
+function signedAt(page, b) {                          // what lies on a place for a signature: (a logo, or a photo of a signature? Only a person can tell)
+  const lies = (test) => S.items.some((it) => { if (it.page !== page || isField(it) || !test(it)) return false; const o = outerBox(it), x = o.x + o.w / 2, y = o.y + o.h / 2; return x > b.x - 4 && x < b.x + b.w + 4 && y > b.y - 8 && y < b.y + b.h + 8; });
+  return lies((it) => it.kind === 'signature' && !it.pic || it.kind === 'pen' && !it.hl || it.kind === 'text' && !it.cover && it.text.trim() || it.kind === 'stamp' && !it.pic && (it.img || it.sigStrokes)) ? 'Signed' : lies((it) => it.pic) ? 'Has a picture: is it signed?' : 'Not signed';
+}
 function fieldRows() {
   const rows = [], seen = new Map();
   for (const pg of S.pages) {
@@ -14709,9 +14713,7 @@ function fieldRows() {
       if (had) { had.ids.push(w.id); if (w.type === 'radiobutton' && fieldValue(w) === true) { had.value = String(w.exportValues); had.empty = false; } continue; }
       const r = { id: w.id, ids: [w.id], page: pg.index, label: fieldLabel(w), kind: sig ? 'sig' : w.type === 'checkbox' ? 'tick' : w.type === 'radiobutton' ? 'radio' : w.type === 'text' ? (w.dateFmt ? 'date' : 'text') : 'list', value: '', empty: false, counts: true };
       if (sig) {                                             // signed: a signature, ink, typed words or a stamp with a signature, or by the file itself. (A highlight or SIGN HERE only points at it)
-        const lies = (test) => S.items.some((it) => { if (it.page !== pg.index || isField(it) || !test(it)) return false; const o = outerBox(it), x = o.x + o.w / 2, y = o.y + o.h / 2; return x > b.x - 4 && x < b.x + b.w + 4 && y > b.y - 8 && y < b.y + b.h + 8; });
-        const on = !!fieldSigned(w) || lies((it) => (it.kind === 'signature' && !it.pic || it.kind === 'pen' && !it.hl || it.kind === 'text' && !it.cover && it.text.trim() || it.kind === 'stamp' && !it.pic && (it.img || it.sigStrokes)));
-        r.empty = !on; r.value = on ? 'Signed' : lies((it) => it.pic) ? 'Has a picture: is it signed?' : 'Not signed';      // (a logo, or a photo of a signature? Only a person can tell)
+        const on = fieldSigned(w) ? 'Signed' : signedAt(pg.index, b); r.empty = on !== 'Signed'; r.value = on;
       } else {
         const v = fieldValue(w);
         if (r.kind === 'tick') { r.counts = false; r.value = v === true ? 'Ticked' : 'Not ticked'; }
@@ -17592,6 +17594,44 @@ $('#form-panel').addEventListener('change', (e) => {
 
 /* ---------- the settings panel at the right ---------- */
 function fieldOptions(sel, cur) { return sel.map(([v, l]) => `<option value="${esc(v)}"${String(v) === String(cur) ? ' selected' : ''}>${esc(l)}</option>`).join(''); }
+// what is in a field now, in the words of the Form fields panel; yellow where nothing is
+function fieldSays(f) {
+  const v = f.value, t = f.ftype;
+  if (t === 'check') return [v ? 'Ticked' : 'Not ticked'];
+  if (t === 'radio') return [v ? 'Chosen' : 'Not chosen', !S.items.some((o) => isField(o) && o.ftype === 'radio' && o.name === f.name && o.value)];
+  if (t === 'signature') { const s = signedAt(f.page, f); return [s, s !== 'Signed']; }
+  const s = String(v ?? '').replace(/\s+/g, ' ').trim(); return f.calc ? [s || 'Worked out for you'] : [s.slice(0, 160) || 'Empty', !s];
+}
+// Every field so far, page by page, in the order the Tab key follows (dragging a row sets it). The name can be typed in
+// the row; the rest of the row opens the field's settings, and the arrow there leads back here
+function fieldList(all) {
+  const pages = [...new Set(all.map((i) => i.page))].sort((a, b) => a - b), ico = (t) => $(`[data-ft="${t}"] svg`)?.outerHTML || ''; let h = `<div class="fp-sec">${all.length} field${all.length === 1 ? '' : 's'}</div><div class="fp-list">`;
+  for (const pg of pages) {
+    const l = tabOrderOf(pg, all), can = l.length > 1; if (pages.length > 1) { h += foldHead('fp', 'p' + pg, `Page ${pg + 1}`, l.length); if (folded('fp', 'p' + pg)) continue; }
+    for (const f of l) {
+      const name = esc(f.name || ''), kind = (FIELD_TYPES_UI.find((x) => x[0] === f.ftype)?.[1] || '') + (f.ftype === 'radio' && f.opt ? ': ' + f.opt : '');
+      const [says, none] = fieldSays(f); h += `<div class="nl-item fp-f${none ? ' none' : ''}${can ? ' row-can' : ''}" data-go="${f.id}" data-page="${pg}" draggable="${can}">${can ? ROW_GRIP.replace('Drag to change the order', 'Drag to change the order the Tab key follows') : ''}<button type="button" class="fp-open" title="${esc(kind)}&#10;&#10;Click for its settings" aria-label="Settings of ${name}">${ico(f.ftype)}</button><span class="fp-t"><input type="text" value="${name}" maxlength="120" spellcheck="false" placeholder="No name" aria-label="Name"><span>${f.ftype === 'radio' && f.opt ? esc(f.opt) + ': ' : ''}${esc(says)}</span></span>` +
+        `<button type="button" class="bl-x x-red" title="Delete" aria-label="Delete ${name}">${ROW_X}</button><button type="button" class="fp-open go" title="Its settings" aria-label="Settings of ${name}"><svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.3 2.5L7.8 6l-3.5 3.5"/></svg></button></div>`;
+    }
+  }
+  return h + '</div>';
+}
+function fieldOrder(el, rows) {                       // a row dragged: that page gets "My own order", as from the Tab order view
+  const pg = +el.dataset.page; snapshot(); if (tabMode() !== 'M') freezeTabs();
+  rows.filter((r) => +r.dataset.page === pg).forEach((r, i) => { const f = itemById(+r.dataset.go); if (f) f.tab = i; }); changed(); renderFormPanel(true);
+  status('The Tab key follows this order when someone fills in the form.', 5000);
+}
+function fieldRename(f, name) {
+  name = name.trim(); const was = f.name; if (!name || name === was) return false; snapshot(); f.name = name;
+  if (!S.items.some((i) => isField(i) && i.name === was)) for (const o of S.items) if (isField(o) && o.calc) renameInCalc(o.calc, new Map([[was, name]]));
+  changed(); return true;
+}
+function fieldShow(f) {                               // on the page, scrolled to only if it is out of sight
+  const r = S.pages[f.page].el.getBoundingClientRect(), v = viewer.getBoundingClientRect(), z = S.zoom;
+  if (r.top + f.y * z < v.top || r.top + (f.y + f.h) * z > v.bottom || r.left + f.x * z < v.left || r.left + (f.x + f.w) * z > v.right) scrollToSpot(f.page, f.x, f.y);
+  renderAllAnnots();
+}
+function formBack() { if (FORM.pick) setPick(false); FORM.was = [...S.selected][0]; S.selected.clear(); renderAllAnnots(); renderFormPanel(true); viewer.focus({ preventScroll: true }); }
 function renderFormPanel(force = false) { formPanel(force); missBar(); }
 function formPanel(force) {
   const el = $('#form-panel');
@@ -17602,29 +17642,31 @@ function formPanel(force) {
     return;
   }
   const sel = S.items.filter((i) => isField(i) && S.selected.has(i.id));
-  const key = sel.map((i) => i.id).join(',');
-  if (!force && key === FORM.panelKey) return;
+  const key = sel.map((i) => i.id).join(',') || 'list:' + S.items.filter(isField).map((i) => `${i.id} ${i.page} ${i.ftype} ${i.name} ${i.opt || ''} ${i.tab ?? ''} ${i.tabs || ''} ${fieldSays(i)}`).join('\n');
+  if (!force && (key === FORM.panelKey || rowDrag || FORM.naming)) return;
   if (!force && el.contains(document.activeElement)) return;
   FORM.panelKey = key;
   const all = S.items.filter(isField);
   if (!sel.length) {
     if (FORM.miss) { el.innerHTML = ''; return; }
+    const how = (h) => (all.length ? `<details class="fp-how"><summary>How it works</summary>${h}</details>` : h), hint = `<p class="fp-hint fp-autohint">Adds a field at each empty box, write-on line, ____ and ☐ <span class="fp-where">${findWhere()}</span>, and over the values of a filled-in report (keeping them).</p>`;
     el.innerHTML = `<h3>Make form</h3>
       <button type="button" id="fp-auto" class="fp-auto" title="Adds a field at each empty box, write-on line, ____ and ☐. On a filled-in report, also over each value (table values, underlined values, Label: value), keeping it, so next time you only change what's new. You can check and change them afterwards">${eico('spark')}Find the fields for me</button>${findScope('fp-scope')}
-      <p class="fp-hint fp-autohint">Adds a field at each empty box, write-on line, ____ and ☐ <span class="fp-where">${findWhere()}</span>, and over the values of a filled-in report (keeping them).</p>
+      ${all.length ? '' : hint}
       <button type="button" id="fp-miss" class="fp-miss" title="Click where a field should be: pdFU looks harder at that spot, sizes the field to it and names it">Missing one? Click it</button>
-      <p class="fp-hint fp-autohint">Or place them yourself:</p>
+      ${all.length ? fieldList(all) : ''}${how(`${all.length ? hint : ''}<p class="fp-hint fp-autohint">Or place them yourself:</p>
       <p>1. Pick a kind of field in the bar above.<br>2. Click on the page where it goes, or drag a box.<br>3. Set it up here: click a field to see its settings.</p>
       <p class="fp-hint">Names come from the words next to each field. Fields with the same name share one answer (handy for a job number on every page).
       Radio buttons placed one after another form a group: only one of them can be chosen.</p>
-      <p class="fp-hint">Del removes, Ctrl+D duplicates (for table rows), arrows nudge. <b>Done</b> writes the form, then you can try it out.</p>
-      <p class="fp-count">${!all.length ? 'No fields yet' : `${all.length} field${all.length === 1 ? '' : 's'} on ${new Set(all.map((i) => i.page)).size} page${new Set(all.map((i) => i.page)).size === 1 ? '' : 's'}`}</p>`;
+      <p class="fp-hint">Del removes, Ctrl+D duplicates (for table rows), arrows nudge. <b>Done</b> writes the form, then you can try it out.</p>`)}
+      ${all.length ? '' : '<p class="fp-count">No fields yet</p>'}`;
+    if (FORM.was) { el.querySelector(`[data-go="${FORM.was}"]`)?.scrollIntoView({ block: 'nearest' }); FORM.was = 0; }
     return;
   }
   const f = sel[0], one = sel.length === 1, t = f.ftype, texty = ['text', 'multiline', 'date', 'dropdown'].includes(t);
   const sameT = sel.every((i) => i.ftype === t);
   const chk = (p, label, tip = '') => `<label class="fp-chk" title="${esc(tip)}"><input type="checkbox" data-p="${p}"${sel.every((i) => i[p]) ? ' checked' : ''}> ${label}</label>`;
-  let h = `<h3>${one ? 'Field settings' : `${sel.length} fields selected`}</h3>`;
+  let h = `<h3 class="fp-h"><button type="button" data-act="back" title="Back to the list of fields (Esc)" aria-label="Back to the list of fields"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 8H3.5M7.5 3.8L3.3 8l4.2 4.2"/></svg></button>${one ? 'Field settings' : `${sel.length} fields selected`}</h3>`;
   if (one) {
     h += `<label>Kind<select data-p="ftype">${fieldOptions(FIELD_TYPES_UI.map(([v, l]) => [v, l]), t)}</select></label>`;
     h += `<label>${t === 'radio' ? 'Group name' : 'Name'}<input data-p="name" value="${esc(f.name)}" spellcheck="false"></label>`;
@@ -17646,7 +17688,7 @@ function formPanel(force) {
     h += `<div class="fp-row"><label>Font<select data-p="font" title="Built-in fonts work in every PDF reader. Fonts from this form are the ones it already includes">${
       own ? `<optgroup label="Built in">${std}</optgroup><optgroup label="From this form">${own}</optgroup>` : std}</select></label>
           <label class="fp-col">Colour<input type="color" data-p="color" value="${esc(f.color || '#000000')}"></label></div>`;
-    h += `<div class="fp-sample" title="How typed answers will look">Aa Bb Cc 0123</div>`;
+    h += `<div class="fp-see" title="How typed answers will look"><span>Preview</span><div class="fp-sample">Aa Bb Cc 0123</div></div>`;
   }
   if (sameT && texty) {
     if (t !== 'dropdown') h += chk('fit', 'Shrink long text to fit', 'Keeps the text size you set, but makes it smaller when the text is too long for the box, instead of cutting it off. (With Auto size, the text always fits.)');
@@ -17792,19 +17834,36 @@ function formPanelInput(e, commit) {
   }
   showSample();
 }
+foldClicks('fp', $('#form-panel'), () => renderFormPanel(true));
+setTimeout(() => dragRows($('#form-panel'), '.fp-f', (a, b) => a.dataset.page === b.dataset.page, fieldOrder));
+// a name typed in the list: its field is marked on the page meanwhile, and the list stays
+$('#form-panel').addEventListener('focusin', (e) => { const f = e.target.matches('.fp-f input') && itemById(+e.target.closest('.fp-f').dataset.go); if (!f) return; FORM.naming = f.id; S.selected = new Set([f.id]); fieldShow(f); });
+$('#form-panel').addEventListener('focusout', (e) => {
+  const inp = e.target, f = inp.matches('.fp-f input') && itemById(+inp.closest('.fp-f').dataset.go); if (!f) return; if (FORM.naming === f.id) { FORM.naming = 0; S.selected.delete(f.id); renderAllAnnots(); }
+  if (fieldRename(f, inp.value)) inp.defaultValue = f.name; else inp.value = inp.defaultValue;
+  setTimeout(() => { if (FORM.on && !$('#form-panel').contains(document.activeElement)) renderFormPanel(); });
+});
+viewer.addEventListener('pointerdown', () => { FORM.naming = 0; }, true);      // (what is clicked there gets chosen)
 $('#form-panel').addEventListener('input', (e) => formPanelInput(e, false));
 $('#form-panel').addEventListener('change', (e) => formPanelInput(e, true));
 $('#form-panel').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); e.target.blur(); }
-  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); e.target.blur(); viewer.focus({ preventScroll: true }); }
+  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (e.target.matches('.fp-f input')) e.target.value = e.target.defaultValue; e.target.blur(); viewer.focus({ preventScroll: true }); }
 });
 $('#form-panel').addEventListener('click', (e) => {
   if (e.target.closest('#fp-auto')) { autoDetectFields(); return; }
   if (e.target.closest('#fp-miss')) { setMiss(true); return; }
   if (e.target.closest('#fp-missdone')) { setMiss(false); return; }
   if (e.target.closest('#fp-like')) { missAddLike(); return; }
+  const go = itemById(+e.target.closest('[data-go]')?.dataset.go);
+  if (go) {
+    if (e.target.tagName === 'INPUT') return; FORM.naming = 0;
+    if (e.target.closest('.bl-x')) { S.selected = new Set([go.id]); deleteSelected().then(() => renderFormPanel(true)); return; }
+    if (S.tool === 'field') { setTool('select'); setFieldType(FORM.type); } S.selected = new Set([go.id]); fieldShow(go); renderFormPanel(true); $('#form-panel').scrollTop = 0; return;
+  }
   const a = e.target.closest('[data-act]');
   if (!a) return;
+  if (a.dataset.act === 'back') { formBack(); return; }
   if (a.dataset.act === 'tab-close') { setTabView(false); return; }
   if (a.dataset.act === 'calc-pick') {
     const f = S.items.find((i) => isField(i) && S.selected.has(i.id));
@@ -17888,7 +17947,7 @@ function formKey(e, typing) {
   if (e.key === 'Escape' && FORM.pick) { e.preventDefault(); setPick(false); return true; }
   if (e.key === 'Escape' && FORM.miss) { e.preventDefault(); setMiss(false); return true; }
   if (e.key === 'Escape' && FORM.tabView) { e.preventDefault(); setTabView(false); return true; }
-  if (e.key === 'Escape') { e.preventDefault(); if (S.tool === 'field') { setTool('select'); setFieldType(FORM.type); } else { S.selected.clear(); renderAllAnnots(); renderFormPanel(true); } return true; }
+  if (e.key === 'Escape') { e.preventDefault(); if (S.tool === 'field') { setTool('select'); setFieldType(FORM.type); } else formBack(); return true; }
   if (e.key === 'Delete' || e.key === 'Backspace' || e.key.startsWith('Arrow') || e.key === 'PageUp' || e.key === 'PageDown' || e.key === '?') return false;
   if (e.key.length === 1) { e.preventDefault(); return true; }        // no markup tool letters while preparing a form
   return false;
