@@ -10668,8 +10668,8 @@ window.addEventListener('beforeunload', (e) => { if (anyUnsaved() && !S.restarti
 // over a picture, and a PDF page is one to them. A plain key pressed on the page itself that never got to mainKey
 // is acted on anyway: seen at its start (KEYS.down) but stopped on the way, or only seen when let go.
 // Never while typing, in a menu or in a window: there pdFU itself may have used the key up.
-// Print Screen is Win+Shift+S to Windows: all that reaches pdFU of it can be an S let go. So a key only seen when let go waits
-// a moment, and counts only if no Win, Shift, Ctrl, Alt or Print Screen was near it and pdFU is still in front
+// Print Screen is Win+Shift+S to Windows: all that reaches pdFU of it can be an S let go. So a key only seen when let go counts
+// only with no Win, Shift, Ctrl, Alt or Print Screen near it. An S waits a blink for those, and is taken back if another window comes in front right after
 const KEYS = { got: new WeakSet(), down: new Set(), since: 0, combo: -1e9, win: -1e9 };
 for (const t of ['keydown', 'keyup']) window.addEventListener(t, (e) => { const now = performance.now(); if (/^(Meta|OS|Shift|Control|Alt|AltGraph|PrintScreen)$/.test(e.key) || e.metaKey || e.shiftKey || e.ctrlKey || e.altKey) KEYS.combo = now; if (/^(Meta|OS|PrintScreen)$/.test(e.key) || e.metaKey) KEYS.win = now; }, true);
 const plainKey = (e) => e.isTrusted && !e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing && (/^[a-z0-9?]$/i.test(e.key) || e.key === 'Escape');
@@ -10680,7 +10680,8 @@ window.addEventListener('keydown', (e) => {
 }, true);
 window.addEventListener('keyup', (e) => {
   if (KEYS.down.delete(e.code) || !plainKey(e) || !onPage() || performance.now() - KEYS.since < 600) return;      // (just back from another window: its key, not ours)
-  const t = performance.now(); setTimeout(() => { if (KEYS.combo < t - 1000 && KEYS.since !== Infinity && document.hasFocus() && onPage()) mainKey(e); }, 250);
+  const t = performance.now(), go = () => { if (KEYS.combo > t - 1000 || KEYS.since === Infinity || !onPage()) return; const was = S.tool; mainKey(e); if (e.code === 'KeyS') KEYS.back = { was, now: S.tool, t }; };
+  if (e.code === 'KeyS') setTimeout(go, 40); else go();
 }, true);
 // A button the keyboard went to (Tab, arrows) is pressed with Space or Enter, as everywhere. One that was only clicked
 // keeps the focus too, but there Space is still your signature and Enter still Done
@@ -10690,7 +10691,7 @@ window.addEventListener('pointerdown', () => { KEYS.tabbed = false; KEYS.on = nu
 document.addEventListener('focusin', (e) => { KEYS.on = KEYS.tabbed ? e.target : null; }, true);
 const onButton = (e) => !!KEYS.on && KEYS.on === e.target && !!e.target.closest?.('button, a[href], summary, [role="button"]');
 window.addEventListener('focus', () => { KEYS.since = performance.now(); KEYS.down.clear(); });
-window.addEventListener('blur', () => { KEYS.since = Infinity; });
+window.addEventListener('blur', () => { KEYS.since = Infinity; const b = KEYS.back; KEYS.back = null; if (b && performance.now() - b.t < 1500 && b.now !== b.was && S.tool === b.now && S.pdf) setTool(b.was); });
 window.addEventListener('keydown', mainKey);
 function mainKey(e) {
   KEYS.got.add(e);           // (each by itself: the next key can come before the look back at this one)

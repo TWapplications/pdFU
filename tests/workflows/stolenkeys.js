@@ -13,10 +13,11 @@ const ext = (where, early) => `(() => { let over = false; const on = () => { doc
     await p.goto(U + '/'); await p.waitForFunction(() => window.QuickPDF);
     await p.evaluate(() => { const c = document.createElement('canvas'); c.width = 500; c.height = 200; c.getContext('2d').fillRect(20, 20, 460, 160); localStorage.setItem('quickpdf.signatures.v1', JSON.stringify({ fav: 'a', items: [{ id: 'a', name: 'A', aspect: 2.5, img: c.toDataURL(), imgKey: 'ka', w: 130, line: 0.8 }] })); });
     await p.reload(); await p.waitForFunction(() => window.QuickPDF); await p.setInputFiles('#file-input', F + 'five.pdf'); await p.waitForFunction(() => QuickPDF.S.pages.length); await p.waitForTimeout(900);
-    const tool = () => p.evaluate(() => QuickPDF.S.tool), key = async (k) => { await p.keyboard.press(k); await p.waitForTimeout(80); };
+    const tool = () => p.evaluate(() => QuickPDF.S.tool), key = async (k) => { await p.keyboard.press(k); await p.waitForTimeout(k === 's' ? 160 : 80); };
     const over = async () => { await p.mouse.move(560, 400); await p.mouse.move(600, 420, { steps: 3 }); await p.waitForTimeout(100); };
     await over(); await key('s'); const a = await tool(); await key('Escape'); const e = await tool(); await key(' '); const sp = await tool(); await p.mouse.move(605, 425); await key('Escape');
     check(a === 'signature' && e === 'select' && sp === 'signature' && await tool() === 'select', `extension ${name}: S, Esc, Space, Esc`, [a, e, sp, await tool()]);
+    if (init) { await p.waitForTimeout(1050); const cdp = await c.newCDPSession(p), up = (key, code, vk) => cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: vk }); await up('s', 'KeyS', 83); await up('PrintScreen', 'PrintScreen', 44); await p.waitForTimeout(160); check(await tool() === 'select', `extension ${name}: the S that comes with Print Screen is not a signature`, await tool()); await p.waitForTimeout(1050); }
     // once only: Esc puts the tool down first, a second Esc lets go of what is selected
     await p.evaluate(() => { const S = QuickPDF.S; S.items.push({ id: S.nextId++, page: 0, kind: 'rect', x: 50, y: 50, w: 60, h: 40, color: '#ff0000', width: 2 }); QuickPDF.changed(); S.selected = new Set([S.items[0].id]); });
     let runs = await p.evaluate(() => { const S = QuickPDF.S; window.__n = 0; const m = S.selected.clear.bind(S.selected); S.selected.clear = () => { window.__n++; m(); }; return 0; });
