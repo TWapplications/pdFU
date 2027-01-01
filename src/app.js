@@ -6450,7 +6450,7 @@ $('#sig-ok').onclick = () => {
   if (res) res(sig);
   backupNudge('new signature');
   renderSigList(sig.id);
-  if (S.pdf && !$('#dlg-sigs').open) setTool('signature');
+  if (S.pdf && !$('#dlg-sigs').open && !window.EasyForms?.on) setTool('signature');
 };
 
 /* ---------- a signature on a sample line: its size and where the line crosses it, set by hand ---------- */

@@ -23,7 +23,7 @@ async function readyPdf(bytes, spots) {
     for (const p of spots) {
       const pg = doc.getPages()[p.p]; if (!pg) continue; const [x0, y0, x1, y1] = p.r, w = x1 - x0, h = y1 - y0, turn = ((pg.getRotation().angle % 360) + 360) % 360, tick = p.kind === 'tick' || p.v !== undefined;
       const d = { Type: 'Annot', Subtype: 'Widget', FT: tick ? 'Btn' : 'Tx', T: P.PDFString.of(spotName(p)), Rect: [x0, y0, x1, y1], P: pg.ref, F: 4, ...(turn ? { MK: { R: turn } } : {}) };
-      if (tick) {
+      if (p.kind === 'sign') d.FT = 'Sig'; else if (tick) {
         const m = Math.min(w, h) * 0.18, cx = w / 2, cy = h / 2, r = Math.min(w, h) / 2 - m, n = (v) => v.toFixed(2);
         const ap = (c) => ctx.register(ctx.stream(c, { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, w, h] }));
         Object.assign(d, { AS: 'Off', V: 'Off', AP: { N: { Yes: ap(`q ${n(Math.max(0.9, r * 0.26))} w 1 J ${n(cx - r)} ${n(cy - r)} m ${n(cx + r)} ${n(cy + r)} l ${n(cx - r)} ${n(cy + r)} m ${n(cx + r)} ${n(cy - r)} l S Q`), Off: ap('') } } });
@@ -33,7 +33,7 @@ async function readyPdf(bytes, spots) {
   }
   return doc.save({ useObjectStreams: false, updateFieldAppearances: false });
 }
-const ownSpots = (f) => [...fieldsOf(f).flatMap((x) => (x.at || []).map((p) => (x.type === 'tick' ? { ...p, kind: 'tick' } : p))), ...bodies(f).flatMap((s) => (s.body.kind === 'table' ? s.body.cols.flatMap((c) => (c.at || []).filter(Boolean).map((p) => ({ ...p, ...(c.align !== undefined && p.align === undefined ? { align: c.align } : {}), ...(c.type === 'tick' ? { kind: 'tick' } : {}) }))) : s.body.at ? [{ ...s.body.at, area: true }] : []))].filter((p) => p?.r);
+const ownSpots = (f) => [...fieldsOf(f).flatMap((x) => (x.at || []).map((p) => (x.type === 'tick' || x.type === 'sign' ? { ...p, kind: x.type } : p))), ...bodies(f).flatMap((s) => (s.body.kind === 'table' ? s.body.cols.flatMap((c) => (c.at || []).filter(Boolean).map((p) => ({ ...p, ...(c.align !== undefined && p.align === undefined ? { align: c.align } : {}), ...(c.type === 'tick' ? { kind: 'tick' } : {}) }))) : s.body.at ? [{ ...s.body.at, area: true }] : []))].filter((p) => p?.r);
 const ENGINES = [];
 async function engineOf(f) {                      // the form open and ready; the last few stay open, so going back to one is at once
   const own = ownSpots(f), key = f.hash + JSON.stringify(own); let E = ENGINES.find((e) => e.key === key);
@@ -50,9 +50,9 @@ async function openEngine(bytes) {
   for (let i = 0; i < E.pdf.numPages; i++) {
     const proxy = await E.pdf.getPage(i + 1), vp = proxy.getViewport({ scale: 1 }); E.pages.push({ index: i, proxy, w: vp.width, h: vp.height, vp, transform: vp.transform.slice() });
     for (const a of await proxy.getAnnotations()) {
-      if (a.subtype !== 'Widget' || !a.fieldName || a.pushButton || a.fieldType === 'Sig' || !a.rect) continue; if (!E.ann.has(a.fieldName)) E.ann.set(a.fieldName, []);
+      if (a.subtype !== 'Widget' || !a.fieldName || a.pushButton || (a.fieldType === 'Sig' && a.fieldValue) || !a.rect) continue; if (!E.ann.has(a.fieldName)) E.ann.set(a.fieldName, []);
       const [x0, y0] = mapAt(vp.transform, a.rect[0], a.rect[1]), [x1, y1] = mapAt(vp.transform, a.rect[2], a.rect[3]), da = a.defaultAppearanceData || {};
-      E.ann.get(a.fieldName).push({ id: a.id, page: i, x: Math.min(x0, x1), y: Math.min(y0, y1), w: Math.abs(x1 - x0), h: Math.abs(y1 - y0), kind: a.checkBox ? 'tick' : a.radioButton ? 'radio' : a.fieldType === 'Ch' ? 'choice' : 'text', on: a.exportValue ?? a.buttonValue, val: a.fieldValue, size: da.fontSize || 0, bold: /bold|hebo|efb/i.test(da.fontName || ''), area: !!a.multiLine, max: a.maxLen || 0, comb: !!a.comb, opts: a.options, raw: a });
+      E.ann.get(a.fieldName).push({ id: a.id, page: i, x: Math.min(x0, x1), y: Math.min(y0, y1), w: Math.abs(x1 - x0), h: Math.abs(y1 - y0), kind: a.fieldType === 'Sig' ? 'sig' : a.checkBox ? 'tick' : a.radioButton ? 'radio' : a.fieldType === 'Ch' ? 'choice' : 'text', on: a.exportValue ?? a.buttonValue, val: a.fieldValue, size: da.fontSize || 0, bold: /bold|hebo|efb/i.test(da.fontName || ''), area: !!a.multiLine, max: a.maxLen || 0, comb: !!a.comb, opts: a.options, raw: a });
     }
   }
   E.box = (name) => E.ann.get(name)?.[0];
@@ -80,7 +80,7 @@ function flatten(doc, { words = false, dx = 0, dy = 0 } = {}) {
     const l = pg.node.Annots(), ops = [], stay = []; if (words) pg.node.set(N('Contents'), doc.context.register(doc.context.stream('')));
     for (let i = 0; l && i < l.size(); i++) {
       const w = l.lookup(i); if (!(w instanceof P.PDFDict)) continue; if (w.get(N('Subtype')) !== N('Widget')) { if (!words) stay.push(l.get(i)); continue; }
-      const F = w.lookup(N('F'))?.asNumber?.() || 0; if (F & 2 || F & 32 || (words && w.get(N('AS')) === N('Off'))) continue;
+      const F = w.lookup(N('F'))?.asNumber?.() || 0; if (w.lookup(N('FT')) === N('Sig') && !w.has(N('V'))) continue; if (F & 2 || F & 32 || (words && w.get(N('AS')) === N('Off'))) continue;
      
       const ap = w.lookup(N('AP')); let n = ap instanceof P.PDFDict && ap.get(N('N')), o = n && doc.context.lookup(n); if (o instanceof P.PDFDict && !(o instanceof P.PDFStream)) { const as = w.get(N('AS')); n = as && o.get(as); o = n && doc.context.lookup(n); }
       if (!(o instanceof P.PDFStream)) continue; if (!(n instanceof P.PDFRef)) n = doc.context.register(o);
@@ -97,9 +97,9 @@ function flatten(doc, { words = false, dx = 0, dy = 0 } = {}) {
 async function makePdf(f, job, { flat = f.flat !== false, words = false, copies = [], title = '' } = {}) {
   const P = PDFLib, E = await engineOf(f), { sheets } = printed(f, job, E), parts = [];
   await E.drawing; for (const m of sheets) { setValues(E, m); parts.push(new Uint8Array(await E.pdf.saveDocument())); }
-  if (!flat && !words && parts.length === 1 && !copies.length) return parts[0];
+  const any = sheets.some((m) => m.signs.length); if (!flat && !words && parts.length === 1 && !copies.length) { if (!any) return parts[0]; const d = await P.PDFDocument.load(parts[0], { updateMetadata: false }); await signPdf(d, E, sheets[0]); return d.save({ useObjectStreams: false, updateFieldAppearances: false }); }
   const mm = 72 / 25.4, move = words ? { dx: (f.nudge?.[0] || 0) * mm, dy: -(f.nudge?.[1] || 0) * mm } : {};
-  const open = async (b) => { const d = await P.PDFDocument.load(b, { updateMetadata: false }); flatten(d, { words, ...move }); return d; };
+  const open = async (b) => { const d = await P.PDFDocument.load(b, { updateMetadata: false }); flatten(d, { words, ...move }); if (any) await signPdf(d, E, sheets[parts.indexOf(b)], move); return d; };
   let doc = await open(parts[0]); for (const b of parts.slice(1)) { const d = await open(b); (await doc.copyPages(d, d.getPageIndices())).forEach((p) => doc.addPage(p)); }
   if (copies.length) {
     const one = await P.PDFDocument.load(await doc.save({ useObjectStreams: false }), { updateMetadata: false }); doc = await P.PDFDocument.create(); const font = await doc.embedFont(P.StandardFonts.HelveticaBold);
@@ -119,7 +119,7 @@ async function readForm(bytes) {
       const runs = await pageRuns(pg).catch(() => []); let list = [...E.ann.entries()].flatMap(([name, l]) => l.filter((a) => a.page === pg.index).map((a) => ({ ...a, name, n: l.indexOf(a) })));
       if (!names.size) {
         const c = await detectPageFields(pg).catch((e) => { console.warn(e); return []; }); const inv = (x, y) => mapBack(pg.transform, x, y);
-        list = (c.busy ? [] : c).map((q) => { const [ax, ay] = inv(q.x, q.y), [bx, by] = inv(q.x + q.w, q.y + q.h), tick = q.type === 'check' || q.type === 'radio'; found++; return { name: '', page: pg.index, x: q.x, y: q.y, w: q.w, h: q.h, kind: tick ? 'tick' : q.type === 'signature' ? 'sig' : 'text', date: q.type === 'date', area: q.type === 'multiline' || q.h > 34, said: q.label || '', r: [Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by)].map((v) => Math.round(v * 10) / 10) }; }).filter((q) => q.kind !== 'sig');
+        list = (c.busy ? [] : c).map((q) => { const [ax, ay] = inv(q.x, q.y), [bx, by] = inv(q.x + q.w, q.y + q.h), tick = q.type === 'check' || q.type === 'radio'; found++; return { name: '', page: pg.index, x: q.x, y: q.y, w: q.w, h: q.h, kind: tick ? 'tick' : q.type === 'signature' ? 'sig' : 'text', date: q.type === 'date', area: q.type === 'multiline' || q.h > 34, said: q.label || '', r: [Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by)].map((v) => Math.round(v * 10) / 10) }; });
       }
       const mid = median(runs.map((r) => r.size)) || 9;
       if (!pg.index) { const big = runs.filter((r) => r.size > mid * 1.3 && r.bottom < pg.h * 0.45 && /\p{L}{4}/u.test(r.text) && r.text.trim().length < 60).sort((a, b) => b.size - a.size), k = big.find((r) => /bill|form|sheet|order|report|request|slip|list|inspection|invoice|permit|log|check|receipt|application|certificate/i.test(r.text)) || big[0]; if (k) { const t = k.text.trim().replace(/\s+/g, ' '); title = t === t.toUpperCase() ? t[0] + t.slice(1).toLowerCase() : t; } }
@@ -201,6 +201,7 @@ function firstPage(read, name) {
   const checks = []; let ours = null;
   for (const a of [...rest.filter((q) => q.kind === 'radio'), ...rest.filter((q) => q.kind !== 'radio')]) {
     if (done.has(a)) continue; done.add(a); const tw = a.name ? twin.get(a.name) : [a]; tw.forEach((o) => done.add(o)); const own = codeName(a.name) ? '' : nice(a.name), says = `${own} ${a.label}`;
+    if (a.kind === 'sig') { if (!notOurs(`${own} ${a.label} ${a.head}`)) into(signs, { label: sentence(own) || (/sign/i.test(a.label) ? a.label : 'Signature'), type: 'sign', at: [spot(a)] }, a); delete signs.shut; continue; }
     if (a.kind === 'radio' || (a.kind === 'tick' && (tw.length > 1 || a.name && false))) {      // a choice: one button for each
       const o = tw.sort((p, q) => p.y - q.y || p.x - q.x).map((q) => { const e = String(q.on ?? ''); return [sentence(q.right && q.right.length < 24 ? q.right : /^\d*$|^(yes|on|choice\d*)$/i.test(e) ? q.left || e || 'Choice' : e), q]; });
       if (new Set(o.map((q) => q[0])).size < o.length) o.forEach((q, n) => { q[0] = q[1].left && new Set(o.map((z) => z[1].left)).size === o.length ? sentence(q[1].left) : new Set(o.map((z) => z[1].over)).size === o.length ? sentence(q[1].over) : `${q[0]} ${n + 1}`; });

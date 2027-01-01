@@ -103,7 +103,7 @@ async function relink(f, file) {                  // the page moves to another P
   const placed = (p) => {
     if (!p) return p; const a = !p.r && (old?.ann.get(p.f) || []).find((q) => p.x === undefined || String(q.on) === String(p.x)), to = go(p); if (to || p.r || !a || !sameSize(a.page)) return to;
     const over = (q) => Math.max(0, Math.min(a.x + a.w, q.x + q.w) - Math.max(a.x, q.x)) * Math.max(0, Math.min(a.y + a.h, q.y + q.h) - Math.max(a.y, q.y)) / Math.max(1, Math.min(a.w * a.h, q.w * q.h)), tick = (q) => q.kind === 'tick' || q.kind === 'radio';
-    const b = read.fields.filter((q) => q.page === a.page && tick(q) === tick(a) && !had.has(q)).map((q) => [over(q), q]).sort((x, y) => y[0] - x[0])[0], on = b && b[0] > 0.6 ? b[1] : null, { f: _, x: __, ...rest } = p;
+    const b = read.fields.filter((q) => q.page === a.page && tick(q) === tick(a) && (q.kind === 'sig') === (a.kind === 'sig') && !had.has(q)).map((q) => [over(q), q]).sort((x, y) => y[0] - x[0])[0], on = b && b[0] > 0.6 ? b[1] : null, { f: _, x: __, ...rest } = p;
     if (!on && names.size) return null; lost--; hit++; byPlace++; if (on) had.add(on); if (on?.name) return { ...rest, f: on.name, ...(tick(on) ? { x: on.on } : {}) };
     const near = on && Math.abs(on.w - a.w) < a.w * 0.3 && Math.abs(on.h - a.h) < a.h * 0.5; return { ...rest, id: uid(), p: a.page, r: near ? on.r : a.raw.rect.map((v) => Math.round(v * 10) / 10), ...(a.area ? { area: true } : {}) };
   };
@@ -115,6 +115,8 @@ async function relink(f, file) {                  // the page moves to another P
     s.body.rows = Math.min(...g.map((l) => l.length)); return true;
   };
   for (const x of fieldsOf(f)) x.at = (x.at || []).map(placed).filter(Boolean); for (const s of bodies(f)) { if (s.body.kind === 'table') { if (follow(s)) continue; s.body.cols.forEach((c) => { c.at = (c.at || []).map(placed); }); s.body.rows = Math.max(1, ...s.body.cols.map((c) => c.at.filter(Boolean).length)); } else s.body.at = placed(s.body.at); }
+  // a line to sign that this form had no place for yet
+  if (!fieldsOf(f).some((x) => x.type === 'sign')) for (const a of read.fields.filter((q) => q.kind === 'sig' && q.name && !notOurs(`${nice(q.name)} ${q.label} ${q.head}`)).slice(0, 1)) { const x = { k: uid(), label: codeName(a.name) ? 'Signature' : sentence(nice(a.name)), type: 'sign', w: 3, at: [{ f: a.name }] }, s = [...f.secs].reverse().find((q) => /sign/i.test(q.t)); if (s) { const i = (s.f ||= []).findIndex((q) => q.w !== 6); s.f.splice(i < 0 ? s.f.length : i, 0, x); delete s.shut; } else f.secs.push({ id: uid(), t: 'Signatures', f: [x] }); more.push(x.label); }
   f.hash = await hashOf(bytes); f.sizes = read.sizes; f.names = Object.fromEntries(read.fields.filter((a) => a.name).map((a) => [a.name, a.label])); if (!(await keep('pdfs', bytes, f.hash))) return null; f.thumb = await thumbOf(f);
   const look = `${byPlace ? `. ${byPlace === hit ? 'They went' : plural(byPlace, 'went', 'went')} by place: have a look at the form` : ''}${gone.length ? `. Not on it any more: ${gone.join(', ')}` : ''}${more.length ? `. New: ${more.join(', ')}` : ''}`; return lost ? `${plural(hit, 'box is', 'boxes are')} linked. ${plural(lost, 'box isn\'t', 'boxes aren\'t')} on this PDF: link ${lost === 1 ? 'it' : 'them'} again${look}` : `All ${hit} boxes are linked to the new PDF${look}`;
 }

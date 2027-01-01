@@ -66,7 +66,7 @@ async function loadAll() {
   });
   for (const s of KEPT) EF[s] = o[s];
   EF.kv = Object.fromEntries(o.keys.map((k, i) => [k, o.vals[i]]));
-  EF.lists.sort((a, b) => (a.at || 0) - (b.at || 0)); EF.sets.sort((a, b) => (a.at || 0) - (b.at || 0)); EF.past.sort((a, b) => (b.when || '').localeCompare(a.when || '')); EF.drafts.sort((a, b) => (b.changed || 0) - (a.changed || 0));
+  EF.lists.sort((a, b) => (a.at || 0) - (b.at || 0)); EF.sets.sort((a, b) => (a.at || 0) - (b.at || 0)); EF.past.sort((a, b) => (b.when || '').localeCompare(a.when || '')); EF.drafts.sort((a, b) => (b.changed || 0) - (a.changed || 0)); tidySigs();
 }
 const cfg = () => (EF.kv.cfg ||= {});
 const saveCfg = (o) => setKv('cfg', Object.assign(cfg(), o));
@@ -78,28 +78,55 @@ const rowName = (l, r) => r?.[nameCol(l)] || '';
 const rowBy = (l, id) => l?.rows.find((r) => r.id === id), rowNamed = (l, name) => (low(name) ? l?.rows.find((r) => low(rowName(l, r)) === low(name)) : undefined);
 const tags = (t) => [...String(t || '').matchAll(/\{([^{}]+)\}/g)].map((m) => m[1].trim());
 const tidy = (t) => t.replace(/[ \t]*,(?=\s*(,|$))/gm, '').replace(/^[\s,–-]+|[\s,–-]+$/g, '').replace(/,\s*,/g, ',').replace(/ {3,}/g, '  ');
-const made = (l, row, t, apart = null) => (tags(t).length ? tidy(t.replace(/\{([^{}]+)\}/g, (m, n) => detailOf(l, row, n.trim(), apart))) : t);
+const made = (l, row, t, apart = null) => (apart?.has('line') && tags(t).length > 1 && tags(t).every((n) => AD_PARTS.includes(kindOf(n))) && oneLine(l, row, apart) ? cityLine(oneLine(l, row, apart)) : tags(t).length ? tidy(t.replace(/\{([^{}]+)\}/g, (m, n) => detailOf(l, row, n.trim(), apart))) : t);
 // an address kept on one line, for a form that asks for the street, the city, the province and the postal code apart
 const AD_PARTS = ['city', 'prov', 'postal'], kindCol = (l, k) => l?.cols.find((c) => kindOf(c[1]) === k);
-const AD_PROV = 'AB|BC|MB|NB|NL|NF|NS|NT|NU|ON|PE|PEI|QC|PQ|SK|YT|Alberta|Alta|British Columbia|Manitoba|Man|New Brunswick|Newfoundland and Labrador|Newfoundland|Nova Scotia|Northwest Territories|Nunavut|Ontario|Ont|Prince Edward Island|Quebec|Québec|Que|Saskatchewan|Sask|Yukon', AD_STATE = 'AL|AK|AZ|AR|CA|CO|CT|DE|DC|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY';
-const AD_ROAD = /(?:\b(?:street|st|avenue|ave|road|rd|drive|dr|boulevard|blvd|way|crescent|cres|lane|ln|court|crt|ct|place|pl|trail|tr|close|gate|parkway|pkwy|circle|cir|row|square|sq|bay|loop|terrace|terr|heights|hts|green|grove|landing|link|mews|park|point|pt|rise|view|freeway|plaza|centre|center)\b\.?|\b(?:highway|hwy|range road|rge rd|rr|township road|twp rd|p\.? ?o\.? box|box|route|rte)\s*#?\d+\w?\b)(?:\s+(?:n\.?[ew]\.?|s\.?[ew]\.?|north|south|east|west|[nsew])(?=[\s,]|$))?/gi;
-function addressParts(t) {                        // "1800 Railway Ave, Regina, SK S4P 0C3" in its parts; null when it isn't clear
-  let s = String(t || '').replace(/\s*[\r\n;]+\s*/g, ', ').replace(/[ \t]+/g, ' ').replace(/(,\s*)+/g, ', ').replace(/^[,\s]+|[,\s]+$/g, ''), postal = '', prov = ''; if (!s) return null;
-  const cut = (q) => q.replace(/[\s,–-]+$/, ''); s = cut(s.replace(/[\s,]+(canada|u\.?s\.?a\.?|united states( of america)?)\.?$/i, ''));
-  const ca = /[\s,(]+([A-Z]\d[A-Z])[\s-]?(\d[A-Z]\d)\)?(?=[\s,]|$)/i.exec(s); if (ca) { postal = `${ca[1]} ${ca[2]}`.toUpperCase(); s = cut(s.slice(0, ca.index) + s.slice(ca.index + ca[0].length)); }
-  else { const us = new RegExp(`\\b(${AD_STATE})\\.?[\\s,]+(\\d{5}(?:-\\d{4})?)$`, 'i').exec(s); if (us) { postal = us[2]; s = cut(s.slice(0, us.index + us[1].length)); } }
-  s = cut(s.replace(/[\s,]+(canada)\.?$/i, '')); const p = new RegExp(`[\\s,(]+(${AD_PROV}${postal && !ca ? `|${AD_STATE}` : ''}|B\\.C|N\\.B|N\\.S|P\\.E\\.I|N\\.W\\.T)\\.?\\)?$`, 'i').exec(s);
-  if (p) { prov = p[1].replace(/\./g, ''); if (prov.length < 4 && !/^(man|ont|que)$/i.test(prov)) prov = prov.toUpperCase(); s = cut(s.slice(0, p.index)); }
-  let street = '', city = ''; const at = s.lastIndexOf(','), last = s.slice(at + 1).trim();
-  if (at > 0 && !/\d/.test(last) && !/^(unit|suite|ste|floor|bay|building|bldg)\b/i.test(last)) { street = cut(s.slice(0, at)); city = last; }
-  else { const all = [...s.matchAll(AD_ROAD)].filter((m) => m.index > 0 || /\d/.test(m[0])), ok = all.filter((m, i) => { const r = s.slice(m.index + m[0].length); return /^\s*\S/.test(r) && !/\d/.test(r) && !(i && /^st\b/i.test(m[0])); }), m = ok.at(-1); if (m) { street = cut(s.slice(0, m.index + m[0].length)); city = s.slice(m.index + m[0].length).replace(/^[\s,]+/, ''); } }
-  if (!street || !city || !(postal || prov || /\d/.test(street))) return null; return { address: street, city, prov, postal };
+const AD_PROV = 'AB|BC|MB|NB|NL|NF|NS|NT|NU|ON|PE|PEI|QC|PQ|SK|YT|Alberta|Alta|British Columbia|Manitoba|Man|New Brunswick|Newfoundland and Labrador|Newfoundland|Nova Scotia|Northwest Territories|Nunavut|Ontario|Ont|Prince Edward Island|Quebec|Québec|Que|Saskatchewan|Sask|Yukon|B\\.C|N\\.B|N\\.S|P\\.E\\.I|N\\.W\\.T';
+const AD_STATE = 'AL|AK|AZ|AR|CA|CO|CT|DE|DC|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|PR|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|Florida|Georgia|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|New Hampshire|New Jersey|New Mexico|New York|North Carolina|North Dakota|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|South Carolina|South Dakota|Tennessee|Texas|Utah|Vermont|West Virginia|Virginia|Washington|Wisconsin|Wyoming';
+const AD_SHIRE = 'England|Scotland|Wales|Northern Ireland|Bedfordshire|Berkshire|Buckinghamshire|Cambridgeshire|Cheshire|Cornwall|Cumbria|Derbyshire|Devon|Dorset|County Durham|East Sussex|West Sussex|Essex|Gloucestershire|Greater Manchester|Hampshire|Herefordshire|Hertfordshire|Kent|Lancashire|Leicestershire|Lincolnshire|Merseyside|Middlesex|Norfolk|Northamptonshire|Northumberland|Nottinghamshire|Oxfordshire|Shropshire|Somerset|Staffordshire|Suffolk|Surrey|Tyne and Wear|Warwickshire|West Midlands|Wiltshire|Worcestershire|(?:North|South|East|West) Yorkshire|Aberdeenshire|Fife|Co\\.? \\w+|County \\w+';
+const AD_LAND = 'Canada|U\\.?S\\.?A\\.?|U\\.S\\.?|United States(?: of America)?|U\\.?K\\.?|United Kingdom|Great Britain|Ireland|Australia|New Zealand|Mexico|México|Germany|Deutschland|France|Spain|España|Italy|Italia|Portugal|Netherlands|The Netherlands|Holland|Nederland|Belgium|Luxembourg|Switzerland|Austria|Österreich|Denmark|Sweden|Norway|Finland|Iceland|Poland|Polska|Czech Republic|Czechia|Slovakia|Slovenia|Hungary|Romania|Bulgaria|Greece|Croatia|Serbia|Turkey|Türkiye|Ukraine|Estonia|Latvia|Lithuania|Israel|U\\.?A\\.?E\\.?|United Arab Emirates|Saudi Arabia|Qatar|Kuwait|Egypt|South Africa|Nigeria|Kenya|India|Pakistan|China|P\\.?R\\.? China|Hong Kong|Taiwan|Japan|South Korea|Korea|Republic of Korea|Singapore|Malaysia|Thailand|Vietnam|Indonesia|Philippines|Brazil|Brasil|Argentina|Chile|Colombia|Peru|Ecuador';
+const AD_TURN = '(?:\\s+(?:n\\.?[ew]\\.?|s\\.?[ew]\\.?|[nsew])(?=[\\s,]|$))?', AD_ROAD = new RegExp(`(?:\\b(?:street|st|avenue|ave|road|rd|drive|dr|boulevard|blvd|way|crescent|cres|lane|ln|court|crt|ct|place|pl|trail|tr|parkway|pkwy|terrace|freeway|quay|esplanade)\\b\\.?|\\b(?:highway|hwy|range road|rge rd|rr|township road|twp rd|p\\.? ?o\\.? box|box|route|rte)\\s*#?\\d+\\w?\\b)${AD_TURN}`, 'gi');
+const AD_ROAD2 = new RegExp(`\\b(?:close|gate|circle|cir|row|square|sq|bay|loop|terr|heights|hts|green|grove|landing|link|mews|park|point|pt|rise|view|plaza|centre|center|broadway|walk|wharf)\\b\\.?${AD_TURN}`, 'gi'), AD_UNIT = /^(unit|suite|ste|apt|floor|bay|building|bldg|warehouse|dock|door|lot|site|room|po box|p\.o\. box|box)\b/i, roadIn = (t) => t.search(AD_ROAD) >= 0;
+function addressParts(t) {                        // "1800 Railway Ave, Regina, SK S4P 0C3" or "Hafenstraße 12, 20457 Hamburg" in its parts; null when it isn't clear
+  let s = String(t || '').replace(/\s*[\r\n;]+\s*/g, ', ').replace(/[ \t\u00a0]+/g, ' ').replace(/(,\s*)+/g, ', ').replace(/^[,\s]+|[,\s]+$/g, ''), street = '', city = '', prov = '', postal = '', country = '', line = ''; if (!s) return null; let m;
+  const cut = (q) => q.replace(/[\s,–-]+$/, ''), end = (re) => { const q = new RegExp(re, 'i').exec(s); if (q) s = cut(s.slice(0, q.index)); return q; }, land = () => { const q = end(`[\\s,]+\\(?(${AD_LAND})\\)?\\.?$`); if (q) country = q[1]; return q; };
+  land(); const home = !country || /^canada$/i.test(country), states = /^u\.?\s?s|^united states/i.test(country);
+  // what the country says by the look of its code, the clear ones first
+  if (home && (m = /[\s,(]+([A-Z]\d[A-Z])[\s-]?(\d[A-Z]\d)\)?(?=[\s,]|$)/i.exec(s))) { postal = `${m[1]} ${m[2]}`.toUpperCase(); s = cut(s.slice(0, m.index) + s.slice(m.index + m[0].length)); if (!country) land(); }
+  else if ((!country || states) && (m = end(`[\\s,]+(${AD_STATE})\\.?[\\s,]+(\\d{5}(?:-\\d{4})?)$`))) { prov = m[1]; postal = m[2]; }
+  else if (m = end('[\\s,]+(NSW|VIC|QLD|SA|WA|TAS|NT|ACT|New South Wales|Victoria|Queensland|South Australia|Western Australia|Tasmania)[\\s,]+(\\d{4})$')) { prov = m[1]; postal = m[2]; }
+  else if (m = end('[\\s,]+([A-Z]{1,2}\\d[A-Z\\d]?) ?(\\d[A-Z]{2})$')) { postal = `${m[1]} ${m[2]}`.toUpperCase(); m = end(`[\\s,]+(${AD_SHIRE})\\.?$`); if (m) prov = m[1]; }
+  else if (m = end('[\\s,]+([A-Z]\\d[\\dW]) ?([A-Z\\d]{4})$')) { postal = `${m[1]} ${m[2]}`.toUpperCase(); m = end(`[\\s,]+(Co\\.? \\w+|County \\w+)$`); if (m) prov = m[1]; }
+  else {
+    // the code before the city, as in most of Europe and in Mexico
+    const l = s.split(', '), code = /^(?:[A-Z]{1,2}-)?(\d{4} ?[A-Z]{2}(?= [A-ZÀ-Ý'’])|\d{4}-\d{3}|\d{2}-\d{3}|\d{3} \d{2}|\d{4,6})\s+(\D+(?: cedex(?: \d+)?| \d{1,2})?)$/i, at = [l.length - 1, l.length - 2].find((i) => i > 0 && code.test(l[i]) && !roadIn(l[i]) && !(i === 1 && AD_UNIT.test(l[0])) && (i === l.length - 1 || !/\d/.test(l[i + 1])));
+    const one = at === undefined && /^(.*\D\d+ ?[a-z]?) (\d{5}|\d{4} ?[A-Z]{2}) ([^\d,]+)$/.exec(s);
+    if (at !== undefined || (one && !roadIn(one[3]))) {
+      if (one) { street = one[1]; postal = one[2]; city = one[3]; } else { const q = code.exec(l[at]); street = l.slice(0, at).join(', '); postal = q[1]; city = q[2].trim(); prov = l[at + 1] || ''; }
+      line = `${postal} ${city}${prov ? `, ${prov}` : ''}`; if (m = /\s+(?:\(([A-Z]{2})\)|([A-Z]{2}))$/.exec(city)) if (m[1] || /^ital/i.test(country)) { prov = m[1] || m[2]; city = city.slice(0, m.index); }
+      return /\d/.test(street) || AD_UNIT.test(street) || street.includes(' ') ? { address: street, city, prov, postal, country, line } : null;
+    }
+    if (!roadIn(l.at(-1)) && !AD_UNIT.test(l.at(-1)) && l.length > 1 && (m = end('[\\s,]+(\\d{3}-\\d{4}|\\d{5}-\\d{3}|\\d{3} \\d{2,3}|\\d{4,6})$'))) {      // the code after the city, as in Asia, New Zealand and Brazil
+      postal = m[1]; const q = s.split(', '), big = /^(shanghai|beijing|tianjin|chongqing|new delhi|delhi|mumbai|singapore|hong kong|tokyo|osaka|kyoto|seoul|bangkok|auckland|wellington|cape town|johannesburg|durban)$/i;
+      if (m = /\s*[-–/]\s*([A-Z]{2})$/.exec(s)) { prov = m[1]; s = s.slice(0, m.index); } else if (postal.replace(/\D/g, '').length === 6 && q.length > 2 && !big.test(q.at(-1)) && !/\d/.test(q.at(-1) + q.at(-2))) { prov = q.at(-1); s = q.slice(0, -1).join(', '); }
+    }
+  }
+  if (!prov && (home || states) && (m = end(`[\\s,(]+(${AD_PROV}${states ? `|${AD_STATE}` : ''})\\.?\\)?$`))) prov = m[1];
+  prov = prov.replace(/\./g, (c) => (/^Co\./.test(prov) ? c : '')); if (prov.length < 4 && !/^(man|ont|que)$/i.test(prov)) prov = prov.toUpperCase();
+  const at = s.lastIndexOf(','), last = s.slice(at + 1).trim();
+  if (at > 0 && !/\d/.test(last.replace(/^(dublin|paris|lyon|marseille|praha|prague|budapest) \d{1,2}w?$/i, '')) && !AD_UNIT.test(last)) { street = cut(s.slice(0, at)); city = last; }
+  else {                                          // no comma before the city: it starts after the kind of street
+    const after = (q) => s.slice(q.index + q[0].length), fits = (re) => [...s.matchAll(re)].filter((q) => q.index > 0 || /\d/.test(q[0])).filter((q, i) => /^[\s,]*\S/.test(after(q)) && !/\d/.test(after(q)) && !(i && /^st\b/i.test(q[0]))).at(-1), q = fits(AD_ROAD) || fits(AD_ROAD2); if (q) { street = cut(s.slice(0, q.index + q[0].length)); city = after(q).replace(/^[\s,]+/, ''); }
+  }
+  if (!street || !city || !(postal || prov || country || /\d/.test(street))) return null; return { address: street, city, prov, postal, country, line };
 }
 // apart: which of the city, the province and the postal code the form has places for
-const apartOf = (f, s) => { const has = new Set(); for (const x of fieldsOf(f)) if (x.tpl && (x.src || secOf(f, x.k).id) === s.id) for (const t of tags(x.tpl)) if (AD_PARTS.includes(kindOf(t))) has.add(kindOf(t)); return has.size ? has : null; };
+const apartOf = (f, s) => { const has = new Set(); for (const x of fieldsOf(f)) if (x.tpl && (x.src || secOf(f, x.k).id) === s.id) { const ks = tags(x.tpl).map(kindOf); for (const k of ks) if (k === 'country' || AD_PARTS.includes(k)) has.add(k); if (ks.includes('city') && ks.includes('postal')) has.add('line'); } return AD_PARTS.some((k) => has.has(k)) ? has : null; };
 const oneLine = (l, row, apart) => { const c = apart && row && kindCol(l, 'address'); return c && row[c[0]] && !AD_PARTS.some((k) => row[kindCol(l, k)?.[0]]) ? addressParts(row[c[0]]) : null; };
-function spread(p, k, apart) { return k !== 'city' ? p[k] : tidy([p.city, apart.has('prov') ? '' : p.prov].filter(Boolean).join(', ') + (apart.has('postal') || !p.postal ? '' : `  ${p.postal}`)); }     // what has no box of its own goes along with the city
-function detailOf(l, row, n, apart) { const v = row?.[colBy(l, n)?.[0]] ?? '', k = apart && kindOf(n); if (k !== 'address' && !AD_PARTS.includes(k)) return v; const p = oneLine(l, row, apart); return p && (k !== 'address' || v) ? spread(p, k, apart) : v; }
+const abroad = (p) => (p.country && !/^(canada|u\.?\s?s|united states)/i.test(p.country) ? p.country : ''), cityLine = (p) => tidy(p.line || `${p.city}, ${p.prov}  ${p.postal}`) + (abroad(p) ? `, ${p.country}` : '');
+// what has no box of its own goes along with the city (Canada and the United States needn't be said: the code does)
+function spread(p, k, apart) { return k !== 'city' ? p[k] : tidy([p.city, apart.has('prov') ? '' : p.prov].filter(Boolean).join(', ') + (apart.has('postal') || !p.postal ? '' : `  ${p.postal}`)) + (abroad(p) && !apart.has('country') ? `, ${p.country}` : ''); }
+function detailOf(l, row, n, apart) { const v = row?.[colBy(l, n)?.[0]] ?? '', k = apart && kindOf(n); if (k !== 'address' && k !== 'country' && !AD_PARTS.includes(k)) return v; if (k === 'country' && v) return v; const p = oneLine(l, row, apart); return p && (k !== 'address' || v) ? spread(p, k, apart) : v; }
 function unmade(t, v) {                           // the other way: "Regina, SK  S4P 0C3" back into its details
   const names = tags(t); if (!names.length) return {}; if (names.length === 1 && t.trim() === `{${names[0]}}`) return { [names[0]]: v };
   const re = new RegExp('^\\s*' + t.split(/\{[^{}]+\}/).map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+')).join('(.*?)') + '\\s*$'), m = re.exec(v) || (/^\s*(.*?)\s*,\s*([A-Za-z]{2})\.?\s+([A-Za-z]\d[A-Za-z] ?\d[A-Za-z]\d|\d{5}(?:-\d{4})?)\s*$/.exec(v));
@@ -170,7 +197,7 @@ function calcOf(f, job, x, deep = 0) {
     (n) => { const c = colNamed(f, n); return c ? jobItems(job, c[0]).map((it) => boxText(c[0], it, c[1])) : null; });
 }
 function textOf(f, job, x, deep = 0) {            // as it is printed
-  const v = job.vals[x.k];
+  const v = job.vals[x.k]; if (v?.sig || x.type === 'sign') return v?.sig && x.type === 'sign' ? 'Signed' : '';
   if (x.type === 'calc') { const n = calcOf(f, job, x, deep); return n === null || (!n && !x.zero) ? '' : (x.pre || '') + numText(n, x.dec) + (x.post || ''); }
   if (x.type === 'made') return deep > 8 ? '' : tidy(String(x.text || '').replace(/\{([^{}]+)\}/g, (m, n) => { const y = labelled(f, n.trim()); return y && y !== x ? textOf(f, job, y, deep + 1) : low(n) === 'form' ? f.name : low(n) === 'today' ? dateIn('', isoDay()) : ''; }));
   if (x.type === 'fixed') return x.text || ''; if (x.type === 'page') return '';
@@ -213,12 +240,13 @@ function printed(f, job, E = null) {
   }
   for (const [k, l] of notes) text.set(k, [text.get(k), ...l].filter(Boolean).join('\n'));
   for (let n = 0; n < need; n++) {
-    const m = new Map(), put = (p, t, x) => {
+    const m = new Map(); m.signs = []; const put = (p, t, x) => {
       const name = spotName(p); if (p.v !== undefined) { const on = low(p.v) === low(t); if (on) m.set(name, p.x ?? true); else if (!m.has(name)) m.set(name, p.f && p.x !== undefined ? '' : false); return; }
       t = partOf(t, p.part); const b = box(p); if (b?.max && t.length > b.max) { const tight = t.replace(/[\s-]/g, ''); if (b.comb || tight.length <= b.max) t = tight; }
       if (b && !b.area && t && sizeIn(b, t) < MIN_SIZE && !small.includes(x)) small.push(x); m.set(name, t);
     };
     for (const x of fieldsOf(f)) for (const p of x.at || []) {
+      if (x.type === 'sign') { const v = job.vals[x.k]; if (v?.sig && p && showing(f, job, x) && !(x.sheet === 'first' && n) && !(x.sheet === 'last' && n < need - 1)) m.signs.push([p, v.sig]); continue; }
       let t = text.get(x.k); const last = x.sheet === 'last' || (x.type === 'calc' && x.sheet !== 'all' && /\b(sum|count|avg|min|max)\s*\(/i.test(x.sum || ''));
       if (x.type === 'page') t = need > 1 || x.zero ? `${n + 1} of ${need}` : ''; else if (need > 1 && last && n < need - 1 && t) t = `See page ${need}`; else if (x.sheet === 'first' && n) t = '';
       if (x.type === 'tick' && p.v === undefined) { const on = showing(f, job, x) && job.vals[x.k] === true; const b = box(p); m.set(spotName(p), b && b.kind === 'text' ? (on ? 'X' : '') : on ? p.x ?? true : false); } else put(p, t || '', x);
