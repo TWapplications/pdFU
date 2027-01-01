@@ -1,4 +1,4 @@
-// The ? window: Shortcuts, How to and Features down the left (like Settings); the search box looks through all three;
+// The ? window: How to, Features and Shortcuts down the left (like Settings); the search box looks through everything (helpsearch.js);
 // features open with a click; X, Esc and the ? key work.
 const { chromium } = require('playwright');
 const BASE = process.env.QP_URL || 'http://127.0.0.1:8125';
@@ -9,11 +9,18 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
   p.on('pageerror', (e) => errs.push(e.message));
   await p.goto(BASE + '/'); await p.waitForFunction(() => window.QuickPDF);
   await p.click('#b-help'); await p.waitForTimeout(300);
-  check(await p.isVisible('#help .set-pane[data-pane="keys"]') && !(await p.isVisible('#help .set-pane[data-pane="how"]')), 'opens on Shortcuts');
-  const keys = await p.$$eval('#help .h-key', (r) => r.length);
+  check(await p.isVisible('#help .set-pane[data-pane="how"]') && await p.evaluate(() => document.activeElement.id === 'help-q'), 'opens on How to, ready to type');
+  check(await p.evaluate(() => document.querySelector('#help .set-tab.on').textContent.trim() === 'How to' && [...document.querySelectorAll('#help .set-tab')].map((t) => t.textContent.trim()).join() === 'How to,Features,Shortcuts,About'), 'How to, Features, Shortcuts, About');
+  const tiles = () => p.$$eval('#help .set-pane[data-pane=how] .h-t', (l) => l.filter((e) => e.getClientRects().length).map((e) => { const r = e.getBoundingClientRect(); return [e.textContent, Math.round(r.left), Math.round(r.top)]; }));
+  const t0 = await tiles(); check(t0.length === 12, 'twelve titles', t0.length);
+  await p.click('#help .h-t >> text=Sign a PDF'); await p.waitForTimeout(100); const t1 = await tiles(), steps = await p.evaluate(() => { const o = [...document.querySelectorAll('#help .h-how ol')].filter((e) => e.getClientRects().length), r = o[0].getBoundingClientRect(), g = document.querySelector('#help .h-hows').getBoundingClientRect(); return [o.length, Math.abs(r.width - g.width) < 2, Math.round(r.top)]; });
+  check(steps[0] === 1 && steps[1] && t0.every((t, i) => t[1] === t1[i][1]) && t1[0][2] === t1[1][2] && t1[1][2] < steps[2] && steps[2] < t1[2][2], 'a click opens the steps right across, under that row; no title changes places', JSON.stringify(steps));
+  await p.click('#help .h-t >> text=Fill in a form'); check(await p.$$eval('#help .h-how.on', (l) => l.map((e) => e.querySelector('.h-t').textContent).join()) === 'Fill in a form', 'one open at a time');
+  await p.click('#help .h-t >> text=Fill in a form'); check(await p.$$eval('#help .h-how.on', (l) => l.length) === 0, 'clicked again: closed');
+  const n = +(await p.textContent('#h-all')).match(/\d+/)[0]; await p.click('#h-all'); check((await tiles()).length === n && n > 20, 'Show all shows all', n); await p.click('#h-all'); check((await tiles()).length === 12, 'Show fewer: twelve again');
+  await p.click('#help .set-tab[data-pane="keys"]'); await p.waitForTimeout(100);
+  const keys = await p.$$eval('#help #keys-view .h-key', (r) => r.length);
   check(keys > 40, 'every shortcut listed', keys);
-  await p.click('#help .set-tab[data-pane="how"]'); await p.waitForTimeout(150);
-  check(await p.isVisible('#help .h-how >> text=Sign a PDF'), 'How to: step-by-step cards');
   await p.click('#help .set-tab[data-pane="feat"]'); await p.waitForTimeout(150);
   const f = p.locator('#help .h-feat', { hasText: 'Compare' }).first();
   check(!(await f.evaluate((d) => d.open)), 'Features start folded');
@@ -24,11 +31,12 @@ const check = (ok, what, detail = '') => { console.log((ok ? '  ok   ' : '  FAIL
   await p.setViewportSize({ width: 1280, height: 760 });
   // search across all three
   await p.fill('#help-q', 'redact'); await p.waitForTimeout(200);
-  const vis = await p.evaluate(() => [...document.querySelectorAll('#help .h-item')].filter((e) => e.offsetParent).map((e) => e.className.split(' ')[0]));
-  check(vis.includes('h-key') && vis.includes('h-how') && vis.includes('h-feat') && vis.length < 12, 'search shows matches from Shortcuts, How to and Features', vis.join(','));
-  check(await p.evaluate(() => [...document.querySelectorAll('#help .h-item')].filter((e) => e.offsetParent).every((e) => e.textContent.toLowerCase().includes('redact'))), 'and only things that match');
+  const vis = await p.evaluate(() => [...document.querySelectorAll('#help .h-item')].filter((e) => e.getClientRects().length || e.firstElementChild.getClientRects().length).map((e) => e.className.split(' ')[0]));
+  check(vis[0] === 'h-how' && ['h-key', 'h-feat', 'h-btn'].every((k) => vis.includes(k)) && vis.length < 16, 'search: the how-to first, then features, buttons and shortcuts', vis.join(','));
+  check(await p.evaluate(() => document.querySelectorAll('#h-res .h-how.on').length === 1 && document.querySelector('#h-res .h-how.on ol').getClientRects().length === 1), 'the best how-to with its steps open');
   await p.fill('#help-q', 'zzqx'); await p.waitForTimeout(200);
   check(await p.isVisible('#help .h-none') && await p.isVisible('#help .h-puz'), 'nothing found says so, with the puzzled page');
+  await p.click('#help .h-try button >> text=Combine PDFs'); check(await p.isVisible('#h-res ol >> text=Add pages'), 'and its suggestions work');
   await p.click('#help .set-tab[data-pane="keys"]'); await p.waitForTimeout(150);
   check(await p.inputValue('#help-q') === '' && await p.isVisible('#help .set-pane[data-pane="keys"]'), 'clicking a page clears the search');
   await p.click('#help .set-tab[data-pane="about"]'); await p.waitForTimeout(150);

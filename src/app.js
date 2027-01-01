@@ -10576,7 +10576,7 @@ function mainKey(e) {
   if (FULL.on && /^Arrow(Left|Right)$/.test(e.key)) { e.preventDefault(); turnTo(currentPage(), e.key === 'ArrowRight' ? 1 : -1); return; }
   if (e.key === 'PageDown') { e.preventDefault(); turnTo(currentPage(), 1); return; }
   if (e.key === 'PageUp') { e.preventDefault(); turnTo(currentPage(), -1); return; }
-  if (e.key === '?') { $('#help').showModal(); return; }
+  if (e.key === '?') { e.preventDefault(); openHelp(); return; }
   const solo = SOLO.find((o) => soloKey(o.id).toLowerCase() === k);
   if (solo && S.pdf) { e.preventDefault(); closeShapesMenu(); if (solo.id === 'signature') useLastSig(); else if (solo.id === 'quicksign') quickSign(); else setTool(solo.id); }
 }
@@ -18944,25 +18944,137 @@ function buildToolbar() {
     art.addEventListener('click', (e) => { if (!e.target.closest('.tip') || c.contains('spill')) return; c.add('spill'); setTimeout(() => c.toggle('cross', c.contains('spill')), 380); setTimeout(() => c.remove('cross'), 4300); });
     d.addEventListener('close', () => c.remove('spill', 'cross'));
   }
-  $('#b-help').onclick = () => $('#help').showModal(); $('#help-close').onclick = () => $('#help').close();
-  // Help: a page each for Shortcuts, How to and Features; the search box looks through all of them
-  const helpPane = (k) => { for (const el of document.querySelectorAll('#help [data-pane]')) el.classList.toggle('on', el.dataset.pane === k); $('#help .set-main').scrollTop = 0; };
-  const helpSearch = () => {
-    const q = $('#help-q').value.trim().toLowerCase(), dlg = $('#help');
-    dlg.classList.toggle('searching', !!q);
-    let any = false;
-    for (const it of dlg.querySelectorAll('.h-item')) {
-      const hit = !q || it.textContent.toLowerCase().includes(q);
-      it.classList.toggle('h-hide', !hit); any = any || (!!q && hit);
-      if (it.tagName === 'DETAILS') it.open = !!q && hit;
-    }
-    for (const g of dlg.querySelectorAll('.h-grp, .set-pane')) g.classList.toggle('h-hide', !!q && !g.querySelector('.h-item:not(.h-hide)'));
-    dlg.classList.toggle('nothing', !!q && !any);
+  $('#b-help').onclick = openHelp; $('#help-close').onclick = () => $('#help').close();
+  wireHelp();
+}
+
+/* ---------- Help: how-tos first, and a search that understands everyday words ---------- */
+function openHelp() { $('#help').showModal(); const q = $('#help-q'); if (q.getClientRects().length) { q.focus({ preventScroll: true }); q.select(); } }
+// Words that mean the same here. A line: the words people type, and the ones pdFU uses
+const HELP_SAME = ['merge combine join', 'delete remove erase', 'redact hide blackout censor confidential private sensitive', 'whiteout cover', 'edit change modify fix correct', 'text word wording', 'insert add', 'picture image photo logo', 'rotate turn flip sideways',
+  'compress shrink reduce smaller', 'password unlock lock protect encrypt', 'sign signature esign autograph', 'comment note sticky annotate', 'marker balloon', 'theme dark light night appearance', 'excel spreadsheet xlsx csv',
+  'ocr scan searchable recognise recognize', 'email mail outlook', 'bookmark contents toc outline', 'extract separate split', 'link url hyperlink website', 'measure distance dimension ruler scale length', 'crop trim', 'form field fillable',
+  'highlight highlighter', 'zoom magnifier enlarge bigger', 'find search', 'noneditable flatten readonly final', 'duplicate copy clone', 'text font type', 'circle oval ellipse', 'box rectangle square', 'check tick checkmark', 'print printer', 'recent history', 'header footer', 'backup restore transfer', 'units inches mm millimetres metric', 'shortcut key hotkey keyboard', 'arrange reorder move order sort', 'pen draw freehand'].map((l) => l.split(' '));
+const HELP_SAY = [[/\b(black|blank)(ed|ing)? ?out\b/g, 'redact'], [/\bwhite ?out\b/g, 'whiteout'], [/\b(dark|night|light) (mode|theme)\b/g, 'theme'], [/\be-? ?sign/g, 'sign'], [/\b(take|taking) out\b|\bget(ting)? rid of\b/g, 'remove'], [/\bcross(ing|ed)? ?out\b|\bstrike ?(through|out)\b/g, 'cross out'], [/\bpage numbers?\b/g, 'header footer'],
+  [/\b(non|not|un)-? ?editable\b|\bread-? ?only\b/g, 'noneditable'], [/\bput .*together\b/g, 'combine'], [/\bfull ?screen\b/g, 'full screen'], [/\bside by side\b/g, 'two pages'], [/\bsave as\b/g, 'save as'], [/\bfile size\b/g, 'size']];
+const HELP_SKIP = new Set('how do does did i can could you to a an the my your in on of for with this that these it is are be what where when which want need would like please put pdf pdfs pdfu file document me and or get have has from into if there use using some way thing something around as make making document documents paper'.split(' '));
+const helpWords = (t) => t.toLowerCase().replace(/non-editable/g, 'noneditable').replace(/['’]/g, '').split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+const helpStem = (w) => w.length < 4 ? w : (w.length > 5 && /ing$/.test(w) ? w.slice(0, -3) : w.length > 4 && /ed$/.test(w) ? w.slice(0, -2) : w.length > 3 && /s$/.test(w) && !/ss$/.test(w) ? w.slice(0, -1) : w).replace(/([^aeiouls])\1$/, '$1').replace(/(..[^aeiou])e$/, '$1');
+function wireHelp() {
+  const dlg = $('#help'), box = $('#help-q'), res = $('#h-res'), hows = $('#help .h-hows'), all = $('#h-all');
+  const cards = [...hows.children], COMMON = 12;
+  // the titles in rows; the open one's steps come after its whole row, so no title moves sideways
+  const rows = (grid) => { const cols = getComputedStyle(grid).gridTemplateColumns.split(' ').length; let i = 0; for (const c of grid.children) { if (c.matches('.h-rest') || getComputedStyle(c).display === 'none') continue; const at = Math.floor(i++ / cols) * 10; c.firstElementChild.style.order = at; c.lastElementChild.style.order = at + 5; } };
+  const openHow = (card, on) => { const grid = card.parentElement; for (const c of grid.children) { const yes = c === card && on; c.classList.toggle('on', yes); c.querySelector('.h-t').setAttribute('aria-expanded', yes); } rows(grid); };
+  const showAll = (on) => {
+    const here = cards.filter((c) => getComputedStyle(c).display !== 'none' || c.matches('.h-rest')).filter((c) => !c.matches(SHELL ? '.in-browser' : '.in-app'));
+    cards.forEach((c) => c.classList.toggle('h-rest', !on && here.indexOf(c) >= COMMON)); if (!on) { const o = cards.find((c) => c.matches('.on.h-rest')); if (o) openHow(o, false); }
+    all.textContent = on ? 'Show fewer' : `Show all ${here.length}`; all.setAttribute('aria-expanded', on); $('#h-common').textContent = on ? 'All' : 'Common'; rows(hows);
   };
-  $('#help .set-nav').addEventListener('click', (e) => { const t = e.target.closest('.set-tab'); if (t) { $('#help-q').value = ''; helpSearch(); helpPane(t.dataset.pane); } });
-  $('#help-q').addEventListener('input', helpSearch);
-  helpPane('keys');
-  wireShortcuts(() => { $('#help-q').value = ''; helpSearch(); helpPane('keys'); });
+  all.onclick = () => showAll(all.getAttribute('aria-expanded') !== 'true');
+  new ResizeObserver(() => { for (const g of dlg.querySelectorAll('.h-hows')) if (g.getClientRects().length) rows(g); }).observe($('#help .set-main'));
+  const pane = (k) => {
+    for (const el of document.querySelectorAll('#help [data-pane]')) el.classList.toggle('on', el.dataset.pane === k);
+    const at = $(`#help .set-pane[data-pane=${k}]`).querySelector('.keys-head, .set-ptitle'); if (k !== 'about' && at.nextElementSibling !== $('#h-find')) at.after($('#h-find'));      // one search box, on whichever page is open
+    $('#help .set-main').scrollTop = 0; rows(hows);
+  };
+  const clear = () => { box.value = ''; search(); };
+  // what the search looks through: the how-tos, the features, the shortcuts, and every button and setting
+  const entry = (kind, el, title, more, body) => ({ kind, el, title: helpWords(title), name: title.toLowerCase(), more: helpWords(more || ''), body: new Set(helpWords(body || '')) });
+  const plain = (el) => { const c = el.cloneNode(true); c.querySelectorAll('[hidden]').forEach((x) => x.remove()); c.querySelectorAll(SHELL ? '.in-browser' : '.in-app').forEach((x) => x.remove()); return c.textContent; };
+  const gather = () => [
+    ...cards.filter((c) => !c.matches(SHELL ? '.in-browser' : '.in-app')).map((c) => entry('how', c, c.querySelector('.h-t').textContent, c.dataset.k, plain(c.lastElementChild))),
+    ...[...dlg.querySelectorAll('.set-pane[data-pane=feat] .h-feat')].filter((c) => !c.matches(SHELL ? '.in-browser' : '.in-app')).map((c) => entry('feat', c, c.firstElementChild.textContent, HELP_FEAT[c.firstElementChild.textContent], plain(c))),
+    ...helpButtons().map((b) => entry('btn', b, b.name, b.more, b.desc)),
+    ...[...dlg.querySelectorAll('#keys-view .h-key')].map((c) => entry('key', c, c.lastElementChild.textContent, c.querySelector('.hks')?.textContent, '')),
+  ];
+  const near = (a, b) => {                       // one letter wrong, missing, extra or swapped
+    if (Math.abs(a.length - b.length) > 1) return false;
+    let i = 0; while (i < a.length && a[i] === b[i]) i++;
+    return a.slice(i + 1) === b.slice(i + 1) || a.slice(i) === b.slice(i + 1) || a.slice(i + 1) === b.slice(i) || (a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2));
+  };
+  const rate = (it, toks, q, raw, loose) => {
+    let sum = 0, miss = 0;
+    for (const { w, same } of toks) {
+      const hit = (l, t) => l.some((x) => x === t || (t.length > 2 && x.startsWith(t)) || helpStem(x) === t || (loose && t.length > 3 && near(x.slice(0, t.length + (x.length > t.length)), t)));
+      const s = it.title.some((x) => x === w || helpStem(x) === w) ? 12 : hit(it.title, w) ? 9.5 : hit(it.more, w) ? 9 : same.some((t) => hit(it.title, t)) ? 8 : same.some((t) => hit(it.more, t)) ? 6 : hit([...it.body], w) ? 2.5 : 0;
+      if (!s) miss++; sum += s;
+    }
+    if (miss && (!loose || miss === toks.length)) return 0;
+    const n = sum / toks.length;
+    return n < 1 ? 0 : (n + (it.name.includes(q) || it.name.includes(raw) ? 3 : 0) + (it.name.replace(/…$/, '') === raw ? (raw.includes(' ') ? 9 : 2) : 0) - Math.min(3, it.title.length * 0.3)) * (it.kind === 'key' ? 0.8 : 1) + (it.kind === 'how' && n >= 6 ? 7 : 0);      // (a how-to that fits comes first)
+  };
+  const KINDS = { how: ['How to', 4], feat: ['Features', 5], btn: ['Buttons and settings', 5], key: ['Shortcuts', 4] };
+  const search = () => {
+    const raw = box.value.trim().toLowerCase(); dlg.classList.toggle('searching', !!raw); dlg.classList.remove('nothing'); res.textContent = '';
+    if (!raw) { rows(hows); return; }
+    let q = raw; for (const [re, to] of HELP_SAY) q = q.replace(re, to);
+    let words = helpWords(q); const real = words.filter((w) => !HELP_SKIP.has(w)); if (real.length) words = real;
+    const toks = [...new Set(words.map(helpStem))].map((w) => ({ w, same: w.length < 3 ? [] : HELP_SAME.filter((l) => l.some((x) => helpStem(x) === w || (w.length > 3 && x.startsWith(w)))).flat().map(helpStem).filter((t) => t !== w) }));
+    const items = gather(); let got = [];
+    for (const loose of [false, true]) { got = items.map((it) => [rate(it, toks, words.join(' '), raw, loose), it]).filter(([s]) => s > 0); if (got.some(([s]) => s >= 4)) break; }      // only in passing, or not at all: also what comes close
+    const best = Math.max(0, ...got.map(([s]) => s)); got = got.filter(([s]) => s >= best * 0.42).sort((a, b) => b[0] - a[0]);
+    const groups = Object.keys(KINDS).map((k) => got.filter(([, it]) => it.kind === k).slice(0, KINDS[k][1])).filter((g) => g.length).sort((a, b) => b[0][0] - a[0][0]);
+    for (const g of groups) {
+      const kind = g[0][1].kind, h = document.createElement('h4'), list = document.createElement('div'); h.className = 'h-sub'; h.textContent = KINDS[kind][0]; res.append(h, list);
+      if (kind === 'how') list.className = 'h-hows one'; if (kind === 'key') list.className = 'h-keys';
+      for (const [, it] of g) { const c = kind === 'btn' ? helpButtonRow(it.el) : it.el.cloneNode(true); c.classList.remove('on', 'h-rest'); if (kind === 'feat') c.open = false; list.append(c); }
+      if (kind === 'how') openHow(list.firstElementChild, g === groups[0]);
+    }
+    dlg.classList.toggle('nothing', !groups.length); $('#help .set-main').scrollTop = 0;
+  };
+  dlg.addEventListener('click', (e) => {
+    const t = e.target.closest('.h-t'), c = t?.closest('.h-how'); if (!c) return;
+    const on = !c.classList.contains('on'), y = t.getBoundingClientRect().top; openHow(c, on);
+    const main = $('#help .set-main'); main.scrollTop += t.getBoundingClientRect().top - y;      // what was open above it closes: the title you clicked stays under the mouse
+    if (on) { const r = c.lastElementChild.getBoundingClientRect(), m = main.getBoundingClientRect(); if (r.bottom > m.bottom - 12) main.scrollTop += Math.min(r.bottom - m.bottom + 12, t.getBoundingClientRect().top - m.top - 12); }
+  });
+  $('#help .h-try').innerHTML = ['Sign a PDF', 'Combine PDFs', 'Rotate or delete pages', 'Hide private information for good'].map((t) => `<button type="button">${t}</button>`).join('');
+  $('#help .h-try').onclick = (e) => { const b = e.target.closest('button'); if (b) { box.value = b.textContent; search(); box.focus(); } };
+  $('#help .set-nav').addEventListener('click', (e) => { const t = e.target.closest('.set-tab'); if (t) { clear(); pane(t.dataset.pane); } });
+  box.addEventListener('input', search);
+  box.addEventListener('keydown', (e) => { if (e.key === 'Escape' && box.value) { e.preventDefault(); e.stopPropagation(); clear(); } });      // Esc empties the box first, then closes Help
+  showAll(false); pane('how');
+  wireShortcuts(() => { clear(); pane('keys'); });
+}
+// Every button and setting Help can point at, read from the real ones, so new ones are found by themselves
+const HELP_FEAT = { Share: 'email send outlook', 'Text and bold words': 'font size add type italic underline', 'Style bar': 'font size colour thickness', Passwords: 'unlock', 'Signed PDFs': 'digital digitally certificate certified signature', 'Full screen': 'presentation', Shapes: 'balloon', Edit: 'typo' };
+const HELP_MORE = { 'mm-share': 'email send',  'set-theme': 'dark light black white mode night colour', 'b-save': 'store', 'nav-find': 'search words', 'org-fit': 'crop trim size letter a4 margins edges', 'b-shrink': 'smaller reduce', 'b-noedit': 'flatten final lock', 'b-props': 'password author title size metadata', 'nav-rl': 'rotate', 'nav-rr': 'rotate', 'org-rl': 'rotate', 'org-rr': 'rotate', hf: 'page numbers numbering bates date', export: 'png jpg jpeg image convert', 'b-open': 'browse', 'set-unit': 'mm metric imperial units inches', 'zoom-label': 'bigger smaller enlarge percent' };
+function helpButtons() {
+  const out = [], seen = new Set(), clean = (t) => (t || '').replace(/\{[^}]*\}/g, '').replace(/\s+/g, ' ').trim();
+  const there = (el, top) => { for (let e = el; e && e !== top; e = e.parentElement) if (e.hidden || getComputedStyle(e).display === 'none') return false; return true; };
+  const add = (name, where, desc, more, show) => { name = clean(name).replace(/ ?[▾]$/, ''); const k = 'x' + [name, where].join(' ').toLowerCase().replace(/[^a-z0-9]+/g, '-'); if (!name || seen.has(k)) return; seen.add(k); SHOW[k] = { name, ...show }; out.push({ name, where, desc: clean(desc), more: more || '', key: k }); };
+  const tip = (el) => { const t = el.dataset.ktitle || el.title || '', i = t.indexOf(': '); return i > 0 && i < 34 ? [t.slice(0, i), t.slice(i + 2)] : ['', t]; };
+  const one = (el, where, show, label) => { const [n, d] = tip(el), name = label || el.querySelector('.name')?.textContent || [...el.childNodes].filter((c) => !c.matches?.('.k, .sh-k, .s, kbd, .caret, svg, .ico, i')).map((c) => c.textContent).join(' ').trim(); add(/[\p{L}]{2}/u.test(name) ? name : n || clean(d).replace(/ ?\(.*$/, ''), where, d.split('\n')[0], HELP_MORE[el.id] || HELP_MORE[el.dataset.act], show); };
+  for (const [sel, where] of [['#b-open, #b-save, #b-print, #b-undo, #b-redo', 'At the top'], ['#b-pages, #b-form, #b-ocr, #tools [data-tool], #b-hl, #b-shapes, #b-sign, #b-stamp, #b-hide', 'Toolbar'], ['#nav-find, #b-loupe', 'Top right'], ['#side-tabs [data-side]', 'Right side'], ['#b-props, #b-view, #zoom-label, #nav-rl, #nav-rr', 'At the bottom'], ['#b-settings', 'Right side']])
+    for (const el of document.querySelectorAll(sel)) if (!el.matches('#side-tabs [data-side]') || !el.hidden) one(el, where, { at: el.id ? '#' + el.id : el.dataset.side ? `#side-tabs [data-side=${el.dataset.side}]` : `#tools [data-tool=${el.dataset.tool}]`, where, pdf: el.matches('#b-open, #b-settings') ? 0 : 1 }, el.id === 'zoom-label' ? 'Zoom' : '');
+  for (const [up, menu, where] of [['file', '#file-menu', 'File menu'], ['more', '#more-menu', 'Actions menu'], ['hl', '#hl-menu', 'Highlight menu'], ['shapes', '#shapes-menu', 'Shapes menu'], ['hide', '#hide-menu', 'Hide menu'], ['view', '#view-menu', 'View menu, at the bottom']])
+    for (const el of $(menu).querySelectorAll('button')) {
+      const d = ['act', 't', 'shape', 'hide', 'view'].find((x) => el.dataset[x]); if (el.dataset.go || el.dataset.fold || (!el.id && !d) || !there(el, $(menu))) continue;
+      one(el, where, { in: up, at: el.id ? '#' + el.id : `${menu} [data-${d}=${el.dataset[d]}]`, pdf: el.matches('#b-blank, #b-shrink') ? 0 : 1 });
+    }
+  for (const id of ['org-insert', 'org-dup', 'org-rl', 'org-rr', 'org-del', 'org-fit', 'org-extract']) { const el = $('#' + id); one(el, 'Pages', { in: 'pages', at: '#' + id, pdf: 1 }, { 'org-dup': 'Duplicate pages', 'org-rl': 'Turn pages left', 'org-rr': 'Turn pages right', 'org-del': 'Remove pages', 'org-fit': 'Page size and crop', 'org-extract': 'Extract pages' }[id]); }
+  add('New signature', 'Sign menu', 'Draw it, type it or use a picture', 'initials create add', { in: 'sign', at: '#sig-menu [data-act=new]', pdf: 1 });
+  const S_ = $('#dlg-settings');
+  for (const tab of S_.querySelectorAll('.set-tab')) {
+    const pane = tab.dataset.pane, page = tab.querySelector('span').textContent, where = `Settings → ${page}`; if (pane === 'about') continue;
+    for (const sec of S_.querySelectorAll(`.set-pane[data-pane=${pane}] .set-sec`)) {
+      if (getComputedStyle(sec).display === 'none' || (sec.id === 'set-qs-forms' && !(qsOn() && $('#set-qs li')))) continue;
+      const h = sec.querySelector('.set-h'), id = (el) => '#' + (el.id ||= 'hs-' + pane + '-' + [...S_.querySelectorAll('.set-h, .set-check, .set-recent-n')].indexOf(el)), info = [...sec.querySelectorAll('.set-info')].find((x) => x.textContent && there(x, sec) && !x.closest('details'));
+      if (sec.querySelector('#set-theme')) add('Theme: light or dark', where, 'Automatic follows your computer, or always the one you choose', HELP_MORE['set-theme'], { in: 'settings', pane, at: '#set-theme' });
+      else add(h.textContent, where, info?.textContent.split(/(?<=\.) /)[0], h.textContent === 'Measurements and margins' ? HELP_MORE['set-unit'] : '', { in: 'settings', pane, at: getComputedStyle(h).display === 'none' ? '#' + (sec.id ||= 'hs-' + pane) : id(h) });
+      for (const l of sec.querySelectorAll('.set-check, .set-recent-n')) {
+        if (l.closest('details, #clr-list, #set-qs-forms li') || !there(l, sec) || l.querySelector('#clr-all')) continue;
+        const c = l.cloneNode(true); c.querySelectorAll('.dim, select, input').forEach((x) => x.remove()); c.querySelectorAll(SHELL ? '.in-browser' : '.in-app').forEach((x) => x.remove());
+        add(c.textContent, where, [...l.querySelectorAll('.dim')].map((x) => x.textContent).join(' ').replace(/^\(|\)$/g, ''), '', { in: 'settings', pane, at: id(l) });
+      }
+    }
+  }
+  return out;
+}
+function helpButtonRow(b) {
+  const d = document.createElement('div'); d.className = 'h-btn h-item';
+  d.innerHTML = `<span><b></b><small></small></span><button type="button" class="h-show">Show me</button>`; d.querySelector('b').textContent = b.name; d.querySelector('small').textContent = b.where + (b.desc ? '. ' + b.desc[0].toUpperCase() + b.desc.slice(1) : ''); d.querySelector('button').dataset.show = b.key; return d;
 }
 
 /* ---------- Help → Shortcuts → Customize ---------- */
@@ -19047,7 +19159,8 @@ const SHOW = {
   file: { at: '#b-file', where: 'Toolbar, first on the left' }, more: { at: '#b-more', where: 'Toolbar, on the left', pdf: 1 },
   pages: { at: '#b-pages', where: 'Toolbar, on the left', pdf: 1 }, form: { at: '#b-form', where: 'Toolbar, on the left', pdf: 1 }, ocr: { at: '#b-ocr', where: 'Toolbar, on the left', pdf: 1 },
   edittext: { at: '#tools [data-tool=edittext]', where: 'Toolbar, among the tools', pdf: 1 },
-  sign: { at: '#b-sign', where: 'Toolbar, towards the right', pdf: 1 }, hide: { at: '#b-hide', where: 'Toolbar, last of the tools', pdf: 1 },
+  sign: { at: '#b-sign', where: 'Toolbar, towards the right', pdf: 1 }, shapes: { at: '#b-shapes', where: 'Toolbar, among the tools', pdf: 1 }, hl: { at: '#b-hl', where: 'Toolbar, among the tools', name: 'Highlight', pdf: 1 }, view: { at: '#b-view', where: 'At the bottom', name: 'View', pdf: 1 },
+  marker: { in: 'shapes', at: '#shapes-menu [data-shape=marker]', pdf: 1 }, turnl: { in: 'pages', at: '#org-rl', pdf: 1 }, turnr: { in: 'pages', at: '#org-rr', pdf: 1 }, hide: { at: '#b-hide', where: 'Toolbar, last of the tools', pdf: 1 },
   save: { at: '#b-save', where: 'Top left: the disk', pdf: 1 }, settings: { at: '#b-settings', where: 'Bottom right: the gear' }, password: { at: '#b-props', where: 'At the very bottom of the window', pdf: 1 },
   blank: { in: 'file', at: '#b-blank' }, saveas: { in: 'file', at: '#b-saveas', pdf: 1 },
   compress: { in: 'file', at: '#b-shrink' }, split: { in: 'more', at: '#more-menu [data-act=split]', pdf: 1 }, measure: { in: 'more', at: '#more-menu [data-act=measure]', pdf: 1 }, tables: { in: 'more', at: '#more-menu [data-act=tables]', pdf: 1 }, noedit: { in: 'file', at: '#b-noedit', pdf: 1 }, compare: { in: 'more', at: '#more-menu [data-act=compare]', pdf: 1 },
@@ -19061,6 +19174,7 @@ const SHOW = {
   setbackup: { in: 'settings', at: '#dlg-settings .set-tab[data-pane=backup]', pane: 'backup' }, backup: { in: 'settings', at: '#set-backup', pane: 'backup' }, restore: { in: 'settings', at: '#set-restore', pane: 'backup' },
 };
 const SHOW_MENUS = { file: ['#file-menu', toggleFileMenu, closeFileMenu], more: ['#more-menu', toggleMoreMenu, closeMoreMenu], sign: ['#sig-menu', toggleSigMenu, closeSigMenu], hide: ['#hide-menu', toggleHideMenu, closeHideMenu],
+  shapes: ['#shapes-menu', toggleShapesMenu, closeShapesMenu], hl: ['#hl-menu', () => { const t = S.tool; toggleDropMenu('hl'); if (S.tool !== t) setTool(t); $('#hl-menu').classList.add('open'); }, closeHlMenu], view: ['#view-menu', () => $('#b-view').click(), closeViewMenu],
   bookmarks: ['#bm-panel', () => { setSideTab('bm'); setThumbsShown(true); }, () => showSideAgain()], comments: ['#notes-panel', () => { setSideTab('notes'); setThumbsShown(true); }, () => showSideAgain()] };
 function showSideAgain() { if (bmShown) { setSideTab(bmShown.side); setThumbsShown(bmShown.panel); } bmShown = null; }
 let bmShown = null;
@@ -19082,7 +19196,7 @@ const showIcon = (t) => $(t.at)?.querySelector('.ico svg, :scope > svg')?.outerH
   $('#help').addEventListener('pointerover', (e) => { clearTimeout(timer); if (still) return; const b = e.target.closest('.bw'); if (b && e.pointerType !== 'touch') timer = setTimeout(() => b.matches(':hover') && hover(b), 120); else hide(); });
   $('#help').addEventListener('focusin', (e) => { const b = e.target.closest('.bw'); if (b?.matches(':focus-visible')) hover(b); else hide(); });
   $('#help').addEventListener('scroll', hide, true); $('#help').addEventListener('close', () => { clearTimeout(timer); hide(); });
-  $('#help').addEventListener('click', (e) => { const b = e.target.closest('.bw'); if (b) { still = true; hide(); helpTrip(b, name); } });
+  $('#help').addEventListener('click', (e) => { const b = e.target.closest('.bw, .h-show'); if (b) { still = true; hide(); helpTrip(b, name); } });
   new MutationObserver((m, o) => {                // the buttons' own icons, once the toolbar is there
     if (!$('#help').open) return; o.disconnect();
     for (const b of document.querySelectorAll('#help .bw')) if (!SHOW[b.dataset.show].in && b.dataset.show !== 'settings') b.insertAdjacentHTML('afterbegin', showIcon(SHOW[b.dataset.show]));

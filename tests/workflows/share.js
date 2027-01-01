@@ -98,7 +98,7 @@ const share = async (p) => { await p.click('#b-file'); await p.click('#mm-share'
 
   // 6. Help lists it
   await p.keyboard.press('Escape'); await p.click('#b-help'); await p.fill('#help-q', 'share');
-  check(await p.locator('#help .h-feat:not(.h-hide) summary', { hasText: 'Share' }).isVisible(), 'Help finds Share');
+  check(await p.locator('#h-res .h-feat summary', { hasText: 'Share' }).isVisible(), 'Help finds Share');
   check(!errs.length, 'no page errors', errs.join(' | '));
   await b.close();
   console.log(fails.length ? 'FAILED: ' + fails.join('; ') : 'ALL PASSED');
