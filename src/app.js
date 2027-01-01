@@ -19377,7 +19377,7 @@ function fitOrgBar() {                           // the bar of the Pages view: o
 function fitToolbar() {
   const bar = $('.bar1');
   if (!bar || !$('#nav-find')) return;
-  bar.classList.remove('snug', 'words', 'compact', 'tiny', 'fold1', 'fold2', 'tfold1', 'tfold2', 'two');
+  bar.classList.remove('snug', 'words', 'compact', 'tiny', 'fold0', 'fold1', 'fold2', 'tfold1', 'tfold2', 'two');
   const wrapped = () => $('#nav-find').getBoundingClientRect().top > $('#b-file').getBoundingClientRect().top + 8;
   // step down only as far as needed: tighter, then names without icons, then icons without names
   if (wrapped()) bar.classList.add('snug');
@@ -19385,12 +19385,12 @@ function fitToolbar() {
   if (wrapped()) { bar.classList.remove('words'); bar.classList.add('compact'); }
   if (wrapped()) bar.classList.add('tiny');
   if (!wrapped()) return;
-  // still more than one row: buttons move into menus a step at a time, File's into Actions ▾ (Form and OCR,
+  // still more than one row: buttons move into menus a step at a time, Easy forms first (File ▾ has it), File's into Actions ▾ (Form and OCR,
   // then Pages), then the less-used tools into the Tools ▾ at the end of Tools (Hand,
   // then Pen and Edit text). The fewest steps that give the fewest rows win: nothing is hidden for no gain.
   const rows = () => [...bar.querySelectorAll(':scope > .grp, :scope > #corner')].map((g) => g.getBoundingClientRect().top)
     .sort((a, b) => a - b).filter((t, i, a) => i === 0 || t - a[i - 1] > 8).length;   // a pixel or two apart is the same row
-  const STEPS = ['fold1', 'fold2', 'tfold1', 'tfold2'];
+  const STEPS = ['fold0', 'fold1', 'fold2', 'tfold1', 'tfold2'];
   const fold = () => {
     let best = 0, bestRows = rows();
     for (let n = 1; n <= STEPS.length; n++) {
@@ -19880,7 +19880,7 @@ function wireShortcuts(show) {
 // The blue names in the How to steps. in: the button whose menu or view it is in; pdf: needs an open PDF
 const SHOW = {
   file: { at: '#b-file', where: 'Toolbar, first on the left' }, more: { at: '#b-more', where: 'Toolbar, on the left', pdf: 1 },
-  pages: { at: '#b-pages', where: 'Toolbar, on the left', pdf: 1 }, form: { at: '#b-form', where: 'Toolbar, on the left', pdf: 1 }, ocr: { at: '#b-ocr', where: 'Toolbar, on the left', pdf: 1 },
+  pages: { at: '#b-pages', where: 'Toolbar, on the left', pdf: 1 }, form: { at: '#b-form', where: 'Toolbar, on the left', pdf: 1 }, easy: { at: '#b-easy', where: 'Toolbar, on the left' }, ocr: { at: '#b-ocr', where: 'Toolbar, on the left', pdf: 1 },
   edittext: { at: '#tools [data-tool=edittext]', where: 'Toolbar, among the tools', pdf: 1 },
   sign: { at: '#b-sign', where: 'Toolbar, towards the right', pdf: 1 }, shapes: { at: '#b-shapes', where: 'Toolbar, among the tools', pdf: 1 }, hl: { at: '#b-hl', where: 'Toolbar, among the tools', name: 'Highlight', pdf: 1 }, view: { at: '#b-view', where: 'At the bottom', name: 'View', pdf: 1 },
   text: { at: '#tools [data-tool=text]', where: 'Toolbar, among the tools', pdf: 1 }, pen: { at: '#tools [data-tool=pen]', where: 'Toolbar, among the tools', pdf: 1 }, stamp: { at: '#b-stamp', where: 'Toolbar, towards the right', pdf: 1 }, print: { at: '#b-print', where: 'At the top, beside Save', pdf: 1 }, find: { at: '#nav-find', where: 'Top right: the magnifying glass', pdf: 1 },
@@ -20514,7 +20514,7 @@ $('#clr-go').onclick = async () => {
   if (held.length) { alert('Close the other pdFU windows first\n\nAnother pdFU window is open. It would write some of this back.'); return; }
   const r = await msgBox({ kind: 'danger', ok: 'Clear', cancel: 'Cancel',
     text: 'Clear this for good?\n\n' + on.map((b) => '• ' + b.parentNode.firstChild.nextSibling.textContent.trim()).join('\n') +
-      `\n\nThis can't be undone.${what.some((w) => w === 'sigs' || w === 'stamps' || w === 'settings') ? ' To keep a copy, cancel and use Backup first.' : ''} pdFU then starts again${S.list.length ? ', and open files close' : ''}.` });
+      `\n\nThis can't be undone.${what.some((w) => w === 'sigs' || w === 'stamps' || w === 'settings') ? ' To keep a copy, cancel and use Backup first.' : ''}${what.includes('easy') ? ' Easy forms have a backup of their own: Easy forms, then the button at the top right.' : ''} pdFU then starts again${S.list.length ? ', and open files close' : ''}.` });
   if (!r.ok) return;
   if (anyUnsaved()) {
     const names = unsavedTabs().map((i) => (S.list[i] || i).name || S.fileName), go = await askUnsaved(names.length ? names : [S.fileName || 'This file'], 'Clear');
@@ -20527,6 +20527,7 @@ $('#clr-go').onclick = async () => {
     if (wipe.length) await idbTx(wipe, 'readwrite', (tx) => wipe.forEach((n) => tx.objectStore(n).clear()));
     for (const k of own) await dropDraft(k);
     if (what.includes('sigs')) await lastSigDb('readwrite', (st) => st.clear());
+    if (what.includes('easy')) { window.EasyForms?.forget(); await new Promise((ok, fail) => { const q = indexedDB.deleteDatabase('pdfu-forms'); q.onsuccess = ok; q.onerror = () => fail(q.error); q.onblocked = () => fail(new Error('Close the other pdFU windows first')); }); localStorage.removeItem('pdfu.forms.first'); }
     if (what.includes('drafts') && SHELL?.version >= 3) {                        // the copies the Windows app made for email
       const { left } = await SHELL.call('forget');
       if (left) alert(`Your email program is still using ${left === 1 ? 'a copy' : left + ' copies'} of a PDF\n\nClose the email, then clear unsaved work again. Otherwise it is deleted after a day.`);

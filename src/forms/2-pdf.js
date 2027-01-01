@@ -80,7 +80,7 @@ function flatten(doc, { words = false, dx = 0, dy = 0 } = {}) {
     const l = pg.node.Annots(), ops = [], stay = []; if (words) pg.node.set(N('Contents'), doc.context.register(doc.context.stream('')));
     for (let i = 0; l && i < l.size(); i++) {
       const w = l.lookup(i); if (!(w instanceof P.PDFDict)) continue; if (w.get(N('Subtype')) !== N('Widget')) { if (!words) stay.push(l.get(i)); continue; }
-      const F = w.lookup(N('F'))?.asNumber?.() || 0; if (F & 2 || F & 32) continue;
+      const F = w.lookup(N('F'))?.asNumber?.() || 0; if (F & 2 || F & 32 || (words && w.get(N('AS')) === N('Off'))) continue;
      
       const ap = w.lookup(N('AP')); let n = ap instanceof P.PDFDict && ap.get(N('N')), o = n && doc.context.lookup(n); if (o instanceof P.PDFDict && !(o instanceof P.PDFStream)) { const as = w.get(N('AS')); n = as && o.get(as); o = n && doc.context.lookup(n); }
       if (!(o instanceof P.PDFStream)) continue; if (!(n instanceof P.PDFRef)) n = doc.context.register(o);
@@ -123,6 +123,7 @@ async function readForm(bytes) {
       }
       const mid = median(runs.map((r) => r.size)) || 9;
       if (!pg.index) { const big = runs.filter((r) => r.size > mid * 1.3 && r.bottom < pg.h * 0.45 && /\p{L}{4}/u.test(r.text) && r.text.trim().length < 60).sort((a, b) => b.size - a.size), k = big.find((r) => /bill|form|sheet|order|report|request|slip|list|inspection|invoice|permit|log|check|receipt|application|certificate/i.test(r.text)) || big[0]; if (k) { const t = k.text.trim().replace(/\s+/g, ' '); title = t === t.toUpperCase() ? t[0] + t.slice(1).toLowerCase() : t; } }
+      if (!names.size) { const t = tablesIn(list); list = list.filter((a) => !t.some((c) => a.page === c[0][0].page && !c.some((q) => q.includes(a)) && a.x > c[0][0].x - 4 && a.x + a.w < c.at(-1)[0].x + c.at(-1)[0].w + 4 && a.y < c[0][0].y && a.y + a.h > c[0][0].y - 4 && a.h < c[0][0].h * 1.4)); }   // room beside a column's heading is not a box
       for (const a of list) { const near = wordsFor(a, runs, list, mid); out.push({ ...a, ...near, label: labelOf(a, near), head: near.head }); }
     }
     return { fields: out, found, title, sizes: E.pages.map((p) => [p.w, p.h]) };
@@ -144,7 +145,7 @@ function wordsFor(b, runs, boxes, mid) {
 }
 const nice = (n) => n.split('.').pop().replace(/\[\d+\]/g, '').replace(/^(frm|txt|fld|field|tb|cb|chk|rb|opt|lbl|from(?=[A-Z]\w+Tel))(?=[A-Z_])/, '').replace(/([a-z\d])([A-Z])/g, '$1 $2').replace(/([A-Z]{2,})([A-Z][a-z])/g, '$1 $2').replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
 const codeName = (n) => !n || !/[a-z]{3}/i.test(nice(n)) || /^(text|check ?box|field|radio|button|group|untitled|undefined|combo|list ?box|date|f|c|fill|topmost|number|dropdown|signature|image|paragraph|multiline)\s*(field|box|button)?\s*[\d.]*[a-z]?$/i.test(nice(n));
-const sentence = (t) => { t = t.replace(/\s+/g, ' ').replace(/[:*]+$/, '').trim(); const up = t === t.toUpperCase() && /[A-Z]{4}/.test(t); t = up ? t.toLowerCase().replace(/\b(po|bol|ref|dg|pin|lbs?|kgs?|gst|pst|hst|id|cod|pro|no|ab|un|scac|nmfc)\b/g, (m) => (/^(lbs?|kgs?|no|ab)$/.test(m) ? m : m.toUpperCase())) : t; return t ? t[0].toUpperCase() + t.slice(1) : ''; };
+const sentence = (t) => { t = t.replace(/\s+/g, ' ').replace(/[:*]+$/, '').trim(); const up = t === t.toUpperCase() && /[A-Z]{3}/.test(t); t = up ? t.toLowerCase().replace(/\b(po|bol|ref|dg|pin|lbs?|kgs?|gst|pst|hst|id|cod|pro|no|ab|un|scac|nmfc)\b/g, (m) => (/^(lbs?|kgs?|no|ab)$/.test(m) ? m : m.toUpperCase())) : t.replace(/\b(po|bol|scac|nmfc|gst|hst|pst|vin|sku)\b/gi, (m) => m.toUpperCase()); return t ? t[0].toUpperCase() + t.slice(1) : ''; };
 function labelOf(a, near) {
   const tip = a.raw?.alternativeText && a.raw.alternativeText !== a.name ? a.raw.alternativeText.replace(/^(please )?(enter|type|fill in)( the| your)? /i, '').replace(/ here$/i, '') : '';
   if (tip && tip.length < 60) return sentence(tip); const own = codeName(a.name) ? '' : nice(a.name);
