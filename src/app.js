@@ -12520,7 +12520,7 @@ async function exportText(list, copy) {
 // file made here: nothing is sent anywhere. The words are read as the page shows them: with changed text and form answers,
 // without what is covered. A table: { page, x, y, w, h, cols: [[x, right]], rows: [[cell]], lines }, a cell: { t, b, cs, rs } or null
 // (null: part of a merged cell)
-const TB = { list: [], cur: 0, token: 0, drawn: [], pick: false, busy: false, read: new WeakMap() };
+const TB = { list: [], cur: 0, token: 0, drawn: [], pick: false, busy: false, read: new WeakMap(), kind: 'table' };
 const median = (l) => (l.length ? [...l].sort((a, b) => a - b)[l.length >> 1] : 0);
 async function tableWords(pg, own = true) {                 // [{ t, x, w, base, size, b }], in page coordinates
   const tc = await pg.proxy.getTextContent(), U = S.pdfjs.Util, out = [], bold = new Map(), items = own ? S.items.filter((i) => i.page === pg.index) : [];
@@ -12739,6 +12739,10 @@ async function tickBoxes(pg, lines, words, scan) {
   list = list.filter((q) => !list.some((o) => inner(q, o))); list = list.filter((q) => !list.some((o) => touch(q, o)) && !(!scan && (lines.hs.some((l) => l.x2 - l.x1 >= 19 && (near(l.y, q.y) || near(l.y, q.y + q.h)) && l.x1 < q.x + q.w - 1 && l.x2 > q.x + 1) || lines.vs.some((l) => l.y2 - l.y1 >= 19 && (near(l.x, q.x) || near(l.x, q.x + q.w)) && l.y1 < q.y + q.h - 1 && l.y2 > q.y + 1))));
   const mid = (w) => [w.x + w.w / 2, w.base - w.size * 0.3], hold = (q) => words.filter((w) => inRect(q, ...mid(w)) && w.w < q.w + 4), sign = /^[xX✓✔✗✘☑☒√vV4*•●■]$/;
   if (!scan) list = list.filter((q) => hold(q).every((w) => sign.test(w.t)));       // a letter or a number in a little box
+  else list = list.filter((q) => !words.some((w) => {                              // on a scan, a big letter such as the O of FORGE: in the middle of a word
+    if (w.w < 1.5 * q.w || !inRect({ x: w.x, y: w.base - w.size, w: w.w, h: 1.2 * w.size }, q.x + q.w / 2, q.y + q.h / 2)) return false;
+    const i = (q.x + q.w / 2 - w.x) / w.w * w.t.length; return ![...w.t.matchAll(/\S+/g)].some((m) => m[0].length < 3 && m.index < i + 1.5 && m.index + m[0].length > i - 1.5);
+  }));
   for (const w of FORM.on ? [] : S.fields.get(pg.index) || []) if (w.type === 'checkbox' || w.type === 'radiobutton') {
     const [a, b] = [apply6(pg.transform, w.rect[0], w.rect[1]), apply6(pg.transform, w.rect[2], w.rect[3])], q = { x: Math.min(a[0], b[0]), y: Math.min(a[1], b[1]), w: Math.abs(a[0] - b[0]), h: Math.abs(a[1] - b[1]), on: !!fieldValue(w), form: true };
     if (q.w > 30 || q.h > 30) continue; const o = list.find((l) => touch(l, q)); if (o) { o.on = q.on; o.form = true; } else list.push(q);
@@ -12754,7 +12758,8 @@ async function tickBoxes(pg, lines, words, scan) {
   const part = (l, a, b, pos, A, B) => list.some((q) => l[a] > q[A] - 1.5 && l[b] < q[A] + (A === 'x' ? q.w : q.h) + 1.5 && l[pos] > q[B] - 1.5 && l[pos] < q[B] + (B === 'x' ? q.w : q.h) + 1.5);
   return { words: [...words.filter((w) => !gone.has(w)), ...out], lines: { hs: lines.hs.filter((l) => !part(l, 'x1', 'x2', 'y', 'x', 'y')), vs: lines.vs.filter((l) => !part(l, 'y1', 'y2', 'x', 'y', 'x')) } };
 }
-async function pageTables(pg, box = null) {     // → the page's tables, top to bottom; box: only what is in it, taken as a table
+async function pageTables(pg, box = null, free = null) {     // (free: gets the words that are in no table)
+  // → the page's tables, top to bottom; box: only what is in it, taken as a table
   let lines = await pageLines(pg).catch(() => ({ hs: [], vs: [] })), words = await tableWords(pg), scan = false, seen = null;
   if (!words.length) return [];
   if (lines.hs.length + lines.vs.length < 4 && await pageHasPicture(pg)) {               // a scan that was read: its lines from the picture
@@ -12781,7 +12786,46 @@ async function pageTables(pg, box = null) {     // → the page's tables, top to
   }
   const rest = words.filter((w) => !used.has(w));
   if (!box) out.push(...plainTables(rest, lines, false, scan)); else if (!out.length && rest.length) out.push(...plainTables(rest, lines, true, scan));
-  return out.map(trimTable).filter((t) => t.rows.length && (box || (t.cols.length > 1 && t.rows.length > 1))).sort((a, b) => a.y - b.y || a.x - b.x).map((t) => ({ ...t, page: pg.index, last: pg.index }));
+  const all = out.map(trimTable).filter((t) => t.rows.length && (box || (t.cols.length > 1 && t.rows.length > 1))).sort((a, b) => a.y - b.y || a.x - b.x).map((t) => ({ ...t, page: pg.index, last: pg.index }));
+  if (free) { const bare = (t) => t.replace(/\s/g, ''), says = all.map((t) => bare(t.rows.flat().map((c) => c?.t || '').join(''))); free.push(...words.filter((w) => !all.some((t, i) => inRect(t, w.x + w.w / 2, w.base - w.size * 0.3) && (w.box || says[i].includes(bare(w.t)))))); }
+  return all;
+}
+// A whole page as one sheet: its tables, and the words round them in the cells they stand over. The biggest table gives the
+// columns, so its numbers stay in one piece; without a table, the lines with more than one part do. → a table of its own, or null
+async function pageSheet(pg) {
+  const words = [], tables = await pageTables(pg, null, words), lines = [], N = Math.round; if (!words.length && !tables.length) return null;
+  for (const w of words.sort((a, b) => a.base - b.base || a.x - b.x)) { const l = lines.findLast((q) => Math.abs(q.base - w.base) < 0.35 * Math.min(q.size, w.size)); if (l) l.words.push(w); else lines.push({ base: w.base, size: w.size, words: [w] }); }
+  for (const l of lines) {
+    l.parts = []; for (const w of l.words.sort((a, b) => a.x - b.x)) { const p = l.parts.at(-1), gap = p ? w.x - p.x - p.w : 0; if (p && gap < 0.95 * w.size) { p.t += (gap > 0.1 * w.size ? ' ' : '') + w.t; p.w = w.x + w.w - p.x; p.b &&= w.b; } else l.parts.push({ t: w.t, x: w.x, w: w.w, b: w.b }); }
+    l.y = l.base - 0.8 * l.size; l.h = l.size; l.parts = l.parts.filter((p) => p.t.trim());
+  }
+  const main = tables.reduce((a, t) => (!a || t.rows.length * t.cols.length > a.rows.length * a.cols.length ? t : a), null), cols = main ? main.cols.map((c) => [...c]) : [];
+  const near = (x, w) => { let i = -1; cols.forEach((c, k) => { if (x + 4 >= c[0]) i = k; }); const mid = x + w / 2, m = cols.findIndex((c) => mid > c[0] && mid < c[1]); return m >= 0 && w < cols[m][1] - cols[m][0] + 4 ? m : i; };
+  const many = lines.filter((l) => l.parts.length > 1).flatMap((l) => l.parts).sort((a, b) => a.x - b.x);      // columns beside the table, or all of them where there is none
+  const edge = [main ? main.x - 3 : Infinity, main ? main.x + main.w - 3 : -Infinity], more = [];
+  for (const p of many) if (!main || p.x + p.w < edge[0] + 8 || p.x > edge[1]) { const m = more.at(-1); if (m && p.x - m.a < 14 && (p.x > edge[1]) === (m.a > edge[1])) { m.b = Math.max(m.b, p.x + p.w); } else more.push({ a: p.x, b: p.x + p.w }); }
+  cols.push(...more.map((m) => [m.a, m.b])); if (!cols.length) cols.push([Math.min(...lines.map((l) => l.parts[0]?.x ?? 0)), pg.w]); cols.sort((a, b) => a[0] - b[0]);
+  const rows = [], placed = [], at = (r, c) => rows[r]?.[c], put = (r, c, v) => { (rows[r] ||= [])[c] = v; }, spots = (list) => { let last = -1; return list.map(([x, w]) => (last = Math.max(last + 1, near(x, w), 0))); };
+  for (const l of lines) { const t = tables.find((t) => l.parts.length && inRect(t, l.parts[0].x + l.parts[0].w / 2, l.base - 0.3 * l.size)); if (t) { l.y = l.base < t.y + t.h / 2 ? t.y - 1 : t.y + t.h; l.h = 1; } }      // in no cell of the table it is in: above or under it
+  const blocks = [...tables.map((t) => ({ t, y: t.y, h: t.h })), ...lines.filter((l) => l.parts.length).map((l) => ({ l, y: l.y, h: l.h }))].sort((a, b) => a.y - b.y || (a.t ? -1 : 1)); let end = 0;
+  for (const b of blocks) {
+    const mid = b.y + Math.min(b.h, 10) / 2, by = placed.find((p) => p.t && mid > p.y && mid < p.y + p.h), to = spots(b.t ? b.t.cols.map(([x, X]) => [x, X - x]) : b.l.parts.map((p) => [p.x, p.w])), n = b.t ? b.t.rows.length : 1;
+    const beside = by && (() => { const k = (mid - by.y) / by.h * by.sum.at(-1); return by.r + Math.max(0, by.sum.findIndex((q) => q > k)); })();      // beside a table: on the row it is level with
+    const fits = (r) => { for (let i = 0; i < n; i++) if (to.some((c) => at(r + i, c))) return false; return true; }; let r = beside != null && beside !== false && fits(beside) ? beside : end + (end && b.y - Math.max(...placed.map((p) => p.y + p.h)) > 0.9 * Math.min(b.t ? 12 : b.h, 14) ? 1 : 0);
+    if (b.l) b.l.parts.forEach((p, i) => put(r, to[i], { t: p.t, b: p.b, cs: 1, rs: 1, free: true }));
+    else b.t.rows.forEach((row, ri) => row.forEach((c, ci) => {
+      if (!c) { if (!at(r + ri, to[ci])) put(r + ri, to[ci], { under: true, line: b.t.lines }); return; }
+      const cs = to[Math.min(ci + c.cs, to.length) - 1] - to[ci] + 1, rs = Math.min(c.rs, n - ri); for (let y = 0; y < rs; y++) for (let x = 0; x < cs; x++) put(r + ri + y, to[ci] + x, { under: true, line: b.t.lines }); put(r + ri, to[ci], { ...c, cs, rs, line: b.t.lines, free: !b.t.lines && b.t !== main && cs === 1 && rs === 1 && (ci === to.length - 1 || to[ci + 1] > to[ci] + 1) });
+    }));
+    let sum = 0; placed.push({ ...b, r, sum: b.t ? b.t.rows.map((row) => (sum += Math.max(1, ...row.map((c) => (c && c.rs === 1 ? c.t.split('\n').length : 1))))) : [1] }); end = Math.max(end, r + n);
+  }
+  let W = Math.max(...Array.from(rows, (r) => r?.length || 0)); for (let r = 0; r < end; r++) { rows[r] ||= []; for (let c = 0; c < W; c++) rows[r][c] ||= { t: '', cs: 1, rs: 1 }; }
+  for (let c = W - 1; c >= 0; c--) if (rows.every((r) => !r[c].under && !r[c].t && r[c].cs === 1)) { rows.forEach((r) => r.splice(c, 1)); W--; }      // (a column nothing is in)
+  return { x: 0, y: 0, w: pg.w, h: pg.h, rows, cols: Array(W).fill(0), lines: false, page: pg.index, last: pg.index };
+}
+function formSheet(list) {                       // the answers of a form: its fields down the side
+  const rows = fieldRows().filter((r) => !r.again && list.includes(r.page)), cell = (t, b = false) => ({ t, b, cs: 1, rs: 1 }); if (!rows.length) return [];
+  return [{ x: 0, y: 0, w: 1, h: 1, name: 'Form answers', lines: true, cols: [0, 0], page: rows[0].page, last: rows.at(-1).page, rows: [[cell('Field', true), cell('Answer', true)], ...rows.map((r) => [cell(r.label), cell(r.kind === 'tick' ? (r.value === 'Ticked' ? 'Yes' : 'No') : r.empty && r.kind !== 'sig' ? '' : r.value)])] }];
 }
 function joinTables(list) {                      // a table that goes on at the top of the next page becomes one, its repeated heading left out
   const out = [], key = (r) => r.map((c) => c?.t || '').join('\t');
@@ -12834,10 +12878,11 @@ function xlsxFile(sheets) {                       // [{ name, tables }] → the 
       t.rows.forEach((r, ri) => {
         let x = '', tall = 1; const n = at + ri + 1;
         r.forEach((c, ci) => {
-          const ref = col(ci) + n; if (!c) { if (t.lines) x += `<c r="${ref}" s="${style({ line: true })}"/>`; return; }
+          const ref = col(ci) + n; if (!c || c.under) { if (c ? c.line : t.lines) x += `<c r="${ref}" s="${style({ line: true })}"/>`; return; }
           if (c.cs > 1 || c.rs > 1) merges.push(`${ref}:${col(ci + c.cs - 1)}${n + c.rs - 1}`);
-          const num = cellNumber(c.t), L = c.t.split('\n'), len = Math.max(...L.map((q) => q.length)) * (c.b ? 1.12 : 1); if (c.cs === 1) wide[ci] = Math.max(wide[ci] || 0, Math.min(len, 60)); if (c.rs === 1) tall = Math.max(tall, L.length, c.cs === 1 ? L.reduce((q, l) => q + Math.ceil(l.length / 58), 0) : 1);
-          const st = style({ b: c.b, line: t.lines, wrap: !num && (L.length > 1 || len > 58), mid: c.cs > 1, f: num?.f });
+          const num = cellNumber(c.t), L = c.t.split('\n'), len = Math.max(...L.map((q) => q.length)) * (c.b ? 1.12 : 1); const over = c.free && !num && (ci === r.length - 1 || (r[ci + 1] && !r[ci + 1].under && !r[ci + 1].t));      // (words with room beside them run on over it)
+          if (c.cs === 1 && !over) wide[ci] = Math.max(wide[ci] || 0, Math.min(len, 60)); if (c.rs === 1) tall = Math.max(tall, L.length, c.cs === 1 && !over ? L.reduce((q, l) => q + Math.ceil(l.length / 58), 0) : 1);
+          const st = style({ b: c.b, line: t.lines || c.line, wrap: !num && !over && (L.length > 1 || len > 58), mid: c.cs > 1, f: num?.f });
           if (!c.t) { if (st) x += `<c r="${ref}" s="${st}"/>`; } else x += num ? `<c r="${ref}"${st ? ` s="${st}"` : ''}><v>${num.v}</v></c>` : `<c r="${ref}" t="inlineStr"${st ? ` s="${st}"` : ''}><is><t xml:space="preserve">${X(c.t)}</t></is></c>`;
         });
         rows.push(`<row r="${n}"${tall > 1 ? ` ht="${15 * tall}" customHeight="1"` : ''}>${x}</row>`);
@@ -12845,7 +12890,7 @@ function xlsxFile(sheets) {                       // [{ name, tables }] → the 
       at += t.rows.length;
     });
     const cols = Array.from(wide, (w, i) => `<col min="${i + 1}" max="${i + 1}" width="${(Math.max(w || 0, 6) * 1.08 + 2).toFixed(1)}" customWidth="1"/>`).join('');
-    add(`xl/worksheets/sheet${si + 1}.xml`, `<worksheet xmlns="${NS}spreadsheetml/2006/main"><sheetFormatPr defaultRowHeight="15"/>${cols ? `<cols>${cols}</cols>` : ''}<sheetData>${rows.join('')}</sheetData>${merges.length ? `<mergeCells count="${merges.length}">${merges.map((m) => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>` : ''}</worksheet>`);
+    add(`xl/worksheets/sheet${si + 1}.xml`, `<worksheet xmlns="${NS}spreadsheetml/2006/main">${sh.fit ? '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>' : ''}<sheetFormatPr defaultRowHeight="15"/>${cols ? `<cols>${cols}</cols>` : ''}<sheetData>${rows.join('')}</sheetData>${merges.length ? `<mergeCells count="${merges.length}">${merges.map((m) => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>` : ''}${sh.fit ? `<pageSetup orientation="${sh.fit}" fitToWidth="1" fitToHeight="0"/>` : ''}</worksheet>`);
   });
   const side = (n) => `<${n} style="thin"><color rgb="FFBFBFBF"/></${n}>`, xf = (k) => { if (!k) return '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'; const [b, line, wrap, mid, ...f] = k.split('|'), fmt = f.join('|'); return `<xf numFmtId="${fmt ? fmts.get(fmt) : 0}" fontId="${b}" fillId="0" borderId="${line}" xfId="0" applyFont="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment vertical="top"${mid === '1' ? ' horizontal="center"' : ''}${wrap === '1' ? ' wrapText="1"' : ''}/></xf>`; };
   add('xl/styles.xml', `<styleSheet xmlns="${NS}spreadsheetml/2006/main">${fmts.size ? `<numFmts count="${fmts.size}">${[...fmts].map(([f, i]) => `<numFmt numFmtId="${i}" formatCode="${X(f)}"/>`).join('')}</numFmts>` : ''}<fonts count="2"><font><sz val="11"/><name val="Calibri"/><family val="2"/></font><font><b/><sz val="11"/><name val="Calibri"/><family val="2"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border>${['left', 'right', 'top', 'bottom'].map(side).join('')}<diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${styles.size}">${[...styles.keys()].map(xf).join('')}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`);
@@ -13164,10 +13209,11 @@ async function wordFile(list, say = () => {}) {
   } finally { if (B !== S.pdf) closeDoc(B); }
   return { blob: docxFile(pages), bare: pages.filter((p) => !p.words).map((p) => p.i), pages };
 }
-const tableName = (t) => (t.last > t.page ? `Pages ${t.page + 1}-${t.last + 1}` : `Page ${t.page + 1}`);
+const tableName = (t) => t.name || (t.last > t.page ? `Pages ${t.page + 1}-${t.last + 1}` : `Page ${t.page + 1}`);
 function tableHtml(t, max = Infinity, copy = false) {      // copy: for Excel's Paste, which would turn 00123 into 123 and 3-4 into a date
-  const as = (c) => { const n = cellNumber(c.t); return !copy ? (n ? ' class="n"' : c.cs > 1 ? ' class="m"' : '') : !n && /^[=+@-]|\d/.test(c.t) ? ` style='mso-number-format:"\\@"'` : ''; };
-  return `<table>${t.rows.slice(0, max).map((r) => `<tr>${r.map((c) => (c ? `<td${c.cs > 1 ? ` colspan="${c.cs}"` : ''}${c.rs > 1 ? ` rowspan="${Math.min(c.rs, max)}"` : ''}${as(c)}>${c.b ? '<b>' : ''}${esc(c.t).replace(/\n/g, '<br>')}${c.b ? '</b>' : ''}</td>` : '')).join('')}</tr>`).join('')}</table>`;
+  const as = (c) => { const n = cellNumber(c.t); return !copy ? (n ? ' class="n"' : c.free ? ' class="f"' : c.cs > 1 ? ' class="m"' : '') : !n && /^[=+@-]|\d/.test(c.t) ? ` style='mso-number-format:"\\@"'` : ''; };
+  const run = (r, i) => { let n = 1; while (r[i + n] && !r[i + n].under && !r[i + n].t && r[i + n].cs === 1 && !r[i + n].line) n++; return n; }, lay = (r) => (copy ? r.map((c) => (c?.under ? null : c)) : r.reduce((o, c, i) => { if (o.skip > i) o.push(null); else if (c?.free && !cellNumber(c.t)) { const n = run(r, i); o.skip = i + n; o.push(n > 1 ? { ...c, cs: n, m: 0 } : c); } else o.push(c?.under ? null : c); return o; }, []));      // (words that run on over empty cells)
+  return `<table>${t.rows.slice(0, max).map((r) => `<tr>${lay(r).map((c) => (c ? `<td${c.cs > 1 ? ` colspan="${c.cs}"` : ''}${c.rs > 1 ? ` rowspan="${Math.min(c.rs, max)}"` : ''}${as(c)}>${c.b ? '<b>' : ''}${esc(c.t).replace(/\n/g, '<br>')}${c.b ? '</b>' : ''}</td>` : '')).join('')}</tr>`).join('')}</table>`;
 }
 async function readScans(list, say) {              // the words of scanned pages, for the tables only: the PDF stays as it is
   if (OCR.running) return; Object.assign(OCR, { running: true, cancel: false });
@@ -13187,30 +13233,33 @@ function showTables() {
   $('#tb-body').hidden = !l.length && !TB.busy; $('#tb-body').classList.toggle('busy', TB.busy); $('#tb-msg').hidden = TB.busy || !!l.length; if (!TB.busy) $('#tb-busy').textContent = ''; $('#tb-one').hidden = on.length < 2;
   $('#tb-list').innerHTML = l.map((t, i) => `<div class="tb-row${i === TB.cur ? ' on' : ''}" data-i="${i}"><input type="checkbox"${t.on ? ' checked' : ''} aria-label="Include this table"><button type="button"><b>${tableName(t)}</b><span>${t.cols.length} column${t.cols.length === 1 ? '' : 's'}, ${t.rows.length} row${t.rows.length === 1 ? '' : 's'}</span></button></div>`).join('');
   $('#tb-view').innerHTML = t ? tableHtml(t, 80) + (t.rows.length > 80 ? `<p>and ${t.rows.length - 80} more rows</p>` : '') : '';
-  $('#tb-ok').disabled = $('#tb-copy').disabled = !on.length || TB.busy; $('#tb-ok').textContent = on.length > 1 ? `Save ${on.length} tables…` : 'Save as Excel…';
+  $('#tb-ok').disabled = $('#tb-copy').disabled = !on.length || TB.busy; $('#tb-ok').textContent = on.length > 1 ? `Save ${on.length} ${TB.kind === 'page' ? 'pages' : 'tables'}…` : 'Save as Excel…'; d.dataset.kind = TB.kind; d.querySelector('[name="tb-one"][value="each"] + span').textContent = TB.kind === 'page' ? 'A sheet for each page' : 'A sheet for each table';
   d.classList.toggle('has', !!l.length || TB.busy);
 }
 async function findTables(list) {
   const token = ++TB.token, pdf = S.pdf, found = []; let letters = 0;
-  TB.busy = true; $('#tb-read').hidden = true; showTables();
+  if (TB.kind === 'form') { TB.list = formSheet(list).map((t) => ({ ...t, on: true })); TB.cur = 0; TB.busy = false; $('#tb-read').hidden = true; showTables(); $('#tb-msg').textContent = `There are no form fields on ${list.length > 1 ? 'these pages' : 'this page'}.`; return; }
+  const page = TB.kind === 'page'; TB.busy = true; $('#tb-read').hidden = true; showTables();
   for (const [k, i] of list.entries()) {
     if (list.length > 3 && k % 3 === 0) { $('#tb-busy').textContent = `Page ${k + 1} of ${list.length}…`; await sleep(0); }
     const pg = S.pages[i];
-    try { const t = await pageTables(pg); found.push(...t); if (!t.length && letters < OCR_MIN_CHARS) letters += (await tableWords(pg)).reduce((n, w) => n + w.t.length, 0); else letters = OCR_MIN_CHARS; } catch (e) { console.warn('tables', i, e); letters = OCR_MIN_CHARS; }
+    try { const t = page ? [await pageSheet(pg)].filter(Boolean) : await pageTables(pg); found.push(...t); if (!t.length && letters < OCR_MIN_CHARS) letters += (await tableWords(pg)).reduce((n, w) => n + w.t.length, 0); else letters = OCR_MIN_CHARS; } catch (e) { console.warn('tables', i, e); letters = OCR_MIN_CHARS; }
     if (token !== TB.token || pdf !== S.pdf || !$('#dlg-tables').open) return;
   }
-  const own = TB.drawn.filter((t) => list.includes(t.page)), hit = (a, b) => a.page === b.page && a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
-  TB.list = [...joinTables(found.filter((t) => !own.some((o) => hit(o, t)))), ...own].sort((a, b) => a.page - b.page || a.y - b.y).map((t) => ({ ...t, on: true })); TB.cur = Math.max(0, TB.list.findIndex((t) => t.new)); for (const t of TB.drawn) delete t.new;
+  const own = page ? [] : TB.drawn.filter((t) => list.includes(t.page)), hit = (a, b) => a.page === b.page && a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+  TB.list = [...(page ? (l) => l : joinTables)(found.filter((t) => !own.some((o) => hit(o, t)))), ...own].sort((a, b) => a.page - b.page || a.y - b.y).map((t) => ({ ...t, on: true })); TB.cur = Math.max(0, TB.list.findIndex((t) => t.new)); for (const t of TB.drawn) delete t.new;
   TB.busy = false; showTables();
   const scan = letters < OCR_MIN_CHARS && !list.every((i) => TB.read.has(S.pages[i].proxy)); $('#tb-read').hidden = !scan || !!TB.list.length;
-  $('#tb-msg').textContent = scan ? `${list.length > 1 ? 'These pages look' : 'This page looks'} like a scan: ${list.length > 1 ? 'pictures' : 'a picture'} of words. pdFU can read ${list.length > 1 ? 'them' : 'it'} first.` : `No table found on ${list.length > 1 ? 'these pages' : 'this page'}. If you see one, draw a box round it.`;
+  $('#tb-msg').textContent = scan ? `${list.length > 1 ? 'These pages look' : 'This page looks'} like a scan: ${list.length > 1 ? 'pictures' : 'a picture'} of words. pdFU can read ${list.length > 1 ? 'them' : 'it'} first.` : page ? `There are no words on ${list.length > 1 ? 'these pages' : 'this page'}.` : `No table found on ${list.length > 1 ? 'these pages' : 'this page'}. If you see one, draw a box round it, or choose Whole page.`;
 }
 function openTables() {
   if (!S.pdf) return;
-  if (ORG.on || FORM.on) { status(`Finish ${ORG.on ? 'arranging pages' : 'preparing the form'} first (Done or Cancel at the top right), then get the tables.`, 6000); return; }
+  if (ORG.on || FORM.on) { status(`Finish ${ORG.on ? 'arranging pages' : 'preparing the form'} first (Done or Cancel at the top right), then make the Excel file.`, 6000); return; }
   if (S.editor) commitEditor();
   const d = $('#dlg-tables'), n = S.pages.length, cur = currentPage(), back = TB.pick; TB.pick = false; if (!back || TB.pdf !== S.pdf) { TB.drawn = []; TB.list = []; TB.cur = 0; TB.pdf = S.pdf; d.querySelector('[name="tb-pages"][value="this"]').checked = true; $('#tb-pg').value = ''; TB.page = cur; }
   $('#tb-this').textContent = `This page (${TB.page + 1})`; $('#tb-all').textContent = `All ${n} pages`; $('#tb-pages').classList.toggle('single', n < 2);
+  const form = S.fieldById.size > 0 || (S.sigFields || []).length > 0; $('#tb-form').hidden = !form; if (!back) TB.kind = 'table'; d.querySelector(`[name="tb-kind"][value="${TB.kind}"]`).checked = true;
+  $('#tb-kind').onchange = (e) => { TB.kind = e.target.value; TB.list = []; TB.cur = 0; look(); };
   const pages = () => { const w = d.querySelector('[name="tb-pages"]:checked').value; if (w === 'this') return [TB.page]; if (w === 'all') return S.pages.map((p, i) => i); const r = parsePages($('#tb-pg').value, n); return r instanceof Set ? [...r].sort((a, b) => a - b) : []; };
   const look = () => { const l = pages(); if (l.length) findTables(l); else { TB.token++; TB.list = []; TB.busy = false; showTables(); $('#tb-msg').textContent = 'Type the pages, e.g. 1-3, 5'; } };
   let wait = 0;
@@ -13231,7 +13280,8 @@ function openTables() {
   $('#tb-ok').onclick = async () => {
     const on = TB.list.filter((t) => t.on), one = on.length > 1 && $('#tb-one input[value="one"]').checked; if (!await mayCopy()) return;
     const names = new Map(), name = (t) => { const b = tableName(t), k = (names.get(b) || 0) + 1; names.set(b, k); return k > 1 ? `${b} (${k})` : b; };
-    const where = await saveBlob(new Blob([xlsxFile(one ? [{ name: 'Tables', tables: on }] : on.map((t) => ({ name: name(t), tables: [t] })))], { type: XLSX }), `${baseName()}${on.length === 1 ? '' : ' - tables'}.xlsx`, 'Excel', XLSX, '.xlsx');
+    const fit = (t) => (TB.kind === 'page' ? (t.w > t.h ? 'landscape' : 'portrait') : '');      // (a whole page prints one page wide)
+    const where = await saveBlob(new Blob([xlsxFile(one ? [{ name: TB.kind === 'page' ? 'Pages' : 'Tables', tables: on, fit: fit(on[0]) }] : on.map((t) => ({ name: name(t), tables: [t], fit: fit(t) })))], { type: XLSX }), `${baseName()}${on.length === 1 || TB.kind !== 'table' ? '' : ' - tables'}.xlsx`, 'Excel', XLSX, '.xlsx');
     if (where) { d.close(); toast('✓ Saved for Excel', where, 4500); }
   };
   if (!d.open) d.showModal();
