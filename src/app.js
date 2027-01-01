@@ -10382,21 +10382,44 @@ function toastDo(msg, label, title, go) {         // a banner with something els
   const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.title = title; toast(msg, '', 9000); $('#toast .toast-x').before(b);
   b.onclick = () => { clearTimeout(toastTimer); $('#toast').classList.remove('on'); go(); };
 }
-// a picture as big as the page, or with a page's shape: maybe it was meant as a page
-const pageLike = ({ w, h }, pg) => (w * 0.75 >= pg.w * 0.9 && h * 0.75 >= pg.h * 0.9) || (Math.min(w, h) >= 600 && [pg.w / pg.h, 8.5 / 11, 11 / 8.5, 210 / 297, 297 / 210].some((r) => Math.abs(w / h / r - 1) < 0.03));
-async function picToPage(file, id, at, last) {   // the picture just pasted on page at: a page of its own after it instead
-  if (CLIP.busy || FORM.on || ORG.on || !S.pdf || S.pages.length <= at || !S.items.some((i) => i.id === id)) { status('That picture is not there any more.', 5000); return; }
+// Under pictures just pasted: on this page, as pages of their own after it, or as a PDF of their own. It stays while they are picked
+const PB = { el: null, files: [], ids: [], at: 0, last: null, token: null };
+function pasteBar(files, ids, at) {
+  pasteBarOff(); const n = ids.length, el = document.createElement('div'), t = n > 1 ? [`Keep them on page ${at + 1}`, `A page for each, after page ${at + 1}`, 'A PDF of their own, in a new tab'] : [`Keep it on page ${at + 1}`, `A page of its own, after page ${at + 1}`, 'A PDF of its own, in a new tab'];
+  el.id = 'paste-bar'; el.innerHTML = `<div class="seg" role="radiogroup" aria-label="Where ${n > 1 ? 'the pictures go' : 'the picture goes'}">${['This page', n > 1 ? 'New pages' : 'New page', 'New PDF'].map((w, i) => `<label title="${t[i]}"><input type="radio" name="paste-to" value="${i}"${i ? '' : ' checked'}><span>${w}</span></label>`).join('')}</div>`;
+  Object.assign(PB, { el, files, ids, at, last: S.undo.at(-1), token: S.docToken });
+  el.addEventListener('pointerdown', (e) => e.stopPropagation()); el.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); });
+  el.addEventListener('click', (e) => { e.stopPropagation(); if (e.target.matches('input')) { const to = +e.target.value; if (to) picsElsewhere(to === 2); else { pasteBarOff(); viewer.focus({ preventScroll: true }); } } });
+  pasteBarAt();
+}
+function pasteBarOff() { const inBar = PB.el?.parentNode === PIC.bar; PB.el?.remove(); PB.el = null; if (inBar && PIC.bar.isConnected) picBar(); }
+function pasteBarAt() {                          // below them, or above where there is no room in sight
+  const { el, ids } = PB; if (!el) return; const l = S.items.filter((i) => ids.includes(i.id)), pg = S.pages[PB.at];
+  if (PB.token !== S.docToken || !pg || l.length !== ids.length || S.editor || ORG.on || FORM.on || S.selected.size !== ids.length || !ids.every((i) => S.selected.has(i))) { pasteBarOff(); return; }
+  el.style.visibility = ''; const one = l.length === 1 && PIC.bar.parentNode === pg.el; el.classList.toggle('in', one); if (one) { if (el.parentNode !== PIC.bar) { PIC.bar.prepend(el); picBar(); } return; }      // (one picture: a row of the bar it has already)
+  const b = l.map(outerBox), x = Math.min(...b.map((q) => q.x)), X = Math.max(...b.map((q) => q.x + q.w)), y = Math.min(...b.map((q) => q.y)), Y = Math.max(...b.map((q) => q.y + q.h)), z = S.zoom;
+  if (el.parentNode !== pg.el) pg.el.append(el); const w = el.offsetWidth, h = el.offsetHeight, p = pg.el.getBoundingClientRect(), v = viewer.getBoundingClientRect();
+  const low = Y * z + 16, high = y * z - h - 40, top = p.top + low + h < v.bottom - 6 ? low : p.top + high > v.top + 6 ? high : Math.max(y * z + 12, v.bottom - p.top - h - 22);
+  el.style.left = clamp((x + X) / 2 * z - w / 2, v.left - p.left + 6, Math.max(v.left - p.left + 6, v.right - p.left - w - 20)) + 'px'; el.style.top = top + 'px';
+}
+document.addEventListener('pointerdown', (e) => { if (PB.el && !PB.el.contains(e.target) && !PIC.bar.contains(e.target)) PB.el.style.visibility = 'hidden'; }, true);
+for (const ev of ['pointerup', 'keydown', 'wheel']) document.addEventListener(ev, () => { if (PB.el) setTimeout(pasteBarAt, 30); }, { capture: true, passive: true });
+async function picsElsewhere(own) {              // the pictures just pasted: pages after this one instead, or (own) a PDF
+  const { files, ids, at, last } = PB; pasteBarOff();
+  if (CLIP.busy || FORM.on || ORG.on || !S.pdf || S.pages.length <= at || !S.items.some((i) => ids.includes(i.id))) { status('That picture is not there any more.', 5000); return; }
   const token = S.docToken; let key = null; CLIP.busy = true;
+  const out = async () => { if (S.undo.at(-1) === last) await undoStep(); else { snapshot(); S.items = S.items.filter((i) => !ids.includes(i.id)); changed(); } S.selected.clear(); };
   try {
-    if (S.editor) commitEditor();
-    busy(true, 'Adding the page…'); const src = await orgSource(file.name, await imagesToPdf([file], file.name, [S.pages[at].w, S.pages[at].h])), pg = src.pages[0]; if (S.docToken !== token) { closeDoc(src.pdf); return; }
-    key = String(orgUid++); ORG.ext.set(key, src);
-    if (S.undo.at(-1) === last) await undoStep(); else S.items = S.items.filter((i) => i.id !== id); S.selected.clear();
-    const list = S.pages.map((p) => ({ id: orgUid++, src: 'doc', i: p.index, w: p.w, h: p.h })); list.splice(at + 1, 0, { id: orgUid++, src: 'ext', ext: key, i: 0, w: pg.w, h: pg.h });
-    await rebuildPages(list, at + 1, null, `The picture is page ${at + 2} now. Ctrl+Z takes it out.`);
+    if (S.editor) commitEditor(); const named = files.map(pastedName);
+    if (own) { const name = named[0].name.replace(/\.\w+$/, '') + '.pdf', f = new File([await imagesToPdf(named, name.replace(/\.pdf$/, ''))], name, { type: 'application/pdf' }); if (S.docToken !== token) return; await out(); addEntries([{ from: null, file: f, name, pictures: files.length }]); return; }
+    busy(true, ids.length > 1 ? 'Adding the pages…' : 'Adding the page…'); const src = await orgSource(files[0].name, await imagesToPdf(files, files[0].name, [S.pages[at].w, S.pages[at].h])); if (S.docToken !== token) { closeDoc(src.pdf); return; }
+    key = String(orgUid++); ORG.ext.set(key, src); await out(); const n = src.pages.length;
+    const list = S.pages.map((p) => ({ id: orgUid++, src: 'doc', i: p.index, w: p.w, h: p.h })); list.splice(at + 1, 0, ...src.pages.map((pg, i) => ({ id: orgUid++, src: 'ext', ext: key, i, w: pg.w, h: pg.h })));
+    await rebuildPages(list, at + 1, null, n > 1 ? `The pictures are pages ${at + 2} to ${at + 1 + n} now. Ctrl+Z takes them out.` : `The picture is page ${at + 2} now. Ctrl+Z takes it out.`);
   } catch (e) { console.error(e); alert('Could not make a page of the picture:\n' + (e.message || e)); }
   finally { CLIP.busy = false; busy(false); if (key) { const x = ORG.ext.get(key); ORG.ext.delete(key); if (x) closeDoc(x.pdf); } }
 }
+const pastedName = (f) => (/^image\.\w+$/i.test(f.name) ? new File([f], 'Pasted picture.' + (f.type.split('/')[1] || 'png').replace('jpeg', 'jpg'), { type: f.type }) : f);
 const clipReady = (e) => S.pdf && !e.defaultPrevented && !PIC.sel && !S.editor && !FORM.on && !ORG.on && !CMP.on && !document.querySelector('dialog[open]') && !String(window.getSelection()) &&
   !e.target.closest?.('input:not([type=checkbox], [type=radio], [type=range], [type=color]), textarea, select, [contenteditable="true"], .qp-field');
 function copyMarks(e) {                          // the markups picked → on the clipboard
@@ -10441,10 +10464,9 @@ document.addEventListener('paste', (e) => {
   const pics = files.filter((f) => isImageName(f.name, f.type)), pdfs = files.filter((f) => isPdfName(f.name, f.type));
   if (!pics.length && !pdfs.length) return;
   e.preventDefault();
-  const named = (f) => (/^image\.\w+$/i.test(f.name) ? new File([f], 'Pasted picture.' + (f.type.split('/')[1] || 'png').replace('jpeg', 'jpg'), { type: f.type }) : f);
   if (FORM.on) { status('Finish preparing the form first (Done or Cancel at the top right), then paste.', 5000); return; }
-  if (ORG.on) { orgInsertFiles([...pdfs, ...pics.map(named)]); return; }
-  if (!S.pdf || !pics.length) { addEntries([...pdfs, ...pics.map(named)].map((f) => ({ file: f, name: f.name }))); return; }
+  if (ORG.on) { orgInsertFiles([...pdfs, ...pics.map(pastedName)]); return; }
+  if (!S.pdf || !pics.length) { addEntries([...pdfs, ...pics.map(pastedName)].map((f) => ({ file: f, name: f.name }))); return; }
   if (pdfs.length) addEntries(pdfs.map((f) => ({ file: f, name: f.name })));
   pastePictures(pics);
 });
@@ -10468,11 +10490,10 @@ async function pasteOnce(files, wanted, still) {
   if (FORM.on || ORG.on) { status('Finish what you have open first (Done or Cancel), then paste again.', 6000); return; }
   if (S.editor) commitEditor();
   snapshot();
-  const ids = got.map(putPicture); setTool('select'); S.selected = new Set(ids); changed();
+  const at = currentPage(), ids = got.map(putPicture); setTool('select'); S.selected = new Set(ids); changed(); if (!files.asked && got.length === files.length) pasteBar(files, ids, at);
   if (ids.length > 1) status(`${ids.length} pictures pasted, all picked: click an empty spot, then drag them one by one.`, 8000);
   else {
     status('Picture pasted. Drag it to move it, drag a corner to resize it, Del removes it.', 6000);
-    const at = currentPage(), last = S.undo.at(-1); if (!files.asked && pageLike(got[0], S.pages[at])) toastDo(`✓ Pasted on page ${at + 1}`, 'Make it a new page', `After page ${at + 1}, instead of a picture on it`, () => picToPage(files[0], ids[0], at, last));
   }
 }
 async function readPicture(file) {               // → { w, h, url }, or null
