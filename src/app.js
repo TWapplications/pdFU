@@ -602,7 +602,7 @@ function markerSteps(it, r) {
 const markLetters = (n) => { let s = ''; for (; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + (n - 1) % 26) + s; return s || '0'; };
 const MARK_FMTS = new Set(['2', '3', 'A']), markNum = (n, fmt) => (fmt === 'A' ? markLetters(n) : fmt ? String(n).padStart(+fmt, '0') : String(n));
 const markRead = (v, fmt) => { const s = String(v ?? '').trim(); return /^\d+$/.test(s) ? Math.min(+s, 99999) : fmt === 'A' && /^[a-z]{1,3}$/i.test(s) ? [...s.toUpperCase()].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0) : NaN; };
-const markerText = (it) => (it.markPre || '') + markNum(it.n, it.markFmt) + (it.markSuf || ''), markWord = (v) => String(v ?? '').replace(/[^\x20-\x7e\xa0-\xff]|[<>"'&`]/g, '').slice(0, 8);
+const markerText = (it) => (it.markPre || '') + markNum(it.n, it.markFmt) + (it.markSuf || ''), markWord = (v, typing) => { const s = String(v ?? '').replace(/[^\x20-\x7e\xa0-\xff]|[<>"'&`]/g, '').slice(0, 8); return typing || s.trim() ? s : ''; };      // (only spaces are no word)
 // A line from the marker to what it is about (tx, ty: the spot; it stays there when the marker is moved), ending in an arrow, a dot ('dot') or
 // nothing ('none'). In the marker's own frame, before it is turned. null: none, or the spot is under the marker
 const LEAD = { peek: null };        // peek: the marker whose hidden line shows for as long as the mouse is on it
@@ -4806,7 +4806,9 @@ function balloonSets() {
   const by = countsByPage(), m = new Map();
   for (const i of S.items) if (i.kind === 'marker') { const k = markSeries(i) + '\n' + (by ? i.page : ''); if (!m.has(k)) m.set(k, []); m.get(k).push(i); }
   const l = [...m.values()]; for (const s of l) s.sort((x, y) => (x.lo ?? 1e9) - (y.lo ?? 1e9) || x.n - y.n || x.page - y.page || x.id - y.id);
-  return l.sort((x, y) => (by ? x[0].page - y[0].page : 0) || markSeries(x[0]).localeCompare(markSeries(y[0]))).map((s) => ({ l: s, name: [by ? `Page ${s[0].page + 1}` : '', m.size > 1 && (s[0].markPre || s[0].markSuf) ? `${s[0].markPre || ''}…${s[0].markSuf || ''}` : ''].filter(Boolean).join(' · ') || (m.size > 1 ? 'Numbers' : '') }));
+  const words = ([i]) => (i.markPre || i.markSuf ? `${i.markPre || ''}…${i.markSuf || ''}` : ''), abc = ([i]) => i.markFmt === 'A', both = (s) => l.some((t) => abc(t) !== abc(s) && words(t) === words(s));
+  const name = (s) => [by ? `Page ${s[0].page + 1}` : '', words(s), abc(s) && (!words(s) || both(s)) ? 'Letters' : !words(s) && !by ? 'Numbers' : ''].filter(Boolean).join(' · ');
+  return l.sort((x, y) => (by ? x[0].page - y[0].page : 0) || markSeries(x[0]).localeCompare(markSeries(y[0]))).map((s) => ({ l: s, name: m.size > 1 ? name(s) : by ? `Page ${s[0].page + 1}` : '' }));
 }
 const LEAD_EYE = (on) => `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${on ? '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>' : '<path d="M4 4l16 16M9.9 5.8A9.5 9.5 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-2.7 3.4M6.3 7.7A16.5 16.5 0 0 0 2.5 12S6 18.5 12 18.5a9 9 0 0 0 4-.9"/>'}</svg>`;
 // the panel opens by itself with the tool, unless it was closed while numbering: then it waits to be opened
@@ -4929,7 +4931,7 @@ $('#i-num').onchange = (e) => {
 $('#i-num').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } };
 for (const k of ['shape', 'fill', 'line', 'num', 'next']) $('#mk-' + k).onclick = () => mkOpen(k);
 $('#mk-pop').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; const at = MK.of; if (b.dataset.count) { countBy(b.dataset.count === 'page'); return; } if (b.dataset.end) { setMarker({ end: b.dataset.end }); return; } if ('fmt' in b.dataset) { setMarker({ fmt: b.dataset.fmt }); return; } if (b.dataset.s) { setMarker({ shape: b.dataset.s }); mkOff(); } else mkPick(b.dataset.c); if (!MK.of) $('#mk-' + at).focus({ preventScroll: true }); };
-$('#mk-pop').oninput = (e) => { const el = e.target; if (el.id === 'i-pre' || el.id === 'i-suf') { const v = markWord(el.value); if (v !== el.value) el.value = v; numberingSee({ markPre: $('#i-pre').value, markSuf: $('#i-suf').value }); } };
+$('#mk-pop').oninput = (e) => { const el = e.target; if (el.id === 'i-pre' || el.id === 'i-suf') { const v = markWord(el.value, true); if (v !== el.value) el.value = v; numberingSee({ markPre: $('#i-pre').value, markSuf: $('#i-suf').value }); } };
 $('#mk-pop').onkeydown = (e) => { if (e.key === 'Enter' && e.target.matches('.num')) { e.preventDefault(); e.target.blur(); } };
 $('#mk-pop').onchange = (e) => { const el = e.target; if (el.id === 'i-step') { el.value = clamp(Math.round(+el.value) || 1, 1, 100); setMarker({ step: +el.value }); return; } if (el.id === 'i-pre' || el.id === 'i-suf') { setMarker({ [el.id.slice(2)]: markWord(el.value) }); return; } if (el.id === 'i-ol') { const v = +el.value || 1.5; setMarker({ ol: true, olw: v }); el.value = S.look.olw; } else if (el.id === 'i-gap') setMarker({ gap: el.checked }); else mkPick(el.value); };
 document.addEventListener('pointerdown', (e) => { if (!e.target.closest?.('#mk-pop, #mk-shape, #mk-next, #sty-mk .bgb')) mkOff(); }, true); window.addEventListener('resize', mkOff);
