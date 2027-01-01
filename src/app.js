@@ -581,17 +581,20 @@ let markerBold = null;
 // have no olColor: number and ring in their colour on a background of any other
 // Shapes other than the circle (it.mshape). Corners from the middle of the circle that fits inside, for a marker 2 high; that circle's size (a) and
 // how far below the marker's middle it sits (dy). Every side touches it, so a line further in is the same shape, smaller
-const MARK_SHAPES = { circle: 'Circle', oval: 'Oval', hex: 'Hexagon', oct: 'Octagon', sq: 'Square', dia: 'Diamond', tri: 'Triangle' };
+const MARK_SHAPES = { circle: 'Circle', oval: 'Oval', hex: 'Hexagon', oct: 'Octagon', sq: 'Square', box: 'Rectangle', dia: 'Diamond', tri: 'Triangle' };
 const MARK_POLY = (() => {
   const h = Math.sqrt(0.75), o = Math.tan(Math.PI / 8), i = 2 / (1 + Math.sqrt(5)), q = 0.92;
   return { hex: { a: h, dy: 0, p: [[-0.5, -h], [0.5, -h], [1, 0], [0.5, h], [-0.5, h], [-1, 0]] }, oct: { a: 1, dy: 0, p: [[-o, -1], [o, -1], [1, -o], [1, o], [o, 1], [-o, 1], [-1, o], [-1, -o]] },
     sq: { a: q, dy: 0, p: [[-q, -q], [q, -q], [q, q], [-q, q]] }, dia: { a: Math.SQRT1_2, dy: 0, p: [[0, -1], [1, 0], [0, 1], [-1, 0]] }, tri: { a: i, dy: 1 - i, p: [[0, i - 2], [1, i], [-1, i]] } };
 })();
-const markerH = (it) => (it.mshape === 'oval' ? it.h : it.w), markerMid = (it) => it.y + it.h / 2 + (MARK_POLY[it.mshape]?.dy || 0) * it.w / 2;
+const markWide = (it) => it.mshape === 'oval' || it.mshape === 'box';      // as long as what stands in it needs
+const boxHalf = (it, d) => [Math.max(0, it.w / 2 - it.h * 0.04 - d), Math.max(0, it.h * 0.46 - d)];      // the rectangle: as high as the square; d: that much further in
+const markerH = (it) => (markWide(it) ? it.h : it.w), markerMid = (it) => it.y + it.h / 2 + (MARK_POLY[it.mshape]?.dy || 0) * it.w / 2;
 // the marker's shape as steps, r from its middle (r = half its height: all of it)
 function markerSteps(it, r) {
   const cx = it.x + it.w / 2, cy = markerMid(it), R = markerH(it) / 2, g = MARK_POLY[it.mshape];
   if (g) { const k = Math.max(0, g.a * R - (R - r)) / g.a; return [...g.p.map(([x, y], i) => [i ? 'L' : 'M', cx + x * k, cy + y * k]), ['Z']]; }
+  if (it.mshape === 'box') { const [a, b] = boxHalf(it, R - r); return [['M', cx - a, cy - b], ['L', cx + a, cy - b], ['L', cx + a, cy + b], ['L', cx - a, cy + b], ['Z']]; }
   const s = it.mshape === 'oval' ? Math.max(0, (it.w - it.h) / 2) : 0, k = 0.5522847498 * r, x = cx + s, l = cx - s;
   return [['M', l, cy - r], ['L', x, cy - r], ['C', x + k, cy - r, x + r, cy - k, x + r, cy], ['C', x + r, cy + k, x + k, cy + r, x, cy + r], ['L', l, cy + r], ['C', l - k, cy + r, l - r, cy + k, l - r, cy], ['C', l - r, cy - k, l - k, cy - r, l, cy - r], ['Z']];
 }
@@ -613,6 +616,7 @@ function markerLead(it) {
   const [x, y] = leadSpot(it), cx = it.x + it.w / 2, cy = markerMid(it), d = Math.hypot(x - cx, y - cy); if (d < 0.01) return null;
   const ux = (x - cx) / d, uy = (y - cy) / d, R = markerH(it) / 2, g = MARK_POLY[it.mshape]; let e;      // e: how far it is to the marker's side that way
   if (g) e = Math.min(...g.p.map((p, i) => { const q = g.p[(i + 1) % g.p.length], dx = q[0] - p[0], dy = q[1] - p[1], l = Math.hypot(dx, dy), c = (ux * dy - uy * dx) / l; return c > 1e-6 ? g.a * R / c : Infinity; }));
+  else if (it.mshape === 'box') { const [a, b] = boxHalf(it, 0); e = Math.min(a / Math.max(Math.abs(ux), 1e-9), b / Math.max(Math.abs(uy), 1e-9)); }
   else { const s = it.mshape === 'oval' ? Math.max(0, (it.w - it.h) / 2) : 0; e = Math.abs(uy) > 1e-6 && Math.abs(ux) * R / Math.abs(uy) <= s ? R / Math.abs(uy) : s * Math.abs(ux) + Math.sqrt(Math.max(0, R * R - s * s * uy * uy)); }
   if (d - e < 2) return null;
   const m = markerLook(it), w = clamp(m.ol || 1.25, 0.75, 4), L = Math.min(clamp(it.h * 0.3, 5, 14) + w, (d - e) * 0.7), B = L * 0.36, r = Math.min(clamp(it.h * 0.09, 1.6, 5) + w / 2, (d - e) / 2), k = 0.5522847498 * r, end = it.leadEnd || 'arrow';
@@ -621,9 +625,9 @@ function markerLead(it) {
   return { line: [cx + ux * (e - m.ol / 2), cy + uy * (e - m.ol / 2), x - ux * stop, y - uy * stop], w, color: m.ol ? m.line : m.bg || m.ink, head };
 }
 const digitsWide = (n) => { try { return (markerBold ||= PDFLib.StandardFontEmbedder.for('Helvetica-Bold')).widthOfTextAtSize(String(n), 1); } catch (e) { return String(n).length * 0.6; } };
-const markerAspect = (shape, n) => (shape === 'oval' ? Math.max(1.35, digitsWide(n) * 0.56 + 0.62) : 1);      // an oval is as long as its number needs
+const markerAspect = (shape, n) => (shape === 'oval' ? Math.max(1.35, digitsWide(n) * 0.56 + 0.62) : shape === 'box' ? Math.max(1.45, digitsWide(n) * 0.56 + 0.56) : 1);
 function markerFit(it) { const w = it.h * markerAspect(it.mshape, markerText(it)); it.x += (it.w - w) / 2; it.w = w; }
-function setMarkNumber(it, n) { it.n = n; if (it.mshape === 'oval') markerFit(it); }
+function setMarkNumber(it, n) { it.n = n; if (markWide(it)) markerFit(it); }
 function markerLook(it) {
   const k = markerRim(it), own = it.inkColor;     // a number with a colour of its own, unless it would vanish on the filling
   if (own && !(k.bg && tooClose(own, k.bg, 1.25))) k.ink = own;
@@ -652,6 +656,7 @@ function markerFont(it) {
     const k = markerLook(it), R = it.w / 2, a = g.a * R - (R - k.room / 2), w = digitsWide(markerText(it)) / 2;
     return Math.min(it.h * 0.6, 0.88 * Math.min(...g.p.map((p, i) => { const q = g.p[(i + 1) % g.p.length], dx = q[0] - p[0], dy = q[1] - p[1], l = Math.hypot(dx, dy); return a / (Math.abs(dy / l) * w + Math.abs(dx / l) * 0.36); })));
   }
+  if (it.mshape === 'box') { const [a, b] = boxHalf(it, (it.h - markerLook(it).room) / 2); return Math.min(it.h * 0.56, a * 1.8 / Math.max(digitsWide(markerText(it)), 0.01), b * 2.4); }
   if (it.mshape === 'oval') return Math.min(it.h * 0.56, (it.w - it.h + markerLook(it).room * 0.86) / Math.max(digitsWide(markerText(it)), 0.01), markerLook(it).room * 0.85);
   const label = markerText(it), base = it.h * (label.length >= 3 ? 0.4 : label.length === 2 ? 0.5 : 0.6), room = markerLook(it).room;
   const w1 = digitsWide(label);
@@ -4731,7 +4736,7 @@ function setMarker(o) {
       if (o.ol === false) { delete i.ol; delete i.olColor; delete i.olGap; } else if (o.ol && !(i.ol > 0)) { Object.assign(i, { ol: l.olw, olColor: l.olc }); if (l.gap) i.olGap = true; }
       if (i.ol > 0) { if (o.olw) i.ol = o.olw; if (o.olc) i.olColor = o.olc; if (o.gap) i.olGap = true; else if (o.gap === false) delete i.olGap; }
       if (o.ink) i.inkColor = o.ink; else if (o.ink === null) delete i.inkColor;
-      for (const [k, w] of [['pre', 'markPre'], ['suf', 'markSuf'], ['fmt', 'markFmt']]) if (k in o) { if (o[k]) i[w] = o[k]; else delete i[w]; if (i.mshape === 'oval') markerFit(i); }
+      for (const [k, w] of [['pre', 'markPre'], ['suf', 'markSuf'], ['fmt', 'markFmt']]) if (k in o) { if (o[k]) i[w] = o[k]; else delete i[w]; if (markWide(i)) markerFit(i); }
       if (o.end) { if (o.end === 'arrow' || i.tx === undefined) delete i.leadEnd; else i.leadEnd = o.end; }
       if (o.shape) { if (o.shape === 'circle') delete i.mshape; else i.mshape = o.shape; markerFit(i); }
     }
@@ -4786,7 +4791,7 @@ function mkOpen(of) {
   const el = $('#mk-pop'), btn = $('#mk-' + of), was = MK.of; mkOff(); if (was === of) return; MK.of = of;
   const no = { fill: ['none', 'No fill'], line: ['none', 'No outline'], num: ['auto', 'Automatic'] }[of], name = { shape: 'Shape', fill: 'Fill', line: 'Outline', num: 'Number', next: 'Number format' }[of];
   el.setAttribute('aria-label', name);
-  el.innerHTML = `<b>${name}</b>` + (of === 'next' ? numberingRows() : of === 'shape' ? `<div class="mk-shapes">${Object.entries(MARK_SHAPES).map(([k, w]) => `<button type="button" data-s="${k}">${markPic({ ...MK.now, mshape: k === 'circle' ? undefined : k }, k === 'oval' ? 128 : 1, 26)}<span>${w}</span></button>`).join('')}</div>${segRow('mk-el', 'Leader line', 'end', [['arrow', LEAD_ICON('arrow'), 'Ends in an arrow'], ['dot', LEAD_ICON('dot'), 'Ends in a dot'], ['none', LEAD_ICON('none'), 'Just a line']])}<p id="mk-tip">${S.tool === 'marker' ? 'Press on the spot and drag to where the marker goes.' : 'Drag the yellow dot to add it or point it elsewhere.'}</p>` :
+  el.innerHTML = `<b>${name}</b>` + (of === 'next' ? numberingRows() : of === 'shape' ? `<div class="mk-shapes">${Object.entries(MARK_SHAPES).map(([k, w]) => `<button type="button" data-s="${k}">${markPic({ ...MK.now, mshape: k === 'circle' ? undefined : k }, k === 'oval' || k === 'box' ? 128 : 1, 26)}<span>${w}</span></button>`).join('')}</div>${segRow('mk-el', 'Leader line', 'end', [['arrow', LEAD_ICON('arrow'), 'Ends in an arrow'], ['dot', LEAD_ICON('dot'), 'Ends in a dot'], ['none', LEAD_ICON('none'), 'Just a line']])}<p id="mk-tip">${S.tool === 'marker' ? 'Press on the spot and drag to where the marker goes.' : 'Drag the yellow dot to add it or point it elsewhere.'}</p>` :
     `<div class="mk-sw">${SWATCHES.map((c) => `<button type="button" class="swatch" data-c="${c}" style="background:${c}" aria-label="${c}"></button>`).join('')}<label class="swatch custom" title="Any other colour"><span>+</span><input type="color" aria-label="Any other colour"></label></div><button type="button" class="bgb mk-no" data-c="${no[0]}"${of === 'num' ? ' title="Goes with the outline, and is always readable on the filling"' : ''}><i class="${no[0]}"></i>${no[1]}</button>` +
     (of === 'line' ? '<div class="mk-row"><label for="i-ol">Thickness</label><input class="num" id="i-ol" type="number" min="0.25" max="10" step="0.25"></div><label class="mk-row" title="A white ring between the outline and the filling">Gap inside<input type="checkbox" id="i-gap"></label>' : ''));
   el.hidden = false; btn.classList.add('on'); btn.setAttribute('aria-expanded', true); mkShow();
@@ -4815,8 +4820,9 @@ function renderBalloons() {
   const sets = balloonSets(), many = S.pages.length > 1, by = countsByPage(), box = $('#bl-list'), marks = S.items.filter((i) => i.kind === 'marker'), lines = marks.filter((i) => i.tx !== undefined); let html = '';
   const eye = (it) => { const mk = !BL.lines, on = mk ? !it.markOff : !it.leadOff && !it.markOff; return mk || it.tx !== undefined ? `<button type="button" class="bl-eye" aria-pressed="${on}"${!mk && it.markOff ? ' disabled' : ''} title="${!mk && it.markOff ? 'The marker itself is hidden' : `${on ? 'Hide' : 'Show'} ${mk ? 'it' : 'its leader line'}`}" aria-label="${mk ? 'Marker' : 'Leader line of'} ${esc(markerText(it))}">${LEAD_EYE(on)}</button>` : '<span class="bl-eye"></span>'; };
   for (const s of sets) {
-    if (sets.length > 1) html += `<div class="bl-h">${esc(s.name)}</div>`; const can = s.l.length > 1, key = esc(markSeries(s.l[0]) + (by ? s.l[0].page : ''));
-    for (const it of s.l) html += `<div class="nl-item bl-row${can ? ' row-can' : ''}" data-id="${it.id}" data-set="${key}" draggable="${can}">${can ? ROW_GRIP : ''}<button type="button" class="bl-go" title="Click to show it on the page, double-click to change its number" aria-label="Number ${esc(markerText(it))}: show it on the page">${markPic(it, it.n, 24)}</button><input type="text" maxlength="120" spellcheck="false" placeholder="Name" aria-label="Name of ${esc(markerText(it))}">${many && !by ? `<span class="ms-p" title="Page ${it.page + 1}">p. ${it.page + 1}</span>` : ''}${eye(it)}<button type="button" class="bl-x" title="Delete" aria-label="Delete ${esc(markerText(it))}">${ROW_X}</button></div>`;
+    const bare = (it) => ({ ...it, markPre: '', markSuf: '' }), long = s.l.some((i) => (i.markPre || i.markSuf) && digitsWide(markerText(i)) > 3.2), words = `${s.l[0].markPre || ''}…${s.l[0].markSuf || ''}`;      // long words: in the heading, not in every row, where the name needs the room
+    if (sets.length > 1 || long) html += `<div class="bl-h">${esc(!long || s.name.includes(words) ? s.name : [s.name, words].filter(Boolean).join(' · '))}</div>`; const can = s.l.length > 1, key = esc(markSeries(s.l[0]) + (by ? s.l[0].page : ''));
+    for (const it of s.l) html += `<div class="nl-item bl-row${can ? ' row-can' : ''}" data-id="${it.id}" data-set="${key}" draggable="${can}">${can ? ROW_GRIP : ''}<button type="button" class="bl-go" title="${long ? `${esc(markerText(it))}\n` : ''}Click to show it on the page, double-click to change its number" aria-label="Number ${esc(markerText(it))}: show it on the page">${markPic(long ? bare(it) : it, it.n, 24)}</button><input type="text" maxlength="120" spellcheck="false" placeholder="Name" aria-label="Name of ${esc(markerText(it))}">${many && !by ? `<span class="ms-p" title="Page ${it.page + 1}">p. ${it.page + 1}</span>` : ''}${eye(it)}<button type="button" class="bl-x" title="Delete" aria-label="Delete ${esc(markerText(it))}">${ROW_X}</button></div>`;
   }
   html ||= '<div class="nl-empty">No markers yet. Click on the page to place the first one.</div>'; { $('#bl-top').hidden = !any; const add = S.tool === 'marker', nb = $('#bl-add'); if (nb.dataset.on !== String(add)) { nb.dataset.on = add; nb.setAttribute('aria-pressed', add); nb.innerHTML = add ? 'Done adding' : '<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M6 1v10M1 6h10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>Add markers'; nb.title = add ? 'Back to Select' : 'Then click on the page for each one'; } for (const b of $('#bl-what').children) { const on = (b.dataset.v === 'ln') === BL.lines; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
     const l = BL.lines ? lines : marks, on = l.length > 0 && l.every((i) => !(BL.lines ? i.leadOff || i.markOff : i.markOff)), b = $('#bl-all'); b.disabled = !l.length || (BL.lines && l.every((i) => i.markOff)); b.dataset.on = on; b.innerHTML = `<span>${on || !l.length ? 'Hide all' : 'Show all'}</span>${LEAD_EYE(on || !l.length)}`; b.title = BL.lines && !l.length ? 'No leader lines yet: press on the spot and drag to where the marker goes' : 'On the page and in print. Rest the mouse on a row to see a hidden one'; }
