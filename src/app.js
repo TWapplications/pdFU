@@ -3103,6 +3103,7 @@ function itemMenu(it, cx, cy) {
 let ctxItem = null;
 const closeCtx = () => { if ($('#ctx-menu').classList.contains('open')) ctxClosed = performance.now(); $('#ctx-menu').classList.remove('open', 'small', 'tabs-all'); };
 let ctxClosed = 0;
+$('#ctx-menu').addEventListener('click', () => setTimeout(() => { ctxClosed = 0; }), true);      // (something was picked in it: the button that opens it works again at once)
 /* ---- the ⋯ button beside an item: the same menu without right-clicking. It shows by the item under the mouse, else by
    the selected one, and by the blue grip while typing ---- */
 const DOTS = { el: document.createElement('button'), it: null, over: null, timer: 0, raf: 0, last: 0 };
