@@ -36,7 +36,9 @@ function syncTo(f, job, g, j) {
 }
 // what both say now is what they agreed on: a change on either side goes to the other from here
 function agree(f, job, g, j) { const n = carry(g, j, f), c = CARRIED.get(n), b = (job.base ||= { vals: {}, items: {}, picks: {}, place: {} }); for (const k of c.took) if (sameAs(job.vals[k], n.vals[k])) b.vals[k] = clone(n.vals[k]); for (const k of c.lines) if (bareLines(job.items[k]) === bareLines(n.items[k])) b.items[k] = bareLines(n.items[k]); for (const k of c.secs) if (sameAs(job.picks[k], n.picks[k])) { b.picks[k] = job.picks[k]; (b.place ||= {})[k] = job.place?.[k] || ''; } }
-const setMates = (job) => (job.set ? EF.drafts.filter((d) => d.set === job.set && d.id !== job.id && formBy(d.form)) : []), setSent = (job) => (job.set ? EF.past.filter((p) => p.set === job.set && p.id !== job.id && !EF.drafts.some((d) => d.id === p.id)) : []);
+// a form that went out and has a revision since: the revision stands in the set
+const outdated = (p) => EF.past.some((q) => q.set === p.set && q !== p && (q.root || q.id) === (p.root || p.id) && (q.rev || 0) > (p.rev || 0));
+const setMates = (job) => (job.set ? EF.drafts.filter((d) => d.set === job.set && d.id !== job.id && formBy(d.form)) : []), setSent = (job) => (job.set ? EF.past.filter((p) => p.set === job.set && p.id !== job.id && !outdated(p) && (p.root || p.id) !== (job.root || job.id) && !EF.drafts.some((d) => d.id === p.id)) : []);
 const setAll = (job) => [...setMates(job).map((d) => ({ id: d.id, f: formBy(d.form), at: d.setAt })), ...setSent(job).map((p) => ({ id: p.id, p, at: p.setAt })), { id: job.id, f: EF.form, at: job.setAt, p: job.done && !job.touched, on: true }].sort((a, b) => (a.at || 0) - (b.at || 0));
 function setHtml(job) { const l = job.set && !EF.tryit ? setAll(job) : []; if (l.length < 2) return ''; const open = l.filter((q) => !q.p).length; return `<div class="ef-set"><div class="seg" role="group" aria-label="Forms that belong together">${l.map((q) => `<button type="button" data-a="setgo" data-id="${q.id}" class="${q.on ? 'on' : ''}" aria-pressed="${!!q.on}">${q.p ? I.tick || '✓ ' : ''}${html(q.f?.name || q.p.title)}</button>`).join('')}</div><span class="sp"></span>${open > 1 ? `<button type="button" class="b s" data-a="setsave">Save all ${open}</button><button type="button" class="b s" data-a="setprint">Print all ${open}</button>` : ''}</div>`; }
 async function shareSet() { const f = EF.form, job = EF.job; for (const d of setMates(job)) { const g = formBy(d.form); syncTo(f, job, g, d); agree(f, job, g, d); await keep('drafts', d); } if (!job.done || job.touched) await keep('drafts', job); }
@@ -46,6 +48,7 @@ async function setOut(how) {
   await shareSet(); await keepNow(); const now = EF.job, l = setAll(now).filter((q) => !q.p).map((q) => [q.f, q.on ? now : EF.drafts.find((d) => d.id === q.id)]), word = how === 'print' ? 'Print' : 'Save', keepView = [EF.form, EF.job, EF.engine], bad = [];
   await working('Looking them over…', async () => { try { for (const [f, j] of l) { EF.form = f; EF.job = j; EF.engine = await engineOf(f); issues(f, j).forEach((o) => bad.push({ ...o, f, j })); } } finally { [EF.form, EF.job, EF.engine] = keepView; } return true; });
   if (bad.length) { let to = null; const r = await win(`Before you ${word.toLowerCase()} them`, `<div class="ef-todo">${bad.map((o, i) => `<div><span><b>${html(o.f.name)}</b> ${html(o.t)}</span><button type="button" class="b s" data-w="go${i}">Go to it</button></div>`).join('')}</div>`, { ok: `${word} anyway`, on: (w, b, d, end) => { if (/^go\d/.test(w)) { to = bad[+w.slice(2)]; end(null); } } }); if (to) { if (to.j !== EF.job) await openJob(to.f, clone(to.j)); setTimeout(() => goTo(to), 60); } if (!r) return; }
+  for (const q of l) { if (!q[1].done) continue; const o = await revOf(...q); if (!o) return; if (o !== q[1]) { if (q[1] === now) { EF.job = o; drawFill(); } q[1] = o; } }
   await sendJobs(l, how, `${cleanName([jobName(...l[0]).replace(' · ', ' - ') || l[0][0].name, l.map(([f]) => f.name).join(', ')].join(' - ')).slice(0, 110)}`);
 }
 // several at once, in one go: nothing is kept and no number is used until they are really out
@@ -55,7 +58,7 @@ async function sendJobs(list, how, name) {
   await working('Keeping them…', async () => { const was = EF.engine; try { for (const [f, j] of list) { EF.view = 'batch'; EF.form = f; EF.job = j; EF.engine = await engineOf(f); await finish(how === 'print' ? 'Printed.' : 'Saved.'); } } finally { [EF.view, EF.form, EF.job] = keepView; EF.engine = was; } return true; });
   goHome('forms'); note(`${plural(list.length, 'form')} made and kept in Past forms`); return true;
 }
-const setOfPast = (p) => (p.set ? EF.past.filter((q) => q.set === p.set).sort((a, b) => (a.setAt || 0) - (b.setAt || 0)) : []);
+const setOfPast = (p) => (p.set ? EF.past.filter((q) => q.set === p.set && !outdated(q)).sort((a, b) => (a.setAt || 0) - (b.setAt || 0)) : []);
 async function printSet(p) { const l = setOfPast(p), b = await working('Preparing for print…', async () => { const out = []; for (const q of l) out.push(await pastPdf(q)); return joinPdfs(out); }); if (b) await sendToPrinter(b, p.name || p.title); }
 
 /* ---------- what was deleted waits here for 30 days ---------- */

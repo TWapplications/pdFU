@@ -161,7 +161,7 @@ function mark(what) { const now = Date.now(), m = EF.mark; if (m && m.what === w
 function undoFill(redo = false) { const a = redo ? EF.redo : EF.undo, b = redo ? EF.undo : EF.redo; if (!a.length) return; b.push(JSON.stringify(EF.job)); EF.job = JSON.parse(a.pop()); EF.mark = null; unfoldOpen(EF.form, EF.job); changedJob(true); drawFill(); }
 A.undo = () => undoFill();
 function changedJob(quiet = false) {
-  const job = EF.job; job.changed = Date.now(); if (EF.tryit) return refresh(); if (job.done && !quiet) job.touched = true; EF.drafts = [job, ...EF.drafts.filter((d) => d.id !== job.id)]; if (!job.done || job.touched) keepSoon('drafts', job); refresh();
+  const job = EF.job; job.changed = Date.now(); if (EF.tryit) return refresh(); const turned = job.done && !quiet && !job.touched; if (turned) job.touched = true; EF.drafts = [job, ...EF.drafts.filter((d) => d.id !== job.id)]; if (!job.done || job.touched) keepSoon('drafts', job); if (turned && job.set && $e('.ef-set')) $e('.ef-set').outerHTML = setHtml(job); refresh();
 }
 function refresh() {                              // everything that follows from what was typed, without drawing the page again
   const f = EF.form, job = EF.job; if (EF.view !== 'fill') return; if (EF.shown !== undefined && EF.shown !== shownKey(f, job) && $e('.ef-left')) { const had = new Set($$e('.ef-left [data-x]').map((n) => n.dataset.x)); drawFill(); $$e('.ef-left [data-x]').forEach((n) => { if (!had.has(n.dataset.x)) n.classList.add('new'); }); }
@@ -307,12 +307,14 @@ const copiesOf = (f) => (f.copies?.length ? f.copies : []);
 async function bytesOf(o = {}) { await keepNow(); const f = EF.form; return makePdf(f, EF.job, { title: fillName(f, EF.job), ...o }); }
 A.print = async () => { if (!(await lookOver('Print')) || !(await sentBefore())) return; await doPrint(); };
 // one that went out already and was changed since: kept beside the first as a revision, or in its place
-async function sentBefore() {
-  const f = EF.form, job = EF.job, p = job.done && EF.past.find((q) => q.id === job.id); if (!p || EF.tryit) return true; const same = (o) => JSON.stringify([o.vals, o.items, o.to || {}, (o.files || []).map((x) => x.hash)]); if (same(p) === same(job)) return true;
+async function sentBefore() { const was = EF.job, o = await revOf(EF.form, was); if (o && o !== was) { mark('rev'); EF.job = o; drawFill(); refresh(); } return !!o; }
+// the form to send: the same one, its next revision, or nothing when it is cancelled
+async function revOf(f, job) {
+  const p = job.done && EF.past.find((q) => q.id === job.id); if (!p || EF.tryit) return job; const same = (o) => JSON.stringify([o.vals, o.items, o.to || {}, (o.files || []).map((x) => x.hash)]); if (same(p) === same(job)) return job;
   const base = (p.no || '').replace(/\s*Rev\. \d+$/, ''), root = p.root || p.id, rev = Math.max(0, ...EF.past.filter((q) => (q.root || q.id) === root).map((q) => q.rev || 0)) + 1;
-  const v = await win('It was changed since it went out', `<p class="dim">${html([p.no, p.name.replace(p.no, '').replace(/^ · /, '')].filter(Boolean).join(', ') || p.title)} went out on ${html(dateIn('mmm d, yyyy', p.when.slice(0, 10)))}, and is kept in Past forms.</p><div class="ef-picks"><label><input type="radio" name="how" value="rev" checked>Keep both: this one becomes ${base ? html(base) + ' ' : ''}Rev. ${rev}</label><label><input type="radio" name="how" value="in">Put this one in its place</label></div>`, { ok: 'Go on' }); if (!v) return false; if (v.how !== 'rev') return true;
-  const x = fieldsOf(f).find((q) => q.type === 'next'); mark('rev'); EF.drafts = EF.drafts.filter((d) => d.id !== job.id); clearTimeout(soon.get('drafts' + job.id)?.t); soon.delete('drafts' + job.id); await drop('drafts', job.id);
-  EF.job = { ...clone(job), id: uid(), rev, root, done: { how: job.done.how, when: `${isoDay()}T${nowTime()}` } }; if (x && base) EF.job.vals[x.k] = `${base} Rev. ${rev}`; drawFill(); refresh(); return true;
+  const v = await win('It was changed since it went out', `<p class="dim">${html([p.no, p.name.replace(p.no, '').replace(/^ · /, '')].filter(Boolean).join(', ') || p.title)} went out on ${html(dateIn('mmm d, yyyy', p.when.slice(0, 10)))}, and is kept in Past forms.</p><div class="ef-picks"><label><input type="radio" name="how" value="rev" checked>Keep both: this one becomes ${base ? html(base) + ' ' : ''}Rev. ${rev}</label><label><input type="radio" name="how" value="in">Put this one in its place</label></div>`, { ok: 'Go on' }); if (!v) return null; if (v.how !== 'rev') return job;
+  const x = fieldsOf(f).find((q) => q.type === 'next'); EF.drafts = EF.drafts.filter((d) => d.id !== job.id); clearTimeout(soon.get('drafts' + job.id)?.t); soon.delete('drafts' + job.id); await drop('drafts', job.id);
+  const o = { ...clone(job), id: uid(), rev, root, done: { how: job.done.how, when: `${isoDay()}T${nowTime()}` } }; if (x && base) o.vals[x.k] = `${base} Rev. ${rev}`; EF.drafts = [o, ...EF.drafts]; await keep('drafts', o); return o;
 }
 async function doPrint(quick = false) {
   const f = EF.form, job = EF.job, name = fillName(f, job); document.activeElement?.blur?.();
