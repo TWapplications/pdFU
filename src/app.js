@@ -4595,7 +4595,7 @@ function loadForms() {
   })().catch((e) => { easyLoad = null; throw e; }));
 }
 // The PDF being saved is one that Easy forms are made from: offer to bring the change there too. (S.disk knows its fingerprint; a form knows the first half of it)
-let easyDoc = { token: null, h: '' };
+let easyDoc = { token: null, h: '' }, easyNo = null;     // easyNo: the open PDF that Not now was said for
 async function easyOf() {
   const all = loadJson('quickpdf.easyPdfs.v1', null); if (!Array.isArray(all) || !all.length || !easySet().on) return [];
   if (easyDoc.token !== S.docToken) { const e = S.list[S.listIdx], file = e?.kept?.file || e?.file, h = ((await S.disk)?.print || (file ? await fingerprint(new Uint8Array(await file.arrayBuffer())).catch(() => '') : '')).slice(0, 32); if (!h || !all.some((f) => f[0] === h)) return []; easyDoc = { token: S.docToken, h }; }
@@ -4603,10 +4603,13 @@ async function easyOf() {
 }
 function easyOffer(names, read) {
   const n = names.length; if (!n) return; const h = easyDoc.h;
-  toastDo(n === 1 ? `✓ Saved. Your form ${names[0]} is made from this PDF` : `✓ Saved. ${n} of your Easy forms are made from this PDF`, n === 1 ? 'Update the form' : `Update all ${n}`, 'They show the PDF as you saved it now', async () => {
+  const token = S.docToken, yes = n === 1 ? 'Update the form' : `Update all ${n}`, go = async () => {
     busy(true, 'Updating…'); let r; try { await loadForms(); r = await window.EasyForms.fromPdf(h, await read()); } catch (e) { console.error(e); busy(false); say(`The forms were not updated\n\n${e.message || e}`); return; } busy(false);
     if (r) { easyDoc = { token: easyDoc.h === h ? easyDoc.token : null, h: r.hash }; toastDo(r.says, 'Undo', 'Back to the PDF from before', r.undo); }
-  });
+  };
+  // asked in a window, so it can't fade away unseen. After Not now, the next saves of the same open PDF only show the banner
+  if (easyNo === token) { toastDo('✓ Saved. Easy forms still uses the PDF from before', yes, 'Easy forms shows the PDF as you saved it now', go); return; }
+  ask(`Update Easy forms too?\n\nThe PDF is saved. ${n === 1 ? `Your form ${bold(names[0])} is` : `These ${n} forms are`} made from it, and still ${n === 1 ? 'shows' : 'show'} it as it was before.${n === 1 ? '' : `\n\n${names.slice(0, 6).map((x) => '• ' + bold(x)).join('\n')}${n > 6 ? `\n• and ${n - 6} more` : ''}`}`, { ok: yes, cancel: 'Not now' }).then((r) => { if (r) go(); else easyNo = token; });
 }
 async function openEasy(to = null) {
   if (FORM.on || ORG.on) { toast(FORM.on ? 'Finish the form first' : 'Finish with the pages first', 'Done or Cancel at the top right', 4000); return; }
