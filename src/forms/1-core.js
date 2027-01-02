@@ -196,13 +196,18 @@ function cased(x, t) {
 }
 function calcOf(f, job, x, deep = 0) {
   if (deep > 8) return null;
-  return sumOf(x.sum, (n) => { const y = labelled(f, n); return y && y !== x ? (y.type === 'calc' ? calcOf(f, job, y, deep + 1) ?? 0 : numOf(y.type === 'number' ? job.vals[y.k] : textOf(f, job, y, deep + 1))) : 0; },
+  return sumOf(x.sum, (n) => { const y = labelled(f, n); return y && y !== x ? (y.type === 'calc' ? calcOf(f, job, y, deep + 1) ?? 0 : numOf(y.type === 'number' ? shareOf(f, job, y, deep + 1) ?? job.vals[y.k] : textOf(f, job, y, deep + 1))) : 0; },
     (n) => { const c = colNamed(f, n); return c ? jobItems(job, c[0]).map((it) => boxText(c[0], it, c[1])) : null; });
 }
 // a prefix and a suffix (548 > 548 lbs). One that starts with a letter gets its space by itself, and what was typed along isn't said twice
 function affix(x, t) {
   if (!t || (!x.pre && !x.post) || ((x.type === 'number' || x.type === 'calc' || x.sum) && !/^[\d,.\s$-]+$/.test(t))) return t; const pre = x.pre || '', post = (/^\p{L}/u.test(x.post || '') ? ' ' : '') + (x.post || ''), a = low(pre), b = low(post);
   return (a && low(t).startsWith(a) ? '' : pre) + t + (b && low(t).endsWith(b) ? '' : post);
+}
+// 5% typed in a tax or a fee is that much of the subtotal; 5% + 7% and 5% + 20 work too
+function shareOf(f, job, x, deep = 0) {
+  const t = String(job.vals[x.k] ?? '').replace(/[$\s]/g, ''), y = x.of && /^\+?[\d.,]+%?(\+[\d.,]+%?)*$/.test(t) && t.includes('%') && fieldBy(f, x.of); if (!y || y === x || deep > 8) return null; const base = y.type === 'calc' ? calcOf(f, job, y, deep + 1) ?? 0 : numOf(job.vals[y.k]);
+  return Math.round(t.split('+').filter(Boolean).reduce((n, p) => n + (p.endsWith('%') ? base * numOf(p.slice(0, -1)) / 100 : numOf(p)), 0) * 100 + 1e-7) / 100;
 }
 function textOf(f, job, x, deep = 0) {            // as it is printed
   const v = job.vals[x.k]; if (v?.sig || x.type === 'sign') return v?.sig && x.type === 'sign' ? 'Signed' : '';
@@ -212,6 +217,7 @@ function textOf(f, job, x, deep = 0) {            // as it is printed
   if (x.type === 'date') return dateIn(x.df, v); if (x.type === 'tick') return v ? 'Yes' : '';
   if (x.type === 'time' && v && x.h12) { const [h, m] = v.split(':'); return `${h % 12 || 12}:${m} ${h < 12 ? 'AM' : 'PM'}`; }
   if (Array.isArray(v)) return v.map((t) => cased(x, String(t).trim())).filter(Boolean).join(x.sep || ', ');
+  if (x.type === 'number' && v) { const n = shareOf(f, job, x, deep); if (n !== null) return n ? affix(x, numText(n, x.dec ?? 2)) : ''; }
   if (x.type === 'number' && v) return String(v).trim() && /^[\d,.\s$-]+$/.test(v) ? affix(x, x.plain ? String(v).trim() : numText(numOf(v), x.dec)) : String(v);
   return cased(x, String(v ?? ''));
 }
