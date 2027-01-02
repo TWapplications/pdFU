@@ -15317,7 +15317,7 @@ function wireHeaderFooter() {
 /* ============================== the Form fields panel ============================== */
 // Every field to fill in, page by page, in the order Tab goes. Fields with one name share an answer and are listed once.
 // Tick boxes and sums aren't "empty": they are listed, but don't count.
-const FF = { names: new Map(), html: '', only: false, timer: 0 };
+const FF = { names: new Map(), html: '', only: false, timer: 0, at: null, seen: '' };      // at: the field picked last, { name, page, file }. It stays marked while another tool is in use, and from Fill in to Edit fields and back
 const fieldBox = (f) => { const t = S.pages[f.page].transform, a = apply6(t, f.rect[0], f.rect[1]), b = apply6(t, f.rect[2], f.rect[3]); return { x: Math.min(a[0], b[0]), y: Math.min(a[1], b[1]), w: Math.abs(b[0] - a[0]), h: Math.abs(b[1] - a[1]) }; };
 // The places to sign, and the words a form gives its fields for people ("Your family name"), rather than its own code name (topmostSubform[0].f1_01[0])
 async function fieldNames(sigPages) {
@@ -15392,7 +15392,7 @@ function renderFields(force) {
   $('#ff-n').textContent = count.length ? `${count.length - left} of ${count.length} filled in` : `${rows.length} field${rows.length === 1 ? '' : 's'}`;
   $('#ff-bar').hidden = !count.length; $('#ff-bar i').style.width = (count.length ? (100 * (count.length - left)) / count.length : 0) + '%';
   if (edit && force !== true && (rowDrag || FORM.naming || list.contains(document.activeElement))) return;          // (a name is being typed, a row dragged)
-  const cur = edit ? null : document.activeElement?.closest?.('.qp-field')?.dataset.fid;
+  const cur = edit ? null : document.activeElement?.closest?.('.qp-field')?.dataset.fid, kept = cur || keptField(rows);
   let html = '', last = -1; const many = new Set(rows.map((r) => r.page)).size > 1;
   for (const r of rows) {
     if (FF.only && (!r.empty || r.again) && !r.ids.includes(cur)) continue;           // (the one being typed in stays until you leave it)
@@ -15404,8 +15404,10 @@ function renderFields(force) {
   }
   html ||= '<div class="nl-empty">Everything is filled in.</div>'; if (edit) html += formHow(true);
   if (force === true || html !== FF.html || !list.firstChild) { FF.html = html; const y = list.scrollTop, had = document.activeElement?.closest?.('#ff-list [data-id]')?.dataset.id; list.innerHTML = html; list.scrollTop = y; if (had) list.querySelector(`button[data-id="${CSS.escape(had)}"]`)?.focus({ preventScroll: true }); litFields(null); litFields(list.querySelector('.ff:hover')); }
-  markField(cur);
+  markField(kept);
 }
+const keptField = (rows) => (FF.at?.file === S.fileName && rows.find((r) => r.name === FF.at.name && r.page === FF.at.page)?.id) || null;
+const keepField = (name, page) => { FF.at = name ? { name, page, file: S.fileName } : null; };
 let ffLit = '';
 function litFields(row) {                        // the row under the pointer: its field (or all that share its name) lights up on the page, filling in and changing alike. The page doesn't move: a click goes there
   const ids = row && !rowDrag ? row.dataset.ids : ''; if (ids === ffLit) return; ffLit = ids; document.querySelectorAll('.ff-spot').forEach((x) => x.remove());
@@ -15416,8 +15418,9 @@ function litFields(row) {                        // the row under the pointer: i
 }
 for (const t of ['pointerover', 'pointerleave', 'dragstart']) $('#ff-list').addEventListener(t, (e) => { if (e.pointerType !== 'touch') litFields(t === 'pointerover' ? e.target.closest('.ff') : null); });
 function markField(id) {                          // the field you're in, in the list too
-  let on = null; for (const b of $('#ff-list').querySelectorAll('.ff')) { const is = !!id && b.dataset.ids.split(' ').includes(id); b.classList.toggle('on', is); if (is) on = b; }
-  on?.scrollIntoView({ block: 'nearest' });
+  let on = null; id = id ? String(id) : ''; for (const b of $('#ff-list').querySelectorAll('.ff')) { const is = !!id && b.dataset.ids.split(' ').includes(id); b.classList.toggle('on', is); if (is) on = b; }
+  for (const w of pagesEl.querySelectorAll('.qp-field.kept')) w.classList.remove('kept'); if (id) S.fieldById.get(id)?.el?.classList.add('kept');
+  if (id !== FF.seen) { FF.seen = id; on?.scrollIntoView({ block: 'nearest' }); }
 }
 function goToField(id) {
   const w = S.fieldById.get(id), sig = !w && S.sigFields.find((f) => f.id === id);
@@ -15433,8 +15436,13 @@ function goToField(id) {
 setTimeout(() => foldClicks('fp', $('#ff-list'), () => renderFields(true)));
 $('#ff-list').onclick = (e) => { if (FORM.on) return; const b = e.target.closest('[data-id]'); if (b) goToField(b.dataset.id); };
 for (const id of ['#ff-all', '#ff-empty']) $(id).onchange = () => { FF.only = $('#ff-empty').checked; renderFields(true); };
-pagesEl.addEventListener('focusin', (e) => { const el = e.target.closest('.qp-field'); if (el && sideTab() === 'fields') { if (FF.only) fieldsSoon(); markField(el.dataset.fid); } });
-pagesEl.addEventListener('focusout', (e) => { if (e.target.closest('.qp-field') && sideTab() === 'fields') { markField(null); if (FF.only) fieldsSoon(); } });
+pagesEl.addEventListener('focusin', (e) => { const el = e.target.closest('.qp-field'); if (!el) return; keepField(S.fieldById.get(el.dataset.fid)?.name, S.pages.findIndex((p) => p.el?.contains(el))); if (sideTab() === 'fields') { if (FF.only) fieldsSoon(); markField(el.dataset.fid); } });
+pagesEl.addEventListener('focusout', (e) => { if (!e.target.closest('.qp-field')) return; if (FF.only && sideTab() === 'fields') fieldsSoon();
+  setTimeout(() => { if (S.tool === 'select' && !FORM.on && FF.at && (document.activeElement === document.body || viewer === document.activeElement)) unkeepField(); }); });      // (Esc, or a click beside it: nothing is picked. A click on a tool or in a panel leaves it marked)
+const unkeepField = () => { FF.at = null; if (sideTab() === 'fields' && !FORM.on) markField(null); };
+pagesEl.addEventListener('pointerdown', (e) => { if (S.tool === 'select' && !FORM.on && FF.at && !e.target.closest('.qp-field')) unkeepField(); });
+// back to Select with its button: the field picked before is ready to type in again, if it is still in sight
+function backToField() { const w = FF.at && S.fieldById.get(keptField(fieldRows())), v = viewer.getBoundingClientRect(), r = w?.el?.getBoundingClientRect(); if (r?.width && r.top > v.top && r.bottom < v.bottom) w.el.focus({ preventScroll: true }); }
 $('#ff-place').onclick = () => enterFormMode();
 $('#ff-edit').onchange = async () => { await enterFormMode(); railState(); };                    // one panel, two sides: the fields to fill in, or the same fields to change
 $('#ff-fill').onchange = async () => { await applyFormMode(); railState(); };
@@ -17974,8 +17982,9 @@ function formProblems() {
   return probs;
 }
 // write the fields into the PDF (pdf-lib) and reopen it
+const keepPicked = () => { const f = itemById([...S.selected][0]); if (f && isField(f)) keepField(f.name, f.page); };
 async function applyFormMode() {
-  if (!FORM.on) return true;
+  if (!FORM.on) return true; keepPicked();
   const probs = formProblems();
   if (probs.length) {
     S.selected = new Set(probs[0][1].map((i) => i.id)); renderAllAnnots(); renderFormPanel(true);
@@ -18308,7 +18317,7 @@ function fieldShow(f) {                               // on the page, scrolled t
   if (r.top + f.y * z < v.top || r.top + (f.y + f.h) * z > v.bottom || r.left + f.x * z < v.left || r.left + (f.x + f.w) * z > v.right) scrollToSpot(f.page, f.x, f.y);
   renderAllAnnots();
 }
-function formBack() { if (FORM.pick) setPick(false); FORM.was = [...S.selected][0]; S.selected.clear(); renderAllAnnots(); renderFormPanel(true); viewer.focus({ preventScroll: true }); }
+function formBack() { if (FORM.pick) setPick(false); FORM.was = [...S.selected][0]; keepPicked(); S.selected.clear(); renderAllAnnots(); renderFormPanel(true); viewer.focus({ preventScroll: true }); }
 const FP_HINT = () => `<p class="fp-hint fp-autohint">Adds a field at each empty box, write-on line, ____ and ☐ <span class="fp-where">${findWhere()}</span>, and over the values of a filled-in report (keeping them).</p>`;
 const FP_MISS = '<button type="button" id="fp-miss" class="fp-miss" title="Click where a field should be: pdFU looks harder at that spot, sizes the field to it and names it">Missing one? Click it</button>';
 const formFind = (some = false) => `<button type="button" id="fp-auto" class="fp-auto" title="Adds a field at each empty box, write-on line, ____ and ☐. On a filled-in report, also over each value (table values, underlined values, Label: value), keeping it, so next time you only change what's new. You can check and change them afterwards">${eico('spark')}Find the fields for me</button>${findScope('fp-scope')}${some ? '' : FP_HINT()}${FP_MISS}`;
@@ -19667,7 +19676,7 @@ function buildToolbar() {
       toggleSigMenu(); return;
     }
     if (e.target.closest('#b-stamp')) { closeSigMenu(); closeShapesMenu(); toggleStampMenu(); return; }
-    const b = e.target.closest('[data-tool]'); if (b) { if (S.pdf) setTool(b.dataset.tool); else status('Open a PDF first.', 3000); }
+    const b = e.target.closest('[data-tool]'); if (b) { if (S.pdf) { const was = S.tool; setTool(b.dataset.tool); if (b.dataset.tool === 'select' && was !== 'select' && e.detail) backToField(); } else status('Open a PDF first.', 3000); }
   };
   $('#shapes-menu').innerHTML = SHAPES.map(([id, label], i) => (i === SHAPE_COL1 ? '<div></div>'.repeat(SHAPE_ROWS - SHAPE_COL1) : '') +
     `<button data-shape="${id}" title="${esc(TOOL_TIPS[id])}"><span class="ico">${SHAPE_ICONS[id]}</span><span class="name">${label}</span><span class="key" data-key="${id}"></span></button>`).join('');

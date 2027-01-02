@@ -666,7 +666,7 @@ body.form-mode #b-form { background: var(--accent-fill) !important; color: var(-
 body.tool-select .qp-field { pointer-events: auto; cursor: text; }
 body.tool-select .qp-field:is(button, select) { cursor: pointer; }
 .qp-field:hover { background: rgb(66 133 244 / 0.20); box-shadow: inset 0 0 0 1px rgb(66 133 244 / 0.6); }
-.qp-field:focus-visible { box-shadow: 0 0 0 2px #4b8bf5; }
+.qp-field:focus-visible { box-shadow: 0 0 0 2px #4b8bf5; } .qp-field.kept:not(:focus) { box-shadow: 0 0 0 1.5px #4b8bf5; }
 .qp-field.editing:is(input, textarea) { background: #fff; color: #000; caret-color: #000; box-shadow: 0 0 0 2px #4b8bf5; overflow: auto; }
 select.qp-field { opacity: 1; appearance: none; -webkit-appearance: none; }
 select.qp-field.f-combobox, select.qp-field.f-combobox:hover { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M1.5 3.3l3.5 3.7 3.5-3.7' fill='none' stroke='%232f6fdf' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 4px center; background-size: auto min(12px, 62%); }      /* on screen only: a list, not a box to type in */
