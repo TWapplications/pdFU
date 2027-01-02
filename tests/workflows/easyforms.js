@@ -391,6 +391,6 @@ async function drawForms(p) {                     // a bill of lading with field
       await p.locator('#titlebar .tab').first().click(); check(await p.evaluate(() => !EasyForms.on && QuickPDF.S.pages.length === 1), 'a click on a tab goes back to that PDF'); await p.context().close();
     },
   };
-  const done = await Promise.allSettled(sections.map((k) => S[k]())); done.forEach((d, i) => { if (d.status === 'rejected') check(false, `${sections[i]} ran to its end`, d.reason.message.slice(0, 900)); });
+  const done = [], todo = sections.map((k, i) => [k, i]), turn = async () => { for (let n; (n = todo.shift());) done[n[1]] = (await Promise.allSettled([S[n[0]]()]))[0]; }; await Promise.all(Array.from({ length: 8 }, turn));   /* eight at a time: all at once is more than a small computer can open */ done.forEach((d, i) => { if (d.status === 'rejected') check(false, `${sections[i]} ran to its end`, d.reason.message.slice(0, 900)); });
   check(!errs.length, 'no errors on the page', errs.join(' | ')); await b.close(); console.log(fails.length ? `\n${fails.length} FAILED` : '\nall ok'); process.exit(fails.length ? 1 : 0);
 })();
