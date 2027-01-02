@@ -30,7 +30,11 @@ function isoFrom(t) {                             // a date someone typed or pas
   if ((m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(t)) && (+m[1] > 12 || +m[2] > 12 || m[1] === m[2])) return +m[1] > 12 ? `${m[3]}-${pad(m[2])}-${pad(m[1])}` : `${m[3]}-${pad(m[1])}-${pad(m[2])}`;
   return '';
 }
-const numOf = (t) => { const s = String(t ?? '').replace(/[,\s$€£]|lbs?\.?$|kgs?\.?$/gi, ''), n = parseFloat(s); return Number.isFinite(n) ? n : 0; };
+// 1 1/2 and 3/4 are what they say; anything else that isn't a plain number (12abc, 2x40) is pointed out before printing
+const fracOf = (t) => { const m = String(t ?? '').trim().match(/^(-?)(?:(\d+)[\s-]+)?(\d+)\s*\/\s*(\d+)(?!\s*[\d/])/); return m && +m[4] ? (m[1] ? -1 : 1) * (+(m[2] || 0) + m[3] / m[4]) : null; };
+const UNITS = /^(%|["'°]|lbs?|kgs?|g|t|tons?|tonnes?|h|hrs?|hours?|min|ft|in|mm|cm|m|km|mi|miles?|pcs?|pieces?|ea|each|x|cad|usd|l|gal|m2|m3|sq ?ft|cu ?ft)?\.?$/i;
+const oddNum = (t, x = {}) => { let s = String(t ?? '').trim(); if (!/\d/.test(s)) return false; for (const u of [x.pre, x.post]) if (u) s = s.replace(u.trim(), '').trim(); s = s.replace(/^(cad|usd|c)?\s*[$€£]\s*/i, '').replace(/^-\s*[$€£]/, '-'); const m = fracOf(s) !== null ? s.match(/^-?(?:\d+[\s-]+)?\d+\s*\/\s*\d+(.*)$/) : s.match(/^-?(?:\d{1,3}(?:[,\s]\d{3})+|\d+)?(?:\.\d*)?(.*)$/); return !m || !UNITS.test(m[1].trim().replace(/^-/, '')); };
+const numOf = (t) => { const q = fracOf(t); if (q !== null) return q; const s = String(t ?? '').replace(/[,\s$€£]|lbs?\.?$|kgs?\.?$/gi, ''), n = parseFloat(s); return Number.isFinite(n) ? n : 0; };
 const numText = (n, dec = null) => { if (!Number.isFinite(n)) return ''; const r = dec === null || dec === '' ? Math.round(n * 100) / 100 : n; return r.toLocaleString('en-CA', dec === null || dec === '' ? { maximumFractionDigits: 2 } : { minimumFractionDigits: +dec, maximumFractionDigits: +dec }); };
 
 /* ---------- kept on this computer: a database of its own ---------- */
@@ -165,9 +169,9 @@ function sumOf(text, one, many) {
     }
     return bad();
   };
-  const mul = () => { let v = atom(); for (;;) { if (eat('*')) v *= atom(); else if (eat('/')) { const d = atom(); v = d ? v / d : 0; } else return v; } };
+  const mul = () => { let v = atom(); for (;;) { if (eat('*')) v *= atom(); else if (eat('/')) { const d = atom(); v = d ? v / d : NaN; } else return v; } };
   const add = () => { let v = mul(); for (;;) { if (eat('+')) v += mul(); else if (eat('-')) v -= mul(); else return v; } };
-  try { const v = add(); return i === T.length && Number.isFinite(v) ? v : null; } catch (e) { return null; }
+  try { const v = add(); return i === T.length && (Number.isFinite(v) || v !== v) ? v : null; } catch (e) { return null; }
 }
 const colNamed = (f, name) => { for (const s of bodies(f)) for (const c of boxesOf(s)) if (low(c.label) === low(name)) return [s, c]; return null; };
 // what can be typed on one line of a lines section: the columns of a table, or the {words} of the line sets on free lines
