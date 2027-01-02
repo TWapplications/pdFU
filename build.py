@@ -80,7 +80,12 @@ def fit_text(src: str) -> str:
     src = src.replace(old, old.replace("m=a;d=g;", "m=s;d=0;"))
     old = 'class TextWidgetAnnotation extends WidgetAnnotation{constructor(e){super(e);const{annotationGlobals:t,dict:a}=e;'
     assert src.count(old) == 1, "pdf.js worker changed: update fit_text()"
-    src = src.replace(old, old + 'this._qpFit=(a.get("QPFit")??a.get("Parent")?.get?.("QPFit"))===!0;this._qpWrap=(a.get("QPWrap")??a.get("Parent")?.get?.("QPWrap"))===!0;')
+    src = src.replace(old, old + 'this._qpFit=(a.get("QPFit")??a.get("Parent")?.get?.("QPFit"))===!0;this._qpWrap=(a.get("QPWrap")??a.get("Parent")?.get?.("QPWrap"))===!0;this._qpV=a.get("QPV")??-1;')
+    # line breaks typed for a one-line field: only the first was taken out, and the rest made the text fall back to another
+    # font at a size of its own. They are lines here, and blank ones above and below don't count
+    old = 'else c=[i.replace(/\\r\\n?|\\n/,"").normalize("NFC")];'
+    assert src.count(old) == 1, "pdf.js worker changed: update fit_text()"
+    src = src.replace(old, 'else c=this._qpFit&&!this.data.comb&&/[\\r\\n]/.test(i)?i.trim().split(/\\r\\n?|\\n/).map(e=>e.normalize("NFC")):[i.replace(/[\\r\\n]+/g," ").normalize("NFC")];')
     old = "m=h;t=u+1;c=-1;d=0"        # where a line wraps, pdf.js skips the first letter of the next one when it adds up its width: that line could lose its last letter
     assert src.count(old) == 1, "pdf.js worker changed: update fit_text()"
     src = src.replace(old, "m=h;t=u;c=-1;d=0")
@@ -88,11 +93,15 @@ def fit_text(src: str) -> str:
     # clearly bigger than shrinking it to one line; between words only, and centred in the height of the box
     old = '[d,g,b]=this._computeFontSize(m-2,u-4,i,w,h,u-2)}let y=w.descent;'
     assert src.count(old) == 1, "pdf.js worker changed: update fit_text()"
-    src = src.replace(old, '[d,g,b]=this._computeFontSize(m-2,u-4,i,w,h,u-2);const W=this._qpWrap&&-1===h&&!this.data.comb&&this._qpLines(m-1,u-4,j[0],w,g);'
+    src = src.replace(old, '[d,g,b]=this._computeFontSize(m-2,u-4,i,w,h,u-2);const W=this._qpFit&&!this.data.comb&&(this._qpV>=0||-1===h&&j.length>1?this._qpLay(m-1,u-4,j,w,g,h):this._qpWrap&&-1===h&&this._qpLines(m-1,u-4,j[0],w,g));'
         'if(W){const A=w.ascent||.72,D=Math.abs(w.descent||.21),z=W.z,L=1.12*z,B=(W.l.length-1)*L+(A+D)*z,T={shift:0};'
-        'return`/Tx BMC q ${l}BT ${d.replace(/[\\d.]+(\\s+Tf)/,z+"$1")} 1 0 0 1 0 0 Tm ${W.l.map((e,t)=>this._renderText(e,w,z,u,this.data.textAlignment,T,2,t?-L:(m+B)/2-A*z)).join("\\n")} ET Q EMC`}}let y=w.descent;')
+        'return`/Tx BMC q ${l}BT ${d.replace(/[\\d.]+(\\s+Tf)/,z+"$1")} 1 0 0 1 0 0 Tm ${W.l.map((e,t)=>this._renderText(e,w,z,u,this.data.textAlignment,T,2,t?-L:(0===this._qpV&&B<m-4?m-2:2===this._qpV&&B<m-4?B+2:(m+B)/2)-A*z)).join("\\n")} ET Q EMC`}}let y=w.descent;')
     old = "_qpComputeFontSize(e,t,a,n,s,r){"
-    src = src.replace(old, "_qpLines(e,t,a,n,g){const base=this.data.defaultAppearanceData.fontSize||Math.min(12,e/1.35);if(g>=base-.01||!/\\S\\s+\\S/.test(a))return null;"
+    src = src.replace(old, "_qpLay(e,t,a,n,g,h){let l=a.slice();for(;l.length>1&&!l[0].trim();)l.shift();for(;l.length>1&&!l.at(-1).trim();)l.pop();"
+        "if(1===l.length&&-1===h)return this._qpWrap&&this._qpLines(e,t,l[0],n,g)||{l,z:g};const W=x=>this._getTextWidth(x,n);"
+        "for(let z=this.data.defaultAppearanceData.fontSize||Math.min(12,e/1.35);;z-=.25){const end=z<=4;"
+        "if(!end&&l.some(x=>(this._qpWrap||h>0?x.split(/\\s+/):[x]).some(y=>W(y)*z>t)))continue;const o=this._qpWrap||h>0?l.flatMap(x=>x.trim()?this._splitLine(x,n,z,t,t).map(y=>y.trim()):['']):l;if(end||o.length*1.12*z<=e)return{l:o,z}}}"
+        "_qpLines(e,t,a,n,g){const base=this.data.defaultAppearanceData.fontSize||Math.min(12,e/1.35);if(g>=base-.01||!/\\S\\s+\\S/.test(a))return null;"
         "const big=Math.max(...a.split(/\\s+/).map(x=>this._getTextWidth(x,n)));for(let z=base;z>=5&&z>1.08*g;z-=.25){if(big*z>t)continue;"
         "const l=this._splitLine(a,n,z,t,t).map(x=>x.trim());if(l.length*1.12*z<=e)return{l,z}}return null}" + old, 1)
     return src

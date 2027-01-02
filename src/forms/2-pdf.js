@@ -23,7 +23,7 @@ async function readyPdf(bytes, spots, st = {}) {
     for (const [k, b] of [['EfR', 'Helvetica'], ['EfB', 'Helvetica-Bold']]) fonts.set(N(k), ctx.register(ctx.obj({ Type: 'Font', Subtype: 'Type1', BaseFont: b, Encoding: 'WinAnsiEncoding' })));
     if (styled) {
       for (const [q, l] of Object.entries(EF_FONTS)) l.forEach((b, i) => fonts.set(N('Ef' + q + 'RBIX'[i]), ctx.register(ctx.obj({ Type: 'Font', Subtype: 'Type1', BaseFont: b, Encoding: 'WinAnsiEncoding' }))));
-      for (const fl of form.getFields()) { const s = st[fl.getName()]; if (!s) continue; for (const { dict: w } of fl.acroField.getWidgets()) { const ft = val(w, 'FT')[0]; if (ft !== N('Tx') && ft !== N('Ch')) continue; w.set(N('DA'), P.PDFString.of(styleDa(val(w, 'DA')[0]?.decodeText?.() || acro.lookup(N('DA'))?.decodeText?.() || '', s))); if (s.one) w.set(N('QPWrap'), P.PDFBool.False); if (s.al !== undefined) w.set(N('Q'), P.PDFNumber.of(s.al)); } }
+      for (const fl of form.getFields()) { const s = st[fl.getName()]; if (!s) continue; for (const { dict: w } of fl.acroField.getWidgets()) { const ft = val(w, 'FT')[0]; if (ft !== N('Tx') && ft !== N('Ch')) continue; w.set(N('DA'), P.PDFString.of(styleDa(val(w, 'DA')[0]?.decodeText?.() || acro.lookup(N('DA'))?.decodeText?.() || '', s))); if (s.one) w.set(N('QPWrap'), P.PDFBool.False); if (s.al !== undefined) w.set(N('Q'), P.PDFNumber.of(s.al)); if (s.v !== undefined) w.set(N('QPV'), P.PDFNumber.of(s.v)); } }
     }
     for (const p of spots) {
       const pg = doc.getPages()[p.p]; if (!pg) continue; const [x0, y0, x1, y1] = p.r, w = x1 - x0, h = y1 - y0, turn = ((pg.getRotation().angle % 360) + 360) % 360, tick = p.kind === 'tick' || p.v !== undefined;
@@ -32,7 +32,7 @@ async function readyPdf(bytes, spots, st = {}) {
         const m = Math.min(w, h) * 0.18, cx = w / 2, cy = h / 2, r = Math.min(w, h) / 2 - m, n = (v) => v.toFixed(2);
         const ap = (c) => ctx.register(ctx.stream(c, { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, w, h] }));
         Object.assign(d, { AS: 'Off', V: 'Off', AP: { N: { Yes: ap(`q ${n(Math.max(0.9, r * 0.26))} w 1 J ${n(cx - r)} ${n(cy - r)} m ${n(cx + r)} ${n(cy + r)} l ${n(cx - r)} ${n(cy + r)} m ${n(cx + r)} ${n(cy - r)} l S Q`), Off: ap('') } } });
-      } else Object.assign(d, { DA: P.PDFString.of(styleDa(`/${p.bold ? 'EfB' : 'EfR'} ${p.size || 0} Tf 0 g`, st[spotName(p)] || {})), Q: st[spotName(p)]?.al ?? p.align ?? 0, Ff: p.area ? 1 << 12 : 0, QPFit: true, QPWrap: !st[spotName(p)]?.one });
+      } else Object.assign(d, { DA: P.PDFString.of(styleDa(`/${p.bold ? 'EfB' : 'EfR'} ${p.size || 0} Tf 0 g`, st[spotName(p)] || {})), Q: st[spotName(p)]?.al ?? p.align ?? 0, Ff: p.area ? 1 << 12 : 0, QPFit: true, QPWrap: !st[spotName(p)]?.one, ...(st[spotName(p)]?.v !== undefined ? { QPV: st[spotName(p)].v } : {}) });
       const ref = ctx.register(ctx.obj(d)); pg.node.addAnnot(ref); form.acroForm.addField(ref);
     }
   }
