@@ -82,3 +82,4 @@ body.ef-on :is(#busy, #toast) { z-index: 95; }
 .ef-rg .ef-row:last-child { margin-bottom: 0; } .ef-rg p { margin: 0 0 4px; }
 #ef .two.tp { align-items: start; } .ef-rg + .ef-rg { margin-top: 12px; }
 .ef-more { display: flex; align-items: center; gap: 10px; min-width: 0; margin-top: 9px; } #ef .mo { display: inline-flex; align-items: center; gap: 5px; flex: none; } .mo svg { width: 15px; height: 15px; transition: transform .15s; } .mo.on svg { transform: rotate(180deg); } .ef-more .dim { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .ef-more .mis { flex: none; padding: 1px 7px; border-radius: 5px; color: var(--noteink); background: var(--note); font-size: 13px; }
+#ef .unit { margin-left: 6px; font-size: 12px; font-weight: 400; color: var(--dim, inherit); opacity: .75; }

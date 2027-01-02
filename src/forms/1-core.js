@@ -196,18 +196,23 @@ function cased(x, t) {
 }
 function calcOf(f, job, x, deep = 0) {
   if (deep > 8) return null;
-  return sumOf(x.sum, (n) => { const y = labelled(f, n); return y && y !== x ? (y.type === 'calc' ? calcOf(f, job, y, deep + 1) ?? 0 : numOf(textOf(f, job, y, deep + 1))) : 0; },
+  return sumOf(x.sum, (n) => { const y = labelled(f, n); return y && y !== x ? (y.type === 'calc' ? calcOf(f, job, y, deep + 1) ?? 0 : numOf(y.type === 'number' ? job.vals[y.k] : textOf(f, job, y, deep + 1))) : 0; },
     (n) => { const c = colNamed(f, n); return c ? jobItems(job, c[0]).map((it) => boxText(c[0], it, c[1])) : null; });
+}
+// a prefix and a suffix (548 > 548 lbs). One that starts with a letter gets its space by itself, and what was typed along isn't said twice
+function affix(x, t) {
+  if (!t || (!x.pre && !x.post) || ((x.type === 'number' || x.type === 'calc' || x.sum) && !/^[\d,.\s$-]+$/.test(t))) return t; const pre = x.pre || '', post = (/^\p{L}/u.test(x.post || '') ? ' ' : '') + (x.post || ''), a = low(pre), b = low(post);
+  return (a && low(t).startsWith(a) ? '' : pre) + t + (b && low(t).endsWith(b) ? '' : post);
 }
 function textOf(f, job, x, deep = 0) {            // as it is printed
   const v = job.vals[x.k]; if (v?.sig || x.type === 'sign') return v?.sig && x.type === 'sign' ? 'Signed' : '';
-  if (x.type === 'calc') { const n = calcOf(f, job, x, deep); return n === null || (!n && !x.zero) ? '' : (x.pre || '') + numText(n, x.dec) + (x.post || ''); }
+  if (x.type === 'calc') { const n = calcOf(f, job, x, deep); return n === null || (!n && !x.zero) ? '' : affix(x, numText(n, x.dec)); }
   if (x.type === 'made') return deep > 8 ? '' : tidy(String(x.text || '').replace(/\{([^{}]+)\}/g, (m, n) => { const y = labelled(f, n.trim()); return y && y !== x ? textOf(f, job, y, deep + 1) : low(n) === 'form' ? f.name : low(n) === 'today' ? dateIn('', isoDay()) : ''; }));
   if (x.type === 'fixed') return x.text || ''; if (x.type === 'page') return '';
   if (x.type === 'date') return dateIn(x.df, v); if (x.type === 'tick') return v ? 'Yes' : '';
   if (x.type === 'time' && v && x.h12) { const [h, m] = v.split(':'); return `${h % 12 || 12}:${m} ${h < 12 ? 'AM' : 'PM'}`; }
   if (Array.isArray(v)) return v.map((t) => cased(x, String(t).trim())).filter(Boolean).join(x.sep || ', ');
-  if (x.type === 'number' && v) return String(v).trim() && /^[\d,.\s$-]+$/.test(v) ? (x.pre || '') + (x.plain ? String(v).trim() : numText(numOf(v), x.dec)) + (x.post || '') : String(v);
+  if (x.type === 'number' && v) return String(v).trim() && /^[\d,.\s$-]+$/.test(v) ? affix(x, x.plain ? String(v).trim() : numText(numOf(v), x.dec)) : String(v);
   return cased(x, String(v ?? ''));
 }
 function boxText(s, it, c) {                      // one box of a line; a sum of the line itself when the column has one
@@ -238,15 +243,17 @@ function bodyLines(s, job) { const o = []; jobItems(job, s).forEach((it, n) => {
 const filledRows = (s, job) => jobItems(job, s).filter((it) => s.body.cols.some((c) => c.k && !c.sum && String(it.v[c.k] ?? '').trim()));
 const bodyRoom = (s, E) => (s.body.kind === 'table' ? rowRoom(s) : s.body.lines || (() => { const b = E && s.body.at && E.box(spotName(s.body.at)); return b ? Math.max(1, Math.floor((b.h - 4) / ((b.size || 10) * 1.16))) : 20; })());
 // the lines as they stand on the paper: line 3 goes on line 3, also with nothing on the ones above it. Only when that would take one more sheet, empty ones are left out, the lowest first
+const AFFIXED = ['text', 'choice'], saysOn = (job, x, t) => (!t || !(x.pre || x.post) || !AFFIXED.includes(x.type || 'text') ? t : Array.isArray(job.vals[x.k]) ? job.vals[x.k].map((v) => affix(x, cased(x, String(v).trim()))).filter(Boolean).join(x.sep || ', ') : affix(x, t));
 function placedRows(s, job, id) {
   const l = jobItems(job, s), on = new Set(filledRows(s, job)), one = id && l.find((q) => q.id === id); if (one) on.add(one); const N = rowRoom(s) || 1, out = l.slice(0, l.findLastIndex((q) => on.has(q)) + 1).map((q) => (on.has(q) ? q : null)), most = Math.ceil(on.size / N) * N;
   while (out.length > most) out.splice(out.lastIndexOf(null), 1); return out;
 }
+const unit = (c, b, t) => { const w = affix(c, t); return b?.max && w.length > b.max ? t : w; };
 // every sheet of paper, as what each field of the PDF says. With more lines than fit, the form goes on onto another sheet.
 function printed(f, job, E = null) {
   const sheets = [], small = [], moved = [], text = new Map(), notes = new Map(), box = (p) => E?.box(spotName(p));
   const need = Math.max(1, ...bodies(f).map((s) => { const n = s.body.kind === 'table' ? placedRows(s, job).length : bodyLines(s, job).length; return Math.ceil(n / bodyRoom(s, E)); }));
-  for (const x of fieldsOf(f)) text.set(x.k, showing(f, job, x) ? textOf(f, job, x) : '');
+  for (const x of fieldsOf(f)) text.set(x.k, showing(f, job, x) ? saysOn(job, x, textOf(f, job, x)) : '');
   for (const x of fieldsOf(f)) if (x.over?.to && text.get(x.k) && fieldBy(f, x.over.to)) {
     const t = text.get(x.k), b = x.at?.[0] && box(x.at[0]); if (!job.to?.[x.k] && (!b || b.area || bestSize(b, t) >= 7)) continue;
     notes.set(x.over.to, [...(notes.get(x.over.to) || []), `${x.label}: ${t}`]); text.set(x.k, x.over.say || 'See instructions'); moved.push(x.k);
@@ -266,7 +273,7 @@ function printed(f, job, E = null) {
     }
     for (const s of bodies(f)) {
       const on = ruleOk(f, job, s.show), N = bodyRoom(s, E);
-      if (s.body.kind === 'table') { const l = on ? placedRows(s, job).slice(n * N, (n + 1) * N) : []; for (const c of s.body.cols) (c.at || []).forEach((p, r) => { if (!p) return; const it = l[r], t = it ? boxText(s, it, c) : ''; if (c.type === 'tick') m.set(spotName(p), t ? p.x ?? true : false); else put(p, c.as ? cased({ as: c.as, type: 'text' }, t) : c.type === 'number' && /^[1-9]\d{3,8}(\.\d+)?$/.test(t) && !box(p)?.max ? t.replace(/^\d+/, (n) => n.replace(/\B(?=(\d{3})+$)/g, ',')) : t, { label: c.label, k: s.id }); }); }
+      if (s.body.kind === 'table') { const l = on ? placedRows(s, job).slice(n * N, (n + 1) * N) : []; for (const c of s.body.cols) (c.at || []).forEach((p, r) => { if (!p) return; const it = l[r], t = it ? boxText(s, it, c) : ''; if (c.type === 'tick') m.set(spotName(p), t ? p.x ?? true : false); else put(p, unit(c, box(p), c.as ? cased({ as: c.as, type: 'text' }, t) : c.type === 'number' && /^[1-9]\d{3,8}(\.\d+)?$/.test(t) && !box(p)?.max ? t.replace(/^\d+/, (n) => n.replace(/\B(?=(\d{3})+$)/g, ',')) : t), { label: c.label, k: s.id }); }); }
       else if (s.body.at) m.set(spotName(s.body.at), on ? bodyLines(s, job).slice(n * N, (n + 1) * N).map(([t]) => t).join('\n') : '');
     }
     sheets.push(m);

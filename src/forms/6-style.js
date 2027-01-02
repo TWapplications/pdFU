@@ -19,7 +19,7 @@ const pickSt = (t) => setSt(t, (s) => { s[t.dataset.st] = t.dataset.st === 'one'
 // a sample in the places of the box whose style is open
 function sampleOn(f) {
   const m = new Map(), o = EF.open, x = o.tab === 'style' && o.f ? fieldBy(f, o.f) : o.tab === 'style' && o.c ? bodies(f).flatMap((s) => s.body.cols || []).find((c) => c.k === o.c) : bodies(f).find((s) => s.id === o.s && s.body.kind !== 'table'); if (!x || !canStyle(x)) return m;
-  const t = x.type === 'fixed' ? x.text : x.type === 'number' || x.type === 'calc' ? `${x.pre || ''}1,250${x.post || ''}` : x.type === 'date' ? dateIn(x.df || 'mmm d, yyyy', isoDay()) : x.type === 'time' ? '10:30' : x.type === 'next' ? '1001' : x.type === 'page' ? '1 of 2' : x.type === 'choice' ? choices(x)[0] : x.def; spotsOf(x).forEach((p) => m.set(spotName(p), partOf(String(t || 'Sample text'), p.part))); return m;
+  const t = x.type === 'fixed' ? x.text : x.type === 'number' || x.type === 'calc' ? affix(x, '1,250') : x.type === 'date' ? dateIn(x.df || 'mmm d, yyyy', isoDay()) : x.type === 'time' ? '10:30' : x.type === 'next' ? '1001' : x.type === 'page' ? '1 of 2' : x.type === 'choice' ? choices(x)[0] : x.def; spotsOf(x).forEach((p) => m.set(spotName(p), partOf(String(t || 'Sample text'), p.part))); return m;
 }
 // into the PDF: the same font, size and colour words as before, with only what was chosen changed
 const stylesOf = (f) => Object.fromEntries(styledOf(f).filter((x) => x.st).flatMap((x) => spotsOf(x).map((p) => [spotName(p), x.st])));
