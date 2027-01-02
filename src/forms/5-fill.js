@@ -41,8 +41,9 @@ async function openJob(f, job, o = {}) {
 }
 // the columns whose boxes on the form hold several lines
 const tallCols = (f, E) => { let n = 0; for (const s of bodies(f)) if (s.body.kind === 'table') for (const c of s.body.cols) { const v = !!(c.at?.[0] && E.box(spotName(c.at[0]))?.area); if (v !== !!c.area) { c.area = v; n++; } } return n; };
-// where the typing goes on once the customer is there: what has to be filled in, then the lines
-const nextGap = (f, job) => fieldsOf(f).filter((q) => q.req && showing(f, job, q) && !filled(f, job, q)).map((q) => $e(`.ef-left [data-f="${q.k}"]:not([type=checkbox])`)).find(Boolean) || bodies(f).filter((b) => !EF.fold[b.id]).map((b) => $$e(`.ef-left [data-sec="${b.id}"] [data-it]:not([type=checkbox])`).find((i) => !i.value)).find(Boolean);
+// where the typing goes on once the customer is there: what has to be filled in, a company above the lines that is still empty, then the lines
+const partyGap = (f, job) => { const n = f.secs.findIndex((s) => s.body); return f.secs.slice(0, n < 0 ? 0 : n).filter((s) => nameField(s) && !EF.fold[s.id] && ruleOk(f, job, s.show) && !filled(f, job, nameField(s))).map((s) => $e(`.ef-left [data-f="${nameField(s).k}"]`)).find(Boolean); };
+const nextGap = (f, job) => fieldsOf(f).filter((q) => q.req && showing(f, job, q) && !filled(f, job, q)).map((q) => $e(`.ef-left [data-f="${q.k}"]:not([type=checkbox])`)).find(Boolean) || partyGap(f, job) || bodies(f).filter((b) => !EF.fold[b.id]).map((b) => $$e(`.ef-left [data-sec="${b.id}"] [data-it]:not([type=checkbox])`).find((i) => !i.value)).find(Boolean);
 function focusFirst() { const f = EF.form, job = EF.job, m = mainSec(f), x = m && nameField(m); { if (EF.view !== 'fill' || innerWidth < 700) return; const t = (x && (!textOf(f, job, x) ? $e(`[data-f="${x.k}"]`) : nextGap(f, job))) || $$e('.ef-left input:not([type=checkbox], [type=date], [type=time]), .ef-left textarea').find((i) => !i.value && i.offsetParent) || $e('.ef-left input'); t?.focus({ preventScroll: true }); if (t && x && textOf(f, job, x)) t.scrollIntoView({ block: 'center' }); } }      // at once: typing may start the moment the form is there
 async function leaveJob() { /* an unfinished one is kept by itself */ }
 const partyName = (f, job) => { const m = mainSec(f), x = m && nameField(m); return x ? textOf(f, job, x) : ''; };
