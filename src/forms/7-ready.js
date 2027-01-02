@@ -1,0 +1,76 @@
+/* ---------- ready lines: "Pallet" adds 1 | Pallet 4x4x1. Each belongs to a form, and can be copied to another ---------- */
+const kindOfBody = (s) => (s.body.kind === 'table' ? 'row' : 'text'), formWith = (s) => [EF.form, ...EF.forms].find((f) => f?.secs.includes(s)), setsOf = (f, kind = '') => EF.sets.filter((t) => !!f && t.form === f.id && (!kind || t.kind === kind));
+const setsFor = (s) => { const f = formWith(s), k = kindOfBody(s), l = setsOf(f, k); return k === 'row' && f && bodies(f).filter((q) => kindOfBody(q) === k).length > 1 ? l.filter((t) => setFits(s, t)) : l; };
+const setLeft = (s, t) => (t.rows || []).flatMap((r) => Object.keys(r).filter((c) => r[c] && !colFor(s, c)));
+// a ready line as another form would have it: its columns by that form's names. What has no column there is left out
+function fitSet(t, f) {
+  const c = { ...clone(t), id: uid(), form: f.id }, out = new Set(); if (t.kind !== 'row') return { set: c, out };
+  const s = bodies(f).filter((q) => kindOfBody(q) === 'row').sort((a, b) => setLeft(a, t).length - setLeft(b, t).length)[0], from = formBy(t.form), name = (k) => bodies(from || { secs: [] }).flatMap((q) => q.body.cols || []).find((q) => canon(q.label) === k || low(q.label) === low(k))?.label || k.replace(/^./, (a) => a.toUpperCase());
+  c.rows = (t.rows || []).map((r) => { const o = {}; for (const k of Object.keys(r).filter((q) => r[q]).sort((a, b) => (canon(b) === 'package') - (canon(a) === 'package'))) { const col = s && colFor(s, k), to = col && !col.sum && col.type !== 'tick' ? canon(col.label) : ''; if (to) o[to] = o[to] ? `${o[to]}, ${r[k]}` : r[k]; else out.add(name(k)); } return o; }); return { set: c, out };
+}
+const saysSet = (t) => t.kind !== 'row' || (t.rows || []).some((r) => Object.values(r).some(Boolean));
+function turnBegin(f, from, to) { let n = 0; for (const s of bodies(f)) { const b = s.body.begin; if (Array.isArray(b) ? b.includes(from) : b === from) { s.body.begin = Array.isArray(b) ? b.map((q) => (q === from ? to : q)) : to; n++; } } return n; }
+// lines from before they belonged to a form: every form they were on gets its own
+async function giveSets(list, forms) {
+  for (const t of list) {
+    const to = forms.filter((f) => bodies(f).some((s) => kindOfBody(s) === t.kind && setFits(s, t))), on = saysSet(t) ? to : to.slice(0, 1);
+    for (const f of on) { if (setsOf(f, t.kind).some((q) => low(q.name) === low(t.name))) continue; const { set, out } = fitSet(t, f), g = { ...(out.size ? { ...clone(t), form: f.id } : set), id: setBy(t.id) ? uid() : t.id }; EF.sets.push(g); await keep('sets', g); if (g.id !== t.id && turnBegin(f, t.id, g.id)) await keep('forms', f); }
+    if (!on.length && !setBy(t.id)) { t.form = ''; EF.sets.push(t); await keep('sets', t); }
+  }
+}
+async function ownSets() { const l = EF.sets.filter((t) => t.form === undefined); if (!l.length) return; EF.sets = EF.sets.filter((t) => !l.includes(t)); await giveSets(l, EF.forms); }
+async function copySets(f, g) { for (const t of setsOf(f)) { const c = { ...clone(t), id: uid(), form: g.id }; EF.sets.push(c); turnBegin(g, t.id, c.id); await keep('sets', c); } }     // g is a copy of f
+
+/* the page with all of them, form by form */
+const lineForms = () => EF.forms.filter((f) => bodies(f).length || setsOf(f).length), otherForms = (t) => EF.forms.filter((f) => f.id !== t.form && bodies(f).some((s) => kindOfBody(s) === t.kind)), setsElse = (f, kind = '') => EF.sets.filter((t) => t.form !== f.id && (kind ? t.kind === kind : bodies(f).some((s) => kindOfBody(s) === t.kind)));
+function setsPage() {
+  const fs = lineForms(), loose = EF.sets.filter((t) => !formBy(t.form)), group = (id, name, l, tools) => { const shut = EF.setShut?.has(id); return `<section class="ef-sec ef-rg ${shut ? 'shut' : ''}" data-form="${id}"><div class="ef-sh"><button type="button" class="fold" data-a="setfold" data-id="${id}" aria-expanded="${!shut}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg><h2>${html(name)}</h2><span>${l.length || ''}</span></button>${tools}</div>${shut ? '' : l.map(setRowHtml).join('') || '<p class="dim">None yet. For example: Pallet, with Qty 1 and Package "Pallet 4x4x1".</p>'}</section>`; };
+  return `<div class="ef-hb"><div><h2>Ready lines</h2><span class="dim">Each one is a + button on its form, with what is always the same filled in.</span></div></div>${fs.map((f) => group(f.id, f.name, setsOf(f), `${setsElse(f).length ? `<button type="button" class="b s" data-a="setfrom" data-form="${f.id}">${I.copy}Copy from another form…</button>` : ''}<button type="button" class="b s" data-a="setadd" data-form="${f.id}">${I.plus}Add</button>`)).join('')}${loose.length ? group('', 'Not on a form', loose, '') : ''}${fs.length || loose.length ? '' : '<p class="dim">They go with a form that has lines on it, such as goods or hours. Add that form first.</p>'}`;
+}
+// what is in it, in the order of the columns
+const setSays = (t) => { if (t.kind !== 'row') return t.text.replace(/\n/g, '  /  '); const ks = [...colChoices(t).keys()], at = (k) => (ks.indexOf(k) + 1) || 99; return (t.rows || []).map((r) => Object.keys(r).filter((k) => r[k]).sort((a, b) => at(a) - at(b)).map((k) => r[k]).join(' · ')).join('  /  '); };
+function setRowHtml(t) {
+  const on = EF.row === t.id, to = otherForms(t).length;
+  return `<div class="ef-row"><div class="rh"><button type="button" class="op" data-a="setrow" data-id="${t.id}" aria-expanded="${on}"><b>${html(t.name)}</b><span>${on ? '' : html(setSays(t))}</span></button>${on ? '' : `<button type="button" class="i" data-a="setdup" data-id="${t.id}" title="Duplicate" aria-label="Duplicate ${html(t.name)}">${I.copy}</button><button type="button" class="i x" data-a="setdel" data-id="${t.id}" title="Delete" aria-label="Delete ${html(t.name)}">${I.x}</button>`}</div>${on ? `<div class="bd">${setForm(t)}<div class="ef-add" style="margin:0"><button type="button" class="b s go" data-a="setshut">Done</button><button type="button" class="b s" data-a="setdup" data-id="${t.id}">${I.copy}Duplicate</button>${to ? `<button type="button" class="b s" data-a="setto" data-id="${t.id}">Copy to another form${I.down}</button>` : ''}</div></div>` : ''}</div>`;
+}
+const colChoices = (t) => { const m = new Map(), f = formBy(t.form); for (const s of (f ? [f] : EF.forms).flatMap(bodies)) if (s.body.kind === 'table' && (f || setFits(s, t))) for (const c of s.body.cols) if (!c.sum && c.type !== 'tick') { const k = canon(c.label); if (!m.has(k)) m.set(k, c.label); } return m.size ? m : new Map([['qty', 'Qty'], ['package', 'Package'], ['desc', 'Description'], ['weight', 'Weight']]); };
+function setForm(t) {
+  const c = colChoices(t); return `<label class="f"><span class="lb">Name on the button</span><input data-set="name" value="${html(t.name)}"></label>${t.kind === 'row' ? `${(t.rows ||= [{}]).map((r, i) => `<div><span class="lb"><span>${t.rows.length > 1 ? `Line ${i + 1}` : 'What is filled in already. Leave the rest empty'}</span>${t.rows.length > 1 ? `<button type="button" class="lk" data-a="setrowdel" data-i="${i}">Remove</button>` : ''}</span><div class="ef-flds">${[...new Set([...c.keys(), ...Object.keys(r).filter((k) => r[k])])].map((k) => `<label class="f w2"><span class="lb"><span>${html(c.get(k) || k)}</span></span><input data-set="r.${i}.${html(k)}" value="${html(r[k])}"></label>`).join('')}</div></div>`).join('')}<div><button type="button" class="b s" data-a="setrowadd">${I.plus}One more line in it</button></div>`
+    : `<label class="f"><span class="lb">How it is written, with what you type in { }</span><textarea data-set="text" rows="3">${html(t.text)}</textarea></label><div class="ef-flds">${[...new Set(tags(t.text))].map((w) => `<label class="f w2"><span class="lb"><span>${html(w)} starts with</span></span><input data-set="s.${html(w)}" value="${html(t.start?.[w])}"></label>`).join('')}</div><p class="ef-pv">${html(setLines({ body: {} }, { set: t.id, v: Object.fromEntries(tags(t.text).map((w) => [w, t.start?.[w] || w])) }).join('\n'))}</p>`}`;
+}
+const openSet = () => setBy(EF.row);
+function setInput(t) { const s = openSet(), k = t.dataset.set; if (!s) return; if (k === 'name') s.name = t.value; else if (k === 'text') s.text = t.value; else if (k.startsWith('s.')) (s.start ||= {})[k.slice(2)] = t.value; else { const [, i, c] = /^r\.(\d+)\.(.*)$/.exec(k); if (t.value) s.rows[i][c] = t.value; else delete s.rows[i][c]; } keepSoon('sets', s); if (k === 'text') { const p = t.closest('.bd').querySelector('.ef-pv'); if (p) p.textContent = t.value; } }
+const nameIt = () => { const i = $e('[data-set=name]'); i?.focus(); i?.select(); i?.closest('.ef-row').scrollIntoView({ block: 'nearest' }); };
+A.setfold = (b) => { const l = (EF.setShut ||= new Set()), id = b.dataset.id; l.has(id) ? l.delete(id) : l.add(id); drawHome(true); };
+A.setrow = (b) => { EF.row = EF.row === b.dataset.id ? '' : b.dataset.id; drawHome(true); }; A.setshut = () => { EF.row = ''; drawHome(true); };
+A.setadd = async (b) => {
+  const f = formBy(b.dataset.form), ks = [...new Set(bodies(f).map(kindOfBody))], v = ks.length > 1 ? await win('A ready line', '<div class="ef-picks"><label><input type="radio" name="kind" value="row" checked>For rows and columns (goods, hours, parts)</label><label><input type="radio" name="kind" value="text">For one big box that is written in as lines</label></div>', { ok: 'Make it' }) : { kind: ks[0] || 'row' }; if (!v) return;
+  const t = newSet(v.kind, f); await keep('sets', t); EF.setShut?.delete(f.id); EF.row = t.id; drawHome(true); nameIt();
+};
+const newSet = (kind, f) => { const t = { id: uid(), form: f.id, kind, name: kind === 'row' ? 'Pallet' : 'Line', at: Date.now(), ...(kind === 'row' ? { rows: [{ qty: '1' }] } : { text: 'QTY {Qty}   {Description}', start: { Qty: '1' } }) }; EF.sets.push(t); return t; };
+// one just like it, right under it
+function twinSet(t) { const has = (n) => EF.sets.some((q) => q.form === t.form && low(q.name) === low(n)), base = `${t.name.replace(/ copy( \d+)?$/, '')} copy`; let n = base, i = 2; while (has(n)) n = `${base} ${i++}`; const c = { ...clone(t), id: uid(), name: n }, at = EF.sets.indexOf(t), next = EF.sets.slice(at + 1).find((q) => (q.at || 0) > (t.at || 0)); c.at = next ? ((t.at || 0) + next.at) / 2 : Date.now(); EF.sets.splice(at + 1, 0, c); return c; }
+A.setdup = async (b) => { const c = twinSet(setBy(b.dataset.id)); await keep('sets', c); EF.row = c.id; drawHome(true); nameIt(); };
+A.setdel = async (b) => { const t = setBy(b.dataset.id), i = EF.sets.indexOf(t); EF.sets = EF.sets.filter((q) => q !== t); await drop('sets', t.id); drawHome(true); note(`${t.name} deleted`, false, async () => { EF.sets.splice(i, 0, t); await keep('sets', t); drawHome(true); }); };
+A.setrowadd = () => { openSet().rows.push({}); keep('sets', openSet()); drawHome(true); }; A.setrowdel = (b) => { openSet().rows.splice(+b.dataset.i, 1); keep('sets', openSet()); drawHome(true); };
+/* to and from another form */
+const redrawSets = () => (EF.view === 'arrange' ? drawArr() : drawHome(true));
+async function sendSets(list, f) {
+  const made = [], none = [], out = new Set(); for (const [i, t] of list.entries()) { const q = fitSet(t, f); if (saysSet(t) && !saysSet(q.set)) { none.push(t.name); continue; } q.set.at = Date.now() + i; q.out.forEach((c) => out.add(c)); EF.sets.push(q.set); made.push(q.set); await keep('sets', q.set); } redrawSets();
+  const left = out.size ? `. Left out, as it has no column for it there: ${[...out].join(', ')}` : '', no = none.length ? `${made.length ? '. ' : ''}${none.join(', ')} ${none.length === 1 ? 'was' : 'were'} not copied: ${f.name} has none of ${none.length === 1 ? 'its' : 'their'} columns` : '';
+  note(`${made.length ? `${made.length === 1 ? made[0].name : `${made.length} ready lines`} copied to ${f.name}` : ''}${left}${no}`, !made.length, made.length ? async () => { EF.sets = EF.sets.filter((t) => !made.includes(t)); for (const t of made) await drop('sets', t.id); redrawSets(); } : null);
+}
+A.setto = (b) => { const t = setBy(b.dataset.id); menu(b, otherForms(t).map((f) => ({ t: f.name, sub: f.co, ico: I.form, go: () => sendSets([t], f) }))); };
+A.setfrom = async (b) => {
+  const f = formBy(b.dataset.form), l = setsElse(f, b.dataset.kind || ''), by = [...EF.forms.filter((g) => g !== f).map((g) => [g.name, l.filter((t) => t.form === g.id)]), ['Not on a form', l.filter((t) => !formBy(t.form))]].filter((q) => q[1].length);
+  const v = await win(`Ready lines for ${f.name}`, `<p class="dim">Tick the ones to copy. The other form keeps its own.</p>${by.map(([n, ts]) => `<div><span class="lb">${html(n)}</span><div class="ef-picks">${ts.map((t) => `<label><input type="checkbox" name="t[]" value="${t.id}">${html(t.name)}<small>${html(setSays(t))}</small></label>`).join('')}</div></div>`).join('')}`, { ok: 'Copy them' }); if (v?.t?.length) { EF.setShut?.delete(f.id); await sendSets(v.t.map(setBy), f); }
+};
+/* the same, from where the form is set up */
+A.setnew = async (b) => { const s = secBy(EF.form, b.dataset.id); await setWin(newSet(kindOfBody(s), EF.form), s, true); }; A.setopen = (b) => setWin(setBy(b.dataset.id), secBy(EF.form, b.dataset.sec));
+async function setWin(t, s, fresh = false) {
+  const old = clone(t), cols = s.body.kind === 'table' ? s.body.cols.filter((c) => !c.sum && c.type !== 'tick').map((c) => [canon(c.label), c.label]) : []; let gone = false, dup = false;
+  const body = t.kind === 'row' ? `<div class="ef-flds">${cols.map(([k, l]) => `<label class="f w3"><span class="lb"><span>${html(l)}</span></span><input name="r.${html(k)}" value="${html(t.rows?.[0]?.[k])}"></label>`).join('')}</div>` : `<label class="f"><span class="lb">How it is written, with what you type in { }</span><textarea name="text" rows="3">${html(t.text)}</textarea></label><label class="f"><span class="lb">What starts filled in, like Qty = 1, one on each line</span><textarea name="start" rows="2">${html(Object.entries(t.start || {}).map(([k, v]) => `${k} = ${v}`).join('\n'))}</textarea></label>`;
+  const v = await win(fresh ? 'A ready line' : t.name, `<label class="f"><span class="lb">Name on the button</span><input name="name" value="${html(t.name)}" required></label><p class="dim">${t.kind === 'row' ? 'Fill in what is always the same. Leave the rest empty.' : ''}</p>${body}`, { ok: 'Save', left: fresh ? '' : '<button type="button" class="b red" data-w="del">Delete</button><button type="button" class="b" data-w="dup">Duplicate</button>', on: (w, b, d, end) => { if (w === 'del') { gone = true; end(null); } else if (w === 'dup') { dup = true; d.querySelector('form').requestSubmit(); } } });
+  if (gone || (!v && fresh)) { EF.sets = EF.sets.filter((q) => q !== t); await drop('sets', t.id); } else if (!v) Object.assign(t, old); else { t.name = v.name.trim() || t.name; if (t.kind === 'row') { const r = { ...(t.rows?.[0] || {}) }; for (const [k] of cols) { if (v['r.' + k]) r[k] = v['r.' + k]; else delete r[k]; } t.rows = [r, ...(t.rows || []).slice(1)]; } else { t.text = v.text; t.start = Object.fromEntries(v.start.split('\n').map((l) => l.split(/\s*=\s*/)).filter((l) => l[1]).map((l) => [l[0].trim(), l[1].trim()])); } await keep('sets', t); } drawArr();
+  if (dup && v) await setWin(twinSet(t), s, true);
+}

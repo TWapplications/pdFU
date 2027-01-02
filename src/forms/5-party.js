@@ -44,10 +44,24 @@ function homeOf(f, job, s) { if (s.body || !s.show?.k || s.show.own) return null
 const inside = (f, job, s) => f.secs.filter((q) => q !== s && ruleOk(f, job, q.show) && s.f?.includes(homeOf(f, job, q)));
 // the ones that collapse by a choice: only when the choice changes, so a click on one stays as it is
 function softFold(f, job) { for (const s of f.secs) if (s.show?.soft && s.show.k) { const on = ruleSays(f, job, s.show); if (EF.soft[s.id] !== on) { EF.soft[s.id] = on; EF.fold[s.id] = !on; } } }
-A.foldall = (shut) => { const f = EF.form; EF.held = new Set(); EF.tidied = new Set(); for (const s of f.secs) { EF.fold[s.id] = shut; if (!shut) EF.held.add(s.id); } drawFill(); };
-function foldDone(f, job) { if (job.done) return; for (const s of [...f.secs.filter((q) => homeOf(f, job, q)), ...f.secs.filter((q) => !homeOf(f, job, q))]) if (!EF.fold[s.id] && !s.stay && !EF.held?.has(s.id) && finished(f, job, s)) { EF.fold[s.id] = true; (EF.tidied ||= new Set()).add(s.id); } }
+A.foldall = (shut) => { const f = EF.form; EF.wide = shut ? {} : Object.fromEntries(f.secs.map((s) => [s.id, true])); EF.held = new Set(); EF.tidied = new Set(); for (const s of f.secs) { EF.fold[s.id] = shut; if (!shut) EF.held.add(s.id); } drawFill(); };
+function foldDone(f, job) { if (job.done) return; for (const s of [...f.secs.filter((q) => homeOf(f, job, q)), ...f.secs.filter((q) => !homeOf(f, job, q))]) if (!EF.fold[s.id] && !s.stay && !few(s) && !EF.held?.has(s.id) && finished(f, job, s)) { EF.fold[s.id] = true; (EF.tidied ||= new Set()).add(s.id); } }
 function unfoldOpen(f, job) { for (const id of EF.tidied || []) { const s = secBy(f, id); if (s && EF.fold[id] && !finished(f, job, s)) { EF.fold[id] = false; EF.tidied.delete(id); } } }
 function openSec(id) { const f = EF.form, x = homeOf(f, EF.job, secBy(f, id)); if (x && EF.fold[secOf(f, x.k).id]) openSec(secOf(f, x.k).id); EF.fold[id] = false; EF.tidied?.delete(id); (EF.held ||= new Set()).add(id); }
+
+/* a section with only some of its boxes: the others are behind Show more, and open by themselves for a company that isn't in the list yet */
+const firstOf = (s) => { const l = s.f.filter((x) => s.first?.includes(x.k)); return l.length ? l : [nameField(s) || s.f[0]].filter(Boolean); };
+const few = (s) => !!s.first && !s.body && s.f?.length > firstOf(s).length;
+const tucked = (f, job, s) => { if (!few(s) || EF.wide?.[s.id]) return []; const on = firstOf(s), home = new Set(f.secs.filter((q) => q !== s && ruleOk(f, job, q.show)).map((q) => homeOf(f, job, q))); return s.f.filter((x) => !on.includes(x) && !home.has(x) && ruleOk(f, job, x.show)); };
+const bare = (f, job, s) => tucked(f, job, s).filter((x) => !['calc', 'made', 'fixed', 'page', 'tick'].includes(x.type) && !filled(f, job, x));
+const wantsMore = (f, job, s) => !job.done && !!(newName(f, job, s) ? bare(f, job, s).length : nameField(s) && filled(f, job, nameField(s)) && bare(f, job, s).some((x) => x.req));
+const widen = (id, on = true) => { (EF.wide ||= {})[id] = on; };
+A.wide = (b) => { const s = secBy(EF.form, b.dataset.id), on = !EF.wide?.[s.id], to = on && tucked(EF.form, EF.job, s)[0]; widen(s.id, on); drawFill(); if (to && b.matches(':focus-visible, :focus')) $e(`.ef-left [data-x="${to.k}"] :is(input:not([type=checkbox]), textarea)`)?.focus({ preventScroll: true }); };
+const moreHtml = (f, job, s) => {
+  if (!few(s)) return ''; const l = tucked(f, job, s), n = nameField(s), mis = !n || filled(f, job, n) ? l.filter((x) => x.req && !filled(f, job, x)).length : 0; if (!l.length && !EF.wide?.[s.id]) return '';
+  return `<div class="ef-more"><button type="button" class="lk mo${l.length ? '' : ' on'}" data-a="wide" data-id="${s.id}" aria-expanded="${!l.length}">${l.length ? 'Show more' : 'Show less'}${I.down}</button>${mis ? `<span class="mis">${mis} to fill in</span>` : ''}<span class="dim" data-tuck="${s.id}">${html(tuckSum(f, job, s))}</span></div>`;
+};
+const tuckSum = (f, job, s) => tucked(f, job, s).filter((x) => !['tick', 'sign'].includes(x.type)).map((x) => textOf(f, job, x).replace(/\n/g, ', ')).filter(Boolean).join(', ');
 
 /* a name and address copied from an email, pasted in one go */
 const PT_PHONE = /(?:\+\d{1,3}[\s().-]{0,2})?(?:\(\d{2,4}\)[\s.-]?|\d{2,4}[\s.-])\d{3,4}[\s.-]?\d{3,4}(?:\s*(?:x|ext\.?|extension)\s*\d+)?|(?<!\d)\d{10}(?!\d)/gi, PT_MAIL = /[\w.+'-]+@[\w-]+(?:\.[\w-]+)+/g;

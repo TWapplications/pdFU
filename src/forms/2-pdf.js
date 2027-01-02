@@ -278,7 +278,7 @@ function joinLists(f) {
     if (note) for (const q of s.f) if (q.multi) q.over = { to: note.k, say: 'See instructions' };
   }
   if (main) { for (const x of fieldsOf(f)) if (x.type === 'choice' && /charge|freight|terms/i.test(x.label)) { x.own = true; if (x.auto === 'last') delete x.auto; } if (note) note.own = true; }
-  for (const s of bodies(f)) if (s.body.kind === 'table' && s.body.cols.some((c) => canon(c.label) === 'package' || canon(c.label) === 'desc') && s.body.cols.some((c) => canon(c.label) === 'weight') && !EF.sets.some((t) => t.kind === 'row'))
-    for (const [n, name] of ['Pallet', 'Crate', 'Box'].entries()) { const t = { id: uid(), kind: 'row', name, rows: [{ qty: '1', package: n ? name : 'Pallet 4x4x1' }], at: Date.now() + n }; EF.sets.push(t); keep('sets', t); }
+  for (const s of bodies(f).filter((q) => kindOfBody(q) === 'row').slice(0, 1)) if (s.body.cols.some((c) => canon(c.label) === 'package' || canon(c.label) === 'desc') && s.body.cols.some((c) => canon(c.label) === 'weight'))
+    for (const [n, name] of ['Pallet', 'Crate', 'Box'].entries()) { const t = fitSet({ kind: 'row', name, rows: [{ qty: '1', package: n ? name : 'Pallet 4x4x1' }], at: Date.now() + n }, f).set; EF.sets.push(t); keep('sets', t); }
   f.main = mainSec(f)?.id; return f;
 }

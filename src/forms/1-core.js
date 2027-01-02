@@ -68,7 +68,7 @@ async function loadAll() {
   });
   for (const s of KEPT) EF[s] = o[s];
   EF.kv = Object.fromEntries(o.keys.map((k, i) => [k, o.vals[i]]));
-  EF.lists.sort((a, b) => (a.at || 0) - (b.at || 0)); EF.sets.sort((a, b) => (a.at || 0) - (b.at || 0)); EF.past.sort((a, b) => (b.when || '').localeCompare(a.when || '')); EF.drafts.sort((a, b) => (b.changed || 0) - (a.changed || 0)); tidySigs(); tellPdfs();
+  EF.lists.sort((a, b) => (a.at || 0) - (b.at || 0)); EF.sets.sort((a, b) => (a.at || 0) - (b.at || 0)); EF.past.sort((a, b) => (b.when || '').localeCompare(a.when || '')); EF.drafts.sort((a, b) => (b.changed || 0) - (a.changed || 0)); await ownSets(); tidySigs(); tellPdfs();
 }
 const cfg = () => (EF.kv.cfg ||= {});
 const saveCfg = (o) => setKv('cfg', Object.assign(cfg(), o));
@@ -172,7 +172,6 @@ function sumOf(text, one, many) {
 const colNamed = (f, name) => { for (const s of bodies(f)) for (const c of boxesOf(s)) if (low(c.label) === low(name)) return [s, c]; return null; };
 // what can be typed on one line of a lines section: the columns of a table, or the {words} of the line sets on free lines
 function boxesOf(s) { return s.body.kind === 'table' ? s.body.cols : [...new Set(setsFor(s).flatMap((t) => tags(t.text)))].map((w) => ({ k: w, label: w })); }
-const setsFor = (s) => EF.sets.filter((t) => (t.kind === 'row') === (s.body.kind === 'table') && (s.body.sets ? s.body.sets.includes(t.id) : t.kind !== 'row' || setFits(s, t)));
 const setFits = (s, t) => { const k = (t.rows || []).flatMap((r) => Object.keys(r).filter((c) => r[c])); return !k.length || k.filter((q) => colFor(s, q)).length > k.length / 2; };
 // the column for a ready line's detail; a form with only a description takes the package there, and the other way round
 function colFor(s, k) { const l = s.body.cols || [], by = (q) => l.find((c) => canon(c.label) === q), n = canon(k); return l.find((c) => low(c.label) === low(k)) || by(k) || by(n) || (n === 'package' ? by('desc') : n === 'desc' ? by('package') : undefined); }
@@ -238,10 +237,15 @@ function setLines(s, it) { const t = setBy(it.set); return (t?.text || '{Text}')
 function bodyLines(s, job) { const o = []; jobItems(job, s).forEach((it, n) => { if (n && s.body.gap) o.push(['', n]); setLines(s, it).forEach((t) => o.push([t, n])); }); return o; }
 const filledRows = (s, job) => jobItems(job, s).filter((it) => s.body.cols.some((c) => c.k && !c.sum && String(it.v[c.k] ?? '').trim()));
 const bodyRoom = (s, E) => (s.body.kind === 'table' ? rowRoom(s) : s.body.lines || (() => { const b = E && s.body.at && E.box(spotName(s.body.at)); return b ? Math.max(1, Math.floor((b.h - 4) / ((b.size || 10) * 1.16))) : 20; })());
+// the lines as they stand on the paper: line 3 goes on line 3, also with nothing on the ones above it. Only when that would take one more sheet, empty ones are left out, the lowest first
+function placedRows(s, job, id) {
+  const l = jobItems(job, s), on = new Set(filledRows(s, job)), one = id && l.find((q) => q.id === id); if (one) on.add(one); const N = rowRoom(s) || 1, out = l.slice(0, l.findLastIndex((q) => on.has(q)) + 1).map((q) => (on.has(q) ? q : null)), most = Math.ceil(on.size / N) * N;
+  while (out.length > most) out.splice(out.lastIndexOf(null), 1); return out;
+}
 // every sheet of paper, as what each field of the PDF says. With more lines than fit, the form goes on onto another sheet.
 function printed(f, job, E = null) {
   const sheets = [], small = [], moved = [], text = new Map(), notes = new Map(), box = (p) => E?.box(spotName(p));
-  const need = Math.max(1, ...bodies(f).map((s) => { const n = s.body.kind === 'table' ? filledRows(s, job).length : bodyLines(s, job).length; return Math.ceil(n / bodyRoom(s, E)); }));
+  const need = Math.max(1, ...bodies(f).map((s) => { const n = s.body.kind === 'table' ? placedRows(s, job).length : bodyLines(s, job).length; return Math.ceil(n / bodyRoom(s, E)); }));
   for (const x of fieldsOf(f)) text.set(x.k, showing(f, job, x) ? textOf(f, job, x) : '');
   for (const x of fieldsOf(f)) if (x.over?.to && text.get(x.k) && fieldBy(f, x.over.to)) {
     const t = text.get(x.k), b = x.at?.[0] && box(x.at[0]); if (!job.to?.[x.k] && (!b || b.area || bestSize(b, t) >= 7)) continue;
@@ -262,7 +266,7 @@ function printed(f, job, E = null) {
     }
     for (const s of bodies(f)) {
       const on = ruleOk(f, job, s.show), N = bodyRoom(s, E);
-      if (s.body.kind === 'table') { const l = on ? filledRows(s, job).slice(n * N, (n + 1) * N) : []; for (const c of s.body.cols) (c.at || []).forEach((p, r) => { if (!p) return; const it = l[r], t = it ? boxText(s, it, c) : ''; if (c.type === 'tick') m.set(spotName(p), t ? p.x ?? true : false); else put(p, c.as ? cased({ as: c.as, type: 'text' }, t) : c.type === 'number' && /^[1-9]\d{3,8}(\.\d+)?$/.test(t) && !box(p)?.max ? t.replace(/^\d+/, (n) => n.replace(/\B(?=(\d{3})+$)/g, ',')) : t, { label: c.label, k: s.id }); }); }
+      if (s.body.kind === 'table') { const l = on ? placedRows(s, job).slice(n * N, (n + 1) * N) : []; for (const c of s.body.cols) (c.at || []).forEach((p, r) => { if (!p) return; const it = l[r], t = it ? boxText(s, it, c) : ''; if (c.type === 'tick') m.set(spotName(p), t ? p.x ?? true : false); else put(p, c.as ? cased({ as: c.as, type: 'text' }, t) : c.type === 'number' && /^[1-9]\d{3,8}(\.\d+)?$/.test(t) && !box(p)?.max ? t.replace(/^\d+/, (n) => n.replace(/\B(?=(\d{3})+$)/g, ',')) : t, { label: c.label, k: s.id }); }); }
       else if (s.body.at) m.set(spotName(s.body.at), on ? bodyLines(s, job).slice(n * N, (n + 1) * N).map(([t]) => t).join('\n') : '');
     }
     sheets.push(m);
