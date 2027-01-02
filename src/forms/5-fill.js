@@ -239,7 +239,8 @@ function fillKey(e, k, ctrl) {
   if (t.matches('input, textarea')) { e.preventDefault(); stepOn(t); }
 }
 function fillPaste(e) {                            // rows copied in Excel land in the lines
-  const t = e.target, txt = e.clipboardData?.getData('text/plain') || ''; if (t.dataset?.f && pasteParty(e, t, txt)) return; if (!t.dataset?.it || !/[\t\n]/.test(txt.trim())) return; const s = secBy(EF.form, t.dataset.sec); if (s.body.kind !== 'table') return; e.preventDefault(); mark('paste');
+  const t = e.target, txt = e.clipboardData?.getData('text/plain') || '', fs = txt.trim() ? [] : [...(e.clipboardData?.files || [])].filter((f) => /^image\/|pdf$/.test(f.type) || /\.pdf$/i.test(f.name)); if (fs.length) { e.preventDefault(); if (EF.tryit) return; pop.close(); return void dropOn(fs.map((f) => (/^image\.\w+$/.test(f.name) ? new File([f], `Pasted picture.${f.name.split('.').pop()}`, { type: f.type }) : f))); }   /* a picture or a file that was copied */
+  if (t.dataset?.f && pasteParty(e, t, txt)) return; if (!t.dataset?.it || !/[\t\n]/.test(txt.trim())) return; const s = secBy(EF.form, t.dataset.sec); if (s.body.kind !== 'table') return; e.preventDefault(); mark('paste');
   const rows = txt.replace(/\r/g, '').split('\n').filter((l) => l.trim()).map((l) => l.split('\t').map((c) => c.trim())), cs = s.body.cols.filter((c) => !c.sum), names = rows[0].map((h) => cs.find((c) => canon(c.label) === canon(h))), headed = names.filter(Boolean).length >= Math.min(2, rows[0].length), from = cs.findIndex((c) => c.k === t.dataset.c), l = jobItems(EF.job, s); let at = l.findIndex((i) => i.id === t.dataset.it);
   for (const r of headed ? rows.slice(1) : rows) { if (!l[at]) l[at] = { id: uid(), v: {} }; r.forEach((v, i) => { const c = headed ? names[i] : cs[from + i]; if (c) l[at].v[c.k] = c.type === 'tick' ? /^(y|yes|x|true|1)$/i.test(v) : v; }); at++; } changedJob(); drawFill(); note(`${plural(rows.length - headed, 'line')} pasted`);
 }
