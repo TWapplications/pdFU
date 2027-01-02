@@ -1,8 +1,8 @@
 /* ---------- a tile that opens several forms together, such as a shipment: bill of lading, invoice, packing slip ---------- */
 const startForms = (s) => [s.form, ...(s.also || [])].map(formBy).filter(Boolean), formNames = (l) => l.map((f) => f.name).join(', ');
 async function startSet(s, f, job) {               // the first one is filled in, the others are there beside it
-  const nos = new Set(); job.set = uid(); job.setAt = Date.now(); job.blank = true; const jobs = startForms(s).slice(1).map((g, i) => {
-    const j = carry(f, job, g), took = CARRIED.get(j).took, base = snapOf(j); for (const [k, v] of Object.entries(s.vals || {})) { const x = fieldBy(g, k); if (x && !took.has(k) && !x.tpl) j.vals[k] = clone(v); }
+  const nos = holdNos(f, job, new Set()); job.set = uid(); job.setAt = Date.now(); job.blank = true; const jobs = startForms(s).slice(1).map((g, i) => {
+    const n = carry(f, job, g), took = CARRIED.get(n).took, base = snapOf(n), j = s.parts?.[g.id] ? startJob(g, s.parts[g.id]) : n; if (j === n && !s.parts) for (const [k, v] of Object.entries(s.vals || {})) { const x = fieldBy(g, k); if (x && !fieldBy(f, k) && !took.has(k) && !x.tpl) j.vals[k] = clone(v); }   /* one from build 436 has them all in one place */
     giveNos(g, j, nos); return Object.assign(j, { base, set: job.set, setAt: job.setAt + i + 1, changed: Date.now(), blank: true }); });
   if (jobs.length) job.base = snapOf(carry(formBy(jobs[0].form), jobs[0], f)); job.changed = Date.now(); EF.drafts = [job, ...jobs, ...EF.drafts]; for (const j of [job, ...jobs]) await keep('drafts', j);
 }
@@ -14,22 +14,28 @@ function dropBlank() {
 async function setWin(s, first) {
   const on = s ? startForms(s) : first ? [first] : [], l = [...on, ...sorted().filter((f) => !on.includes(f))];
   const v = await win(s ? 'The forms in this set' : 'A set of forms', `<p class="dim">One tile that opens them together, such as everything for a shipment. What you fill in on one goes to the others, and one click prints them all.</p>${s ? '' : '<label class="f"><span class="lb">Name</span><input name="name" placeholder="New shipment" autofocus></label>'}<div class="ef-picks">${l.map((f) => `<label><input type="checkbox" name="f[]" value="${f.id}" ${on.includes(f) ? 'checked' : ''}>${html(f.name)}<small>${html(f.co || '')}</small></label>`).join('')}</div><p class="ef-guess" data-two hidden>Tick two forms or more</p>`, { ok: s ? 'Done' : 'Make it', check: (q, d) => { const ok = (q.f || []).length > 1; d.querySelector('[data-two]').hidden = ok; return ok; } }); if (!v) return;
-  const ids = l.map((f) => f.id).filter((id) => v.f.includes(id)); if (s) { s.form = ids[0]; s.also = ids.slice(1); await keep('starts', s); } else { const o = { id: uid(), name: v.name.trim() || formNames(ids.map(formBy)), form: ids[0], also: ids.slice(1), at: Date.now(), vals: {}, picks: {}, items: {} }; EF.starts.push(o); await keep('starts', o); note(`${o.name} is on the first page now`); }
+  const ids = l.map((f) => f.id).filter((id) => v.f.includes(id)); if (s) { if (ids[0] !== s.form) { const was = s.form, { vals, picks, place, items } = s, q = s.parts?.[ids[0]] || { vals: {}, picks: {}, place: {}, items: {} }; Object.assign(s, { vals: q.vals, picks: q.picks, place: q.place, items: q.items }); s.parts = { ...(s.parts || {}), [was]: { vals, picks, place, items } }; delete s.parts[ids[0]]; } s.form = ids[0]; s.also = ids.slice(1); await keep('starts', s); } else { const o = { id: uid(), name: v.name.trim() || formNames(ids.map(formBy)), form: ids[0], also: ids.slice(1), at: Date.now(), vals: {}, picks: {}, items: {} }; EF.starts.push(o); await keep('starts', o); note(`${o.name} is on the first page now`); }
   if (EF.view === 'home') drawHome(true);
 }
 A.newset = () => setWin(null);
 // what should be the same on all of them, and isn't: the pieces, the address, the PO number
 function setDiffers(l) {
-  const [f, a] = l[0], out = [], qty = (g, j) => { const s = bodies(g).find((q) => q.body.kind === 'table'), c = s?.body.cols.find((q) => canon(q.label) === 'qty' && q.share !== '-'); if (!c || !filledRows(s, j).length) return null; return { s, c, n: filledRows(s, j).reduce((n, it) => n + (numOf(boxText(s, it, c)) || 0), 0) }; }, q0 = qty(f, a);
-  for (const [g, j] of l.slice(1)) {
-    const q = qty(g, j); if (q0 && q && Math.abs(q.n - q0.n) > 1e-6) out.push({ t: `has ${numText(q.n)} pieces, and ${f.name} has ${numText(q0.n)}`, s: q.s.id, f: g, j });
-    const n = carry(f, a, g), c = CARRIED.get(n); for (const k of c.took) { const x = fieldBy(g, k); if (!['company', 'address', 'cityline', 'city', 'postal'].includes(kindOf(x.label)) && canon(x.label) !== 'po') continue; const mine = textOf(g, j, x), there = textOf(g, n, x); if (mine && there && low(mine) !== low(there)) out.push({ t: `${x.label} is ${mine.split('\n')[0].slice(0, 40)}, and ${there.split('\n')[0].slice(0, 40)} on ${f.name}`, k, f: g, j }); }
-  }
+  const out = [], told = new Set(), one = (key, o) => { if (!told.has(key)) { told.add(key); out.push(o); } }, line1 = (t) => t.split('\n')[0].slice(0, 40), seenIn = (f, j) => bodies(f).filter((s) => s.body.kind === 'table' && ruleOk(f, j, s.show));
+  const qty = (f, j) => { for (const s of seenIn(f, j)) { const c = s.body.cols.find((q) => canon(q.label) === 'qty' && q.share !== '-'), r = filledRows(s, j); if (c && r.length) return { s, n: r.reduce((n, it) => n + (numOf(boxText(s, it, c)) || 0), 0) }; } return null; };
+  // their PO numbers, from a box or from the lines
+  const pos = (f, j) => { const m = new Map(), add = (t, k, s) => String(t || '').split(/[,;\n]+/).forEach((q) => { const n = low(q).replace(/^(p\.?\s*o\.?|purchase order)(?=[\s#:.\d])/, '').replace(/[\s#:-]+/g, ''); if (n && !m.has(n)) m.set(n, { t: q.trim(), k, s }); }); for (const x of fieldsOf(f)) if (canon(x.label) === 'po' && x.share !== '-' && says(f, j, x)) add(textOf(f, j, x), x.k); for (const s of seenIn(f, j)) for (const c of s.body.cols) if (canon(c.label) === 'po' && c.share !== '-') for (const it of filledRows(s, j)) add(boxText(s, it, c), undefined, s.id); return m; };
+  const nos = (f, j) => fieldsOf(f).filter((x) => x.type === 'next' && says(f, j, x)).map((x) => [`${serie(f, x)}|${j.vals[x.k]}`, x]);
+  l.forEach(([g, j], i) => l.slice(0, i).forEach(([f, a]) => {
+    const q0 = qty(f, a), q = qty(g, j); if (q0 && q && Math.abs(q.n - q0.n) > 1e-6) one(`${i}qty`, { t: `has ${numText(q.n)} pieces, and ${f.name} has ${numText(q0.n)}`, s: q.s.id, f: g, j });
+    const p0 = pos(f, a), p = pos(g, j), miss = [...p].filter(([n]) => !p0.has(n)); if (p0.size && p.size && miss.length && [...p0.keys()].some((n) => !p.has(n))) { const [, at] = miss[0], other = [...p0].find(([n]) => !p.has(n))[1]; one(`${i}po`, { t: `PO number is ${line1(at.t)}, and ${line1(other.t)} on ${f.name}`, ...(at.k ? { k: at.k } : { s: at.s }), f: g, j }); }
+    const n0 = new Set(nos(f, a).map(([t]) => t)); for (const [t, x] of nos(g, j)) if (n0.has(t)) one(`${i}no`, { t: `${x.label} is ${j.vals[x.k]}, the same number as on ${f.name}`, k: x.k, f: g, j });
+    const n = carry(f, a, g); for (const k of CARRIED.get(n).took) { const x = fieldBy(g, k); if (!['company', 'address', 'cityline', 'city', 'postal'].includes(kindOf(x.label)) || !says(g, j, x)) continue; const mine = textOf(g, j, x), there = textOf(g, n, x); if (low(mine) !== low(there)) one(i + k, { t: `${x.label} is ${line1(mine)}, and ${line1(there)} on ${f.name}`, k, f: g, j }); }
+  }));
   return out;
 }
 
 /* ---------- which box shares its answer with which box of another form. By itself: the ones that mean the same ---------- */
-const shareable = (x) => !['fixed', 'page', 'sign'].includes(x.type), linkedTo = (f, x, g, y) => (x.share?.k === y.k && x.share.f === g.id) || (y.share?.k === x.k && y.share.f === f.id);
+const shareable = (x) => !['fixed', 'page', 'sign'].includes(x.type), linkedTo = (f, x, g, y) => x.share !== '-' && y.share !== '-' && ((x.share?.k === y.k && x.share.f === g.id) || (y.share?.k === x.k && y.share.f === f.id));
 function shareHtml(f, x, at, col) {
   const others = EF.forms.filter((g) => g !== f && g.id !== f.id); if (!others.length || !shareable(x) || EF.tryit) return ''; const now = x.share === '-' ? '-' : x.share ? `${x.share.f}:${x.share.k}` : '';
   const l = others.map((g) => [g, col ? bodies(g).flatMap((s) => (s.body.kind === 'table' ? s.body.cols : []).map((y) => [y, s])) : fieldsOf(g).filter(shareable).map((y) => [y, secOf(g, y.k)])]).filter(([, q]) => q.length), opt = (v, t) => `<option value="${html(v)}"${v === now ? ' selected' : ''}>${html(t)}</option>`, from = others.flatMap((g) => (col ? bodies(g).flatMap((s) => s.body.cols || []) : fieldsOf(g)).filter((y) => y.share?.k === x.k && y.share.f === f.id).map((y) => `${y.label} on ${g.name}`));

@@ -47,9 +47,9 @@ function syncLines(mine, theirs, was) {
 }
 function syncTo(f, job, g, j) {
   const n = carry(f, job, g), c = CARRIED.get(n), b = (j.base ||= { vals: {}, items: {}, picks: {}, place: {} });
-  for (const k of c.match) { if (!sameAs(j.vals[k], b.vals[k]) && !nothing(j.vals[k])) continue; if (c.took.has(k)) { j.vals[k] = clone(n.vals[k]); b.vals[k] = clone(n.vals[k]); } else if (b.vals[k] !== undefined) { const x = fieldBy(g, k); j.vals[k] = x.type === 'tick' ? false : x.multi ? [''] : ''; delete b.vals[k]; } }
+  for (const k of c.match) { if (!sameAs(j.vals[k], b.vals[k]) && !nothing(j.vals[k])) continue; if (c.took.has(k)) { j.vals[k] = clone(n.vals[k]); b.vals[k] = clone(n.vals[k]); } else if (b.vals[k] !== undefined && showing(g, j, fieldBy(g, k))) { const x = fieldBy(g, k); j.vals[k] = x.type === 'tick' ? false : x.multi ? [''] : ''; delete b.vals[k]; } }
   for (const s of g.secs) if (s.list && n.picks[s.id] !== undefined && (!j.picks[s.id] || (sameAs(j.picks[s.id], b.picks[s.id]) && sameAs(j.place?.[s.id], b.place?.[s.id]))) && c.secs.has(s.id)) { j.picks[s.id] = b.picks[s.id] = n.picks[s.id]; (j.place ||= {})[s.id] = (b.place ||= {})[s.id] = n.place?.[s.id] || ''; }
-  for (const k of c.lines) { const mine = j.items[k] || [], was = oldLines(b, k, n.items[k], mine); j.items[k] = syncLines(mine, n.items[k], was); b.items[k] = lineBare(n.items[k]); }
+  for (const k of c.lines) { if (!ruleOk(g, j, secBy(g, k).show)) continue; const mine = j.items[k] || [], was = oldLines(b, k, n.items[k], mine); j.items[k] = syncLines(mine, n.items[k], was); b.items[k] = lineBare(n.items[k]); }
   return j;
 }
 // what both say now is what they agreed on: a change on either side goes to the other from here
