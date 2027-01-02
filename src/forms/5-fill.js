@@ -1,21 +1,23 @@
 /* ---------- filling in a form ---------- */
 const lastOf = (f) => (EF.kv['last:' + f.id] ||= {}), nums = () => (EF.kv.nums ||= {}), serie = (f, x) => x.series || `${f.id}:${x.k}`;
-const nextText = (f, x) => {                       // an unfinished form holds on to its number
-  const key = serie(f, x), n = nums()[key]; if (!n) return ''; const say = (i) => `${n.pre || ''}${String(i).padStart(n.digits || 0, '0')}${n.post || ''}`, held = new Set(EF.drafts.filter((d) => d !== EF.job && d.id !== EF.job?.id).flatMap((d) => { const g = formBy(d.form); return g ? fieldsOf(g).filter((q) => q.type === 'next' && serie(g, q) === key).map((q) => d.vals[q.k]) : []; }));
-  let i = n.next; while (held.has(say(i))) i++; return say(i);
+const nextText = (f, x, self = '', taken = null) => {                       // an unfinished form holds on to its number
+  const key = serie(f, x), n = nums()[key]; if (!n) return ''; const say = (i) => `${n.pre || ''}${String(i).padStart(n.digits || 0, '0')}${n.post || ''}`, held = new Set(EF.drafts.filter((d) => d.id !== self).flatMap((d) => { const g = formBy(d.form); return g ? fieldsOf(g).filter((q) => q.type === 'next' && serie(g, q) === key).map((q) => d.vals[q.k]) : []; }));
+  let i = n.next; while (held.has(say(i)) || taken?.has(`${key}|${say(i)}`)) i++; return say(i);
 };
+// numbers for forms made together, before any of them is kept: each its own
+function giveNos(f, j, taken) { const l = fieldsOf(f).filter((x) => x.type === 'next'); for (const x of l) j.vals[x.k] = nextText(f, x, j.id, taken); for (const x of l) taken.add(`${serie(f, x)}|${j.vals[x.k]}`); }
 // the last value entered: from the newest one of this form that was printed or saved, whatever kind the box was then
 function lastVal(f, x) {
   const v = EF.past.find((q) => q.fid === f.id && q.id !== EF.job?.id)?.vals?.[x.k] ?? lastOf(f)[x.k]; if (v === undefined || v === null || (typeof v === 'object' && !Array.isArray(v))) return x.def;
   return x.type === 'tick' ? !!v : typeof v === 'boolean' ? x.def : x.multi ? [].concat(v) : Array.isArray(v) ? v.filter(Boolean).join(', ') : v;
 }
-function startValue(f, x) {
+function startValue(f, x, self) {
   const v = x.auto === 'today' ? isoDay() : x.auto === 'plus' ? isoDay(+x.plus || 0, !!x.work) : x.auto === 'now' ? nowTime() : x.auto === 'text' ? x.def : x.auto === 'last' ? lastVal(f, x) : undefined;
-  return x.type === 'next' ? nextText(f, x) : x.type === 'sign' ? (x.auto === 'sign' ? signFor(x, sigFor(x)) : '') : v === undefined ? (x.type === 'tick' ? false : x.multi ? [''] : '') : clone(v);
+  return x.type === 'next' ? nextText(f, x, self) : x.type === 'sign' ? (x.auto === 'sign' ? signFor(x, sigFor(x)) : '') : v === undefined ? (x.type === 'tick' ? false : x.multi ? [''] : '') : clone(v);
 }
-function newJob(f, { row = '', vals = null } = {}) {
-  const job = { id: uid(), form: f.id, vals: {}, picks: {}, items: {}, to: {}, began: Date.now(), changed: 0 };
-  for (const x of fieldsOf(f)) if (!['calc', 'made', 'fixed', 'page'].includes(x.type)) job.vals[x.k] = startValue(f, x);
+function newJob(f, { row = '', vals = null, id = '' } = {}) {
+  const job = { id: id || uid(), form: f.id, vals: {}, picks: {}, items: {}, to: {}, began: Date.now(), changed: 0 };
+  for (const x of fieldsOf(f)) if (!['calc', 'made', 'fixed', 'page'].includes(x.type)) job.vals[x.k] = startValue(f, x, job.id);
   for (const s of f.secs) if (s.list) { const l = listBy(s.list), r = s === mainSec(f) && row ? rowBy(l, row) : s.start === 'last' ? rowBy(l, lastOf(f)['#' + s.id]) : rowBy(l, s.start); if (r) fillFrom(f, job, s, r); }
   for (const s of bodies(f)) { const sets = [].concat(s.body.begin || []).map(setBy).filter(Boolean); job.items[s.id] = []; sets.forEach((t) => addSet(job, s, t)); if (!job.items[s.id].length && s.body.kind === 'table') job.items[s.id].push({ id: uid(), v: {} }); }
   return Object.assign(job, vals || {});
@@ -37,7 +39,7 @@ async function openJob(f, job, o = {}) {
   if (!f) return; await keepNow(); EF.form = f; EF.job = job; EF.view = 'fill'; EF.undo = []; EF.redo = []; EF.fold = {}; EF.held = new Set(); EF.tidied = new Set(); EF.wide = {}; EF.soft = {}; EF.fitK = ''; EF.from = o.from || null; EF.sheets = null; EF.el.classList.remove('see'); EF.engine = null; noNote();
   if (!job.done && f.fitAt > (job.changed || 0)) for (const x of signFields(f)) { const v = job.vals[x.k], t = v?.sig && x.fits?.[sigIdOf(v.sig)]; if (t) v.fit = clone(t); else if (v?.sig) delete v.fit; }
   f.secs.forEach((s) => { EF.fold[s.id] = !!s.shut && !job.done && !(s.start === 'last' && listBy(s.list) && nameField(s) && !filled(f, job, nameField(s))); }); if (rowBy(listBy(mainSec(f)?.list), job.picks[mainSec(f)?.id])) foldDone(f, job); drawFill(); focusFirst();
-  try { const E = await engineOf(f); if (EF.form !== f) return; EF.engine = E; if (tallCols(f, E)) { keep('forms', f); if (!pop.on) drawFill(); } drawPaper(); refresh(); } catch (e) { console.error(e); $e('.ef-right').innerHTML = `<p class="ef-warn">${html(e.message || 'The PDF could not be shown')}</p>`; }
+  try { const E = await engineOf(f); if (EF.form !== f) return; EF.engine = E; if (tallCols(f, E)) { if (!asWas.has(f)) keep('forms', f); if (!pop.on) drawFill(); } drawPaper(); refresh(); } catch (e) { console.error(e); $e('.ef-right').innerHTML = `<p class="ef-warn">${html(e.message || 'The PDF could not be shown')}</p>`; }
 }
 // the columns whose boxes on the form hold several lines
 const tallCols = (f, E) => { let n = 0; for (const s of bodies(f)) if (s.body.kind === 'table') for (const c of s.body.cols) { const v = !!(c.at?.[0] && E.box(spotName(c.at[0]))?.area); if (v !== !!c.area) { c.area = v; n++; } } return n; };
@@ -318,7 +320,7 @@ async function finish(how) {                       // kept as it was made; the n
     const last = { ...lastOf(f) }; for (const x of fieldsOf(f)) if (x.auto === 'last') last[x.k] = clone(job.vals[x.k]); for (const s of f.secs) if (s.start === 'last' && job.picks[s.id]) last['#' + s.id] = job.picks[s.id]; await setKv('last:' + f.id, last);
     const r = m && rowBy(listBy(m.list), job.picks[m.id]); if (r && rememberOwn(f, job, r)) await keep('lists', listBy(m.list)); await learnWords(f, job);
   }
-  let kept = ''; if (f.auto) kept = await autoSave(f, job); if (EF.view === 'fill') drawFill(); backupDue(); if (f.then === 'next' && how === 'Printed.') await A.next(); if (fresh) note(`${fresh.text}${kept ? `. ${kept}` : ''}`, false, fresh.undo); else if (kept) note(kept);
+  let kept = ''; if (f.auto) kept = await autoSave(f, job); if (EF.view === 'fill') drawFill(); backupDue(); if (f.then === 'next' && how === 'Printed.' && EF.view === 'fill') await A.next(); if (fresh) note(`${fresh.text}${kept ? `. ${kept}` : ''}`, false, fresh.undo); else if (kept) note(kept);
 }
 function rememberOwn(f, job, r) { let any = false; for (const x of fieldsOf(f)) if (x.own && x.type !== 'area' && filled(f, job, x)) { const o = (r.own ||= {}); if (o[f.id]?.[x.k] === undefined) { (o[f.id] ||= {})[x.k] = clone(job.vals[x.k]); any = true; } } return any; }
 async function learnWords(f, job) {
@@ -328,11 +330,14 @@ async function learnWords(f, job) {
 async function autoSave(f, job) {
   try { const dir = EF.kv.dir; if (!dir) return ''; if ((await dir.queryPermission({ mode: 'readwrite' })) !== 'granted' && (await dir.requestPermission({ mode: 'readwrite' })) !== 'granted') return ''; const name = fillName(f, job), b = await makePdf(f, job, { title: name }); let n = name + '.pdf'; for (let i = 2; i < 200 && job.file !== n; i++) { try { await dir.getFileHandle(n); n = `${name} (${i}).pdf`; } catch (e) { break; } } const h = await dir.getFileHandle(n, { create: true }); await writeFile(h, b); job.file = n; return `Also saved in ${dir.name} as ${n}`; } catch (e) { console.error(e); note('It could not be saved in your folder. It is in Past forms', true); return ''; }
 }
-A.undone = async () => { const job = EF.job, f = EF.form; EF.past = EF.past.filter((p) => p.id !== job.id); await drop('past', job.id); if (job.counted) for (const [k, n] of Object.entries(job.counted)) { if (n) nums()[k] = n; else delete nums()[k]; } await setKv('nums', nums()); f.used = Math.max(0, (f.used || 1) - 1); await keep('forms', f); delete job.done; delete job.counted; changedJob(); drawFill(); };
+A.undone = async () => {
+  const job = EF.job, old = EF.form, f = await liveForm(old); EF.past = EF.past.filter((p) => p.id !== job.id); await drop('past', job.id); if (job.counted) for (const [k, n] of Object.entries(job.counted)) { if (n) nums()[k] = n; else delete nums()[k]; } await setKv('nums', nums()); f.used = Math.max(0, (f.used || 1) - 1); await keep('forms', f); delete job.done; delete job.counted;
+  if (f !== old) { await openJob(f, job); note('It goes on with the form as it is set up now'); } changedJob(); drawFill();
+};
 A.next = async () => { await keepNow(); if (EF.job.changed && !EF.job.done && !EF.tryit) note(`${jobName(EF.form, EF.job) || 'The last one'} is kept under Not finished`); const f = EF.form; EF.fold = {}; await startForm(f); };
 A.fillmenu = (b) => {
   const f = EF.form, job = EF.job, last = EF.past.find((p) => p.fid === f.id && p.id !== job.id), others = EF.forms.filter((g) => g !== f);
-  menu(b, [{ t: 'Start a new one', ico: I.plus, key: 'Alt+N', go: () => A.next() }, last && { t: 'Same as last time', ico: I.again, go: () => useAgain(last) }, { t: 'Put it aside for later', ico: I.back, go: () => A.home() }, '-', QP.can && qpTo() && { t: `Quick print to ${qpTo()}`, ico: I.print, go: async () => { if (await lookOver('Print')) await doPrint(true); } }, (signFields(f).length || !locked()) && { t: 'Sign it', ico: I.sign, go: () => signIt() }, { t: 'Open it in pdFU, to mark it up', ico: I.open, go: async () => { const b2 = await working('Opening…', () => bytesOf()); if (b2) { await finish('Opened in pdFU.'); toPdfu(b2, fillName(f, job) + '.pdf'); } } }, others.length && { t: 'Use these answers on another form…', ico: I.form, go: () => toOther() }, { t: 'Make one for each…', ico: I.batch, go: () => batch(f, job) }, { t: 'Save as a ready start…', ico: I.star, go: () => saveStart() }, '-', { t: 'Open all sections', ico: I.down, go: () => A.foldall(false) }, { t: 'Collapse all sections', ico: I.up, go: () => A.foldall(true) }, '-', { t: 'Empty the page', ico: I.x, red: true, go: async () => { mark('empty'); const keepId = job.id; EF.job = { ...newJob(f), id: keepId }; unfoldOpen(f, EF.job); changedJob(); drawFill(); note('Emptied', false, () => undoFill()); } }]);
+  menu(b, [{ t: 'Start a new one', ico: I.plus, key: 'Alt+N', go: () => A.next() }, last && { t: 'Same as last time', ico: I.again, go: () => useAgain(last) }, { t: 'Put it aside for later', ico: I.back, go: () => A.home() }, '-', QP.can && qpTo() && { t: `Quick print to ${qpTo()}`, ico: I.print, go: async () => { if (await lookOver('Print')) await doPrint(true); } }, (signFields(f).length || !locked()) && { t: 'Sign it', ico: I.sign, go: () => signIt() }, { t: 'Open it in pdFU, to mark it up', ico: I.open, go: async () => { const b2 = await working('Opening…', () => bytesOf()); if (b2) { await finish('Opened in pdFU.'); toPdfu(b2, fillName(f, job) + '.pdf'); } } }, others.length && { t: 'Use these answers on another form…', ico: I.form, go: () => toOther() }, { t: 'Make one for each…', ico: I.batch, go: () => batch(f, job) }, { t: 'Save as a ready start…', ico: I.star, go: () => saveStart() }, '-', { t: 'Open all sections', ico: I.down, go: () => A.foldall(false) }, { t: 'Collapse all sections', ico: I.up, go: () => A.foldall(true) }, '-', { t: 'Empty the page', ico: I.x, red: true, go: async () => { if (EF.job.done) { await startForm(formBy(f.id) || f); return note('A new, empty one. The one before stays in Past forms'); } mark('empty'); EF.job = newJob(f, { id: EF.job.id }); unfoldOpen(f, EF.job); changedJob(); drawFill(); note('Emptied', false, () => undoFill()); } }]);
 };
 async function saveStart() {
   const f = EF.form, job = EF.job, v = await win('Save as a ready start', `<p class="dim">A tile on the first page that opens this form with these answers in it. The date and the number are always new.</p><label class="f"><span class="lb">Name</span><input name="name" value="${html([mainSec(f) && nameField(mainSec(f)) && textOf(f, job, nameField(mainSec(f))), ...fieldsOf(f).filter((x) => x.own).map((x) => textOf(f, job, x))].filter(Boolean).slice(0, 2).join(', ') || f.name)}" required></label><label class="ck"><input type="checkbox" name="lines" checked>Take the lines along</label>`, { ok: 'Save' }); if (!v || !v.name.trim()) return;
@@ -347,5 +352,5 @@ function carry(f, job, g) {
 }
 async function toOther() {
   const f = EF.form, job = EF.job, l = EF.forms.filter((g) => g !== f), v = await win('Use these answers on', `<div class="ef-picks">${l.map((g, i) => `<label><input type="checkbox" name="to[]" value="${g.id}" ${l.length === 1 || i === 0 ? 'checked' : ''}>${html(g.name)}<small>${html(g.co)}</small></label>`).join('')}</div><p class="dim">What these forms have in common is filled in. Only the gaps are left.</p>`, { ok: 'Open it' }); if (!v?.to?.length) return;
-  const jobs = v.to.map((id) => { const g = formBy(id), j = carry(f, job, g); j.changed = Date.now(); return [g, j]; }); for (const [, j] of jobs.slice(1)) { EF.drafts.unshift(j); await keep('drafts', j); } await openJob(...jobs[0]); changedJob(); if (jobs.length > 1) note(`${plural(jobs.length - 1, 'more form')} waiting under Not finished`);
+  const nos = new Set(), jobs = v.to.map((id) => { const g = formBy(id), j = carry(f, job, g); j.changed = Date.now(); giveNos(g, j, nos); return [g, j]; }); for (const [, j] of jobs.slice(1)) { EF.drafts.unshift(j); await keep('drafts', j); } await openJob(...jobs[0]); changedJob(); if (jobs.length > 1) note(`${plural(jobs.length - 1, 'more form')} waiting under Not finished`);
 }

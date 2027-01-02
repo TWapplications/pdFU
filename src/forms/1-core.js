@@ -200,8 +200,8 @@ function cased(x, t) {
 }
 function calcOf(f, job, x, deep = 0) {
   if (deep > 8) return null;
-  return sumOf(x.sum, (n) => { const y = labelled(f, n); return y && y !== x ? (y.type === 'calc' ? calcOf(f, job, y, deep + 1) ?? 0 : numOf(y.type === 'number' ? shareOf(f, job, y, deep + 1) ?? job.vals[y.k] : textOf(f, job, y, deep + 1))) : 0; },
-    (n) => { const c = colNamed(f, n); return c ? jobItems(job, c[0]).map((it) => boxText(c[0], it, c[1])) : null; });
+  return sumOf(x.sum, (n) => { const y = labelled(f, n); return y && y !== x && (y.type === 'calc' || showing(f, job, y, deep + 1)) ? (y.type === 'calc' ? calcOf(f, job, y, deep + 1) ?? 0 : numOf(y.type === 'number' ? shareOf(f, job, y, deep + 1) ?? job.vals[y.k] : textOf(f, job, y, deep + 1))) : 0; },
+    (n) => { const c = colNamed(f, n); return !c ? null : !ruleOk(f, job, c[0].show, deep + 1) ? [] : jobItems(job, c[0]).map((it) => boxText(c[0], it, c[1])); });
 }
 // a prefix and a suffix (548 > 548 lbs). One that starts with a letter gets its space by itself, and what was typed along isn't said twice
 function affix(x, t) {
@@ -210,13 +210,13 @@ function affix(x, t) {
 }
 // 5% typed in a tax or a fee is that much of the subtotal; 5% + 7% and 5% + 20 work too
 function shareOf(f, job, x, deep = 0) {
-  const t = String(job.vals[x.k] ?? '').replace(/[$\s]/g, ''), y = x.of && /^\+?[\d.,]+%?(\+[\d.,]+%?)*$/.test(t) && t.includes('%') && fieldBy(f, x.of); if (!y || y === x || deep > 8) return null; const base = y.type === 'calc' ? calcOf(f, job, y, deep + 1) ?? 0 : numOf(job.vals[y.k]);
+  const t = String(job.vals[x.k] ?? '').replace(/[$\s]/g, ''), y = x.of && /^\+?[\d.,]+%?(\+[\d.,]+%?)*$/.test(t) && t.includes('%') && fieldBy(f, x.of); if (!y || y === x || deep > 8) return null; const base = y.type === 'calc' ? calcOf(f, job, y, deep + 1) ?? 0 : showing(f, job, y, deep + 1) ? numOf(job.vals[y.k]) : 0;
   return Math.round(t.split('+').filter(Boolean).reduce((n, p) => n + (p.endsWith('%') ? base * numOf(p.slice(0, -1)) / 100 : numOf(p)), 0) * 100 + 1e-7) / 100;
 }
 function textOf(f, job, x, deep = 0) {            // as it is printed
   const v = job.vals[x.k]; if (v?.sig || x.type === 'sign') return v?.sig && x.type === 'sign' ? 'Signed' : '';
   if (x.type === 'calc') { const n = calcOf(f, job, x, deep); return n === null || (!n && !x.zero) ? '' : affix(x, numText(n, x.dec)); }
-  if (x.type === 'made') return deep > 8 ? '' : tidy(String(x.text || '').replace(/\{([^{}]+)\}/g, (m, n) => { const y = labelled(f, n.trim()); return y && y !== x ? textOf(f, job, y, deep + 1) : low(n) === 'form' ? f.name : low(n) === 'today' ? dateIn('', isoDay()) : ''; }));
+  if (x.type === 'made') return deep > 8 ? '' : tidy(String(x.text || '').replace(/\{([^{}]+)\}/g, (m, n) => { const y = labelled(f, n.trim()); return y && y !== x ? (showing(f, job, y, deep + 1) ? textOf(f, job, y, deep + 1) : '') : low(n) === 'form' ? f.name : low(n) === 'today' ? dateIn('', isoDay()) : ''; }));
   if (x.type === 'fixed') return x.text || ''; if (x.type === 'page') return '';
   if (x.type === 'date') return dateIn(x.df, v); if (x.type === 'tick') return v ? 'Yes' : '';
   if (x.type === 'time' && v && x.h12) { const [h, m] = v.split(':'); return `${h % 12 || 12}:${m} ${h < 12 ? 'AM' : 'PM'}`; }
@@ -227,7 +227,7 @@ function textOf(f, job, x, deep = 0) {            // as it is printed
 }
 function boxText(s, it, c) {                      // one box of a line; a sum of the line itself when the column has one
   if (c.sum && !(c.soft && String(it.v[c.k] ?? '').trim())) { const n = sumOf(c.sum, (w) => { const o = s.body.cols.find((q) => low(q.label) === low(w)); return o && o !== c ? numOf(boxText(s, it, o)) : 0; }, () => null); return n ? numText(n, c.dec) : ''; }
-  const v = it.v[c.k]; return v === true ? 'Yes' : String(v ?? '');
+  const v = it.v[c.k]; return v === true ? 'Yes' : v === false ? '' : String(v ?? '');
 }
 function partOf(t, part) {
   if (!part) return t; const d = t.replace(/\D/g, '').replace(/^1(?=\d{10}$)/, ''), iso = isoFrom(t); let m;
@@ -250,7 +250,7 @@ function bestSize(box, t) {
 const MIN_SIZE = 5.6;
 function setLines(s, it) { const t = setBy(it.set); return (t?.text || '{Text}').split('\n').map((l) => tidy(l.replace(/\{([^{}]+)\}/g, (m, k) => it.v[k.trim()] ?? ''))).filter((l, i, a) => l || a.length === 1); }
 function bodyLines(s, job) { const o = []; jobItems(job, s).forEach((it, n) => { if (n && s.body.gap) o.push(['', n]); setLines(s, it).forEach((t) => o.push([t, n])); }); return o; }
-const filledRows = (s, job) => jobItems(job, s).filter((it) => s.body.cols.some((c) => c.k && !c.sum && String(it.v[c.k] ?? '').trim()));
+const filledRows = (s, job) => jobItems(job, s).filter((it) => s.body.cols.some((c) => c.k && (!c.sum || c.soft) && it.v[c.k] !== false && String(it.v[c.k] ?? '').trim()));
 const bodyRoom = (s, E) => (s.body.kind === 'table' ? rowRoom(s) : s.body.lines || (() => { const b = E && s.body.at && E.box(spotName(s.body.at)); return b ? Math.max(1, Math.floor((b.h - 4) / ((b.size || 10) * 1.16))) : 20; })());
 // the lines as they stand on the paper: line 3 goes on line 3, also with nothing on the ones above it. Only when that would take one more sheet, empty ones are left out, the lowest first
 const AFFIXED = ['text', 'choice'], saysOn = (job, x, t) => (!t || !(x.pre || x.post) || !AFFIXED.includes(x.type || 'text') ? t : Array.isArray(job.vals[x.k]) ? job.vals[x.k].map((v) => affix(x, cased(x, String(v).trim()))).filter(Boolean).join(x.sep || ', ') : affix(x, t));
