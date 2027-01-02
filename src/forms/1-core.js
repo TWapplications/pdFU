@@ -222,7 +222,7 @@ function textOf(f, job, x, deep = 0) {            // as it is printed
   return cased(x, String(v ?? ''));
 }
 function boxText(s, it, c) {                      // one box of a line; a sum of the line itself when the column has one
-  if (c.sum) { const n = sumOf(c.sum, (w) => { const o = s.body.cols.find((q) => low(q.label) === low(w)); return o && o !== c ? numOf(boxText(s, it, o)) : 0; }, () => null); return n ? numText(n, c.dec) : ''; }
+  if (c.sum && !(c.soft && String(it.v[c.k] ?? '').trim())) { const n = sumOf(c.sum, (w) => { const o = s.body.cols.find((q) => low(q.label) === low(w)); return o && o !== c ? numOf(boxText(s, it, o)) : 0; }, () => null); return n ? numText(n, c.dec) : ''; }
   const v = it.v[c.k]; return v === true ? 'Yes' : String(v ?? '');
 }
 function partOf(t, part) {
