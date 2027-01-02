@@ -142,7 +142,8 @@ const usable = (s, l = listBy(s.list)) => (l ? l.rows.filter((r) => rowName(l, r
 
 /* ---------- a form's parts ---------- */
 const fieldsOf = (f) => f.secs.flatMap((s) => s.f || []), fieldBy = (f, k) => fieldsOf(f).find((x) => x.k === k), secOf = (f, k) => f.secs.find((s) => s.f?.some((x) => x.k === k)), secBy = (f, id) => f.secs.find((s) => s.id === id);
-const labelled = (f, name) => fieldsOf(f).find((x) => low(x.label) === low(name)) || (/\./.test(name) ? (() => { const [a, ...b] = name.split('.'), s = f.secs.find((q) => low(q.t) === low(a)); return s?.f?.find((x) => low(x.label) === low(b.join('.'))); })() : undefined);
+// by its name: the one in the same section first, so that a copied section counts its own boxes
+const labelled = (f, name, near) => near?.f?.find((x) => low(x.label) === low(name)) || fieldsOf(f).find((x) => low(x.label) === low(name)) || (/\./.test(name) ? (() => { const [a, ...b] = name.split('.'), s = f.secs.find((q) => low(q.t) === low(a)); return s?.f?.find((x) => low(x.label) === low(b.join('.'))); })() : undefined);
 const nameField = (s) => { const l = listBy(s?.list); return l && s.f.find((x) => (!x.src || x.src === s.id) && low(x.tpl || '').startsWith(`{${low(l.cols[0][1])}}`)); };
 // the entry that was typed in a section's name box: by its name, or as the whole box says it
 const rowSaid = (s, v) => { const l = listBy(s.list), x = nameField(s); return rowNamed(l, v) || (x && low(v) ? l.rows.find((r) => low(made(l, r, x.tpl)) === low(v)) : undefined); };
@@ -178,7 +179,7 @@ function sumOf(text, one, many, say = () => '') {
   const cond = () => { const v = add(), op = ['>', '<', '=', '>=', '<=', '<>'].find((o) => is(o)); if (!op) return v; i++; const w = add(), d = Math.round((v - w) * 1e6); return +(op === '>' ? d > 0 : op === '<' ? d < 0 : op === '=' ? !d : op === '>=' ? d >= 0 : op === '<=' ? d <= 0 : !!d); };
   try { const v = add(); return i === T.length && (Number.isFinite(v) || v !== v) ? v : null; } catch (e) { return null; }
 }
-const colNamed = (f, name) => { for (const s of bodies(f)) for (const c of boxesOf(s)) if (low(c.label) === low(name)) return [s, c]; return null; };
+const colNamed = (f, name, near) => { for (const s of near?.body ? [near, ...bodies(f)] : bodies(f)) for (const c of boxesOf(s)) if (low(c.label) === low(name)) return [s, c]; return null; };
 // what can be typed on one line of a lines section: the columns of a table, or the {words} of the line sets on free lines
 function boxesOf(s) { return s.body.kind === 'table' ? s.body.cols : [...new Set(setsFor(s).flatMap((t) => tags(t.text)))].map((w) => ({ k: w, label: w })); }
 const setFits = (s, t) => { const k = (t.rows || []).flatMap((r) => Object.keys(r).filter((c) => r[c])); return !k.length || k.filter((q) => colFor(s, q)).length > k.length / 2; };
@@ -204,9 +205,9 @@ function cased(x, t) {
   return t;
 }
 function calcOf(f, job, x, deep = 0) {
-  if (deep > 8) return null;
-  return sumOf(x.sum, (n) => { const y = labelled(f, n); return y && y !== x && (y.type === 'calc' || showing(f, job, y, deep + 1)) ? (y.type === 'calc' ? calcOf(f, job, y, deep + 1) ?? 0 : numOf(y.type === 'number' ? shareOf(f, job, y, deep + 1) ?? job.vals[y.k] : textOf(f, job, y, deep + 1))) : 0; },
-    (n) => { const c = colNamed(f, n); return !c ? null : !ruleOk(f, job, c[0].show, deep + 1) ? [] : jobItems(job, c[0]).map((it) => boxText(c[0], it, c[1])); }, (n) => { const y = labelled(f, n); return y && showing(f, job, y, deep + 1) ? (['date', 'time'].includes(y.type) ? job.vals[y.k] : textOf(f, job, y, deep + 1)) : ''; });
+  if (deep > 8) return null; const own = secOf(f, x.k);
+  return sumOf(x.sum, (n) => { const y = labelled(f, n, own); return y && y !== x && (y.type === 'calc' || showing(f, job, y, deep + 1)) ? (y.type === 'calc' ? calcOf(f, job, y, deep + 1) ?? 0 : numOf(y.type === 'number' ? shareOf(f, job, y, deep + 1) ?? job.vals[y.k] : textOf(f, job, y, deep + 1))) : 0; },
+    (n) => { const c = colNamed(f, n, own); return !c ? null : !ruleOk(f, job, c[0].show, deep + 1) ? [] : jobItems(job, c[0]).map((it) => boxText(c[0], it, c[1])); }, (n) => { const y = labelled(f, n, own); return y && showing(f, job, y, deep + 1) ? (['date', 'time'].includes(y.type) ? job.vals[y.k] : textOf(f, job, y, deep + 1)) : ''; });
 }
 // a prefix and a suffix (548 > 548 lbs). One that starts with a letter gets its space by itself, and what was typed along isn't said twice
 function affix(x, t) {
@@ -215,17 +216,18 @@ function affix(x, t) {
 }
 // what else stands in the total this one is added in, apart from taxes and money already paid: {Subtotal} + {GST} + {Shipping} - {Discount}
 const TAXY = /tax|gst|pst|hst|qst|rst|vat|tvq|tps/i;
-const beside = (f, x) => { const out = new Map(); for (const c of fieldsOf(f)) if (c.type === 'calc' && tags(c.sum || '').some((n) => low(n) === low(x.label))) for (const m of c.sum.matchAll(/(^|[-+])\s*\{([^{}]+)\}/g)) { const d = labelled(f, m[2].trim()); if (d && d !== x && d.k !== x.of && d.type === 'number' && !TAXY.test(d.label) && !/deposit|paid|payment|credit/i.test(d.label)) out.set(d.k, { x: d, sign: m[1] === '-' ? -1 : 1 }); } return [...out.values()]; };
+const leansOn = (f, x, y, seen = new Set()) => (x.with || []).some((k) => { if (k === y.k) return true; if (seen.has(k)) return false; seen.add(k); const o = fieldBy(f, k); return !!o && leansOn(f, o, y, seen); });   // two that count each other: neither does
+const beside = (f, x) => { const out = new Map(); for (const c of fieldsOf(f)) if (c.type === 'calc' && tags(c.sum || '').some((n) => low(n) === low(x.label))) for (const m of c.sum.matchAll(/(^|[-+])\s*\{([^{}]+)\}/g)) { const d = labelled(f, m[2].trim(), secOf(f, c.k)); if (d && d !== x && d.k !== x.of && d.type === 'number' && !TAXY.test(d.label) && !/deposit|paid|payment|credit/i.test(d.label)) out.set(d.k, { x: d, sign: m[1] === '-' ? -1 : 1 }); } return [...out.values()]; };
 // 5% typed in a tax or a fee is that much of the subtotal; 5% + 7% and 5% + 20 work too
 function shareOf(f, job, x, deep = 0) {
   const t = String(job.vals[x.k] ?? '').replace(/[$\s]/g, ''), y = x.of && /^\+?[\d.,]+%?(\+[\d.,]+%?)*$/.test(t) && t.includes('%') && fieldBy(f, x.of); if (!y || y === x || deep > 8) return null; const base = y.type === 'calc' ? calcOf(f, job, y, deep + 1) ?? 0 : showing(f, job, y, deep + 1) ? numOf(job.vals[y.k]) : 0;
-  const net = x.with?.length ? beside(f, x).filter((o) => x.with.includes(o.x.k) && !o.x.with?.length).reduce((n, o) => n + o.sign * (showing(f, job, o.x, deep + 1) ? shareOf(f, job, o.x, deep + 1) ?? (numOf(job.vals[o.x.k]) || 0) : 0), base) : base;
+  const net = x.with?.length ? beside(f, x).filter((o) => x.with.includes(o.x.k) && !leansOn(f, o.x, x)).reduce((n, o) => n + o.sign * (showing(f, job, o.x, deep + 1) ? shareOf(f, job, o.x, deep + 1) ?? (numOf(job.vals[o.x.k]) || 0) : 0), base) : base;
   return Math.round(t.split('+').filter(Boolean).reduce((n, p) => n + (p.endsWith('%') ? net * numOf(p.slice(0, -1)) / 100 : numOf(p)), 0) * 100 + 1e-7) / 100;
 }
 function textOf(f, job, x, deep = 0) {            // as it is printed
   const v = job.vals[x.k]; if (v?.sig || x.type === 'sign') return v?.sig && x.type === 'sign' ? 'Signed' : '';
   if (x.type === 'calc') { const n = calcOf(f, job, x, deep); return n === null || (!n && !x.zero) ? '' : affix(x, numText(n, x.dec)); }
-  if (x.type === 'made') return deep > 8 ? '' : tidy(String(x.text || '').replace(/\{([^{}]+)\}/g, (m, n) => { const y = labelled(f, n.trim()); return y && y !== x ? (showing(f, job, y, deep + 1) ? textOf(f, job, y, deep + 1) : '') : low(n) === 'form' ? f.name : low(n) === 'today' ? dateIn('', isoDay()) : ''; }));
+  if (x.type === 'made') return deep > 8 ? '' : tidy(String(x.text || '').replace(/\{([^{}]+)\}/g, (m, n) => { const y = labelled(f, n.trim(), secOf(f, x.k)); return y && y !== x ? (showing(f, job, y, deep + 1) ? textOf(f, job, y, deep + 1) : '') : low(n) === 'form' ? f.name : low(n) === 'today' ? dateIn('', isoDay()) : ''; }));
   if (x.type === 'fixed') return x.text || ''; if (x.type === 'page') return '';
   if (x.type === 'date') return dateIn(x.df, v); if (x.type === 'tick') return v ? 'Yes' : '';
   if (x.type === 'time' && v && x.h12) { const [h, m] = v.split(':'); return `${h % 12 || 12}:${m} ${h < 12 ? 'AM' : 'PM'}`; }
