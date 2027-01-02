@@ -87,7 +87,7 @@ function onInput(e) { const t = e.target; if (EF.view === 'home') homeInput(t, e
 function onChange(e) { const t = e.target; if (EF.view === 'home') homeChange(t, e); else if (EF.view === 'fill') fillChange(t, e); else arrangeChange(t, e); }
 function onFocus(e) { if (EF.view === 'fill') fillFocus(e.target); else if (EF.view === 'arrange') arrangeFocus(e.target); }
 function onBlur(e) { if (pop.on && pop.for === e.target && !e.relatedTarget?.closest?.('#ef-pop')) setTimeout(() => { if (pop.for === e.target && document.activeElement !== e.target) pop.close(); }, 120); if (EF.view === 'fill') fillBlur(e.target); }
-function onDown(e) { if (e.target.closest('[data-pop]')) { e.preventDefault(); return; } if (EF.view === 'arrange') arrangeDown(e); else if (EF.view === 'fill') fillDown(e); }
+function onDown(e) { if (e.target.closest('[data-pop]')) { e.preventDefault(); return; } if (EF.view === 'arrange') arrangeDown(e); else if (EF.view === 'fill') fillDown(e); else homeDown(e); }
 function onPaste(e) { if (EF.view === 'fill') fillPaste(e); else if (EF.view === 'home') homePaste(e); }
 function onKey(e) {
   const k = e.key.toLowerCase(), ctrl = e.ctrlKey || e.metaKey;
