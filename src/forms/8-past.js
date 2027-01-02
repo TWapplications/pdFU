@@ -99,4 +99,4 @@ async function openForms(to = null) {
   await ready(); showForms(); if (to?.form) { const f = formBy(to.form); f ? await startForm(f) : note('That form isn\'t on this computer', true); } else if (to?.start) { const s = EF.starts.find((q) => q.id === to.start); s ? await startAs(s) : note('That start isn\'t on this computer', true); } else if (to?.add) await takeFiles(to.add);
 }
 window.addEventListener('pagehide', () => { keepNow(); });
-window.EasyForms = { open: openForms, hide: hideForms, forget() { for (const s of soon.values()) clearTimeout(s.t); soon.clear(); EF.cleared = true; localStorage.removeItem('quickpdf.easyPdfs.v1'); }, fromPdf, get on() { return EF.on; }, EF, readForm, firstPage, printed, oddNum, makePdf, sumOf, engineOf, readXlsx, addressParts };
+window.EasyForms = { open: openForms, hide: hideForms, forget() { for (const s of soon.values()) clearTimeout(s.t); soon.clear(); EF.cleared = true; localStorage.removeItem('quickpdf.easyPdfs.v1'); }, fromPdf, get on() { return EF.on; }, EF, readForm, firstPage, printed, oddNum, makePdf, sumOf, engineOf, readXlsx, addressParts, readParty };
