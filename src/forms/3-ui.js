@@ -13,7 +13,7 @@ function shell() {
   document.body.append(d); d.addEventListener('click', onClick); d.addEventListener('input', onInput); d.addEventListener('change', onChange); d.addEventListener('keydown', onKey); d.addEventListener('focusin', onFocus); d.addEventListener('focusout', onBlur); d.addEventListener('pointerdown', onDown); d.addEventListener('paste', onPaste);
   // after a button that is drawn again, nothing has the keyboard: the shortcuts go on working
   for (const [k, fn] of [['keydown', onKey], ['paste', onPaste]]) document.addEventListener(k, (e) => { if (EF.on && e.target === document.body && !document.querySelector('dialog:modal')) fn(e); });
-  d.addEventListener('mouseover', (e) => { const b = e.target.closest?.('[data-spots]'); if (b && EF.view === 'fill') lightUp(b.dataset.spots, false); });
+  d.addEventListener('mouseover', (e) => { const b = e.target.closest?.('[data-spots]'); if (b && EF.view === 'fill') lightUp(b.dataset.spots, false); if (EF.view === 'arrange') { const n = e.target.closest?.('[data-left]')?.dataset.left || ''; if (n !== (EF.peek || '')) { EF.peek = n; peek(n); } } });
   d.addEventListener('cancel', (e) => { if (e.target === d) e.preventDefault(); });
   const files = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
   d.addEventListener('dragover', (e) => { if (files(e)) { e.preventDefault(); e.stopPropagation(); d.classList.add('drag'); } }); d.addEventListener('dragleave', (e) => { if (!d.contains(e.relatedTarget)) d.classList.remove('drag'); });
