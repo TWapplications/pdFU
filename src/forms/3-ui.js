@@ -80,7 +80,28 @@ let mouseDown = false; const waiting = []; const later = (fn) => { if (mouseDown
 addEventListener('pointerdown', () => { mouseDown = true; }, true); for (const k of ['pointerup', 'pointercancel']) addEventListener(k, () => { mouseDown = false; setTimeout(() => waiting.splice(0).forEach((fn) => fn()), 0); }, true);
 // how wide a box is: w sixths of the row (1.5 is a quarter). col: where in the row it stands (of 12 columns); without it, the next free spot
 const SPOTS = { 1.5: [[1, '1st'], [4, '2nd'], [7, '3rd'], [10, '4th']], 2: [[1, 'Left'], [5, 'Middle'], [9, 'Right']], 3: [[1, 'Left'], [4, 'Middle'], [7, 'Right']], 4: [[1, 'Left'], [3, 'Middle'], [5, 'Right']], 4.5: [[1, 'Left'], [4, 'Right']] }, rowSpots = (x) => SPOTS[x.w || 3] || [];
-const wCls = (x) => `w${String(x.w || 3).replace('.', '-')}${rowSpots(x).some(([c]) => c === x.col) ? ` gc gc${x.col}` : ''}`;
+const wideOf = (x) => Math.round((x.w || 3) * 2), colOk = (x) => x.col >= 1 && x.col - 1 + wideOf(x) <= 12;
+// col: the column a box starts at, of 12. br: it starts a row of its own, also where the row above has room
+const wCls = (x) => `w${String(x.w || 3).replace('.', '-')}${x.br || ROW1.has(x.k) ? ' br' : ''}${colOk(x) ? ' gc' : ''}`, wSty = (x) => { const n = wideOf(x), c = colOk(x) ? x.col : 1; return colOk(x) || x.br || ROW1.has(x.k) ? ` style="--c:${c};--n:${n};--m:${c - 1}"` : ''; };
+// where each box is: its row, column and width, as the page lays them out
+function layOf(l) { let r = 0, at = 1; return l.map((x) => { const n = wideOf(x), c = colOk(x) ? x.col : 0; if (x.br && at > 1) { r++; at = 1; } if (c ? c < at : at - 1 + n > 12) { r++; at = 1; } const o = { x, r, c: c || at, n }; at = o.c + n; return o; }); }
+const rowsOf = (l) => layOf(l).reduce((o, q) => ((o[q.r] ||= []).push(q), o), []).filter(Boolean);
+// the rows written back into the section: every box now has its own place, and stays there
+const stayRows = (s, rows) => { s.f = rows.filter((w) => w.length).flatMap((w) => w.map((q, i) => { q.x.col = q.c; if (i) delete q.x.br; else q.x.br = true; return q.x; })); };
+// a box put in a row at a column: the ones after it make room, and what no longer fits gets a row of its own right below
+function intoRow(rows, i, q, pos = rows[i].filter((o) => o.c < q.c).length) {
+  const all = rows[i].toSpliced(pos, 0, q), line = [], over = []; let at = 1, end = 13;
+  if (all.reduce((t, o) => t + o.n, 0) <= 12) { for (const o of all) { o.c = Math.max(at, o.c); at = o.c + o.n; } for (const o of all.toReversed()) { o.c = Math.min(o.c, end - o.n); end = o.c; } rows[i] = all; return; }
+  for (const o of all) { const c = Math.max(at, o.c); if (over.length || c - 1 + o.n > 12) { over.push(o); continue; } o.c = c; at = c + o.n; line.push(o); }
+  const next = [[]]; at = 1; for (const o of over) { if (at - 1 + o.n > 12) { next.push([]); at = 1; } o.c = at; at += o.n; next.at(-1).push(o); } rows.splice(i, 1, line, ...next);
+}
+// taken out of its row, which keeps its number for now
+const pullOut = (rows, x) => { for (const [i, w] of rows.entries()) { const j = w.findIndex((q) => q.x === x); if (j >= 0) return [i, w.splice(j, 1)[0], j]; } return []; };
+const placed = (s) => s.f.some((x) => x.br || x.col);
+const flowed = (l) => l.map(({ k, w }) => ({ k, w })), gapsIn = (s) => { const t = (l) => layOf(l).map((q) => q.r + '.' + q.c).join(); return s.f?.length > 1 && t(s.f) !== t(flowed(s.f)); };
+// where the first box of a row is hidden just now, the next one starts the row in its place
+const ROW1 = new Set();
+function rowFirsts(s, on) { const rows = new Map(layOf(s.f).map((q) => [q.x, q.r])), br = new Set(s.f.filter((x) => x.br).map((x) => rows.get(x))); on.forEach((x, i) => { const r = rows.get(x); if (br.has(r) && (!i || rows.get(on[i - 1]) !== r)) ROW1.add(x.k); else ROW1.delete(x.k); }); return rows; }
 const A = {};                                     // what a click on data-a="…" does
 function onClick(e) {
   const p = e.target.closest('[data-pop]'); if (p) { e.preventDefault(); pop.take(+p.dataset.pop); return; }
