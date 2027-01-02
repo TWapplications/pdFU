@@ -26,9 +26,9 @@ function recentRows(s, n = 5) {
   return [...new Set(ids)].map((id) => all.find((r) => r.id === id)).filter(Boolean).slice(0, n);
 }
 function rowChoices(s, q = '') {                   // nothing typed: the recent ones, then the others, each under its heading
-  const l = listBy(s.list), near = recentRows(s), rest = usable(s).filter((r) => !near.includes(r)), item = (r) => ({ t: rowName(l, r), sub: l.cols.slice(1, 4).map((c) => r[c[0]]).filter(Boolean).join(', '), go: () => pickRow(s, r) });
-  if (q) return matches([...near, ...rest], q, (r) => l.cols.map((c) => r[c[0]]).join(' ')).map(item);
-  return near.length && rest.length ? [{ h: 'Recent' }, ...near.map(item), { h: `All others in ${l.name}` }, ...rest.slice(0, 60).map(item)] : [...near, ...rest].slice(0, 60).map(item);
+  const l = listBy(s.list), near = recentRows(s), rest = usable(s).filter((r) => !near.includes(r)), item = (r) => [{ t: rowName(l, r), sub: [r.more?.length ? r.moreT || 'Main' : '', l.cols.slice(1, 4).map((c) => r[c[0]]).filter(Boolean).join(', ')].filter(Boolean).join(': '), go: () => pickRow(s, r, r.more?.length ? '' : undefined) }, ...(r.more || []).map((m) => ({ t: rowName(l, r), sub: `${m.t || 'Another address'}: ${placeSays(l, m)}`, go: () => pickRow(s, r, m.id) }))];
+  if (q) return matches([...near, ...rest], q, (r) => [...l.cols.map((c) => r[c[0]]), ...(r.more || []).map((m) => `${m.t} ${placeSays(l, m)}`)].join(' ')).flatMap(item);
+  return near.length && rest.length ? [{ h: 'Recent' }, ...near.flatMap(item), { h: `All others in ${l.name}` }, ...rest.slice(0, 60).flatMap(item)] : [...near, ...rest].slice(0, 60).flatMap(item);
 }
 function fillClick(t) { if (pop.on || !t.matches?.('input[type=text][data-f]') || t.value) return; const x = fieldOf(t), s = x && secOf(EF.form, x.k); if (s && nameField(s) === x && usable(s).length) suggest(t, true); }
 
@@ -37,6 +37,7 @@ const ADDRESS = ['address', 'city', 'postal', 'cityline'];
 const blanks = (f, job, s) => (s.f || []).filter((x) => !['calc', 'made', 'fixed', 'page', 'tick'].includes(x.type) && showing(f, job, x) && !filled(f, job, x));
 function finished(f, job, s) {
   if (s.body || !ruleOk(f, job, s.show) || missing(f, job, s).length || !s.f?.some((x) => !['calc', 'made', 'fixed', 'page', 'tick', 'sign'].includes(x.type))) return false; const l = listBy(s.list), r = l && rowBy(l, job.picks[s.id]), n = l && nameField(s); if (n && !r) return false;
+  if (r?.more?.length && job.place?.[s.id] === undefined) return false;   /* which address is still to be chosen */
   return blanks(f, job, s).every((x) => r && x !== n && x.tpl && (x.src || s.id) === s.id && !ADDRESS.includes(kindOf(x.label))) && !(r && diffs(f, job, s, r).length) && inside(f, job, s).every((q) => EF.fold[q.id] || finished(f, job, q));
 }
 // a section that waits for a choice opens right under it, unless it is told to keep its own place

@@ -153,8 +153,10 @@ const jobItems = (job, s) => (job.items[s.id] ||= []);
 
 /* ---------- sums, with the boxes' names in {brackets} ---------- */
 // {Qty} * {Price}   sum({Weight})   round(sum({Total}) * 1.05, 2)   Nothing is ever run as code: the words are read one by one.
-function sumOf(text, one, many) {
-  const T = [...String(text || '').matchAll(/\s*(?:(\d+(?:\.\d+)?|\.\d+)|\{([^{}]+)\}|([a-z]+)|([-+*/(),%]))/giy)], used = T.reduce((n, m) => n + m[0].length, 0);
+const minutesOf = (t) => { const m = /^\s*(\d{1,2})(?:[:.h](\d\d))?\s*([ap])?\.?m?\.?\s*$/i.exec(String(t ?? '')) || /^\s*(\d{1,2})(\d\d)\s*([ap])?\.?m?\.?\s*$/i.exec(String(t ?? '')); if (!m || +m[1] > 24 || +(m[2] || 0) > 59) return null; return ((+m[1] % (m[3] ? 12 : 25)) + (/p/i.test(m[3] || '') ? 12 : 0)) * 60 + +(m[2] || 0); };
+function between(fn, p, q) { if (fn === 'days') { const a = isoFrom(p), b = isoFrom(q); return a && b ? Math.round((Date.UTC(...b.split('-').map((v, i) => v - (i === 1))) - Date.UTC(...a.split('-').map((v, i) => v - (i === 1)))) / 864e5) : 0; } const a = minutesOf(p), b = minutesOf(q); return a === null || b === null ? 0 : Math.round((b - a + (b < a ? 1440 : 0)) / 60 * 1e4) / 1e4; }
+function sumOf(text, one, many, say = () => '') {
+  const T = [...String(text || '').matchAll(/\s*(?:(\d+(?:\.\d+)?|\.\d+)|\{([^{}]+)\}|([a-z]+)|(>=|<=|<>|[-+*/(),%<>=]))/giy)], used = T.reduce((n, m) => n + m[0].length, 0);
   if (!T.length || used !== String(text).trimEnd().length) return null; let i = 0;
   const is = (c) => T[i]?.[4] === c, eat = (c) => (is(c) ? (i++, true) : false), bad = () => { throw new Error('sum'); };
   const atom = () => {
@@ -164,13 +166,16 @@ function sumOf(text, one, many) {
     if (t[3]) {
       const fn = t[3].toLowerCase(); eat('(') || bad();
       if (['sum', 'count', 'avg', 'min', 'max'].includes(fn) && T[i]?.[2] && T[i + 1]?.[4] === ')') { const l = many(T[i][2].trim()); i += 2; if (l) { const n = l.map(numOf); return fn === 'count' ? l.filter((v) => String(v ?? '').trim()).length : fn === 'sum' ? n.reduce((a, b) => a + b, 0) : !n.length ? 0 : fn === 'avg' ? n.reduce((a, b) => a + b, 0) / n.length : Math[fn](...n); } i -= 2; }
-      const a = [add()]; while (eat(',')) a.push(add()); eat(')') || bad();
+      // how long between two boxes: whole days, or hours as a number (past midnight counts on)
+      if ((fn === 'days' || fn === 'hours') && T[i]?.[2] && T[i + 1]?.[4] === ',' && T[i + 2]?.[2]) { const p = say(T[i][2].trim()), q = say(T[i + 2][2].trim()); i += 3; eat(')') || bad(); return between(fn, p, q); }
+      const a = [cond()]; while (eat(',')) a.push(cond()); eat(')') || bad(); if (fn === 'if') return a.length > 1 ? (a[0] ? a[1] : a[2] || 0) : bad();
       return fn === 'sum' ? a.reduce((x, y) => x + y, 0) : fn === 'min' || fn === 'max' ? Math[fn](...a) : fn === 'round' ? Math.round(a[0] * 10 ** (a[1] || 0)) / 10 ** (a[1] || 0) : fn === 'up' ? Math.ceil(a[0]) : fn === 'down' ? Math.floor(a[0]) : bad();
     }
     return bad();
   };
   const mul = () => { let v = atom(); for (;;) { if (eat('*')) v *= atom(); else if (eat('/')) { const d = atom(); v = d ? v / d : NaN; } else return v; } };
   const add = () => { let v = mul(); for (;;) { if (eat('+')) v += mul(); else if (eat('-')) v -= mul(); else return v; } };
+  const cond = () => { const v = add(), op = ['>', '<', '=', '>=', '<=', '<>'].find((o) => is(o)); if (!op) return v; i++; const w = add(), d = Math.round((v - w) * 1e6); return +(op === '>' ? d > 0 : op === '<' ? d < 0 : op === '=' ? !d : op === '>=' ? d >= 0 : op === '<=' ? d <= 0 : !!d); };
   try { const v = add(); return i === T.length && (Number.isFinite(v) || v !== v) ? v : null; } catch (e) { return null; }
 }
 const colNamed = (f, name) => { for (const s of bodies(f)) for (const c of boxesOf(s)) if (low(c.label) === low(name)) return [s, c]; return null; };
@@ -201,17 +206,21 @@ function cased(x, t) {
 function calcOf(f, job, x, deep = 0) {
   if (deep > 8) return null;
   return sumOf(x.sum, (n) => { const y = labelled(f, n); return y && y !== x && (y.type === 'calc' || showing(f, job, y, deep + 1)) ? (y.type === 'calc' ? calcOf(f, job, y, deep + 1) ?? 0 : numOf(y.type === 'number' ? shareOf(f, job, y, deep + 1) ?? job.vals[y.k] : textOf(f, job, y, deep + 1))) : 0; },
-    (n) => { const c = colNamed(f, n); return !c ? null : !ruleOk(f, job, c[0].show, deep + 1) ? [] : jobItems(job, c[0]).map((it) => boxText(c[0], it, c[1])); });
+    (n) => { const c = colNamed(f, n); return !c ? null : !ruleOk(f, job, c[0].show, deep + 1) ? [] : jobItems(job, c[0]).map((it) => boxText(c[0], it, c[1])); }, (n) => { const y = labelled(f, n); return y && showing(f, job, y, deep + 1) ? (['date', 'time'].includes(y.type) ? job.vals[y.k] : textOf(f, job, y, deep + 1)) : ''; });
 }
 // a prefix and a suffix (548 > 548 lbs). One that starts with a letter gets its space by itself, and what was typed along isn't said twice
 function affix(x, t) {
   if (!t || (!x.pre && !x.post) || ((x.type === 'number' || x.type === 'calc' || x.sum) && !/^[\d,.\s$-]+$/.test(t))) return t; const pre = x.pre || '', post = (/^\p{L}/u.test(x.post || '') ? ' ' : '') + (x.post || ''), a = low(pre), b = low(post);
   return (a && low(t).startsWith(a) ? '' : pre) + t + (b && low(t).endsWith(b) ? '' : post);
 }
+// what else stands in the total this one is added in, apart from taxes and money already paid: {Subtotal} + {GST} + {Shipping} - {Discount}
+const TAXY = /tax|gst|pst|hst|qst|rst|vat|tvq|tps/i;
+const beside = (f, x) => { const out = new Map(); for (const c of fieldsOf(f)) if (c.type === 'calc' && tags(c.sum || '').some((n) => low(n) === low(x.label))) for (const m of c.sum.matchAll(/(^|[-+])\s*\{([^{}]+)\}/g)) { const d = labelled(f, m[2].trim()); if (d && d !== x && d.k !== x.of && d.type === 'number' && !TAXY.test(d.label) && !/deposit|paid|payment|credit/i.test(d.label)) out.set(d.k, { x: d, sign: m[1] === '-' ? -1 : 1 }); } return [...out.values()]; };
 // 5% typed in a tax or a fee is that much of the subtotal; 5% + 7% and 5% + 20 work too
 function shareOf(f, job, x, deep = 0) {
   const t = String(job.vals[x.k] ?? '').replace(/[$\s]/g, ''), y = x.of && /^\+?[\d.,]+%?(\+[\d.,]+%?)*$/.test(t) && t.includes('%') && fieldBy(f, x.of); if (!y || y === x || deep > 8) return null; const base = y.type === 'calc' ? calcOf(f, job, y, deep + 1) ?? 0 : showing(f, job, y, deep + 1) ? numOf(job.vals[y.k]) : 0;
-  return Math.round(t.split('+').filter(Boolean).reduce((n, p) => n + (p.endsWith('%') ? base * numOf(p.slice(0, -1)) / 100 : numOf(p)), 0) * 100 + 1e-7) / 100;
+  const net = x.with?.length ? beside(f, x).filter((o) => x.with.includes(o.x.k) && !o.x.with?.length).reduce((n, o) => n + o.sign * (showing(f, job, o.x, deep + 1) ? shareOf(f, job, o.x, deep + 1) ?? (numOf(job.vals[o.x.k]) || 0) : 0), base) : base;
+  return Math.round(t.split('+').filter(Boolean).reduce((n, p) => n + (p.endsWith('%') ? net * numOf(p.slice(0, -1)) / 100 : numOf(p)), 0) * 100 + 1e-7) / 100;
 }
 function textOf(f, job, x, deep = 0) {            // as it is printed
   const v = job.vals[x.k]; if (v?.sig || x.type === 'sign') return v?.sig && x.type === 'sign' ? 'Signed' : '';
@@ -226,7 +235,8 @@ function textOf(f, job, x, deep = 0) {            // as it is printed
   return cased(x, String(v ?? ''));
 }
 function boxText(s, it, c) {                      // one box of a line; a sum of the line itself when the column has one
-  if (c.sum && !(c.soft && String(it.v[c.k] ?? '').trim())) { const n = sumOf(c.sum, (w) => { const o = s.body.cols.find((q) => low(q.label) === low(w)); return o && o !== c ? numOf(boxText(s, it, o)) : 0; }, () => null); return n ? numText(n, c.dec) : ''; }
+  if (c.type === 'pass') { const g = (k) => { const o = s.body.cols.find((q) => q.k === k), t = o && o !== c ? boxText(s, it, o) : ''; return /\d/.test(t) ? numOf(t) : null; }, v = g(c.of), lo = g(c.lo), hi = g(c.hi); return v === null || (lo === null && hi === null) ? '' : (lo !== null && v < lo) || (hi !== null && v > hi) ? 'FAIL' : 'PASS'; }
+  if (c.sum && !(c.soft && String(it.v[c.k] ?? '').trim())) { const n = sumOf(c.sum, (w) => { const o = s.body.cols.find((q) => low(q.label) === low(w)); return o && o !== c ? numOf(boxText(s, it, o)) : 0; }, () => null, (w) => { const o = s.body.cols.find((q) => low(q.label) === low(w)); return o && o !== c ? boxText(s, it, o) : ''; }); return n ? numText(n, c.dec) : ''; }
   const v = it.v[c.k]; return v === true ? 'Yes' : v === false ? '' : String(v ?? '');
 }
 function partOf(t, part) {
@@ -250,7 +260,7 @@ function bestSize(box, t) {
 const MIN_SIZE = 5.6;
 function setLines(s, it) { const t = setBy(it.set); return (t?.text || '{Text}').split('\n').map((l) => tidy(l.replace(/\{([^{}]+)\}/g, (m, k) => it.v[k.trim()] ?? ''))).filter((l, i, a) => l || a.length === 1); }
 function bodyLines(s, job) { const o = []; jobItems(job, s).forEach((it, n) => { if (n && s.body.gap) o.push(['', n]); setLines(s, it).forEach((t) => o.push([t, n])); }); return o; }
-const filledRows = (s, job) => jobItems(job, s).filter((it) => s.body.cols.some((c) => c.k && (!c.sum || c.soft) && it.v[c.k] !== false && String(it.v[c.k] ?? '').trim()));
+const filledRows = (s, job) => jobItems(job, s).filter((it) => s.body.cols.some((c) => c.k && (!c.sum || c.soft) && c.type !== 'pass' && it.v[c.k] !== false && String(it.v[c.k] ?? '').trim()));
 const bodyRoom = (s, E) => (s.body.kind === 'table' ? rowRoom(s) : s.body.lines || (() => { const b = E && s.body.at && E.box(spotName(s.body.at)); return b ? Math.max(1, Math.floor((b.h - 4) / ((b.size || 10) * 1.16))) : 20; })());
 // the lines as they stand on the paper: line 3 goes on line 3, also with nothing on the ones above it. Only when that would take one more sheet, empty ones are left out, the lowest first
 const AFFIXED = ['text', 'choice'], saysOn = (job, x, t) => (!t || !(x.pre || x.post) || !AFFIXED.includes(x.type || 'text') ? t : Array.isArray(job.vals[x.k]) ? job.vals[x.k].map((v) => affix(x, cased(x, String(v).trim()))).filter(Boolean).join(x.sep || ', ') : affix(x, t));
@@ -260,10 +270,11 @@ function placedRows(s, job, id) {
 }
 const unit = (c, b, t) => { const w = affix(c, t); return b?.max && w.length > b.max ? t : w; };
 // every sheet of paper, as what each field of the PDF says. With more lines than fit, the form goes on onto another sheet.
-function printed(f, job, E = null) {
+function printed(f, job, E = null, copy = '') {
+  const left = (x) => !!copy && !!x.off?.includes(copy);
   const sheets = [], small = [], moved = [], text = new Map(), notes = new Map(), box = (p) => E?.box(spotName(p));
   const need = Math.max(1, ...bodies(f).map((s) => { const n = s.body.kind === 'table' ? placedRows(s, job).length : bodyLines(s, job).length; return Math.ceil(n / bodyRoom(s, E)); }));
-  for (const x of fieldsOf(f)) text.set(x.k, showing(f, job, x) ? saysOn(job, x, textOf(f, job, x)) : '');
+  for (const x of fieldsOf(f)) text.set(x.k, showing(f, job, x) && !left(x) ? saysOn(job, x, textOf(f, job, x)) : '');
   for (const x of fieldsOf(f)) if (x.over?.to && text.get(x.k) && fieldBy(f, x.over.to)) {
     const t = text.get(x.k), b = x.at?.[0] && box(x.at[0]); if (!job.to?.[x.k] && (!b || b.area || bestSize(b, t) >= 7)) continue;
     notes.set(x.over.to, [...(notes.get(x.over.to) || []), `${x.label}: ${t}`]); text.set(x.k, x.over.say || 'See instructions'); moved.push(x.k);
@@ -276,14 +287,14 @@ function printed(f, job, E = null) {
       if (b && !b.area && t && bestSize(b, t) < MIN_SIZE && !small.includes(x)) small.push(x); m.set(name, t);
     };
     for (const x of fieldsOf(f)) for (const p of x.at || []) {
-      if (x.type === 'sign') { const v = job.vals[x.k]; if (v?.sig && p && showing(f, job, x) && !(x.sheet === 'first' && n) && !(x.sheet === 'last' && n < need - 1)) m.signs.push([p, v.sig, v.fit || null, x.k]); continue; }
+      if (x.type === 'sign') { const v = job.vals[x.k]; if (v?.sig && p && showing(f, job, x) && !left(x) && !(x.sheet === 'first' && n) && !(x.sheet === 'last' && n < need - 1)) m.signs.push([p, v.sig, v.fit || null, x.k]); continue; }
       let t = text.get(x.k); const last = x.sheet === 'last' || (x.type === 'calc' && x.sheet !== 'all' && /\b(sum|count|avg|min|max)\s*\(/i.test(x.sum || ''));
       if (x.type === 'page') t = need > 1 || x.zero ? `${n + 1} of ${need}` : ''; else if (need > 1 && last && n < need - 1 && t) t = `See page ${need}`; else if (x.sheet === 'first' && n) t = '';
-      if (x.type === 'tick' && p.v === undefined) { const on = showing(f, job, x) && job.vals[x.k] === true; const b = box(p); m.set(spotName(p), b && b.kind === 'text' ? (on ? 'X' : '') : on ? p.x ?? true : false); } else put(p, t || '', x);
+      if (x.type === 'tick' && p.v === undefined) { const on = showing(f, job, x) && !left(x) && job.vals[x.k] === true; const b = box(p); m.set(spotName(p), b && b.kind === 'text' ? (on ? 'X' : '') : on ? p.x ?? true : false); } else put(p, t || '', x);
     }
     for (const s of bodies(f)) {
       const on = ruleOk(f, job, s.show), N = bodyRoom(s, E);
-      if (s.body.kind === 'table') { const l = on ? placedRows(s, job).slice(n * N, (n + 1) * N) : []; for (const c of s.body.cols) (c.at || []).forEach((p, r) => { if (!p) return; const it = l[r], t = it ? boxText(s, it, c) : ''; if (c.type === 'tick') m.set(spotName(p), t ? p.x ?? true : false); else put(p, unit(c, box(p), c.as ? cased({ as: c.as, type: 'text' }, t) : c.type === 'number' && /^[1-9]\d{3,8}(\.\d+)?$/.test(t) && !box(p)?.max ? t.replace(/^\d+/, (n) => n.replace(/\B(?=(\d{3})+$)/g, ',')) : t), { label: c.label, k: s.id }); }); }
+      if (s.body.kind === 'table') { const l = on ? placedRows(s, job).slice(n * N, (n + 1) * N) : []; for (const c of s.body.cols) (c.at || []).forEach((p, r) => { if (!p) return; const it = left(c) ? null : l[r], t = it ? boxText(s, it, c) : ''; if (c.type === 'tick') m.set(spotName(p), t ? p.x ?? true : false); else put(p, unit(c, box(p), c.as ? cased({ as: c.as, type: 'text' }, t) : c.type === 'number' && /^[1-9]\d{3,8}(\.\d+)?$/.test(t) && !box(p)?.max ? t.replace(/^\d+/, (n) => n.replace(/\B(?=(\d{3})+$)/g, ',')) : t), { label: c.label, k: s.id }); }); }
       else if (s.body.at) m.set(spotName(s.body.at), on ? bodyLines(s, job).slice(n * N, (n + 1) * N).map(([t]) => t).join('\n') : '');
     }
     sheets.push(m);
