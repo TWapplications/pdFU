@@ -19737,12 +19737,12 @@ function buildToolbar() {
     art.addEventListener('click', (e) => { if (!e.target.closest('.tip') || c.contains('spill')) return; c.add('spill'); setTimeout(() => c.toggle('cross', c.contains('spill')), 380); setTimeout(() => c.remove('cross'), 4300); });
     d.addEventListener('close', () => c.remove('spill', 'cross'));
   }
-  $('#b-help').onclick = openHelp; $('#help-close').onclick = () => $('#help').close();
+  $('#b-help').onclick = () => openHelp(); $('#help-close').onclick = () => $('#help').close();
   wireHelp();
 }
 
 /* ---------- Help: how-tos first, and a search that understands everyday words ---------- */
-function openHelp() { $('#help').showModal(); const q = $('#help-q'); if (q.getClientRects().length) { q.focus({ preventScroll: true }); q.select(); } }
+function openHelp(page = '') { if ($('#help').open) return; if (page) $(`#help .set-tab[data-pane=${page}]`).click(); $('#help').showModal(); const q = $('#help-q'); if (q.getClientRects().length) { q.focus({ preventScroll: true }); q.select(); } }
 // Words that mean the same here. A line: the words people type, and the ones pdFU uses
 const HELP_SAME = ['merge combine join', 'delete remove erase', 'redact hide blackout censor confidential private sensitive', 'whiteout cover', 'edit change modify fix correct', 'text word wording', 'insert add', 'picture image photo logo', 'rotate turn flip sideways',
   'compress shrink reduce smaller', 'password unlock lock protect encrypt', 'sign signature esign autograph', 'comment note sticky annotate', 'marker balloon', 'theme dark light night appearance', 'excel spreadsheet xlsx csv',
@@ -19755,7 +19755,7 @@ const helpWords = (t) => t.toLowerCase().replace(/non-editable/g, 'noneditable')
 const helpStem = (w) => w.length < 4 ? w : (w.length > 5 && /ing$/.test(w) ? w.slice(0, -3) : w.length > 4 && /ed$/.test(w) ? w.slice(0, -2) : w.length > 3 && /s$/.test(w) && !/ss$/.test(w) ? w.slice(0, -1) : w).replace(/([^aeiouls])\1$/, '$1').replace(/(..[^aeiou])e$/, '$1');
 function wireHelp() {
   const dlg = $('#help'), box = $('#help-q'), res = $('#h-res'), hows = $('#help .h-hows'), all = $('#h-all');
-  const cards = [...hows.children], COMMON = 12, CATS = { sign: 'Sign and fill in', edit: 'Edit and mark up', pages: 'Pages', draw: 'Drawings', safe: 'Privacy and passwords', send: 'Save, print and send', find: 'Find, read and convert', own: 'Settings and backup' };
+  const cards = [...hows.children], easy = [...$('#h-ef').querySelectorAll('.h-how')], COMMON = 12, CATS = { sign: 'Sign and fill in', edit: 'Edit and mark up', pages: 'Pages', draw: 'Drawings', safe: 'Privacy and passwords', send: 'Save, print and send', find: 'Find, read and convert', own: 'Settings and backup' };
   // the titles in rows; the open one's steps come after its whole row, so no title moves sideways
   const rows = (grid) => {
     const cols = getComputedStyle(grid).gridTemplateColumns.split(' ').length; let row = 0, col = 0;
@@ -19787,14 +19787,14 @@ function wireHelp() {
   const pane = (k) => {
     for (const el of document.querySelectorAll('#help [data-pane]')) el.classList.toggle('on', el.dataset.pane === k);
     const at = $(`#help .set-pane[data-pane=${k}]`).querySelector('.keys-head, .set-ptitle'); if (k !== 'about' && at.nextElementSibling !== $('#h-find')) at.after($('#h-find'));      // one search box, on whichever page is open
-    $('#help .set-main').scrollTop = 0; rows(hows);
+    $('#help .set-main').scrollTop = 0; rows(hows); if (k === 'easy') rows($('#h-ef'));
   };
   const clear = () => { box.value = ''; search(); };
   // what the search looks through: the how-tos, the features, the shortcuts, and every button and setting
   const entry = (kind, el, title, more, body) => ({ kind, el, title: helpWords(title), name: title.toLowerCase(), more: helpWords(more || ''), body: new Set(helpWords(body || '')) });
   const plain = (el) => { const c = el.cloneNode(true); c.querySelectorAll('[hidden]').forEach((x) => x.remove()); c.querySelectorAll(SHELL ? '.in-browser' : '.in-app').forEach((x) => x.remove()); return c.textContent; };
   const gather = () => [
-    ...cards.filter((c) => !c.matches(SHELL ? '.in-browser' : '.in-app')).map((c) => entry('how', c, c.querySelector('.h-t').textContent, c.dataset.k, plain(c.lastElementChild))),
+    ...[...cards, ...easy].filter((c) => !c.matches(SHELL ? '.in-browser' : '.in-app')).map((c) => entry('how', c, c.querySelector('.h-t').textContent, c.dataset.k, plain(c.lastElementChild))),
     ...[...dlg.querySelectorAll('.set-pane[data-pane=feat] .h-feat')].filter((c) => !c.matches(SHELL ? '.in-browser' : '.in-app')).map((c) => entry('feat', c, c.firstElementChild.textContent, HELP_FEAT[c.firstElementChild.textContent], plain(c))),
     ...helpButtons().map((b) => entry('btn', b, b.name, b.more, b.desc)),
     ...[...dlg.querySelectorAll('#keys-view .h-key')].map((c) => entry('key', c, c.lastElementChild.textContent, c.querySelector('.hks')?.textContent, '')),
@@ -19813,7 +19813,7 @@ function wireHelp() {
     }
     if (miss && (!loose || miss === toks.length)) return 0;
     const n = sum / toks.length;
-    return n < 1 ? 0 : (n + (it.name.includes(q) || it.name.includes(raw) ? 3 : 0) + (it.name.replace(/…$/, '') === raw ? (raw.includes(' ') ? 9 : 2) : 0) - Math.min(3, it.title.length * 0.3)) * (it.kind === 'key' ? 0.8 : 1) + (it.kind === 'how' && n >= 6 ? 7 : 0);      // (a how-to that fits comes first)
+    return n < 1 ? 0 : (n + (it.name.includes(q) || it.name.includes(raw) ? 3 : 0) + (it.name.replace(/…$/, '') === raw ? (raw.includes(' ') ? 9 : 2) : 0) - Math.min(3, it.title.length * 0.3)) * (it.kind === 'key' ? 0.8 : 1) + (it.kind === 'how' && n >= 6 ? 7 : 0) - (it.el.matches?.('.h-ef') ? 6 : 0);      // (a how-to that fits comes first)
   };
   const KINDS = { how: ['How to', 4], feat: ['Features', 5], btn: ['Buttons and settings', 5], key: ['Shortcuts', 4] };
   const search = () => {
@@ -19829,7 +19829,7 @@ function wireHelp() {
     for (const g of groups) {
       const kind = g[0][1].kind, h = document.createElement('h4'), list = document.createElement('div'); h.className = 'h-sub'; h.textContent = KINDS[kind][0]; res.append(h, list);
       if (kind === 'how') list.className = 'h-hows one'; if (kind === 'key') list.className = 'h-keys';
-      for (const [, it] of g) { const c = kind === 'btn' ? helpButtonRow(it.el) : it.el.cloneNode(true); c.classList.remove('on', 'h-rest', 'h-shut'); if (kind === 'feat') c.open = false; list.append(c); }
+      for (const [, it] of g) { const c = kind === 'btn' ? helpButtonRow(it.el) : it.el.cloneNode(true); c.classList.remove('on', 'h-rest', 'h-shut'); if (kind === 'feat') c.open = false; if (c.matches('.h-ef')) c.querySelector('.h-t').firstChild.data = `Easy forms: ${c.querySelector('.h-t').firstChild.data}`; list.append(c); }
       if (kind === 'how') openHow(list.firstElementChild, g === groups[0]);
     }
     dlg.classList.toggle('nothing', !groups.length); $('#help .set-main').scrollTop = 0;

@@ -59,7 +59,7 @@ const widen = (id, on = true) => { (EF.wide ||= {})[id] = on; };
 A.wide = (b) => { const s = secBy(EF.form, b.dataset.id), on = !EF.wide?.[s.id], to = on && tucked(EF.form, EF.job, s)[0]; widen(s.id, on); drawFill(); if (to && b.matches(':focus-visible, :focus')) $e(`.ef-left [data-x="${to.k}"] :is(input:not([type=checkbox]), textarea)`)?.focus({ preventScroll: true }); };
 const moreHtml = (f, job, s) => {
   if (!few(s)) return ''; const l = tucked(f, job, s), n = nameField(s), mis = !n || filled(f, job, n) ? l.filter((x) => x.req && !filled(f, job, x)).length : 0; if (!l.length && !EF.wide?.[s.id]) return '';
-  return `<div class="ef-more"><button type="button" class="lk mo${l.length ? '' : ' on'}" data-a="wide" data-id="${s.id}" aria-expanded="${!l.length}">${l.length ? 'Show more' : 'Show less'}${I.down}</button>${mis ? `<span class="mis">${mis} to fill in</span>` : ''}<span class="dim" data-tuck="${s.id}">${html(tuckSum(f, job, s))}</span></div>`;
+  return `<div class="ef-more"><button type="button" class="b s mo${l.length ? '' : ' on'}" data-a="wide" data-id="${s.id}" aria-expanded="${!l.length}">${l.length ? 'Show more' : 'Show less'}${I.down}</button>${mis ? `<span class="mis">${mis} to fill in</span>` : ''}<span class="dim" data-tuck="${s.id}">${html(tuckSum(f, job, s))}</span></div>`;
 };
 const tuckSum = (f, job, s) => tucked(f, job, s).filter((x) => !['tick', 'sign'].includes(x.type)).map((x) => textOf(f, job, x).replace(/\n/g, ', ')).filter(Boolean).join(', ');
 

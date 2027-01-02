@@ -78,6 +78,9 @@ function matches(list, q, text = (x) => x, n = 60) {
 // drawing a page again while the mouse button is down would take the button away from under it: it waits until the click is done
 let mouseDown = false; const waiting = []; const later = (fn) => { if (mouseDown) waiting.push(fn); else setTimeout(fn, 0); };
 addEventListener('pointerdown', () => { mouseDown = true; }, true); for (const k of ['pointerup', 'pointercancel']) addEventListener(k, () => { mouseDown = false; setTimeout(() => waiting.splice(0).forEach((fn) => fn()), 0); }, true);
+// how wide a box is: w sixths of the row (1.5 is a quarter). col: where in the row it stands (of 12 columns); without it, the next free spot
+const SPOTS = { 1.5: [[1, '1st'], [4, '2nd'], [7, '3rd'], [10, '4th']], 2: [[1, 'Left'], [5, 'Middle'], [9, 'Right']], 3: [[1, 'Left'], [4, 'Middle'], [7, 'Right']], 4: [[1, 'Left'], [3, 'Middle'], [5, 'Right']], 4.5: [[1, 'Left'], [4, 'Right']] }, rowSpots = (x) => SPOTS[x.w || 3] || [];
+const wCls = (x) => `w${String(x.w || 3).replace('.', '-')}${rowSpots(x).some(([c]) => c === x.col) ? ` gc gc${x.col}` : ''}`;
 const A = {};                                     // what a click on data-a="…" does
 function onClick(e) {
   const p = e.target.closest('[data-pop]'); if (p) { e.preventDefault(); pop.take(+p.dataset.pop); return; }
@@ -100,4 +103,5 @@ function onKey(e) {
 A.close = () => hideForms();
 A.home = async () => { await keepNow(); if (EF.view === 'fill') await leaveJob(); goHome(); };
 const top = (h) => { $e('.ef-top').innerHTML = h; wireSoon(); }, main = (h, keepAt = false) => { const m = $e('.ef-main'), y = m.scrollTop; m.innerHTML = h; m.scrollTop = keepAt ? y : 0; };
-const head = (title, sub, more, back = true) => `${back ? `<button type="button" class="i" data-a="home" title="All forms" aria-label="All forms">${I.back}</button>` : ''}<div class="ttl"><h1>${html(title)}</h1>${sub ? `<small>${sub}</small>` : ''}</div>${more}<button type="button" class="i x" data-a="close" title="Close: back to your PDFs" aria-label="Close easy forms">${I.x}</button>`;
+const helpBtn = `<button type="button" class="i" data-a="help" title="How to use Easy forms, step by step" aria-label="How to use Easy forms">${L('M9.2 8.55a2.9 2.9 0 0 1 5.6 1c0 1.9-2.8 2.6-2.8 4.2M12 17.1v.01M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 0 1 19 0z')}</button>`; A.help = () => openHelp('easy');
+const head = (title, sub, more, back = true) => `${back ? `<button type="button" class="i" data-a="home" title="All forms" aria-label="All forms">${I.back}</button>` : ''}<div class="ttl"><h1>${html(title)}</h1>${sub ? `<small>${sub}</small>` : ''}</div>${more}${helpBtn}<button type="button" class="i x" data-a="close" title="Close: back to your PDFs" aria-label="Close easy forms">${I.x}</button>`;
